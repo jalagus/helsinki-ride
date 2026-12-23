@@ -3,6 +3,8 @@
 A cycling game: ride around Helsinki on an indoor trainer, steering and
 acting with the Zwift Ride controllers.
 
+**[Play it in the browser](https://jalagus.github.io/helsinki-ride/)**. No bike needed: the keyboard works too.
+
 A web app for Chrome or Edge on a laptop, using Web Bluetooth. Safari and
 Firefox do not support it.
 
@@ -24,8 +26,11 @@ Pick a starting place and pedal. Without a trainer the keyboard does it.
 | X | B | Turn back |
 | F | Y | Follow roads or steer freely |
 | C | Z or up | Camera |
+| E | power-up | Get off the bike, or back on |
 | M | | Map; click it to move there |
 | Esc or P | A | Pause |
+
+On foot, W A S D walks, Shift runs and the mouse or the arrow keys look around.
 
 Connect the trainer and controllers on the Bike screen.
 
@@ -39,6 +44,8 @@ uv run tools/map/build.py   # write public/map (about 30 s)
 `tools/map/area.py` sets the area. Sources: City of Helsinki open data
 (building, tree and street registers, 2021 elevation model; CC BY 4.0) and
 © OpenStreetMap contributors (ODbL). Keep both credits if this is published.
+Facade and roof materials of older buildings come from the Helsinki City Museum's
+Lauttasaari building survey (2001–2002).
 
 Known simplifications: building heights are estimated from floor counts and
 volume, pedestrian tunnels are left out, and the ground is as it was measured
@@ -67,6 +74,9 @@ npm run typecheck
 npm run lint
 npm run build       # static site in dist/
 ```
+
+Every push to `main` is tested and published to GitHub Pages
+(`.github/workflows/pages.yml`).
 
 Bluetooth works only on `localhost` or HTTPS. Close other apps that are
 connected to the trainer or controllers first.

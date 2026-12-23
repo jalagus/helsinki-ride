@@ -6,6 +6,8 @@ export interface Building {
   /** Height to the eaves, floors, use, roof shape, year built, facade material. */
   h: number; f: number; u: 'home' | 'house' | 'cabin' | 'shed' | 'work'; r: 'flat' | 'gabled' | 'hipped'; y: number; m: string;
   c?: string; n?: string;
+  /** Metres off the ground where this part starts; roof cover and balcony fronts as [material, colour]. */
+  lo?: number; k?: [string, string | null]; b?: [string, string | null];
 }
 export interface Edge {
   a: number; b: number; p: [number, number][];

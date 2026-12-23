@@ -1,6 +1,7 @@
 // Street furniture, fences, piers and moored boats.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { World } from './data';
 import { bar, post } from './ground';
 import type { Terrain } from './terrain';
@@ -13,49 +14,79 @@ const paint = (g: THREE.BufferGeometry, colour: string) => {
 };
 const block = (w: number, h: number, d: number, x: number, y: number, z: number, c: string) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), c);
 
+const rod = (points: number[][], r: number, c: string, sides = 10) =>
+  paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', 0.2), Math.max(2, points.length * 4), r, sides), c);
+const turned = (profile: number[][], c: string, x = 0, z = 0, sides = 20) => paint(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), sides).translate(x, 0, z), c);
+/** A box with softened edges. */
+const soft = (w: number, h: number, d: number, x: number, y: number, z: number, c: string, r = 0.012) => paint(new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)).translate(x, y, z), c);
+const join = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts.map((g) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; }))!;
+
 /** Models face +z. */
 function lamp() {
-  return mergeGeometries([
-    paint(new THREE.CylinderGeometry(0.05, 0.085, 6.2, 8).translate(0, 3.1, 0), '#6d7274'),
-    block(0.05, 0.05, 0.9, 0, 6.15, 0.42, '#6d7274'),
-    block(0.24, 0.09, 0.55, 0, 6.14, 1.0, '#4b4f52'),
-  ])!;
+  return join([
+    turned([[0.001, 0], [0.16, 0], [0.16, 0.03], [0.092, 0.05], [0.090, 1.0], [0.072, 1.06], [0.045, 5.9], [0.045, 6.1]], '#7b8184'),
+    soft(0.085, 0.34, 0.02, 0, 0.62, 0.086, '#6a7073', 0.008),
+    rod([[0, 6.0, 0], [0, 6.28, 0.05], [0, 6.38, 0.28], [0, 6.42, 0.72]], 0.027, '#7b8184'),
+    soft(0.27, 0.055, 0.62, 0, 6.43, 0.98, '#4d5356', 0.026), ...[-2, -1, 0, 1, 2].map((k) => soft(0.012, 0.03, 0.30, k * 0.04, 6.465, 0.92, '#43484b', 0.004)),
+  ]);
 }
+const lens = () => join([soft(0.20, 0.014, 0.40, 0, 6.399, 1.02, '#ffffff', 0.006)]);
 function bench() {
-  const slats = [0, 1, 2].map((k) => block(1.8, 0.05, 0.11, 0, 0.45, -0.13 + k * 0.14, '#94683f'));
-  const back = [0, 1].map((k) => block(1.8, 0.11, 0.04, 0, 0.64 + k * 0.17, -0.27, '#94683f'));
-  return mergeGeometries([...slats, ...back, block(0.06, 0.85, 0.4, -0.75, 0.42, -0.1, '#34383a'), block(0.06, 0.85, 0.4, 0.75, 0.42, -0.1, '#34383a')])!;
+  const wood = ['#96714c', '#8c6844', '#9d7853', '#906c48', '#997350'];
+  return join([
+    ...[0, 1, 2, 3].map((k) => soft(1.85, 0.036, 0.092, 0, 0.45 - 0.006 * k, 0.16 - k * 0.106, wood[k])),
+    ...[0, 1, 2].map((k) => soft(1.85, 0.092, 0.034, 0, 0.60 + k * 0.106, -0.245 - k * 0.028, wood[k + 1])),
+    ...[-0.72, 0.72].flatMap((x) => [rod([[x, 0, 0.17], [x, 0.40, 0.19], [x, 0.42, -0.16], [x, 0.88, -0.32]], 0.022, '#2d3133'), rod([[x, 0, -0.30], [x, 0.40, -0.18]], 0.022, '#2d3133'), rod([[x, 0.44, 0.17], [x, 0.66, 0.14], [x, 0.67, -0.24]], 0.017, '#2d3133')]),
+  ]);
 }
 function bin() {
-  return mergeGeometries([paint(new THREE.CylinderGeometry(0.22, 0.2, 0.8, 10).translate(0, 0.5, 0), '#2f5d46'), paint(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 10).translate(0, 0.92, 0), '#26332c')])!;
+  const g = '#2f5a45';
+  return join([turned([[0.001, 0.14], [0.19, 0.14], [0.20, 0.16], [0.225, 0.86], [0.235, 0.87], [0.235, 0.90], [0.21, 0.90], [0.19, 0.62]], g, 0, 0, 28), turned([[0.001, 1.10], [0.10, 1.09], [0.20, 1.05], [0.245, 1.0], [0.24, 0.985], [0.001, 1.0]], '#27332d', 0, 0, 28),
+    ...[0, 1, 2].map((k) => rod([[Math.cos(k * 2.09) * 0.215, 0.86, Math.sin(k * 2.09) * 0.215], [Math.cos(k * 2.09) * 0.22, 1.01, Math.sin(k * 2.09) * 0.22]], 0.010, '#27332d', 6)), rod([[0, 0, -0.26], [0, 0.95, -0.26]], 0.028, '#5d6366'), turned([[0.215, 0.70], [0.224, 0.70], [0.228, 0.76], [0.219, 0.76]], '#d8d3c4', 0, 0, 28)]);
 }
 function shelter() {
-  return mergeGeometries([
-    block(4, 0.1, 1.6, 0, 2.45, 0, '#3d4346'),
-    ...[-1.9, 1.9].map((x) => block(0.08, 2.4, 0.08, x, 1.2, -0.7, '#3d4346')), ...[-1.9, 1.9].map((x) => block(0.08, 2.4, 0.08, x, 1.2, 0.6, '#3d4346')),
-    block(3.8, 1.9, 0.03, 0, 1.3, -0.72, '#93a9b0'), block(0.03, 1.9, 1.2, -1.9, 1.3, -0.1, '#93a9b0'), block(2.2, 0.06, 0.35, -0.5, 0.5, -0.45, '#94683f'),
-  ])!;
+  const steel = '#3b4144', x0 = 1.95;
+  const roof = new THREE.CylinderGeometry(6, 6, 4.3, 24, 1, true, -0.15, 0.30).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate(0, -3.46, 0);
+  return join([
+    paint(roof.clone(), '#565d60'), paint(roof.translate(0, -0.06, 0), '#c9cccb'),
+    ...[-0.88, 0.88].map((z) => soft(4.34, 0.10, 0.05, 0, 2.46, z, steel)), ...[-2.15, 2.15].map((x) => soft(0.05, 0.10, 1.8, x, 2.49, 0, steel)),
+    ...[-x0, 0, x0].map((x) => soft(0.07, 2.46, 0.07, x, 1.23, -0.72, steel)), ...[-x0, x0].map((x) => soft(0.07, 2.46, 0.07, x, 1.23, 0.55, steel)),
+    ...[0.22, 2.14].flatMap((y) => [soft(3.9, 0.04, 0.045, 0, y, -0.72, steel), soft(0.045, 0.04, 1.27, -x0, y, -0.085, steel), soft(0.045, 0.04, 1.27, x0, y, -0.085, steel)]),
+    ...[0, 1, 2].map((k) => soft(2.3, 0.035, 0.10, -0.6, 0.48, -0.36 - k * 0.115, '#93704c')), ...[-1.5, 0.3].map((x) => rod([[x, 0, -0.45], [x, 0.46, -0.45]], 0.025, steel)),
+    // Timetable, and the stop's own sign on its post.
+    soft(0.62, 0.92, 0.04, 1.25, 1.45, -0.67, '#f0efe9'), soft(0.52, 0.10, 0.045, 1.25, 1.82, -0.668, '#1d63b0'), ...[0, 1, 2, 3, 4, 5].map((k) => soft(0.50, 0.022, 0.045, 1.25, 1.66 - k * 0.09, -0.668, '#a3a7a6', 0.004)),
+    rod([[2.75, 0, 0.75], [2.75, 2.95, 0.75]], 0.03, '#8b9092'), soft(0.46, 0.52, 0.035, 2.75, 2.70, 0.79, '#1d63b0', 0.015), soft(0.38, 0.24, 0.037, 2.75, 2.76, 0.792, '#f3f2ec', 0.01), soft(0.27, 0.10, 0.039, 2.75, 2.76, 0.794, '#22282b', 0.02), soft(0.46, 0.14, 0.036, 2.75, 2.34, 0.79, '#f2c230', 0.01),
+  ]);
 }
-/** A small sailing or motor boat, bow towards +z, waterline at y 0. */
+function panes() {
+  return join([[-0.975, -0.72], [0.975, -0.72]].map(([x, z]) => block(1.86, 1.88, 0.010, x, 1.18, z, '#ffffff')).concat([-1.95, 1.95].map((x) => block(0.010, 1.88, 1.2, x, 1.18, -0.085, '#ffffff'))));
+}
+/** A sailing or motor boat, bow towards +z, waterline at y 0. */
 function boat(sail: boolean) {
-  const hull = new THREE.BufferGeometry();
-  const p: number[] = [], sections = [[-3.2, 1.0, 0.75], [-1, 1.25, 0.8], [1.2, 1.1, 0.9], [2.6, 0.6, 1.0], [3.5, 0.02, 1.1]];
-  for (let i = 1; i < sections.length; i++) {
-    const [z0, w0, h0] = sections[i - 1], [z1, w1, h1] = sections[i];
-    for (const s of [-1, 1]) {
-      const a = [s * w0, h0, z0], b = [s * w1, h1, z1], c = [s * w1 * 0.5, -0.35, z1 * 0.95], d = [s * w0 * 0.6, -0.35, z0];
-      p.push(...(s > 0 ? [a, d, c, a, c, b] : [a, c, d, a, b, c]).flat());
-    }
-    p.push(...[[-w0, h0, z0], [w0, h0, z0], [w1, h1, z1], [-w0, h0, z0], [w1, h1, z1], [-w1, h1, z1]].flat());
+  const L = sail ? 4.1 : 3.3, B = sail ? 1.28 : 1.16, N = 26, M = 9, hull: number[] = [], deck: number[] = [], stripe: number[] = [];
+  const edge = (t: number) => { const wide = B * Math.min(1, 0.80 + 0.5 * t) * (1 - Math.max(0, (t - 0.42) / 0.58) ** 2.3), top = 0.78 + 0.42 * t ** 2.2; return [Math.max(0.012, wide), top, -L + 2 * L * t]; };
+  // From the keel up: round bilge, then a side that flares out towards the bow.
+  const at = (t: number, k: number, s: number) => { const [w, h, z] = edge(t), a = k / M, y = -0.42 + (h + 0.42) * a ** 1.35; return [s * w * Math.sin(Math.min(1, a * 1.25) * Math.PI * 0.5) ** (0.75 + 0.6 * t), y, z - (1 - a) * 0.75 * t ** 3 * L * 0.35]; };
+  const quad = (o: number[], a: number[], b: number[], c: number[], d: number[]) => o.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (let i = 0; i < N; i++) for (const s of [-1, 1]) {
+    const t0 = i / N, t1 = (i + 1) / N;
+    for (let k = 0; k < M; k++) { const q = [at(t0, k, s), at(t1, k, s), at(t1, k + 1, s), at(t0, k + 1, s)]; quad(k === M - 2 ? stripe : hull, ...((s > 0 ? q : q.reverse()) as [number[], number[], number[], number[]])); }
+    const [w0, h0, z0] = edge(t0), [w1, h1, z1] = edge(t1), q = [[0, h0 - 0.03, z0], [0, h1 - 0.03, z1], [s * w1, h1 - 0.05, z1], [s * w0, h0 - 0.05, z0]];
+    quad(deck, ...((s > 0 ? q : q.reverse()) as [number[], number[], number[], number[]]));
   }
-  p.push(...[[-1, 0.75, -3.2], [-0.6, -0.35, -3.2], [0.6, -0.35, -3.2], [-1, 0.75, -3.2], [0.6, -0.35, -3.2], [1, 0.75, -3.2]].flat());
-  hull.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-  hull.computeVertexNormals();
-  const flat = (g: THREE.BufferGeometry) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; };
-  const rest = sail
-    ? [block(1.3, 0.45, 2.2, 0, 1.0, 0.2, '#e3e3df'), paint(new THREE.CylinderGeometry(0.05, 0.06, 9, 6).translate(0, 5.2, 0.7), '#c9cccd'), block(0.22, 0.22, 3, 0, 1.9, -0.8, '#2d4a6b')]
-    : [block(1.6, 0.7, 1.7, 0, 1.15, 0.1, '#e8e8e4'), block(1.45, 0.4, 0.05, 0, 1.3, 0.97, '#26343c'), block(0.5, 0.8, 0.4, 0, 0.6, -3.35, '#24282b')];
-  return mergeGeometries([paint(hull, '#f1f1ec'), ...rest].map(flat))!;
+  for (const s of [-1, 1]) for (let k = 0; k < M; k++) { const a = at(0, k, s), b = at(0, k + 1, s), q = [[0, a[1], a[2]], [0, b[1], b[2]], b, a]; quad(hull, ...((s > 0 ? q : q.reverse()) as [number[], number[], number[], number[]])); }
+  const shell = (p: number[], c: string) => { const g = mergeVertices(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), 1e-3); g.computeVertexNormals(); return paint(g, c); };
+  const rail = (y: number) => [-1, 1].map((s) => rod(Array.from({ length: 9 }, (_, i) => { const [w, h, z] = edge(0.30 + 0.69 * (i / 8)); return [s * w * 0.94, h + y, z]; }), 0.011, '#c4c8c9', 6));
+  const posts = [-1, 1].flatMap((s) => Array.from({ length: 5 }, (_, i) => { const [w, h, z] = edge(0.32 + 0.15 * i); return rod([[s * w * 0.94, h - 0.05, z], [s * w * 0.94, h + 0.48, z]], 0.010, '#c4c8c9', 6); }));
+  const parts = [shell(hull, '#e9e9e4'), shell(stripe, sail ? '#23395b' : '#7d2a2a'), shell(deck, '#d8d2c2'), ...rail(0.48), ...posts];
+  if (sail) parts.push(
+    soft(1.45, 0.42, 2.7, 0, 0.98, 0.35, '#ecebe6', 0.16), ...[-1, 1].map((s) => soft(0.02, 0.14, 1.7, s * 0.72, 1.02, 0.35, '#1c262c', 0.05)), soft(1.3, 0.10, 1.5, 0, 0.80, -2.3, '#9b7650', 0.03),
+    rod([[0, 0.8, 1.0], [0, 11.2, 0.94]], 0.055, '#c6cacb'), rod([[0, 1.95, 0.95], [0, 1.88, -2.6]], 0.05, '#c6cacb'), rod([[0, 2.10, 0.85], [0, 2.12, -1.0], [0, 2.00, -2.5]], 0.13, '#27486f'),
+    rod([[0, 11.1, 0.94], [0, 1.15, 4.0]], 0.008, '#a9adae', 5), rod([[0, 11.1, 0.94], [0, 0.9, -4.05]], 0.008, '#a9adae', 5), ...[-1, 1].flatMap((s) => [rod([[0, 11.0, 0.94], [s * 0.75, 7.2, 0.9], [s * 1.18, 0.85, 0.75]], 0.007, '#a9adae', 5), rod([[0, 7.2, 0.96], [s * 0.75, 7.2, 0.9]], 0.018, '#c6cacb', 6)]));
+  else parts.push(
+    soft(1.75, 0.62, 1.7, 0, 1.10, 0.15, '#eeede8', 0.18), soft(1.55, 0.50, 1.15, 0, 1.62, -0.05, '#1f2a31', 0.16), soft(1.72, 0.09, 1.6, 0, 1.91, -0.12, '#eeede8', 0.04), soft(1.5, 0.35, 0.45, 0, 0.92, -2.0, '#6b4a36', 0.08),
+    soft(0.42, 0.52, 0.42, 0, 1.12, -3.52, '#22272a', 0.12), soft(0.20, 0.85, 0.22, 0, 0.45, -3.55, '#2c3235', 0.05));
+  return join(parts);
 }
 
 function place(geometry: THREE.BufferGeometry, spots: number[][], material: THREE.Material, y: (x: number, z: number) => number, shadow = true) {
@@ -91,10 +122,15 @@ export class Props {
   readonly group = new THREE.Group();
   private chunks: Chunk[] = [];
 
-  constructor(world: World, terrain: Terrain, noise: THREE.Texture) {
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
+  private bulbs = new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 });
+
+  constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material) {
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, side: THREE.DoubleSide });
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
     scattered(this.group, lamp(), world.lamps, mat, y, 700, this.chunks);
+    scattered(this.group, lens(), world.lamps, this.bulbs, y, 700, this.chunks);
+    scattered(this.group, panes(), world.shelters, glass, y, 300, this.chunks);
     scattered(this.group, bench(), world.benches, mat, y, 300, this.chunks);
     scattered(this.group, bin(), world.bins, mat, y, 300, this.chunks);
     scattered(this.group, shelter(), world.shelters, mat, y, 700, this.chunks);
@@ -102,6 +138,9 @@ export class Props {
     this.piers(world);
     this.boats(world, terrain, mat);
   }
+
+  /** Street lamps, 0 to 1. */
+  light(on: number) { this.bulbs.emissiveIntensity = on * 26; }
 
   update(x: number, z: number) {
     for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < c.range;
@@ -122,22 +161,23 @@ export class Props {
           if (b.k === 'fence') { bar(metal, p, q, h * 0.15, 0.015); for (let k = 1; k < 8; k++) post(metal, p.map((v, d) => v + ((q[d] - v) * k) / 8), h, 0.008); }
           else bar(metal, p, q, h * 0.5, 0.015);
         } else {
-          const h = b.k === 'hedge' ? Math.min(2, b.h ?? 1.1) * 0.8 : Math.min(2.5, b.h ?? 0.7);
+          const h = b.k === 'hedge' ? Math.min(2, b.h ?? 1.1) * 0.60 : Math.min(2.5, b.h ?? 0.7);
           slab(solid[b.k], p, q, h, b.k === 'hedge' ? 0.24 : 0.16);
         }
       }
     }
-    const add = (p: number[], m: THREE.Material) => {
+    const add = (p: number[], m: THREE.Material, kind = 0) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
       g.computeVertexNormals();
+      if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1));
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
     };
     add(metal, new THREE.MeshStandardMaterial({ color: '#50565a', roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide }));
-    add(solid.hedge, speckled('#2f4420', noise, 0.9));
-    add(solid.wall, speckled('#a19a92', noise, 0.35));
+    add(solid.hedge, speckled('#1d2c12', noise, 1.3));
+    add(solid.wall, this.stone, 12);
   }
 
   private piers(world: World) {
@@ -155,8 +195,9 @@ export class Props {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#94846f', roughness: 0.9, side: THREE.DoubleSide }));
-    mesh.receiveShadow = true;
+    g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(15), 1));
+    const mesh = new THREE.Mesh(g, this.stone);
+    mesh.castShadow = mesh.receiveShadow = true;
     this.group.add(mesh);
   }
 

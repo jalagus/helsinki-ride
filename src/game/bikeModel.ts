@@ -2,10 +2,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUMP } from '../world/surfaces';
+import { Body, CRANK, CRANK_LEN, type Part } from './body';
+import { melt, rod, sculpt } from './sculpt';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
-const R = 0.34, REAR = V(0, R, -0.5), FRONT = V(0, R, 0.5), CRANK = V(0, 0.28, -0.08), CRANK_LEN = 0.17;
+const R = 0.34, REAR = V(0, R, -0.5), FRONT = V(0, R, 0.5);
 
 function tube(a: THREE.Vector3, b: THREE.Vector3, r: number, r2 = r) {
   const v = b.clone().sub(a);
@@ -44,40 +46,8 @@ function loft(rings: [THREE.Vector3, number, number][], sides = 28, steps = 5): 
   return g;
 }
 
-/** A limb segment that is posed between two points every frame. `shape`: radius along it, with rounded ends. */
-class Limb {
-  readonly mesh: THREE.Mesh;
-  private v = new THREE.Vector3();
-  constructor(shape: number[], private len: number, m: THREE.Material, bulge = 0) {
-    const r0 = shape[0], r1 = shape[shape.length - 1], curve = new THREE.SplineCurve(shape.map((r, i) => new THREE.Vector2(r, (i / (shape.length - 1)) * len)));
-    const cap = (r: number, y: number, up: number) => Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 0.5; return up > 0 ? new THREE.Vector2(r * Math.cos(a), y + r * Math.sin(a)) : new THREE.Vector2(r * Math.sin(a), y - r * Math.cos(a)); });
-    const g = new THREE.LatheGeometry([...cap(r0, 0, -1), ...curve.getPoints(20), ...cap(r1, len, 1).slice(1), new THREE.Vector2(0.0001, len + r1)], 20);
-    // Muscle sits on the back of the limb.
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) { const t = p.getY(i) / len; if (t > 0 && t < 1) p.setZ(i, p.getZ(i) - bulge * Math.sin(Math.PI * t ** 0.7)); }
-    g.computeVertexNormals();
-    this.mesh = new THREE.Mesh(g, m);
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
-  }
-  set(a: THREE.Vector3, b: THREE.Vector3) {
-    this.mesh.position.copy(a);
-    this.v.copy(b).sub(a);
-    this.mesh.scale.y = this.v.length() / this.len;
-    this.mesh.quaternion.setFromUnitVectors(UP, this.v.normalize());
-  }
-}
-
-/** Middle joint of a two-part limb of lengths l1 and l2 from a to b, bent towards `pole`. */
-function joint(a: THREE.Vector3, b: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3) {
-  const v = b.clone().sub(a), d = Math.min(v.length(), (l1 + l2) * 0.999);
-  v.normalize();
-  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-  const side = pole.clone().addScaledVector(v, -pole.dot(v)).normalize();
-  return a.clone().addScaledVector(v, along).addScaledVector(side, Math.sqrt(Math.max(0, l1 * l1 - along * along)));
-}
-
 /** Knitted cloth: a fine weave, folds, and printed panels in the garment's own colours. */
-function cloth(color: string, part: 'jersey' | 'bib' | 'thigh' | 'tape') {
+function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
   const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.78, sheen: part === 'tape' ? 0 : 0.5, sheenRoughness: 0.45, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.5) });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
@@ -87,7 +57,7 @@ function cloth(color: string, part: 'jersey' | 'bib' | 'thigh' | 'tape') {
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 q = vP; float near = 1.0 - smoothstep(1.5, 5.0, length(vViewPosition));
           float weave = sin(q.x * 2600.0) * sin((q.y + q.z) * 2600.0) * near;
-          gH = 0.0016 * fold(q) + 0.00006 * weave;
+          gH = 0.0004 * fold(q) + 0.00006 * weave;
           diffuseColor.rgb *= 0.97 + 0.05 * fold(q * 0.7) + 0.05 * weave;
           ${part === 'jersey' ? `
           // Dark side panels, a pale chest band with a thin stripe, and a zip line down the back seam.
@@ -98,7 +68,6 @@ function cloth(color: string, part: 'jersey' | 'bib' | 'thigh' | 'tape') {
           float band = step(0.205, along) * step(along, 0.262) * torso, line = step(0.272, along) * step(along, 0.279) * torso;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82), max(band, line) * step(abs(q.x), 0.24));
           float hem = step(along, 0.016) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);` : ''}
-          ${part === 'thigh' ? 'float cuff = step(0.352, q.y); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.31, 0.17), cuff); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), step(0.335, q.y) * step(q.y, 0.352));' : ''}
           ${part === 'tape' ? 'gH = 0.0012 * smoothstep(0.3, 0.7, abs(fract((q.x * 0.8 + q.y + q.z) * 46.0) - 0.5) * 2.0);' : ''}
         }`)
       .replace('#include <normal_fragment_maps>', BUMP('gH', '6.0', '14.0'));
@@ -140,11 +109,6 @@ function helmetShell() {
   return g;
 }
 
-/** Cycling shoe: heel, instep, toe box and a thin dark sole built into its shape. */
-function shoeShape() {
-  return loft([[V(0, 0.012, -0.085), 0.012, 0.016], [V(0, 0.010, -0.075), 0.030, 0.034], [V(0, 0.010, -0.03), 0.032, 0.042], [V(0, -0.002, 0.04), 0.038, 0.032], [V(0, -0.008, 0.10), 0.043, 0.024], [V(0, -0.008, 0.145), 0.034, 0.018], [V(0, -0.006, 0.168), 0.010, 0.008]], 20, 4);
-}
-
 export class BikeModel {
   readonly group = new THREE.Group();
   private tilt = new THREE.Group();
@@ -152,11 +116,12 @@ export class BikeModel {
   private fork = new THREE.Group();
   private crank = new THREE.Group();
   private upper = new THREE.Group();
-  private legs: { thigh: Limb; shin: Limb; shoe: THREE.Mesh; side: number }[] = [];
+  private body: Body;
   private angle = 0;
   private jersey = cloth('#1f6feb', 'jersey');
   private rider: THREE.Object3D[] = [];
   private light: THREE.Mesh;
+  private stand: THREE.Mesh;
   private clock = 0;
 
   constructor() {
@@ -165,6 +130,33 @@ export class BikeModel {
     const shell = new THREE.MeshPhysicalMaterial({ color: '#f0f0ec', roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.12 });
     const rubber = mat('#1b1c1e', 0.88), alloy = mat('#b4b8bc', 0.26, 0.95), carbon = mat('#1a1c20', 0.42, 0.2), black = cloth('#17191d', 'bib'), white = mat('#e9e9e6', 0.38), dark = mat('#101114', 0.25, 0.3), tape = cloth('#1c1e22', 'tape');
     const skin = new THREE.MeshPhysicalMaterial({ color: '#cf9873', roughness: 0.56, sheen: 0.35, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ff9a78') });
+    // Skin: redder over joints and ears, uneven like real skin; hair at the back of the head and stubble on the jaw.
+    skin.onBeforeCompile = (q) => {
+      q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
+      q.fragmentShader = q.fragmentShader.replace('#include <common>', `#include <common>
+          varying vec3 vP; float gH, gHair;
+          float h3(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+          float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          { vec3 q = vP; float near = 1.0 - smoothstep(1.5, 5.0, length(vViewPosition)), blot = n3(q * 38.0) * 0.6 + n3(q * 95.0) * 0.4, pore = n3(q * 900.0);
+            diffuseColor.rgb *= mix(vec3(1.06, 0.98, 0.95), vec3(0.95, 1.0, 1.03), blot) * (0.95 + 0.1 * pore * near);
+            float warm = 0.0, head = step(1.44, q.y);
+            warm += head * (smoothstep(0.030, 0.0, length(q - vec3(0.0, 1.560, 0.335))) * 0.6 + smoothstep(0.03, 0.0, length(vec3(abs(q.x), q.yz) - vec3(0.045, 1.558, 0.295))) * 0.5 + smoothstep(0.072, 0.082, abs(q.x)) * 0.7);
+            warm += (1.0 - head) * step(1.06, q.y) * step(q.y, 1.22) * smoothstep(0.24, 0.27, abs(q.x)) * 0.4;
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(1.08, 0.78, 0.72), clamp(warm, 0.0, 1.0));
+            float lips = head * smoothstep(0.024, 0.016, abs(q.x)) * smoothstep(0.0115, 0.008, abs(q.y - 1.5295)) * step(0.30, q.z);
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.95, 0.62, 0.60), lips);
+            float beard = head * smoothstep(1.553, 1.535, q.y) * smoothstep(1.485, 1.505, q.y) * smoothstep(0.225, 0.25, q.z) * (1.0 - lips);
+            diffuseColor.rgb *= 1.0 - beard * (0.22 + 0.25 * pore * near);
+            // Hair ends in an uneven line above the neck and in front of the ears.
+            float strand = n3(vec3(q.x * 700.0, q.y * 60.0, q.z * 700.0));
+            gHair = head * smoothstep(-0.004, 0.004, q.y - 1.520 - max(0.0, q.z - 0.175) * 0.75 - 0.010 * strand) * smoothstep(0.262, 0.250, q.z + 0.006 * strand) * step(abs(q.x), 0.0785 + step(q.z, 0.198) * 0.02);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.052, 0.030) * (0.5 + strand), gHair);
+            gH = 0.00012 * pore * (1.0 - gHair) + 0.0012 * strand * gHair; }`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.75, gHair);')
+        .replace('#include <normal_fragment_maps>', BUMP('gH', '2.0', '5.0'));
+    };
+    const shoes = new THREE.MeshPhysicalMaterial({ color: '#1b1d22', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 });
     const add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => {
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = mesh.receiveShadow = true;
@@ -199,9 +191,13 @@ export class BikeModel {
     this.tilt.add(this.fork);
     add(mergeGeometries([-1, 1].flatMap((s) => [tube(rel(headLow), rel(headLow).add(V(s * 0.05, -0.02, 0.01)), 0.014), tube(rel(headLow).add(V(s * 0.05, -0.02, 0.01)), rel(FRONT).setX(s * 0.05), 0.014, 0.009)]))!, paint, this.fork);
     const bars = [tube(V(0, 0, 0), V(0, 0.07, -0.005), 0.015), tube(V(0, 0.07, -0.005), V(0, 0.09, 0.09), 0.015), tube(V(-0.2, 0.09, 0.09), V(0.2, 0.09, 0.09), 0.013)];
-    for (const s of [-1, 1]) bars.push(
-      tube(V(s * 0.2, 0.09, 0.09), V(s * 0.21, 0.09, 0.17), 0.015), tube(V(s * 0.21, 0.09, 0.17), V(s * 0.21, 0.15, 0.21), 0.018, 0.013),
-      tube(V(s * 0.21, 0.085, 0.17), V(s * 0.215, 0, 0.175), 0.013), tube(V(s * 0.215, 0, 0.175), V(s * 0.22, -0.045, 0.08), 0.013));
+    for (const s of [-1, 1]) bars.push(tube(V(s * 0.2, 0.09, 0.09), V(s * 0.209, 0.092, 0.17), 0.0145), tube(V(s * 0.209, 0.085, 0.17), V(s * 0.215, 0, 0.175), 0.013), tube(V(s * 0.215, 0, 0.175), V(s * 0.22, -0.045, 0.08), 0.013));
+    // Rubber hoods the hands rest on, with brake levers in front.
+    const hood = sculpt((x, y, z) => melt(melt(rod(x, y, z, [0, 0.096, 0.115], [0, 0.112, 0.205], 0.0165, 0.0175), rod(x, y, z, [0, 0.112, 0.205], [0, 0.152, 0.232], 0.0175, 0.0125), 0.02), rod(x, y, z, [0, 0.10, 0.20], [0, 0.075, 0.215], 0.014, 0.010), 0.015), [-0.03, 0.05, 0.08], [0.03, 0.18, 0.26], 0.004);
+    for (const s of [-1, 1]) {
+      add(hood.clone().translate(s * 0.211, 0, 0), rubber, this.fork);
+      add(mergeGeometries([tube(V(s * 0.211, 0.090, 0.222), V(s * 0.213, 0.045, 0.240), 0.0065, 0.006), tube(V(s * 0.213, 0.045, 0.240), V(s * 0.218, -0.012, 0.226), 0.006, 0.005)])!, carbon, this.fork);
+    }
     add(mergeGeometries(bars)!, tape, this.fork);
     add(new THREE.BoxGeometry(0.05, 0.012, 0.08).translate(0, 0.115, 0.13), dark, this.fork);
 
@@ -229,80 +225,39 @@ export class BikeModel {
     add(new THREE.TorusGeometry(0.09, 0.006, 6, 30).rotateY(Math.PI / 2).translate(0.045, 0, 0), alloy, this.crank);
     add(mergeGeometries([tube(V(-0.07, 0, 0), V(0.07, 0, 0), 0.014), tube(V(0.07, 0, 0), V(0.08, 0, CRANK_LEN), 0.011), tube(V(-0.07, 0, 0), V(-0.08, 0, -CRANK_LEN), 0.011)])!, alloy, this.crank);
 
+    // Side stand, folded out only when the bike is parked.
+    this.stand = add(mergeGeometries([tube(V(0.035, 0.30, -0.17), V(0.19, 0.036, -0.20), 0.008), tube(V(0.175, 0.036, -0.20), V(0.215, 0.036, -0.20), 0.010)])!, alloy);
+    this.stand.visible = false;
+
     // Rider.
-    const before = this.tilt.children.length, legCloth = cloth('#17191d', 'thigh');
-    this.tilt.add(this.upper);
-    // Torso in one piece, bent over the bars: hips, waist, ribs, shoulders, collar.
-    add(loft([
-      [V(0, 1.085, -0.195), 0.152, 0.105], [V(0, 1.16, -0.125), 0.146, 0.103], [V(0, 1.235, -0.045), 0.158, 0.112], [V(0, 1.305, 0.035), 0.180, 0.118],
-      [V(0, 1.362, 0.105), 0.186, 0.104], [V(0, 1.408, 0.158), 0.125, 0.080], [V(0, 1.437, 0.183), 0.062, 0.062], [V(0, 1.452, 0.193), 0.057, 0.058],
-    ], 36, 7), this.jersey, this.upper);
-    // Back pockets.
-    for (const x of [-0.075, 0, 0.075]) add(new THREE.SphereGeometry(1, 16, 10).scale(0.036, 0.055, 0.016).rotateX(-0.82).translate(x, 1.185 - Math.abs(x) * 0.15, -0.215 + Math.abs(x) * 0.25), this.jersey, this.upper);
-    add(loft([[V(0, 0.945, -0.252), 0.04, 0.035], [V(0, 0.972, -0.255), 0.112, 0.090], [V(0, 1.02, -0.238), 0.149, 0.112], [V(0, 1.075, -0.200), 0.150, 0.104], [V(0, 1.115, -0.168), 0.143, 0.098]], 32, 6), black, this.upper);
-    add(loft([[V(0, 1.42, 0.165), 0.056, 0.056], [V(0, 1.475, 0.198), 0.052, 0.054], [V(0, 1.53, 0.222), 0.054, 0.058]], 20), skin, this.upper);
-    // Head: skull and jaw, nose, ears, hair, sunglasses.
-    add(loft([[V(0, 1.482, 0.262), 0.022, 0.024], [V(0, 1.50, 0.258), 0.050, 0.062], [V(0, 1.545, 0.245), 0.066, 0.088], [V(0, 1.60, 0.235), 0.073, 0.098], [V(0, 1.655, 0.225), 0.066, 0.086], [V(0, 1.685, 0.22), 0.03, 0.04]], 24), skin, this.upper);
-    add(new THREE.ConeGeometry(0.015, 0.04, 8).rotateX(0.35).translate(0, 1.572, 0.336), skin, this.upper);
-    for (const e of [-1, 1]) add(new THREE.SphereGeometry(1, 10, 8).scale(0.009, 0.029, 0.018).translate(e * 0.074, 1.566, 0.225), skin, this.upper);
-    add(new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, Math.PI * 0.3, Math.PI * 0.45).scale(0.076, 0.095, 0.099).translate(0, 1.592, 0.218), mat('#3a2a1e', 0.9), this.upper);
-    add(new THREE.CylinderGeometry(0.099, 0.095, 0.036, 24, 1, true, -1.15, 2.3).scale(0.82, 1, 1).translate(0, 1.598, 0.243), new THREE.MeshPhysicalMaterial({ color: '#0c0f16', roughness: 0.05, metalness: 0.6, clearcoat: 1, side: THREE.DoubleSide }), this.upper);
+    const before = this.tilt.children.length, looks: Record<Part, THREE.Material> = { jersey: this.jersey, bib: black, skin, sock: white, glove: black, upper: shoes, sole: carbon };
+    this.body = new Body((part) => looks[part]);
+    this.tilt.add(this.body.group);
+    // Head gear moves with the chest; positions are the body's own.
+    this.body.wear(this.upper);
+    add(new THREE.CylinderGeometry(0.099, 0.095, 0.036, 24, 1, true, -1.15, 2.3).scale(0.82, 1, 1).translate(0, 1.594, 0.245), new THREE.MeshPhysicalMaterial({ color: '#0c0f16', roughness: 0.05, metalness: 0.6, clearcoat: 1, side: THREE.DoubleSide }), this.upper);
     // Helmet: a shell with real vents between its ribs.
     add(helmetShell(), shell, this.upper);
     add(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(0.089, 0.098, 0.121).rotateX(0.1).translate(0, 1.614, 0.222), dark, this.upper);
-    for (const e of [-1, 1]) add(tube(V(e * 0.079, 1.60, 0.235), V(e * 0.035, 1.488, 0.255), 0.0035), dark, this.upper);
-    for (const s of [-1, 1]) {
-      const shoulder = V(s * 0.17, 1.36, 0.1), hand = V(s * 0.21, 0.965, 0.52), elbow = joint(shoulder, hand, 0.29, 0.28, V(s * 0.7, -0.4, -0.5));
-      for (const [a, b, shape, m] of [[shoulder, elbow, [0.060, 0.062, 0.054, 0.047, 0.0465], this.jersey], [shoulder, elbow, [0.045, 0.045, 0.043, 0.041, 0.038], skin], [elbow, hand, [0.038, 0.042, 0.040, 0.031, 0.025], skin]] as const) {
-        const sleeve = m === this.jersey ? 0.72 : 1;
-        const real = new Limb([...shape], a.distanceTo(b) * sleeve, m);
-        real.set(a, a.clone().lerp(b, sleeve));
-        this.upper.add(real.mesh);
-      }
-      add(new THREE.SphereGeometry(1, 16, 12).scale(0.027, 0.024, 0.045).rotateX(0.35).translate(hand.x, hand.y + 0.012, hand.z + 0.004), black, this.upper);
-      for (let f = 0; f < 4; f++) add(new THREE.CapsuleGeometry(0.0085, 0.030, 4, 8).rotateX(0.5).translate(hand.x + s * 0.022, hand.y - 0.012 - f * 0.003, hand.z + 0.034 - f * 0.018), f < 1 ? black : skin, this.upper);
-      const thigh = new Limb([0.088, 0.092, 0.084, 0.071, 0.060, 0.056], 0.45, legCloth, 0.012), shin = new Limb([0.050, 0.054, 0.058, 0.050, 0.038, 0.031, 0.030], 0.45, skin, 0.016);
-      const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.0365, 0.0405, 0.125, 18, 1, true).translate(0, 0.375, -0.002), white);
-      sock.castShadow = true;
-      shin.mesh.add(sock);
-      const shoe = new THREE.Mesh(shoeShape(), shell);
-      shoe.castShadow = true;
-      this.tilt.add(thigh.mesh, shin.mesh, shoe);
-      this.legs.push({ thigh, shin, shoe, side: s });
-    }
+for (const e of [-1, 1]) for (const from of [V(e * 0.082, 1.612, 0.262), V(e * 0.084, 1.605, 0.190)]) add(mergeGeometries([tube(from, V(e * 0.0745, 1.540, 0.246), 0.0022), tube(V(e * 0.0745, 1.540, 0.246), V(e * 0.040, 1.496, 0.264), 0.0022), tube(V(e * 0.040, 1.496, 0.264), V(0, 1.484, 0.272), 0.0022)])!, dark, this.upper);
     this.rider = this.tilt.children.slice(before);
-    this.pose(0);
   }
 
   setJersey(colour: string) { this.jersey.color.set(colour); }
   /** Hide the rider's body for the view from the saddle. */
+  park(on: boolean) { this.stand.visible = on; }
   showRider(on: boolean) { this.rider.forEach((o) => { o.visible = on; }); }
-
-  private pose(angle: number) {
-    this.crank.rotation.x = angle;
-    for (const { thigh, shin, shoe, side } of this.legs) {
-      const a = angle + (side > 0 ? 0 : Math.PI);
-      const pedal = V(side * 0.115, CRANK.y - Math.sin(a) * CRANK_LEN, CRANK.z + Math.cos(a) * CRANK_LEN);
-      const toe = 0.28 + 0.2 * Math.sin(a), ankle = pedal.clone().add(V(0, 0.09 + 0.02 * Math.sin(toe), -0.1));
-      const hip = V(side * 0.09, 0.99, -0.23), knee = joint(hip, ankle, 0.45, 0.43, V(side * 0.05, 0.3, 1));
-      thigh.set(hip, knee);
-      shin.set(knee, ankle);
-      shoe.position.copy(pedal).add(V(0, 0.045, -0.05));
-      shoe.rotation.x = toe;
-    }
-  }
 
   update(dt: number, s: { speed: number; cadence: number; lean: number; pitch: number; steer: number }) {
     for (const w of this.wheels) w.rotation.x += (s.speed * dt) / R;
     this.angle += (s.cadence / 60) * Math.PI * 2 * dt;
-    this.pose(this.angle);
     this.tilt.rotation.z = -s.lean; // positive lean is to the left, which is +x
     this.tilt.rotation.x = -s.pitch;
     this.fork.rotation.y = s.steer;
     this.clock += dt;
     (this.light.material as THREE.MeshStandardMaterial).emissiveIntensity = 3 + 6 * Math.max(0, Math.sin(this.clock * 5)) ** 4;
     const effort = Math.min(1, s.cadence / 90);
-    this.upper.rotation.z = Math.sin(this.angle) * 0.012 * effort;
-    this.upper.position.y = Math.abs(Math.sin(this.angle)) * 0.004 * effort;
+    this.crank.rotation.x = this.angle;
+    this.body.pose(this.angle, Math.sin(this.angle) * 0.014 * effort, Math.cos(this.angle * 2) * 0.0025 * effort);
   }
 }

@@ -1,5 +1,6 @@
 import { Rider, nextSpeed } from '../src/game/rider';
 import { RoadGraph, Route } from '../src/game/roads';
+import { Walker } from '../src/game/walker';
 import type { Edge } from '../src/world/data';
 import { Terrain, deckHeight } from '../src/world/terrain';
 
@@ -35,6 +36,18 @@ describe('following roads', () => {
     expect(ride(r, 60).z).toBeCloseTo(-10);
     r.turnBack();
     expect(ride(r, 40).z).toBeCloseTo(30);
+  });
+  it('says where each turn leads: a name, the first named street, or a dead end', () => {
+    const at: [number, number][] = [[0, 0], [0, 50], [40, 0], [40, -40], [0, -50], [-30, 0]];
+    const way = (a: number, b: number, k: string, n?: string): Edge => ({ a, b, p: [at[a], at[b]], k, w: 4, n });
+    const g = new RoadGraph({ nodes: at, edges: [way(1, 0, 'residential', 'Main'), way(0, 4, 'residential', 'Main'), way(0, 2, 'cycleway'), way(2, 3, 'residential', 'Side'), way(3, 4, 'residential', 'Side'), way(4, 1, 'residential', 'Ring'), way(0, 5, 'service')] });
+    const r = new Route(g, 0, 40, NORTH);
+    expect(r.offer('right')).toEqual({ to: 'Cycle path to Side', towards: null, distance: 40 });
+    expect(r.offer('left')).toEqual({ to: 'Side road, dead end', towards: null, distance: 40 });
+    r.ask('right');
+    expect(r.turnTo?.to).toBe('Cycle path to Side');
+    expect(g.towards({ edge: 0, dir: 1 })).toBe('towards Side');
+    expect(g.towards({ edge: 0, dir: -1 })).toBe('towards Ring');
   });
   it('moves without jumps through a corner', () => {
     const r = new Route(graph, 0, 50, NORTH);
@@ -88,5 +101,22 @@ describe('terrain', () => {
     for (let i = 0; i < 20; i++) r.update(0.05, { powerW: 200, steer: 1, brake: 0 });
     expect(r.x).toBeLessThan(-0.5);
     expect(r.z).toBeGreaterThan(-20);
+  });
+});
+
+describe('walking', () => {
+  const flat = { blocked: (x: number) => x > 5, ride: () => 0, surface: () => 0 } as unknown as Terrain;
+  const go = (w: Walker, p: Partial<Parameters<Walker['update']>[1]>, n = 40) => { for (let i = 0; i < n; i++) w.update(0.05, { ahead: 0, side: 0, run: false, turn: 0, tilt: 0, ...p }); };
+  it('walks forwards and sideways relative to where it looks', () => {
+    const w = new Walker(flat);
+    w.place(0, 0, 0, Math.PI); // north
+    go(w, { ahead: 1 }); expect(w.z).toBeLessThan(-2); expect(w.x).toBeCloseTo(0);
+    const z = w.z; go(w, { side: 1 }, 20); expect(w.x).toBeGreaterThan(1); expect(Math.abs(w.z - z)).toBeLessThan(0.3);
+  });
+  it('slides along a wall and never looks past straight up', () => {
+    const w = new Walker(flat);
+    w.place(4, 0, 0, Math.PI * 0.75); // north-east, wall to the east
+    go(w, { ahead: 1 }, 80); expect(w.x).toBeLessThan(5); expect(w.z).toBeLessThan(-2);
+    w.look(0, 9); expect(w.tilt).toBeLessThan(Math.PI / 2);
   });
 });

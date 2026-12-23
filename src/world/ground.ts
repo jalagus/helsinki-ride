@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Bridge, MapData } from './data';
 import { deckHeight, type Terrain } from './terrain';
 
-const ROCK = 9, PAVER = 4;
+const ROAD = 1, ROCK = 9, PAVER = 4, KERB = 12, PAINT = 16;
 
 /** One mesh per tile, so the ones out of view are skipped. */
 export function buildGround(data: MapData, terrain: Terrain, material: THREE.Material): THREE.Group {
@@ -22,11 +22,13 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
       for (let i = 0; i < nv; i++, v++) {
         const x = x0 + (xz[i * 2] / 65535) * tile, z = z0 + (xz[i * 2 + 1] / 65535) * tile;
         terrain.normal(x, z, n);
-        pos.set([x, terrain.ground(x, z), z], v * 3);
+        pos.set([x, terrain.ground(x, z) - (c === ROAD || c === PAINT ? terrain.sunk(x, z) : 0), z], v * 3);
         nor.set([n.x * 127, n.y * 127, n.z * 127], v * 3);
         cls[v] = c;
       }
     }
+    const steps = kerbFaces(pos, cls, idx, terrain, x0, z0, tile);
+    if (steps) { const m = steps.mesh(material); m.receiveShadow = true; group.add(m); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
@@ -39,9 +41,52 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
   return group;
 }
 
+/** Upright kerb faces wherever a road's edge lies below what it borders. */
+function kerbFaces(pos: Float32Array, cls: Uint8Array, idx: Uint32Array, terrain: Terrain, x0: number, z0: number, tile: number): Builder | null {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.02, road = (i: number) => cls[idx[i]] === ROAD || cls[idx[i]] === PAINT;
+  // Road and paint triangles by square, to ask whether a point is still on the road.
+  const S = 4, n = Math.ceil(tile / S) + 1, bins: number[][] = Array.from({ length: n * n }, () => []);
+  const X = (i: number) => pos[idx[i] * 3], Z = (i: number) => pos[idx[i] * 3 + 2];
+  const cell = (v: number) => Math.max(0, Math.min(n - 1, Math.floor(v / S)));
+  const edges = new Map<string, number[]>();
+  for (let t = 0; t < idx.length; t += 3) {
+    if (!road(t)) continue;
+    const xs = [X(t), X(t + 1), X(t + 2)], zs = [Z(t), Z(t + 1), Z(t + 2)];
+    for (let j = cell(Math.min(...zs) - z0); j <= cell(Math.max(...zs) - z0); j++) for (let i = cell(Math.min(...xs) - x0); i <= cell(Math.max(...xs) - x0); i++) bins[j * n + i].push(t);
+    if (cls[idx[t]] === ROAD) for (let k = 0; k < 3; k++) {
+      const a = idx[t + k], b = idx[t + ((k + 1) % 3)], key = a < b ? `${a},${b}` : `${b},${a}`;
+      if (edges.has(key)) edges.set(key, []); else edges.set(key, [a, b, idx[t + ((k + 2) % 3)]]);
+    }
+  }
+  if (!edges.size) return null;
+  const onRoad = (x: number, z: number) => bins[cell(z - z0) * n + cell(x - x0)].some((t) => {
+    const s = (i: number, j: number) => (X(j) - X(i)) * (z - Z(i)) - (Z(j) - Z(i)) * (x - X(i));
+    const a = s(t, t + 1), b = s(t + 1, t + 2), c = s(t + 2, t);
+    return (a >= -1e-4 && b >= -1e-4 && c >= -1e-4) || (a <= 1e-4 && b <= 1e-4 && c <= 1e-4);
+  });
+  const out = new Builder();
+  for (const e of edges.values()) {
+    if (!e.length) continue;
+    const [a, b, c] = e.map((i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]), len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    if (len < 0.02 || (near(a[0], b[0]) && (near(a[0], x0) || near(a[0], x0 + tile))) || (near(a[2], b[2]) && (near(a[2], z0) || near(a[2], z0 + tile)))) continue;
+    let nx = (b[2] - a[2]) / len, nz = -(b[0] - a[0]) / len;
+    if (nx * (c[0] - a[0]) + nz * (c[2] - a[2]) < 0) { nx = -nx; nz = -nz; } // towards the road
+    if (onRoad((a[0] + b[0]) / 2 - nx * 0.03, (a[2] + b[2]) / 2 - nz * 0.03)) continue;
+    const ha = terrain.ground(a[0], a[2]), hb = terrain.ground(b[0], b[2]);
+    if (ha - a[1] < 0.004 && hb - b[1] < 0.004) continue;
+    // A worn, rounded top edge, then the face.
+    const at = (p: number[], y: number, o: number) => [p[0] + nx * o, y, p[2] + nz * o], up = 0.018;
+    const ya = Math.max(a[1], ha - up), yb = Math.max(b[1], hb - up);
+    out.quad(at(a, ha, 0), at(b, hb, 0), at(b, yb, 0.014), at(a, ya, 0.014), [nx * 0.7, 0.7, nz * 0.7], KERB);
+    out.quad(at(a, ya, 0.014), at(b, yb, 0.014), at(b, b[1] - 0.03, 0.022), at(a, a[1] - 0.03, 0.022), [nx, 0.12, nz], KERB);
+  }
+  return out.empty ? null : out;
+}
+
 /** Collects triangles with a surface class; used for shores and decks. */
 class Builder {
   pos: number[] = []; nor: number[] = []; cls: number[] = [];
+  get empty() { return !this.pos.length; }
   tri(a: number[], b: number[], c: number[], n: number[], k: number) {
     this.pos.push(...a, ...b, ...c);
     this.nor.push(...n, ...n, ...n);

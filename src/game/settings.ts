@@ -4,7 +4,7 @@ import type { TimeOfDay } from '../world/sky';
 export interface Settings {
   steering: 'road' | 'free';
   time: TimeOfDay;
-  quality: 'low' | 'medium' | 'high';
+  quality: 'low' | 'medium' | 'high' | 'ultra';
   camera: Camera;
   jersey: string;
   riderKg: number;
@@ -15,11 +15,15 @@ export const CAMERAS = ['behind', 'far', 'saddle', 'side'] as const;
 export type Camera = (typeof CAMERAS)[number];
 export const JERSEYS = ['#1f6feb', '#d43f3a', '#2f9e58', '#f2b632', '#7a4fd0', '#e8e8e4'];
 
-export const DEFAULTS: Settings = { steering: 'road', time: 'day', quality: 'high', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5 };
-const KEY = 'settings.v1';
+export const DEFAULTS: Settings = { steering: 'road', time: 'day', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5 };
+const KEY = 'settings.v2', OLD = 'settings.v1';
 
 export function loadSettings(): Settings {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULTS; }
+  try {
+    // Settings saved before the top quality level existed keep everything but the quality.
+    const saved = localStorage.getItem(KEY), old = JSON.parse(localStorage.getItem(OLD) ?? '{}');
+    return { ...DEFAULTS, ...(saved ? JSON.parse(saved) : { ...old, quality: DEFAULTS.quality }) };
+  } catch { return DEFAULTS; }
 }
 
 export function useSettings() {

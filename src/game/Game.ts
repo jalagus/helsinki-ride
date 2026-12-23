@@ -8,12 +8,14 @@ import { Plants } from '../world/plants';
 import { Post, shoreTexture } from '../world/post';
 import { Props } from '../world/props';
 import { Sky, type TimeOfDay } from '../world/sky';
-import { groundMaterial, noiseTexture, WATER } from '../world/surfaces';
+import { groundMaterial, noiseTexture, surfaceUniforms, WATER, type SurfaceUniforms } from '../world/surfaces';
 import { Terrain } from '../world/terrain';
+import { surfaceTextures } from '../world/textures';
 import { BikeModel } from './bikeModel';
 import { mapImage } from './mapImage';
 import { Rider } from './rider';
-import { RoadGraph, type Turn } from './roads';
+import { RoadGraph, type Offer, type Turn } from './roads';
+import { EYE, Walker, type Pace } from './walker';
 import { STARTS } from './starts';
 import { CAMERAS, type Camera, type Settings } from './settings';
 
@@ -22,7 +24,7 @@ export interface BikeLink { connected: () => boolean; power: () => number; caden
 
 export interface Snapshot {
   x: number; z: number; heading: number; speedKmh: number; powerW: number; cadence: number; grade: number; altitude: number;
-  distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; turn: Turn; turnIn: number | null; camera: Camera; fps: number;
+  distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; walking: boolean; bike: { x: number; z: number; near: boolean }; turn: Turn; turnIn: number | null; turnTo: Omit<Offer, 'distance'> | null; left: Offer | null; right: Offer | null; camera: Camera; fps: number;
 }
 
 const ROADS_ONLY = (e: { k: string }) => e.k !== 'service' && e.k !== 'path' && e.k !== 'footway' && e.k !== 'track';
@@ -32,7 +34,11 @@ export class Game {
   readonly map: HTMLCanvasElement;
   readonly rider: Rider;
   readonly terrain: Terrain;
+  readonly walker: Walker;
+  /** Off the bike and on foot. */
+  walking = false;
   mode: 'menu' | 'ride' | 'paused' = 'menu';
+  private graph: RoadGraph;
   private link: BikeLink | null = null;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -43,6 +49,7 @@ export class Game {
   private grass: Grass;
   private props: Props;
   private facade: THREE.MeshStandardMaterial;
+  private surfaces: SurfaceUniforms;
   private bike = new BikeModel();
   private view: Camera = 'behind';
   private eye = new THREE.Vector3();
@@ -60,19 +67,26 @@ export class Game {
   /** Set by the interface: keys and controller. */
   readonly keys = { pedal: false, sprint: false, cruise: false, left: false, right: false, brake: false };
 
+  /** The same, for walking. */
+  readonly pace: Pace = { ahead: 0, side: 0, run: false, turn: 0, tilt: 0 };
+
   constructor(private canvas: HTMLCanvasElement, readonly data: MapData, settings: Settings) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.NoToneMapping; // done at the end, in Post
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.terrain = new Terrain(data);
-    this.rider = new Rider(this.terrain, new RoadGraph(data.world));
-    const noise = noiseTexture(), ground = groundMaterial(noise);
-    this.facade = facadeMaterial(noise);
+    this.graph = new RoadGraph(data.world);
+    this.rider = new Rider(this.terrain, this.graph);
+    this.walker = new Walker(this.terrain, data.world.piers);
     this.sky = new Sky(this.scene, this.renderer);
+    const noise = noiseTexture();
+    this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), this.sky.dir);
+    const ground = groundMaterial(noise, this.surfaces);
+    this.facade = facadeMaterial(noise, this.surfaces);
     this.post = new Post(this.renderer, this.sky, noise, shoreTexture(data.surface, data.world.half, WATER), data.world.half);
     this.plants = new Plants(data.world, this.terrain, this.renderer);
-    this.props = new Props(data.world, this.terrain, noise);
+    this.props = new Props(data.world, this.terrain, noise, ground);
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
     const land = buildGround(data, this.terrain, ground);
     this.grass = new Grass(data, land, noise);
@@ -93,12 +107,14 @@ export class Game {
   private time?: TimeOfDay;
   private quality?: Settings['quality'];
   apply(s: Settings) {
-    if (s.time !== this.time) { this.time = s.time; this.sky.set(s.time, this.facade); }
-    const q = { 
-      low: { px: 0.8, shadow: 1024, reach: 160, near: 35, far: 800, grass: [], post: { samples: 2, occlusion: false, reflections: false } },
-      medium: { px: 1.25, shadow: 2048, reach: 260, near: 55, far: 1200, grass: [{ step: 0.14, from: 0, to: 14, blades: 3 }, { step: 0.34, from: 10, to: 34, blades: 4 }], post: { samples: 4, occlusion: true, reflections: true } },
-      high: { px: 1.6, shadow: 3072, reach: 420, near: 75, far: 2400, grass: [{ step: 0.09, from: 0, to: 13, blades: 3 }, { step: 0.22, from: 9.5, to: 30, blades: 4 }, { step: 0.5, from: 22, to: 60, blades: 5 }], post: { samples: 4, occlusion: true, reflections: true } },
+    if (s.time !== this.time) { this.time = s.time; this.sky.set(s.time, this.facade); this.props.light(Math.min(1, this.sky.look.windows)); }
+    const q = {
+      low: { px: 0.8, shadow: 1024, reach: 160, near: 35, far: 800, grass: [], post: { samples: 2, occlusion: false, reflections: false, bounce: false, steady: false } },
+      medium: { px: 1.25, shadow: 2048, reach: 260, near: 55, far: 1200, grass: [{ step: 0.14, from: 0, to: 14, blades: 3 }, { step: 0.34, from: 10, to: 34, blades: 4 }], post: { samples: 4, occlusion: true, reflections: true, bounce: false, steady: true } },
+      high: { px: 1.6, shadow: 3072, reach: 420, near: 75, far: 2400, grass: [{ step: 0.09, from: 0, to: 13, blades: 3 }, { step: 0.22, from: 9.5, to: 30, blades: 4 }, { step: 0.5, from: 22, to: 60, blades: 5 }], post: { samples: 4, occlusion: true, reflections: true, bounce: true, steady: true } },
+      ultra: { px: 2, shadow: 4096, reach: 420, near: 110, far: 3200, grass: [{ step: 0.075, from: 0, to: 15, blades: 3 }, { step: 0.17, from: 11, to: 36, blades: 4 }, { step: 0.40, from: 28, to: 85, blades: 5 }], post: { samples: 4, occlusion: true, reflections: true, bounce: true, steady: true } },
     }[s.quality];
+    this.surfaces.uDeep.value = s.quality === 'low' ? 0 : 1;
     this.maxPixels = Math.min(window.devicePixelRatio, q.px);
     this.pixels = this.maxPixels;
     this.renderer.setPixelRatio(this.pixels);
@@ -114,6 +130,7 @@ export class Game {
   }
 
   start(id: string) {
+    this.onBike(true);
     const s = STARTS.find((q) => q.id === id) ?? STARTS[0];
     this.moveTo(s.x, s.z, bearing(s.heading));
     this.rider.resetTrip();
@@ -124,18 +141,58 @@ export class Game {
     this.rider.place(x, z, heading, ROADS_ONLY);
     this.power = this.cadence = 0;
     this.cut = true;
+    if (this.walking) this.beside();
   }
 
   /** Back onto the nearest road or path, from anywhere. */
-  toRoad() { this.rider.place(this.rider.x, this.rider.z); this.cut = true; }
+  toRoad() { if (this.walking) this.rider.place(this.walker.x, this.walker.z); else this.rider.place(this.rider.x, this.rider.z);
+    this.cut = true;
+    if (this.walking) this.beside();
+  }
+
+  /** Step off, or get back on: where the bike stands if it is close, or else with the bike brought here. Returns whether now on foot. */
+  hop(): boolean {
+    const p = this.camera;
+    this.from = { at: p.position.clone(), turn: p.quaternion.clone(), fov: p.fov, left: 1 };
+    if (this.walking) {
+      if (!this.nearBike()) this.rider.place(this.walker.x, this.walker.z, this.walker.heading);
+      this.onBike(true);
+      this.cut = true;
+    } else {
+      this.onBike(false);
+      this.beside();
+    }
+    return this.walking;
+  }
+
+  private onBike(on: boolean) {
+    this.walking = !on;
+    this.rider.speed = this.power = this.cadence = 0;
+    Object.assign(this.keys, { pedal: false, sprint: false, cruise: false, left: false, right: false, brake: false });
+    if (!on) this.link?.setGrade(0);
+    this.bike.park(!on);
+    this.bike.showRider(on && this.view !== 'saddle');
+  }
+
+  /** Stand to the left of the bike, a step behind, so that it is in sight. */
+  private beside() {
+    const r = this.rider, s = Math.sin(r.heading), c = Math.cos(r.heading), w = this.walker;
+    w.place(r.x, r.z, r.y, r.heading);
+    const free = [1, -1].map((k) => [r.x + c * 1.2 * k - s * 1.5, r.z - s * 1.2 * k - c * 1.5]).find(([x, z]) => w.fits(x, z));
+    if (free) w.place(free[0], free[1], r.y, r.heading);
+  }
+
+  private nearBike() { return Math.hypot(this.walker.x - this.rider.x, this.walker.z - this.rider.z) < 6; }
 
   steer(turn: Turn) { if (this.rider.follow) this.rider.route.ask(turn); }
   turnBack() { this.rider.turnBack(); }
-  setCamera(c: Camera) { if (c !== this.view) this.cut = true; this.view = c; this.bike.showRider(c !== 'saddle'); }
+  setCamera(c: Camera) { if (c !== this.view) this.cut = true; this.view = c; this.bike.showRider(c !== 'saddle' && !this.walking); }
   nextCamera(): Camera { this.setCamera(CAMERAS[(CAMERAS.indexOf(this.view) + 1) % CAMERAS.length]); return this.view; }
 
   setMode(m: Game['mode']) {
     if (m === this.mode) return;
+    if (m === 'menu' && this.walking) this.onBike(true);
+    Object.assign(this.pace, { ahead: 0, side: 0, run: false, turn: 0, tilt: 0 });
     if (m !== 'paused' && this.mode !== 'paused') this.cut = true;
     if (this.mode === 'paused' && m === 'menu') this.cut = true;
     this.mode = m;
@@ -144,12 +201,19 @@ export class Game {
   }
 
   snapshot(): Snapshot {
-    const r = this.rider;
+    const r = this.rider, on = this.walking, at = on ? this.walker : r;
     return {
-      x: r.x, z: r.z, heading: r.heading, speedKmh: r.speed * 3.6, powerW: this.power, cadence: this.cadence, grade: r.grade, altitude: r.y,
-      distance: r.distance, climb: r.climb, seconds: r.seconds, joules: r.joules, street: r.street, follow: r.follow,
-      turn: r.follow ? r.route.turn : null, turnIn: r.follow ? r.route.turnIn : null, camera: this.view, fps: this.frames.fps,
+      x: at.x, z: at.z, heading: at.heading, speedKmh: at.speed * 3.6, walking: on, bike: { x: r.x, z: r.z, near: this.nearBike() }, powerW: this.power, cadence: this.cadence, grade: r.grade, altitude: r.y,
+      distance: r.distance, climb: r.climb, seconds: r.seconds, joules: r.joules, street: on ? this.streetHere() : r.street, follow: r.follow,
+      turn: r.follow ? r.route.turn : null, turnIn: r.follow ? r.route.turnIn : null,
+      turnTo: r.follow ? r.route.turnTo : null, left: r.follow ? r.route.offer('left') : null, right: r.follow ? r.route.offer('right') : null, camera: this.view, fps: this.frames.fps,
     };
+  }
+
+  /** The named street someone on foot is on or next to. */
+  private streetHere() {
+    const n = this.graph.nearest(this.walker.x, this.walker.z, (e) => !!e.n);
+    return n.distance < 18 ? this.graph.edges[n.edge].n : undefined;
   }
 
   dispose() {
@@ -177,17 +241,17 @@ export class Game {
     this.draw();
   };
 
-  private draw() { this.post.render(this.scene, this.camera, this.clock); }
+  private draw() { this.post.render(this.scene, this.camera, this.clock, this.bike.group); }
 
   /** Advance the ride and the view. Public so a test can run it without waiting for frames. */
   step(dt: number) {
     this.clock += dt;
-    if (this.mode === 'ride') this.pedal(dt);
-    const r = this.rider, moving = this.mode === 'ride';
+    const r = this.rider, moving = this.mode === 'ride' && !this.walking;
+    if (moving) this.pedal(dt); else if (this.mode === 'ride') this.walker.update(dt, this.pace);
     this.bike.group.position.set(r.x, r.y, r.z);
     this.bike.group.rotation.y = r.heading;
     if (this.mode !== 'paused') {
-      this.bike.update(dt, { speed: moving ? r.speed : 0, cadence: moving ? this.cadence : 0, lean: r.lean, pitch: Math.atan(r.grade / 100), steer: Math.max(-0.5, Math.min(0.5, r.lean * 0.35 - (r.follow ? 0 : r.steer * 0.25))) });
+      this.bike.update(dt, { speed: moving ? r.speed : 0, cadence: moving ? this.cadence : 0, lean: this.walking ? 0.16 : r.lean, pitch: Math.atan(r.grade / 100), steer: this.walking ? 0.25 : Math.max(-0.5, Math.min(0.5, r.lean * 0.35 - (r.follow ? 0 : r.steer * 0.25))) });
       this.place(dt);
     }
     this.plants.time.value = this.grass.time.value = this.clock;
@@ -219,7 +283,31 @@ export class Game {
     }
   }
 
+  /** Where the picture came from when stepping on or off, and how much of the way is left. */
+  private from: { at: THREE.Vector3; turn: THREE.Quaternion; fov: number; left: number } | null = null;
+
   private place(dt: number) {
+    const c = this.camera, f = this.from;
+    let fov = 58;
+    if (this.walking) {
+      const w = this.walker, flat = Math.cos(w.tilt);
+      fov = 66;
+      c.position.set(w.x, w.y + EYE, w.z);
+      c.up.set(0, 1, 0);
+      c.lookAt(w.x + Math.sin(w.heading) * flat, w.y + EYE + Math.sin(w.tilt), w.z + Math.cos(w.heading) * flat);
+    } else this.chase(dt);
+    if (f) {
+      f.left -= dt / 0.7;
+      if (f.left <= 0 || f.at.distanceTo(c.position) > 25) this.from = null;
+      else {
+        const k = f.left * f.left * (3 - 2 * f.left);
+        c.position.lerp(f.at, k); c.quaternion.slerp(f.turn, k); fov += (f.fov - fov) * k;
+      }
+    }
+    if (Math.abs(c.fov - fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
+  }
+
+  private chase(dt: number) {
     const r = this.rider, s = Math.sin(r.heading), c = Math.cos(r.heading);
     const eye = new THREE.Vector3(), look = new THREE.Vector3();
     let quick = 6;
@@ -265,7 +353,7 @@ export class Game {
     if (f.t < 1500) return;
     f.fps = Math.round((f.n * 1000) / f.t);
     f.n = f.t = 0;
-    const next = f.fps < 45 ? this.pixels * 0.85 : f.fps > 57 ? this.pixels * 1.08 : this.pixels;
+    const [slow, fast] = this.quality === 'ultra' ? [27, 40] : [45, 57], next = f.fps < slow ? this.pixels * 0.85 : f.fps > fast ? this.pixels * 1.08 : this.pixels;
     const px = Math.max(Math.min(0.7, this.maxPixels), Math.min(this.maxPixels, next));
     if (Math.abs(px - this.pixels) < 0.02) return;
     this.pixels = px;

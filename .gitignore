@@ -23,3 +23,4 @@ npm-debug.*
 
 # Downloaded map sources (tools/map/fetch.py)
 tools/map/cache/
+__pycache__/

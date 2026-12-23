@@ -8,7 +8,7 @@ export function rng(seed: number) {
 
 export const COLUMNS = 6;
 export const COLUMN = { leaf: 0, birch: 1, spruce: 2, pine: 3, bark: 4, birchBark: 5 };
-const SIZE = 512;
+export const SIZE = 1024;
 
 export function foliageTexture(): THREE.DataTexture {
   const c = document.createElement('canvas');
@@ -26,27 +26,32 @@ export function foliageTexture(): THREE.DataTexture {
     g.strokeStyle = grey(k * 1.18, 0.05); g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, 0); g.lineTo(l * 0.92, 0); g.stroke();
     g.restore();
   };
-  /** A spray of twigs fanning out from the bottom middle, with leaves along them. */
-  const spray = (col: number, twigs: number, l: number, w: number, step: number) => {
-    const x0 = SIZE * (col + 0.5);
-    for (let t = 0; t < twigs; t++) {
-      let a = -Math.PI / 2 + ((t + 0.5) / twigs - 0.5) * 2.7 + (r() - 0.5) * 0.3, x = x0, y = SIZE * 0.80;
-      const len = SIZE * (0.42 + 0.26 * r()) * (1 - 0.28 * Math.abs(a + Math.PI / 2)), n = Math.round(len / step);
-      const bend = (r() - 0.5) * 0.05;
-      for (let i = 0; i < n; i++) {
-        const nx = x + Math.cos(a) * step, ny = y + Math.sin(a) * step;
-        g.strokeStyle = grey(0.42, 0.06); g.lineWidth = 3.2 * (1 - i / n) + 1; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
-        x = nx; y = ny; a += bend;
-        const size = l * (0.75 + 0.45 * r()), k = 0.62 + 0.34 * r();
-        const side = i % 2 ? 1 : -1;
-        leaf(x, y, a + side * (0.75 + 0.45 * r()), size, w * (size / l), k);
-        if (r() < 0.55) leaf(x, y, a - side * (0.6 + 0.6 * r()), size * 0.85, w * 0.85, k * 0.86);
+  /** One twig with leaves at both sides, and smaller twigs of its own while `depth` lasts. */
+  const twig = (x: number, y: number, a: number, len: number, l: number, w: number, step: number, depth: number) => {
+    const n = Math.max(2, Math.round(len / step)), bend = (r() - 0.5) * 0.08, tone = 0.86 + 0.2 * r();
+    for (let i = 0; i < n; i++) {
+      const nx = x + Math.cos(a) * step, ny = y + Math.sin(a) * step;
+      g.strokeStyle = grey(0.42, 0.06); g.lineWidth = (depth ? 4.5 : 2.2) * (1 - i / n) + 1; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+      x = nx; y = ny; a += bend;
+      const side = i % 2 ? 1 : -1;
+      if (depth && i % 2 === 0 && i > 1) twig(x, y, a + side * (0.6 + 0.4 * r()), len * (0.42 - 0.22 * (i / n)), l, w, step, depth - 1);
+      for (const s of [side, -side]) {
+        if (r() < (s !== side ? 0.55 : 0.12)) continue;
+        const size = l * (0.7 + 0.5 * r());
+        leaf(x, y, a + s * (0.7 + 0.6 * r()), size, w * (size / l) * (0.7 + 0.4 * r()), tone * (0.60 + 0.34 * r()));
       }
-      leaf(x, y, a, l, w, 0.95);
+    }
+    leaf(x, y, a, l, w, 0.95);
+  };
+  /** A spray of twigs fanning out from the bottom middle. */
+  const spray = (col: number, twigs: number, l: number, w: number, step: number) => {
+    for (let t = 0; t < twigs; t++) {
+      const a = -Math.PI / 2 + ((t + 0.5) / twigs - 0.5) * 2.7 + (r() - 0.5) * 0.3;
+      twig(SIZE * (col + 0.5), SIZE * 0.80, a, SIZE * (0.40 + 0.24 * r()) * (1 - 0.28 * Math.abs(a + Math.PI / 2)), l, w, step, 1);
     }
   };
-  spray(COLUMN.leaf, 9, 47, 15, 23);
-  spray(COLUMN.birch, 9, 30, 11, 17);
+  spray(COLUMN.leaf, 7, 47, 17, 30);
+  spray(COLUMN.birch, 7, 32, 13, 23);
 
   // A spruce branch seen from above: a stem with side twigs, thick with needles.
   const needles = (x0: number, y0: number, x1: number, y1: number, len: number, density: number, spread: number, k0: number) => {
@@ -60,20 +65,20 @@ export function foliageTexture(): THREE.DataTexture {
   };
   {
     const x = SIZE * (COLUMN.spruce + 0.5), top = 14, bottom = SIZE - 4;
-    for (let i = 0; i < 17; i++) {
-      const t = i / 17, y = bottom - 14 - t * (bottom - top - 40), l = SIZE * (0.40 * Math.sin(Math.PI * Math.min(1, 0.26 + t * 0.80)) + 0.05);
-      for (const s of [-1, 1]) needles(x, y, x + s * l * (0.9 + 0.15 * r()), y - l * (0.62 + 0.2 * r()), 17, 0.42, 0.75, 0.66);
+    for (let i = 0; i < 26; i++) {
+      const t = i / 26, y = bottom - 14 - t * (bottom - top - 60), l = SIZE * (0.40 * Math.sin(Math.PI * Math.min(1, 0.26 + t * 0.80)) + 0.05);
+      for (const s of [-1, 1]) needles(x, y, x + s * l * (0.9 + 0.15 * r()), y - l * (0.62 + 0.2 * r()), 21, 0.62, 0.75, 0.66);
     }
-    needles(x, bottom, x, top, 19, 0.5, 0.7, 0.72);
+    needles(x, bottom, x, top, 23, 0.7, 0.7, 0.72);
   }
   // Pine shoots: long needles bursting from twig ends.
   {
     const cx = SIZE * (COLUMN.pine + 0.5);
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 74; i++) {
       const a = r() * 6.283, d = Math.sqrt(r()) * SIZE * 0.33, x = cx + Math.cos(a) * d, y = SIZE / 2 + Math.sin(a) * d, dir = a + (r() - 0.5) * 1.2, k = 0.55 + 0.32 * r();
       g.strokeStyle = grey(0.4, 0.09); g.lineWidth = 3.5; g.beginPath(); g.moveTo(cx + Math.cos(a) * d * 0.4, SIZE / 2 + Math.sin(a) * d * 0.4); g.lineTo(x, y); g.stroke();
-      for (let n = 0; n < 78; n++) {
-        const back = r() * 46, q = dir + (r() - 0.5) * 2.5, l = 34 + r() * 36, u = x - Math.cos(dir) * back, v = y - Math.sin(dir) * back;
+      for (let n = 0; n < 95; n++) {
+        const back = r() * 62, q = dir + (r() - 0.5) * 2.5, l = 34 + r() * 34, u = x - Math.cos(dir) * back, v = y - Math.sin(dir) * back;
         g.strokeStyle = grey(k * (0.75 + 0.55 * r()), 0.01); g.lineWidth = 1.7;
         g.beginPath(); g.moveTo(u, v); g.lineTo(u + Math.cos(q) * l, v + Math.sin(q) * l); g.stroke();
       }
@@ -92,8 +97,8 @@ export function foliageTexture(): THREE.DataTexture {
     o += SIZE * 4;
     d[o] = d[o + 1] = d[o + 2] = 255 * (0.88 + (r() - 0.5) * 0.08 + n * 0.03); d[o + 3] = 255;
   }
-  for (let i = 0; i < 95; i++) {
-    const x = r() * SIZE, y = Math.floor(r() * (SIZE - 14)) + 6, l = 14 + r() * 90, h = 1 + r() ** 4 * 14;
+  for (let i = 0; i < 120; i++) {
+    const x = r() * SIZE, y = Math.floor(r() * (SIZE - 28)) + 12, l = 28 + r() * 180, h = 1.5 + r() ** 4 * 26;
     for (let v = -Math.ceil(h); v <= h; v++) for (let u = 0; u < l; u++) {
       const edge = Math.sin((u / l) * Math.PI) * h;
       if (Math.abs(v) > edge * (0.7 + 0.3 * r())) continue;
@@ -112,7 +117,7 @@ export function foliageTexture(): THREE.DataTexture {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   t.needsUpdate = true;
   return t;
 }

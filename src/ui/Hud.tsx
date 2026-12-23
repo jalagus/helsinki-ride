@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { MAP_SCALE } from '../game/mapImage';
+import type { Offer } from '../game/roads';
 
 export const clock = (s: number) => {
   const t = Math.floor(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, p = (v: number) => String(v).padStart(2, '0');
@@ -25,7 +26,7 @@ export function Hud({ game }: { game: Game }) {
 
   return (
     <div className="hud">
-      <div className="hud-top">
+      {!s.walking && <div className="hud-top">
         <Cell value={s.speedKmh.toFixed(1)} unit="km/h" big />
         <Cell value={String(Math.round(s.powerW))} unit="W" />
         <Cell value={String(Math.round(s.cadence))} unit="rpm" />
@@ -33,23 +34,46 @@ export function Hud({ game }: { game: Game }) {
         <Cell value={`${s.grade < -0.05 ? '−' : ''}${Math.abs(s.grade).toFixed(1)}`} unit="%" />
         <Cell value={(s.distance / 1000).toFixed(2)} unit="km" />
         <Cell value={clock(s.seconds)} unit="time" />
-      </div>
+      </div>}
 
-      {s.turn && (
+      {s.walking ? null : s.turn ? (
         <div className="turn" role="status">
-          <span className="turn-arrow">{s.turn === 'left' ? '←' : '→'}</span>
-          {s.turnIn == null ? `Next ${s.turn} turn` : s.turnIn < 5 ? `Turning ${s.turn}` : `${s.turn === 'left' ? 'Left' : 'Right'} in ${Math.round(s.turnIn / 5) * 5} m`}
+          <span className="turn-arrow">{ARROW[s.turn]}</span>
+          <span>{s.turnTo && <strong>{s.turnTo.to}</strong>}
+            {s.turnTo?.towards && <small>{s.turnTo.towards}</small>}
+            <small>{s.turnIn == null ? `Next ${s.turn} turn` : s.turnIn < 5 ? `Turning ${s.turn}` : `Turning ${s.turn} in ${Math.round(s.turnIn / 5) * 5} m`}</small></span>
+        </div>
+      ) : (
+        <div className="offers">
+          <TurnOffer side="left" offer={s.left} />
+          <TurnOffer side="right" offer={s.right} />
         </div>
       )}
 
       <div className="hud-map">
         <canvas ref={mini} width={400} height={400} aria-label="Map around you" />
-        <div className="street">{s.street ?? (s.follow ? 'Unnamed path' : 'Free riding')}</div>
+        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Free riding')}</div>
       </div>
 
-      {!real && s.speedKmh < 0.5 && s.powerW < 5 && (
-        <p className="hint"><kbd>W</kbd> pedal · <kbd>A</kbd> <kbd>D</kbd> {s.follow ? 'choose the next turn' : 'steer'} · <kbd>Q</kbd> keep pedalling · <kbd>Esc</kbd> menu</p>
+      {s.walking && (
+        <p className="hint">{s.speedKmh < 0.5 && <><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk · mouse or arrows look · <kbd>Shift</kbd> run · </>}<kbd>E</kbd> {s.bike.near ? 'get on the bike' : 'bring the bike here'}</p>
       )}
+      {!s.walking && !real && s.speedKmh < 0.5 && s.powerW < 5 && (
+        <p className="hint"><kbd>W</kbd> pedal · <kbd>A</kbd> <kbd>D</kbd> {s.follow ? 'choose the next turn' : 'steer'} · <kbd>Q</kbd> keep pedalling · <kbd>E</kbd> get off · <kbd>Esc</kbd> menu</p>
+      )}
+    </div>
+  );
+}
+
+const ARROW = { left: '←', right: '→' };
+const SHOWN = 100; // metres before a turn that its sign appears
+
+function TurnOffer({ side, offer }: { side: 'left' | 'right'; offer: Offer | null }) {
+  if (!offer || offer.distance > SHOWN) return null;
+  return (
+    <div className={`offer ${side}`}>
+      <span className="turn-arrow">{ARROW[side]}</span>
+      <span><strong>{offer.to}</strong>{offer.towards && <small>{offer.towards}</small>}<small>{Math.max(5, Math.round(offer.distance / 5) * 5)} m</small></span>
     </div>
   );
 }
@@ -70,6 +94,11 @@ function drawMini(c: HTMLCanvasElement, game: Game, s: Snapshot) {
   g.scale(zoom, zoom);
   g.translate(-(s.x + half) / MAP_SCALE, -(s.z + half) / MAP_SCALE);
   g.drawImage(game.map, 0, 0);
+  if (s.walking) {
+    // The parked bike.
+    g.beginPath(); g.arc((s.bike.x + half) / MAP_SCALE, (s.bike.z + half) / MAP_SCALE, 9 / zoom, 0, 7);
+    g.fillStyle = '#1f6feb'; g.strokeStyle = '#fff'; g.lineWidth = 3 / zoom; g.fill(); g.stroke();
+  }
   g.restore();
   marker(g, n / 2, n * 0.62, 0, 15);
 }

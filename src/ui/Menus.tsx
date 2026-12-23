@@ -110,7 +110,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
       <Choice label="Steering" value={s.steering} onChange={(steering) => update({ steering })} options={[['road', 'Follow roads'], ['free', 'Free']]} />
       <Choice label="Camera" value={s.camera} onChange={(camera) => update({ camera })} options={[['behind', 'Behind'], ['far', 'Far'], ['saddle', 'Saddle'], ['side', 'Side']]} />
       <Choice label="Time of day" value={s.time} onChange={(time) => update({ time })} options={[['morning', 'Morning'], ['day', 'Day'], ['evening', 'Evening']]} />
-      <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]} />
+      <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
       <fieldset>
         <legend>Jersey</legend>
         <div className="choice">{JERSEYS.map((c, i) => <button key={c} className="swatch" style={{ background: c }} aria-label={`Jersey colour ${i + 1}`} aria-pressed={c === s.jersey} onClick={() => update({ jersey: c })} />)}</div>
@@ -128,6 +128,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
 const CONTROLS: [string, string, string][] = [
   ['Pedal', 'W or ↑', 'Pedal'], ['Sprint', 'Shift', 'Pedal harder'], ['Keep pedalling', 'Q', ''], ['Brake', 'S or ↓', 'Down'],
   ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Follow roads or steer freely', 'F', 'Y'], ['Change camera', 'C', 'Up or Z'],
+  ['Get off and on the bike', 'E', 'Power-up button'], ['On foot: walk', 'W A S D', 'Up, Down'], ['On foot: look around', 'Mouse or arrows', 'Left, Right, Y, B'], ['On foot: run', 'Shift', ''],
   ['Map', 'M', ''], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
 ];
 export function ControlsScreen({ onBack }: { onBack: () => void }) {

@@ -4,7 +4,7 @@
 // light and shadow stay right and the switch is hard to see.
 import * as THREE from 'three';
 import type { World } from './data';
-import { foliageTexture } from './foliage';
+import { foliageTexture, SIZE } from './foliage';
 import type { Terrain } from './terrain';
 import { treeModel, type Kind } from './treeModels';
 
@@ -105,8 +105,8 @@ export class Plants {
       if (!isNear(at)) transformed = vec3(0.0);`;
     const sharpen = `#include <map_fragment>
       // Small copies of the texture average the gaps away; lift alpha so crowns do not thin out.
-      diffuseColor.a *= 1.0 + 0.28 * max(0.0, log2(max(fwidth(vMapUv.y) * 512.0, 1.0)));`;
-    const look = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.62, envMapIntensity: 0.8 });
+      diffuseColor.a *= 1.0 + 0.28 * max(0.0, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0)));`;
+    const look = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.72, envMapIntensity: 0.85 });
     this.hook(look, begin.replace('SOFT', 'aSoft'), (s) => {
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSoft; varying float vSoft;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvSoft = aSoft;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSoft;')
@@ -115,7 +115,7 @@ export class Plants {
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal); nonPerturbedNormal = normal;')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.95, roughness, vSoft);')
         // Leaves inside a crown see mostly other leaves, not the bright sky.
-        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.4; material.specularColorBlended *= 0.4;')
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.18; material.specularColorBlended *= 0.18;')
         .replace('#include <lights_fragment_begin>', THROUGH('vSoft'));
     });
     const shadow = this.hook(new THREE.MeshDepthMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide }), begin.replace('SOFT', '0.0'));
@@ -162,7 +162,7 @@ export class Plants {
         uniforms: { map: { value: map } }, side: THREE.DoubleSide,
         vertexShader: 'attribute vec3 color; varying vec2 vUv; varying vec3 vC, vN; void main() { vUv = uv; vC = color; vN = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vC, vN;
-          void main() { vec4 t = texture2D(map, vUv); t.a *= 1.0 + 0.28 * max(0.0, log2(max(fwidth(vUv.y) * 512.0, 1.0))); if (t.a < 0.42) discard; gl_FragColor = vec4(${k ? 'normalize(vN) * 0.5 + 0.5' : 't.rgb * vC'}, 1.0); }`,
+          void main() { vec4 t = texture2D(map, vUv); t.a *= 1.0 + 0.28 * max(0.0, log2(max(fwidth(vUv.y) * ${SIZE}.0, 1.0))); if (t.a < 0.42) discard; gl_FragColor = vec4(${k ? 'normalize(vN) * 0.5 + 0.5' : 't.rgb * vC'}, 1.0); }`,
       });
       renderer.setRenderTarget(t);
       models.forEach((g, i) => {

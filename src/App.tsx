@@ -19,6 +19,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const [screen, setScreen] = useState<Screen>('main');
   const [parent, setParent] = useState<'main' | 'pause'>('main');
   const [ended, setEnded] = useState<Snapshot | null>(null);
+  const [walking, setWalking] = useState(false);
   const bike = useBike();
   const first = useRef(settings);
 
@@ -54,7 +55,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   // Controls while riding.
   const steering = settings.steering;
   useEffect(() => {
-    if (!game || screen !== 'ride') return;
+    if (!game || screen !== 'ride' || walking) return;
     const k = game.keys;
     const actions = {
       pause: () => { setParent('pause'); setScreen('pause'); },
@@ -62,6 +63,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       camera: () => update({ camera: game.nextCamera() }),
       steering: () => update({ steering: steering === 'road' ? 'free' : 'road' }),
       turnBack: () => game.turnBack(),
+      getOff: () => setWalking(game.hop()),
     };
     const held = (code: string, down: boolean, repeat: boolean) => {
       switch (code) {
@@ -74,6 +76,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
         case 'KeyC': if (down && !repeat) actions.camera(); break;
         case 'KeyF': if (down && !repeat) actions.steering(); break;
         case 'KeyX': if (down && !repeat) actions.turnBack(); break;
+        case 'KeyE': if (down && !repeat) actions.getOff(); break;
         case 'KeyM': if (down && !repeat) actions.map(); break;
         case 'Escape': case 'KeyP': if (down && !repeat) actions.pause(); break;
         default: return false;
@@ -91,6 +94,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       else if (b === 'a') actions.pause();
       else if (b === 'b') actions.turnBack();
       else if (b === 'y') actions.steering();
+      else if (b === 'powerUpL' || b === 'powerUpR') actions.getOff();
       else if (b === 'z' || b === 'up') actions.camera();
     });
     window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKey);
@@ -100,7 +104,50 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey);
       window.removeEventListener('blur', release); document.removeEventListener('visibilitychange', hidden);
     };
-  }, [game, screen, onPad, update, steering]);
+  }, [game, screen, onPad, update, steering, walking]);
+
+  // Controls on foot.
+  useEffect(() => {
+    const view = canvas.current;
+    if (!game || !view || screen !== 'ride' || !walking) return;
+    const p = game.pace, down = new Set<string>();
+    const pause = (to: Screen = 'pause') => { setParent('pause'); setScreen(to); };
+    const getOn = () => setWalking(game.hop());
+    const on = (...codes: string[]) => (codes.some((c) => down.has(c)) ? 1 : 0);
+    const set = () => {
+      p.ahead = on('KeyW', 'pad-up') - on('KeyS', 'pad-down'); p.side = on('KeyD') - on('KeyA'); p.run = !!on('ShiftLeft', 'ShiftRight');
+      p.turn = on('ArrowRight', 'pad-right') - on('ArrowLeft', 'pad-left'); p.tilt = on('ArrowUp', 'pad-y') - on('ArrowDown', 'pad-b');
+    };
+    const once: Record<string, () => void> = { KeyE: getOn, KeyM: () => pause('map'), Escape: () => pause(), KeyP: () => pause() };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey) return;
+      if (e.type === 'keyup') { down.delete(e.code); set(); return; }
+      if (once[e.code]) { if (!e.repeat) once[e.code](); } else if (/^(Key[WASD]|Arrow\w+|Shift\w+)$/.test(e.code)) { down.add(e.code); set(); } else return;
+      e.preventDefault();
+    };
+    const pad = onPad((b: PadButton, pressed: boolean) => {
+      if (['up', 'down', 'left', 'right', 'y', 'b'].includes(b)) { if (pressed) down.add(`pad-${b}`); else down.delete(`pad-${b}`); set(); }
+      else if (!pressed) return;
+      else if (b === 'a') pause();
+      else if (b === 'powerUpL' || b === 'powerUpR') getOn();
+    });
+    // The mouse looks around freely once the browser hands it over; until then, by dragging.
+    let held = false;
+    const hold = () => { try { void Promise.resolve(view.requestPointerLock()).catch(() => {}); } catch { /* dragging still works */ } };
+    const onLock = () => { if (document.pointerLockElement === view) held = true; else if (held) pause(); }; // Esc lets go of the mouse without a key press
+    const onMove = (e: MouseEvent) => { if (document.pointerLockElement === view || (e.buttons & 1 && e.target === view)) game.walker.look(e.movementX * 0.0022, -e.movementY * 0.0022); };
+    const release = () => { down.clear(); set(); };
+    const hidden = () => { if (document.hidden) pause(); };
+    hold();
+    window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKey); window.addEventListener('blur', release); window.addEventListener('mousemove', onMove);
+    view.addEventListener('click', hold); document.addEventListener('pointerlockchange', onLock); document.addEventListener('visibilitychange', hidden);
+    return () => {
+      release(); pad();
+      window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey); window.removeEventListener('blur', release); window.removeEventListener('mousemove', onMove);
+      view.removeEventListener('click', hold); document.removeEventListener('pointerlockchange', onLock); document.removeEventListener('visibilitychange', hidden);
+      if (document.pointerLockElement === view) document.exitPointerLock();
+    };
+  }, [game, screen, onPad, walking]);
 
   return (
     <>
@@ -113,12 +160,12 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
             : <><progress value={progress} aria-label="Loading" /><p className="dim">{progress < 1 ? 'Loading Lauttasaari' : 'Building the island'}</p></>}
         </div>
       )}
-      {game && screen === 'main' && <MainMenu onRide={(id) => { game.start(id); setScreen('ride'); }} onOpen={(s) => open('main', s)} />}
+      {game && screen === 'main' && <MainMenu onRide={(id) => { game.start(id); setWalking(false); setScreen('ride'); }} onOpen={(s) => open('main', s)} />}
       {game && screen === 'ride' && <Hud game={game} />}
       {game && screen === 'pause' && (
         <PauseMenu game={game} onResume={resume} onOpen={(s) => open('pause', s)} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
       )}
-      {game && screen === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setParent('main'); setScreen('main'); }} />}
+      {game && screen === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setWalking(false); setParent('main'); setScreen('main'); }} />}
       {game && screen === 'map' && <Panel title="Map" wide onBack={back}><MapScreen game={game} onPick={(x, z) => { game.moveTo(x, z); resume(); }} /></Panel>}
       {screen === 'settings' && <SettingsScreen settings={settings} update={update} onBack={back} />}
       {screen === 'bike' && <BikeScreen onBack={back} />}

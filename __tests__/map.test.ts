@@ -4,9 +4,10 @@ import { gunzipSync } from 'node:zlib';
 import { Rider } from '../src/game/rider';
 import { RoadGraph } from '../src/game/roads';
 import { STARTS } from '../src/game/starts';
+import { Walker } from '../src/game/walker';
 import { parseMap } from '../src/world/data';
-import { WATER } from '../src/world/surfaces';
-import { Terrain } from '../src/world/terrain';
+import { SOLID, WATER } from '../src/world/surfaces';
+import { inRing, Terrain } from '../src/world/terrain';
 
 const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const map = parseMap(read('world.json.gz'), read('ground.bin.gz'));
@@ -30,6 +31,65 @@ describe('the Lauttasaari map', () => {
     expect(terrain.surface(r.x, r.z)).not.toBe(WATER);
   });
 
+  it('takes the turn it offered', () => {
+    let offers = 0;
+    for (const s of STARTS) for (let d = 0; d < 1500; d += 50) for (const side of ['left', 'right'] as const) {
+      const r = new Rider(terrain, graph);
+      r.place(s.x, s.z);
+      r.route.advance(d);
+      const offer = r.route.offer(side);
+      r.route.ask(side);
+      expect(r.route.turnTo).toEqual(offer && { to: offer.to, towards: offer.towards });
+      if (!offer) continue;
+      offers++;
+      expect(r.route.turnIn).toBeCloseTo(offer.distance);
+      r.route.advance(offer.distance + 0.1);
+      expect(graph.leadsTo({ edge: graph.edges.indexOf(r.route.edge), dir: 1 }).split(' to ')[0].split(',')[0]).toBe(offer.to.split(' to ')[0].split(',')[0]);
+    }
+    expect(offers).toBeGreaterThan(200);
+  });
+
+  it('can be walked without passing through walls, into the sea or off a step', () => {
+    let far = 0;
+    for (const s of STARTS) {
+      const w = new Walker(terrain, map.world.piers);
+      const r = new Rider(terrain, graph);
+      r.place(s.x, s.z);
+      w.place(r.x, r.z, r.y, 0);
+      for (let i = 0; i < 6000; i++) {
+        if (random() < 0.01) w.look((random() - 0.5) * 4, 0);
+        const { x, y, z } = w;
+        w.update(0.05, { ahead: 1, side: 0, run: true, turn: 0, tilt: 0 });
+        expect(Math.hypot(w.x - x, w.z - z)).toBeLessThan(0.3);
+        expect(Math.abs(w.y - y)).toBeLessThan(0.6);
+        const on = terrain.surface(w.x, w.z), dry = terrain.deck(w.x, w.z) != null || map.world.piers.some((p) => inRing(w.x, w.z, p));
+        if (on === WATER) expect(dry).toBe(true);
+        else if (on & SOLID) expect(dry).toBe(true);
+        far = Math.max(far, Math.hypot(w.x - s.x, w.z - s.z));
+      }
+    }
+    expect(far).toBeGreaterThan(200);
+  });
+
+  it('lets a walker out onto the piers', () => {
+    const reached = map.world.piers.filter((ring) => {
+      // From some shore point next to the pier, one step onto it must be free.
+      for (let i = 0; i < ring.length; i++) {
+        const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length], cx = ring.reduce((a, p) => a + p[0], 0) / ring.length, cz = ring.reduce((a, p) => a + p[1], 0) / ring.length;
+        for (let t = 0.1; t < 1; t += 0.2) {
+          const x = ax + (bx - ax) * t, z = az + (bz - az) * t, l = Math.hypot(cx - x, cz - z) || 1, w = new Walker(terrain, map.world.piers);
+          if (terrain.surface(x - (cx - x) / l, z - (cz - z) / l) === WATER || terrain.surface(x, z) & SOLID && terrain.surface(x, z) !== WATER) continue;
+          w.place(x - ((cx - x) / l) * 0.6, z - ((cz - z) / l) * 0.6, 1, Math.atan2(cx - x, cz - z));
+          for (let k = 0; k < 80; k++) w.update(0.05, { ahead: 1, side: 0, run: false, turn: 0, tilt: 0 });
+          if (terrain.surface(w.x, w.z) === WATER && inRing(w.x, w.z, ring)) return true;
+        }
+      }
+      return false;
+    });
+    console.log(`piers reached from land: ${reached.length} of ${map.world.piers.length}`);
+    expect(reached.length).toBeGreaterThan(10);
+  });
+
   it('can be ridden for 60 km with random turns, without jumps or swimming', () => {
     const streets = new Set<string>();
     const problems: string[] = [];
@@ -51,7 +111,8 @@ describe('the Lauttasaari map', () => {
       }
     }
     expect([...new Set(problems)].slice(0, 12)).toEqual([]);
-    expect(streets.size).toBeGreaterThan(40);
+    // Depends on luck: 24 random seeds gave 35 to 59. Far fewer would mean the network has come apart.
+    expect(streets.size).toBeGreaterThan(30);
   });
 
   it('lets a free rider wander without entering water or buildings', () => {

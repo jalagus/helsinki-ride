@@ -3,9 +3,12 @@ import type { Edge, World } from '../world/data';
 
 export type Turn = 'left' | 'right' | null;
 interface Leg { edge: number; dir: 1 | -1 }
+/** A turn the rider could take: where it leads, and how far off it is in metres. */
+export interface Offer { to: string; towards: string | null; distance: number }
 export interface Pose { x: number; z: number; dx: number; dz: number }
 
 const ROADS = new Set(['secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street']);
+const KINDS: Record<string, string> = { cycleway: 'Cycle path', path: 'Path', footway: 'Path', track: 'Path', pedestrian: 'Walkway' };
 const deg = (a: number) => (a * 180) / Math.PI;
 
 export class RoadGraph {
@@ -85,6 +88,37 @@ export class RoadGraph {
     return { leg: side.reduce((a, b) => (cost(b) < cost(a) ? b : a)), turned: true };
   }
 
+  /** Where a way leads: its own name, or its kind and the first named street it comes to. */
+  leadsTo(leg: Leg): string {
+    const first = this.edges[leg.edge], kind = KINDS[first.k] ?? 'Side road';
+    if (first.n) return first.n;
+    if (!this.loops[leg.edge]) return `${kind}, dead end`;
+    let at = leg;
+    for (let d = this.length[leg.edge], n = 0; d < 600 && n < 60; n++) {
+      at = this.choose(at, null).leg;
+      const e = this.edges[at.edge];
+      if (e.n) return `${kind} to ${e.n}`;
+      d += this.length[at.edge];
+    }
+    return kind;
+  }
+
+  /** The next other street along a named one, which tells its two directions apart. */
+  towards(leg: Leg): string | null {
+    const name = this.edges[leg.edge].n;
+    if (!name) return null;
+    let at = leg;
+    for (let d = 0, n = 0; d < 1500 && n < 120; n++) {
+      d += this.length[at.edge];
+      const next = this.choose(at, null).leg;
+      if (next.edge === at.edge) return 'dead end';
+      const e = this.edges[next.edge];
+      if (e.n && e.n !== name) return `towards ${e.n}`;
+      at = next;
+    }
+    return null;
+  }
+
   nearest(x: number, z: number, accept: (e: Edge) => boolean = () => true): { edge: number; s: number; distance: number } {
     let best = { edge: 0, s: 0, distance: Infinity };
     this.edges.forEach((e, i) => {
@@ -101,6 +135,7 @@ export class RoadGraph {
 }
 
 const AHEAD = 45; // metres of route kept planned
+const SEARCH = 160; // metres ahead that an asked turn is looked for
 const LOCKED = 7; // no change of plan this close, or the path would jump
 const ROUND = 3.2; // corners are smoothed over this many metres each way
 
@@ -136,15 +171,39 @@ export class Route {
     this.plan();
   }
 
+  /** How many legs can no longer change, and the metres to the end of them. */
+  private locked() {
+    let d = -this.s, i = this.index;
+    while (i < this.legs.length && d < LOCKED) d += this.graph.length[this.legs[i++].edge];
+    return { count: i, d };
+  }
+
   ask(turn: Turn) {
     // The other direction cancels a waiting turn.
     this.turn = this.turn && turn && turn !== this.turn ? null : turn;
     // Forget the plan beyond what can no longer change.
-    let d = -this.s, i = this.index;
-    while (i < this.legs.length && d < LOCKED) d += this.graph.length[this.legs[i++].edge];
-    this.legs.length = i;
+    this.legs.length = this.locked().count;
     this.pendingAt = -1;
     this.plan();
+  }
+
+  /** The turn that asking for this side would take now, found the same way as `plan` finds it. */
+  offer(side: 'left' | 'right'): Offer | null {
+    const start = this.locked();
+    let d = start.d, last = this.legs[start.count - 1];
+    for (let n = 0; d < SEARCH && n < 200; n++) {
+      const { leg, turned } = this.graph.choose(last, side, this.visits);
+      if (turned) return { to: this.graph.leadsTo(leg), towards: this.graph.towards(leg), distance: Math.max(0, d) };
+      last = leg;
+      d += Math.max(0.5, this.graph.length[leg.edge]);
+    }
+    return null;
+  }
+
+  /** Where the asked turn leads, once a place for it is found. */
+  get turnTo(): Omit<Offer, 'distance'> | null {
+    const leg = this.legs[this.pendingAt];
+    return leg ? { to: this.graph.leadsTo(leg), towards: this.graph.towards(leg) } : null;
   }
 
   turnBack() {
@@ -173,7 +232,7 @@ export class Route {
     let d = -this.s;
     for (let i = this.index; i < this.legs.length; i++) d += this.graph.length[this.legs[i].edge];
     // Look further for a turn that has been asked for, so the sign can show it early.
-    while (d < AHEAD || (this.turn && this.pendingAt < 0 && d < 160)) {
+    while (d < AHEAD || (this.turn && this.pendingAt < 0 && d < SEARCH)) {
       const { leg, turned } = this.graph.choose(this.legs[this.legs.length - 1], this.pendingAt < 0 ? this.turn : null, this.visits);
       if (turned) this.pendingAt = this.legs.length;
       this.legs.push(leg);

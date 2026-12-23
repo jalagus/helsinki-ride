@@ -12,6 +12,11 @@ export function inRing(x: number, z: number, ring: readonly (readonly [number, n
   return inside;
 }
 
+/** Roads lie this far below the pavements beside them. */
+const KERB = 0.11;
+const CELL = 2; // metres in the grid of kerb heights
+const isRoad = (s: number) => s === 1 || s === 16;
+
 const APPROACH = 5; // metres at each end where a deck lies on the ground
 
 /**
@@ -37,12 +42,45 @@ export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges'>> }) {
     this.half = data.world.half;
     this.boxes = data.world.bridges.map((b) => {
       const xs = b.o.map((p) => p[0]), zs = b.o.map((p) => p[1]);
       return { b, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
     });
+    this.kerbs = this.lowerKerbs();
+  }
+  private kerbs: Float32Array;
+
+  /** Kerbs sink to nothing where paths and driveways meet the road, and at bridges. */
+  private lowerKerbs() {
+    const { world: { edges = [], bridges } } = this.data, n = (2 * this.half) / CELL, near = new Float32Array(n * n).fill(99);
+    const drop = (x: number, z: number, wide: number) => {
+      const i0 = Math.floor((x + this.half) / CELL), j0 = Math.floor((z + this.half) / CELL);
+      for (let j = Math.max(0, j0 - 6); j <= Math.min(n - 1, j0 + 6); j++) for (let i = Math.max(0, i0 - 6); i <= Math.min(n - 1, i0 + 6); i++) {
+        const d = Math.hypot((i + 0.5) * CELL - this.half - x, (j + 0.5) * CELL - this.half - z) - wide;
+        if (d < near[j * n + i]) near[j * n + i] = d;
+      }
+    };
+    const walk = (p: readonly (readonly number[])[], step: number, visit: (x: number, z: number) => void) => {
+      for (let i = 1; i < p.length; i++) {
+        const [ax, az] = p[i - 1], [bx, bz] = p[i], k = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step));
+        for (let q = 0; q < k; q++) visit(ax + ((bx - ax) * q) / k, az + ((bz - az) * q) / k);
+      }
+    };
+    for (const e of edges) {
+      let was = -1;
+      walk(e.p, 0.5, (x, z) => { const now = isRoad(this.surface(x, z)) ? 1 : 0; if (was >= 0 && now !== was) drop(x, z, e.w * 0.4); was = now; });
+    }
+    for (const b of bridges) walk([...b.o, b.o[0]], 2, (x, z) => drop(x, z, 2));
+    return near.map((d) => { const t = Math.max(0, Math.min(1, (d - 0.5) / 6.5)); return KERB * t * t * (3 - 2 * t); });
+  }
+
+  /** How far a road at this point lies below the ground around it. */
+  sunk(x: number, z: number): number {
+    const n = (2 * this.half) / CELL, u = Math.max(0, Math.min(n - 1.001, (x + this.half) / CELL - 0.5)), v = Math.max(0, Math.min(n - 1.001, (z + this.half) / CELL - 0.5));
+    const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = this.kerbs;
+    return (k[j * n + i] * (1 - a) + k[j * n + i + 1] * a) * (1 - b) + (k[(j + 1) * n + i] * (1 - a) + k[(j + 1) * n + i + 1] * a) * b;
   }
 
   /** Terrain height. Uses the same triangles as the ground mesh, so wheels touch it exactly. */
@@ -74,8 +112,8 @@ export class Terrain {
   /** What a rider at height `y` stands on: the deck if they are on it, or the ground below it. */
   ride(x: number, z: number, y: number): number {
     const deck = this.deck(x, z);
-    const ground = this.ground(x, z);
-    return deck != null && deck <= y + 1.5 && (deck > ground || this.surface(x, z) === WATER) ? deck : ground;
+    const here = this.surface(x, z), ground = this.ground(x, z) - (isRoad(here) ? this.sunk(x, z) : 0);
+    return deck != null && deck <= y + 1.5 && (deck > ground || here === WATER) ? deck : ground;
   }
 
   surface(x: number, z: number): number {

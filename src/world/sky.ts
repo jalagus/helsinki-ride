@@ -2,7 +2,7 @@
 // the air plus ray-marched clouds. Ambient light, haze and the sea all read
 // the same panorama, so everything agrees on the weather.
 import * as THREE from 'three';
-import { SunLight } from 'three/addons/lights/SunLight.js';
+import { sunLight } from './sunShadow';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 export type TimeOfDay = 'morning' | 'day' | 'evening';
@@ -14,9 +14,9 @@ export interface Look {
   ambient: number; exposure: number; haze: number; windows: number; clouds: number; shafts: number;
 }
 export const LOOKS: Record<TimeOfDay, Look> = {
-  morning: { azimuth: 100, height: 20, sun: '#ffecd6', power: 9.0, ambient: 1.25, exposure: 1.2, haze: 0.00042, windows: 0.25, clouds: 0.32, shafts: 0.5 },
-  day: { azimuth: 205, height: 44, sun: '#fff1dc', power: 9.0, ambient: 1.05, exposure: 0.94, haze: 0.00016, windows: 0, clouds: 0.33, shafts: 0.15 },
-  evening: { azimuth: 292, height: 8, sun: '#ffd3ac', power: 8.0, ambient: 1.4, exposure: 1.3, haze: 0.00034, windows: 1.6, clouds: 0.36, shafts: 0.7 },
+  morning: { azimuth: 100, height: 20, sun: '#ffecd6', power: 9.0, ambient: 2.0, exposure: 1.2, haze: 0.00042, windows: 0.25, clouds: 0.32, shafts: 0.5 },
+  day: { azimuth: 205, height: 44, sun: '#fff1dc', power: 9.0, ambient: 1.3, exposure: 0.88, haze: 0.00016, windows: 0, clouds: 0.33, shafts: 0.15 },
+  evening: { azimuth: 292, height: 8, sun: '#ffd3ac', power: 8.0, ambient: 2.5, exposure: 1.3, haze: 0.00034, windows: 1.6, clouds: 0.36, shafts: 0.7 },
 };
 
 /** Panorama lookup, shared by everything that needs the sky's colour. Finer towards the horizon. */
@@ -128,7 +128,7 @@ const PANORAMA = `
 
 export class Sky {
   readonly group = new THREE.Group();
-  readonly sun = new SunLight();
+  readonly sun = sunLight();
   readonly panorama: THREE.WebGLRenderTarget;
   readonly dir = new THREE.Vector3();
   look: Look = LOOKS.day;
@@ -162,8 +162,7 @@ export class Sky {
     this.dome.frustumCulled = false;
     this.sun.castShadow = true;
     this.sun.shadow.bias = -0.00012;
-    this.sun.shadow.normalBias = 0.05;
-    this.sun.shadow.radius = 2.2;
+    this.sun.shadow.normalBias = 0.022;
     this.group.add(this.dome, this.sun);
     scene.add(this.group);
   }

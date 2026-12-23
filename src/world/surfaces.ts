@@ -1,6 +1,11 @@
 // Ground surfaces: class numbers shared with tools/map/build.py, and the
 // material that paints them. Everything is computed; there are no image files.
 import * as THREE from 'three';
+import { LAYER, SHADED, SURFACE_GLSL, type Layer, type SurfaceTextures } from './textures';
+
+/** Shared by every material that shows relief. `uDeep` 1 = full depth, 0 = flat. */
+export interface SurfaceUniforms { uColour: THREE.IUniform; uRelief: THREE.IUniform; uSun: THREE.IUniform; uDeep: THREE.IUniform<number> }
+export const surfaceUniforms = (t: SurfaceTextures, sun: THREE.Vector3): SurfaceUniforms => ({ uColour: { value: t.colour }, uRelief: { value: t.relief }, uSun: { value: sun }, uDeep: { value: 1 } });
 
 export const SURFACES = [
   'yard', 'road', 'path', 'cobble', 'paver', 'gravel', 'lawn', 'meadow', 'forest', 'rock', 'sand', 'plants',
@@ -74,99 +79,74 @@ export const GREEN_GLSL = `
     return c;
   }`;
 
-export function groundMaterial(noise: THREE.Texture): THREE.MeshStandardMaterial {
+/** Which texture each surface class shows. */
+const LOOKS_LIKE: Layer[] = ['turf', 'asphalt', 'asphalt', 'cobble', 'paver', 'gravel', 'turf', 'turf', 'litter', 'rock', 'sand', 'litter', 'granite', 'asphalt', 'turf', 'planks', 'asphalt', 'asphalt'];
+
+export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+  const shaded = SHADED('gLit', 'gOpen');
   m.onBeforeCompile = (s) => {
-    s.uniforms.uNoise = { value: noise };
-    s.uniforms.uColours = { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) };
+    Object.assign(s.uniforms, look, { uNoise: { value: noise }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) } });
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aClass; flat varying int vClass; varying vec3 vW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvClass = int(aClass + 0.5); vW = (modelMatrix * vec4(position, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nattribute float aClass; flat varying int vClass; varying vec3 vW, vWn;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvClass = int(aClass + 0.5); vW = (modelMatrix * vec4(position, 1.0)).xyz; vWn = normal;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        flat varying int vClass; varying vec3 vW;
-        uniform sampler2D uNoise; ${GREEN_GLSL}
-        // Joints between stones of size s, softened as they shrink on screen.
-        float joints(vec2 p, vec2 s, float w, out vec2 id) {
-          p.x += step(1.0, mod(p.y / s.y, 2.0)) * s.x * 0.5;
-          id = floor(p / s);
-          vec2 f = abs(fract(p / s) - 0.5) * s, fw = fwidth(vW.xz) + 0.0005;
-          vec2 e = smoothstep(s * 0.5 - w - fw, s * 0.5 - w * 0.3 + fw, f);
-          return max(e.x, e.y) * clamp(1.0 - max(fw.x, fw.y) * 2.5 / min(s.x, s.y), 0.0, 1.0);
-        }
+        flat varying int vClass; varying vec3 vW, vWn;
+        uniform sampler2D uNoise; ${GREEN_GLSL} ${SURFACE_GLSL}
+        const int LOOK[${SURFACES.length}] = int[${SURFACES.length}](${LOOKS_LIKE.map((l) => LAYER[l]).join(', ')});
         /** Thin wandering lines where a noise field crosses its middle. */
         float cracks(vec2 p, float w) {
-          vec2 q = p + (texture2D(uNoise, p * 0.09).rg - 0.5) * 2.2;
-          float n = texture2D(uNoise, q * 0.021).g - 0.5, l = abs(n) / (fwidth(n) + 1e-5);
-          return smoothstep(w, 0.0, abs(n)) * smoothstep(0.52, 0.66, texture2D(uNoise, p * 0.0091 + 0.21).g) * smoothstep(60.0, 12.0, length(vViewPosition)) * step(0.0, l);
+          vec2 q = p + (texture2D(uNoise, p * 0.09).rg - 0.5) * 0.9 + (texture2D(uNoise, p * 0.7).rg - 0.5) * 0.07;
+          float n = texture2D(uNoise, q * 0.0085).g - 0.5;
+          return smoothstep(w, w * 0.3, abs(n)) * smoothstep(0.60, 0.70, texture2D(uNoise, p * 0.0091 + 0.21).g) * smoothstep(45.0, 8.0, length(vViewPosition));
         }
-        float gRough, gHeight;`)
+        float gRough, gLit = 1.0, gOpen = 1.0; vec3 gNormal;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
-          vec2 p = vW.xz, id;
-          vec4 big = texture2D(uNoise, p * 0.006), mid = texture2D(uNoise, p * 0.045 + 0.37), fine = texture2D(uNoise, p * 0.31), grain = texture2D(uNoise, p * 1.7), grit = texture2D(uNoise, p * 6.3 + 0.13);
-          vec3 c = uColours[vClass];
-          gRough = 0.95; gHeight = 0.0;   // height in metres; only its slope matters
-          bool green = vClass == 0 || vClass == 6 || vClass == 7 || vClass == 8 || vClass == 11 || vClass == 14;
-          if (vClass == 1 || vClass == 2 || vClass == 13) {
-            // Asphalt: stone chips in worn binder, stains, patches and cracks.
-            float chip = smoothstep(0.55, 0.8, grit.a * 0.5 + grit.b * 0.5);
-            c *= 0.84 + 0.20 * mid.r + 0.16 * (big.r - 0.5) + 0.12 * (fine.g - 0.5) + 0.20 * (grain.b - 0.5) + 0.16 * (grit.b - 0.5);
-            c = mix(c, vec3(0.36, 0.35, 0.33), chip * 0.30);
-            float patchy = smoothstep(0.58, 0.60, texture2D(uNoise, p * 0.013 + 0.7).g), stain = smoothstep(0.60, 0.78, texture2D(uNoise, p * 0.052 + 0.11).g);
-            c *= (1.0 - 0.10 * patchy) * (1.0 - 0.16 * stain);
-            float crack = cracks(p, 0.0042);
-            c *= 1.0 - 0.60 * crack;
-            gRough = 0.86 - 0.16 * patchy - 0.10 * stain; gHeight = 0.0016 * grit.b + 0.0012 * grain.b - 0.004 * crack;
-          } else if (vClass == 3) {
-            float j = joints(p, vec2(0.13, 0.11), 0.014, id); float tone = texture2D(uNoise, id * 0.0371).a;
-            c *= (0.72 + 0.55 * tone) * (0.88 + 0.24 * mid.r) * (0.92 + 0.2 * (grain.b - 0.5));
-            c = mix(c, vec3(0.10, 0.095, 0.08), j * 0.75);
-            gRough = 0.8; gHeight = -0.010 * j + 0.004 * tone + 0.002 * grain.b;
-          } else if (vClass == 4) {
-            float j = joints(p, vec2(0.42, 0.28), 0.008, id); float tone = texture2D(uNoise, id * 0.0371).a;
-            c *= (0.86 + 0.22 * tone) * (0.84 + 0.28 * mid.r) * (0.95 + 0.2 * (grain.b - 0.5));
-            c = mix(c, vec3(0.13, 0.125, 0.11), j * 0.65);
-            gRough = 0.85; gHeight = -0.005 * j + 0.002 * tone + 0.0008 * grit.b;
-          } else if (vClass == 5) {
-            c *= 0.72 + 0.28 * mid.r + 0.30 * (grain.a - 0.5) + 0.35 * (grit.b - 0.5) + 0.3 * (grit.a - 0.5) + 0.15 * big.r;
-            gHeight = 0.004 * grit.b + 0.004 * grain.b + 0.002 * grit.a;
-          } else if (green) {
-            c = greenColour(vClass, big, mid, fine, grain) * 0.92;
-            if (vClass == 8) c = mix(c, vec3(0.105, 0.075, 0.045) * (0.7 + 0.8 * grain.b + 0.4 * grit.a), smoothstep(0.40, 0.62, fine.r));
-            if (vClass == 0) c = mix(c, vec3(0.30, 0.25, 0.18) * (0.75 + 0.5 * grain.b), smoothstep(0.54, 0.66, mid.r) * 0.6);
-            gRough = 1.0; gHeight = 0.016 * grain.b + 0.012 * grit.b;
+          vec3 N = normalize(vWn), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0);
+          if (abs(N.y) < 0.6) { T = normalize(vec3(N.z, 0.0, -N.x)); B = vec3(0.0, 1.0, 0.0); }
+          vec2 p = vec2(dot(vW, T), dot(vW, B)); vec2 px = dFdx(p), py = dFdy(p);
+          vec3 eye = normalize(vW - cameraPosition), e = vec3(dot(eye, T), dot(eye, B), abs(dot(eye, N))), sun = vec3(dot(uSun, T), dot(uSun, B), dot(uSun, N));
+          float away = length(vW - cameraPosition);
+          int layer = LOOK[vClass]; bool laid = vClass == 3 || vClass == 4 || vClass == 15;
+          vec4 roam = texture2D(uNoise, p * 0.017 + 0.63);
+          Surf s = readSurface(layer, p, px, py, e, sun, away, vec2(laid ? -1.0 : roam.r));
+          p += s.shift;
+          vec4 big = texture2D(uNoise, p * 0.006), mid = texture2D(uNoise, p * 0.045 + 0.37), fine = texture2D(uNoise, p * 0.31), grain = texture2D(uNoise, p * 1.7);
+          vec3 c = s.colour; float rough = s.rough;
+          if (layer == ${LAYER.asphalt} && vClass != 17) {
+            c *= vClass == 1 ? vec3(0.98, 1.03, 1.08) : vec3(1.26, 1.30, 1.32);
+            c *= 0.78 + 0.26 * mid.r + 0.30 * (big.r - 0.5) + 0.16 * (fine.g - 0.5);
+            // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.
+            float stain = smoothstep(0.55, 0.85, texture2D(uNoise, p * 0.052 + 0.11).g), fresh = smoothstep(0.62, 0.66, texture2D(uNoise, p * 0.0075 + 0.7).g);
+            c *= (1.0 - 0.16 * stain) * (1.0 - 0.12 * fresh); rough -= 0.10 * stain;
+            float crack = cracks(p, 0.0022); c *= 1.0 - 0.55 * crack;
+            if (vClass == 16) {
+              // Paint sits on the stones and has worn off their neighbours.
+              float worn = smoothstep(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.22 - 0.10);
+              c = mix(c, vec3(0.66, 0.66, 0.64) * (0.80 + 0.20 * grain.b), worn * 0.95); rough = mix(rough, 0.62, worn); s.normal.xy *= 0.7;
+            }
+          } else if (vClass == 17) { c = uColours[17] * (0.55 + 0.9 * s.height) * (0.85 + 0.25 * mid.r); }
+          else if (layer == ${LAYER.turf} || vClass == 11) {
+            // The texture gives the blades, the shared colour gives the lawn its overall tone.
+            vec3 tone = greenColour(vClass, big, mid, fine, grain), own = c / max(dot(c, vec3(0.3, 0.6, 0.1)), 0.02);
+            float light = clamp(dot(c, vec3(0.3, 0.6, 0.1)) / 0.115, 0.0, 2.2);
+            c = mix(tone, own * dot(tone, vec3(0.3, 0.6, 0.1)), 0.35) * mix(1.0, light, 0.9 - 0.5 * smoothstep(6.0, 40.0, away)) * 0.92;
+            if (vClass == 0) c = mix(c, vec3(0.20, 0.155, 0.105) * (0.5 + s.height), smoothstep(0.54, 0.66, mid.r) * 0.7);
+            rough = 1.0;
+          } else if (vClass == 8) {
+            c *= 0.85 + 0.5 * mid.r; c = mix(c, uColours[8] * (0.4 + s.height), smoothstep(0.45, 0.65, mid.g) * 0.55);
           } else if (vClass == 9) {
-            // Bedrock: broad smooth swells, darker seams, lichen and moss.
-            float strata = texture2D(uNoise, p * vec2(0.03, 0.12)).g, seam = smoothstep(0.035, 0.0, abs(texture2D(uNoise, p * vec2(0.055, 0.02) + 0.3).g - 0.5));
-            c *= 0.66 + 0.42 * strata + 0.25 * mid.r + 0.2 * (fine.b - 0.5) + 0.22 * (grain.b - 0.5);
-            c = mix(c, c * vec3(1.12, 0.96, 0.88), smoothstep(0.5, 0.7, big.g));
-            c *= 1.0 - 0.45 * seam;
-            c = mix(c, vec3(0.42, 0.43, 0.34), smoothstep(0.62, 0.72, grain.g * 0.5 + fine.g * 0.5) * 0.5);
-            c = mix(c, vec3(0.085, 0.12, 0.035) * (0.7 + 0.7 * grain.b), smoothstep(0.52, 0.66, mid.g * 0.5 + big.r * 0.5) * 0.85);
-            gRough = 0.85; gHeight = 0.09 * mid.r + 0.035 * fine.b + 0.006 * grain.b - 0.02 * seam;
-          } else if (vClass == 10) {
-            c *= 0.86 + 0.16 * mid.r + 0.12 * (grain.b - 0.5) + 0.12 * (grit.a - 0.5);
-            gHeight = 0.05 * fine.b + 0.016 * texture2D(uNoise, p * vec2(0.9, 0.5)).g + 0.0015 * grit.b;
-          } else if (vClass == 15) {
-            float j = joints(p, vec2(3.0, 0.14), 0.007, id); float grainy = texture2D(uNoise, vec2(p.x * 0.35, p.y * 5.0)).b;
-            c *= (0.72 + 0.4 * texture2D(uNoise, id * 0.0371).a) * (0.75 + 0.5 * grainy) * (1.0 - 0.75 * j);
-            gRough = 0.8; gHeight = -0.012 * j + 0.0015 * grainy;
-          } else if (vClass == 16) {
-            // Road paint, worn through to the asphalt in places.
-            float worn = smoothstep(0.40, 0.62, fine.b * 0.5 + grit.b * 0.35 + mid.g * 0.25);
-            c = mix(vec3(0.22), c, 0.35 + 0.65 * worn) * (0.9 + 0.12 * grain.b); gRough = 0.6; gHeight = 0.001 * grit.b;
-          } else if (vClass == 12) {
-            // Granite kerb stones, one metre each, lengthways whichever way they run.
-            vec2 dir = abs(dFdx(vW.xz)); c *= 0.80 + 0.25 * mid.r + 0.30 * (grit.a - 0.5) + 0.2 * (grit.b - 0.5) + 0.0 * dir.x;
-            gRough = 0.75; gHeight = 0.001 * grit.b;
-          } else {
-            c *= 0.85 + 0.25 * mid.r + 0.15 * (grain.b - 0.5) + 0.12 * (grit.b - 0.5); gHeight = 0.0015 * grit.b;
-          }
-          diffuseColor.rgb = max(c, 0.0);
+            c *= 0.72 + 0.55 * mid.r; c = mix(c, vec3(0.075, 0.105, 0.030) * (0.5 + 1.1 * grain.b), smoothstep(0.52, 0.64, mid.g * 0.55 + big.r * 0.45 + 0.10 * (0.5 - s.height)) * 0.9 * smoothstep(0.5, 0.8, N.y));
+          } else if (vClass == 12) { c *= 0.75 + 0.4 * mid.r; }
+          else { c *= 0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5); }
+          diffuseColor.rgb = max(c, 0.0); gRough = clamp(rough, 0.05, 1.0); gLit = s.lit; gOpen = mix(1.0, s.open, 0.9);
+          gNormal = normalize(N * s.normal.z + T * s.normal.x + B * s.normal.y);
         }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
-      .replace('#include <normal_fragment_maps>', BUMP('gHeight', '14.0', '70.0'));
+      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNormal, 0.0)).xyz);')
+      .replace('#include <lights_fragment_begin>', shaded.begin).replace('#include <lights_fragment_end>', shaded.end);
   };
   return m;
 }

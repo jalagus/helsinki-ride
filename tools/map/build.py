@@ -27,6 +27,7 @@ from shapely import STRtree, affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, shape
 from shapely.ops import linemerge, polygonize, substring, unary_union
 
+import facades
 from area import CACHE, E0, GRID, HALF, N0, OUT, TILE
 
 # Surface classes; the same numbers are used in src/world/surfaces.ts.
@@ -219,6 +220,21 @@ def osm_area_class(t):
 
 
 # ---- terrain -----------------------------------------------------------------------
+# Where the 2021 survey caught something that was not ground: the building site around Lauttis and the metro.
+FALSE_GROUND = [(42, -346, 168, -258)]
+
+
+def level(dem, x0, z0, x1, z1):
+    """Replace a rectangle with a smooth sheet stretched between its edges."""
+    a = dem[z0 + HALF:z1 + HALF, x0 + HALF:x1 + HALF]
+    h, w = a.shape
+    u, v = np.linspace(0, 1, w)[None, :], np.linspace(0, 1, h)[:, None]
+    side = a[:, :1] * (1 - u) + a[:, -1:] * u
+    ends = a[:1] * (1 - v) + a[-1:] * v
+    corners = (a[0, 0] * (1 - u) + a[0, -1] * u) * (1 - v) + (a[-1, 0] * (1 - u) + a[-1, -1] * u) * v
+    a[:] = ndimage.gaussian_filter(side + ends - corners, 4, mode="nearest")
+
+
 def terrain(sea):
     n = 2 * HALF
     dem = np.zeros((n, n), np.float32)
@@ -226,6 +242,8 @@ def terrain(sea):
         e, nn = map(int, p.stem.split("_"))
         col, row = e - (E0 - HALF), (N0 + HALF) - (nn + 800)
         dem[row:row + 800, col:col + 800] = tifffile.imread(p)
+    for r in FALSE_GROUND:
+        level(dem, *r)
     xs = np.arange(n) - HALF + 0.5
     shapely.prepare(sea)
     gx, gz = np.meshgrid(xs, xs)
@@ -466,9 +484,13 @@ FACADE = {"1": "concrete", "2": "brick", "3": "metal", "4": "stone", "5": "wood"
 def building_list(osm, land):
     named = [(t, g) for t, g in osm.areas if t.get("building") not in (None, "no")]
     tree = STRtree([g for _, g in named])
-    used, out, covered = set(), [], []
+    parts = [(t, g) for t, g in osm.areas if t.get("building:part") not in (None, "no") and "roof" != t.get("building:part")]
+    part_tree = STRtree([g for _, g in parts])
+    pages = facades.survey()
+    used, out, more, covered = set(), [], [], []
 
     def add(g, reg, t):
+        page = facades.match(pages.get(reg.get("c_kiinteistotunnus")), reg.get("katunimi_suomi"), reg.get("osoitenumero"), (reg.get("c_valmpvm") or "")[:4], t.get("name"))
         for p in polys(clean(g)):
             p = p.simplify(0.15)
             if p.area < 5 or not p.within(AREA):
@@ -503,13 +525,42 @@ def building_list(osm, land):
             if roof not in ("gabled", "hipped", "flat"):
                 roof = "gabled" if fill > 0.86 and not p.interiors and sides[0] < 17 and (
                     use in ("house", "cabin", "shed") or (use == "home" and 1900 < year < 1962)) else "flat"
+            if page.get("shape") and page["shape"] != "flat" and use in ("home", "house") and sides[0] < 19:
+                roof = page["shape"]
             if fill < 0.8 or p.interiors:
                 roof = "flat"
+            wall, colour = page.get("wall") or (FACADE.get(str(reg.get("c_julkisivu")), ""), t.get("building:colour"))
+            cover, cover_colour = page.get("roof") or ("", None)
+            fence, fence_colour = page.get("balcony") or ("", None)
+
+            # Wings and storeys of different heights, where someone has mapped them.
+            pieces = []
+            for i in part_tree.query(p, predicate="intersects"):
+                pt, pg = parts[i]
+                cut = [q.simplify(0.15) for q in polys(clean(pg.intersection(p))) if q.area > 6]
+                up = num(pt.get("height")) or num(pt.get("building:levels")) * per + 0.6
+                low = num(pt.get("min_height")) or num(pt.get("building:min_level")) * per
+                if up > low + 1.5 and up < height * 2 + 8:
+                    pieces += [(q, up, low, pt) for q in cut]
+            if roof != "flat" or sum(q.area for q, *_ in pieces) < 0.25 * p.area:
+                pieces = []
+            rest = clean(p.difference(unary_union([q.buffer(0.05) for q, *_ in pieces]))) if pieces else None
+            for q, up, low, pt in [(q, height, 0, t) for q in polys(rest) if q.area > 4 and q.buffer(-0.4).area > 1] + pieces if pieces else []:
+                more.append({
+                    "p": [[round(float(v), 2) for v in xy] for xy in np.array(q.exterior.coords)[:-1]],
+                    **({"i": [[[round(float(v), 2) for v in xy] for xy in np.array(r.coords)[:-1]] for r in q.interiors]} if q.interiors else {}),
+                    "h": round(up, 1), "f": max(1, round(up / per)), "u": use, "r": "flat", "y": year, "m": wall,
+                    **({"c": pt.get("building:colour") or colour} if pt.get("building:colour") or colour else {}),
+                    **({"lo": round(low, 1)} if low else {}), **({"n": t["name"]} if t.get("name") else {}),
+                })
+            if pieces:
+                continue
             out.append({
                 "p": [[round(float(v), 2) for v in xy] for xy in np.array(p.exterior.coords)[:-1]],
                 **({"i": [[[round(float(v), 2) for v in xy] for xy in np.array(r.coords)[:-1]] for r in p.interiors]} if p.interiors else {}),
                 "h": round(height, 1), "f": floors, "u": use, "r": roof, "y": year,
-                "m": FACADE.get(str(reg.get("c_julkisivu")), ""), **({"c": t["building:colour"]} if t.get("building:colour") else {}),
+                "m": wall, **({"c": colour} if colour else {}),
+                **({"k": [cover, cover_colour]} if cover else {}), **({"b": [fence, fence_colour]} if fence else {}),
                 **({"n": t["name"]} if t.get("name") else {}),
             })
 
@@ -529,7 +580,7 @@ def building_list(osm, land):
     for i, (t, g) in enumerate(named):
         if i not in used and len(seen.query(g, predicate="intersects")) == 0 and t.get("building") != "construction":
             add(g, {}, t)
-    return out, union(covered[:])
+    return out + more, union(covered[:])
 
 
 # ---- plants -----------------------------------------------------------------------

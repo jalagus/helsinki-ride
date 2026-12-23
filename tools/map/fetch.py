@@ -2,15 +2,21 @@
 
     uv run tools/map/fetch.py
 
-Sources: City of Helsinki (CC BY 4.0), OpenStreetMap contributors (ODbL).
+Sources: City of Helsinki (CC BY 4.0), OpenStreetMap contributors (ODbL), and facts about
+facades from the Helsinki City Museum's survey of Lauttasaari.
 """
 # /// script
 # requires-python = ">=3.11"
 # ///
+import json
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+import facades
 from area import BBOX, CACHE, OSM_BBOX
 
 GEO = "https://kartta.hel.fi/ws/geoserver/avoindata"
@@ -51,3 +57,21 @@ jobs.append((CACHE / "osm.json", "https://overpass-api.de/api/interpreter",
 with ThreadPoolExecutor(4) as pool:
     for line in pool.map(get, jobs):
         print(line)
+
+
+def page(name):
+    """One building's page in the survey; most properties have none."""
+    try:
+        return get((facades.DIR / f"{name}.htm", f"{facades.URL}{name}.htm", None))
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    finally:
+        time.sleep(0.05)
+
+
+register = json.loads((CACHE / "Rakennukset_alue_rekisteritiedot.json").read_text())["features"]
+plots = Counter(f["properties"]["c_kiinteistotunnus"] or "" for f in register)
+names = [f"{k.replace('-', '')}{n:03d}" for k, c in plots.items() if k[4:7] in ("031", "414") for n in range(1, min(c, 4) + 2)]
+with ThreadPoolExecutor(4) as pool:
+    print("survey pages:", sum(1 for line in pool.map(page, names) if line))
