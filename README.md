@@ -3,10 +3,46 @@
 A cycling game: ride around Helsinki on an indoor trainer, steering and
 acting with the Zwift Ride controllers.
 
-So far this is only the hardware side, carried over from Pedal
-(`~/dev/hobby/zwift-clone`): the app finds the trainer and controllers,
-connects, and shows live speed, power, cadence, gear and button presses on a
-bike-check screen. There is no game yet.
+A web app for Chrome or Edge on a laptop, using Web Bluetooth. Safari and
+Firefox do not support it.
+
+The first area is Lauttasaari, 3.2 by 3.2 km, built from open map data:
+streets, paths, buildings, trees, lamps, piers, shoreline and hills are where
+they are in reality. Facades, trees, the bike, the sky and everything else you
+see are generated in code; there are no asset files.
+
+## Playing
+
+Pick a starting place and pedal. Without a trainer the keyboard does it.
+
+| Keyboard | Ride controller | |
+|---|---|---|
+| W or ↑, Shift | pedals | Pedal, sprint |
+| Q | | Keep pedalling |
+| A / D or ← / → | left / right | Choose the next turn, or steer in free steering |
+| S or ↓ | down | Brake |
+| X | B | Turn back |
+| F | Y | Follow roads or steer freely |
+| C | Z or up | Camera |
+| M | | Map; click it to move there |
+| Esc or P | A | Pause |
+
+Connect the trainer and controllers on the Bike screen.
+
+## The map
+
+```bash
+uv run tools/map/fetch.py   # download the open data into tools/map/cache
+uv run tools/map/build.py   # write public/map (about 30 s)
+```
+
+`tools/map/area.py` sets the area. Sources: City of Helsinki open data
+(building, tree and street registers, 2021 elevation model; CC BY 4.0) and
+© OpenStreetMap contributors (ODbL). Keep both credits if this is published.
+
+Known simplifications: building heights are estimated from floor counts and
+volume, pedestrian tunnels are left out, and the ground is as it was measured
+in 2021, which leaves an odd mound by the metro station.
 
 ## What the game builds on
 
@@ -24,10 +60,13 @@ already solved, is in [docs/zwift-hardware.md](docs/zwift-hardware.md).
 ## Commands
 
 ```bash
-npm test            # protocol and physics tests
-npx tsc --noEmit
-npx expo lint
+npm install
+npm run dev         # http://localhost:5173
+npm test            # includes riding 60 km on the real map files
+npm run typecheck
+npm run lint
+npm run build       # static site in dist/
 ```
 
-Building and installing: see the end of `docs/zwift-hardware.md`. Bluetooth
-needs native code, so the app does not run in Expo Go.
+Bluetooth works only on `localhost` or HTTPS. Close other apps that are
+connected to the trainer or controllers first.

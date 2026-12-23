@@ -1,10 +1,9 @@
-import { base64ToBytes, bytesToBase64 } from '../src/ble/bytes';
 import { cadenceFromCrank, parsePowerMeasurement, wahooSetErg } from '../src/ble/cyclingPower';
 import { parseControlResponse, parseIndoorBikeData, setSimulation, setTargetPower } from '../src/ble/ftms';
 import { parseHeartRate } from '../src/ble/heartRate';
 import { decodeProtobuf } from '../src/ble/protobuf';
 import {
-  ShiftEdgeDetector, canVibrate, parseControllerMessage, zwiftKindFromManufacturerData,
+  ShiftEdgeDetector, canVibrate, parseControllerMessage, kindFromName,
   PadEdgeDetector, RIDE_BUTTON_BITS,
 } from '../src/ble/zwiftController';
 
@@ -14,16 +13,6 @@ const varint = (n: number) => {
   out.push(n);
   return out;
 };
-
-describe('base64', () => {
-  it('round-trips arbitrary bytes', () => {
-    for (const len of [0, 1, 2, 3, 4, 5, 17]) {
-      const b = Uint8Array.from({ length: len }, (_, i) => (i * 37 + 11) & 0xff);
-      expect(Array.from(base64ToBytes(bytesToBase64(b)))).toEqual(Array.from(b));
-      expect(bytesToBase64(b)).toBe(Buffer.from(b).toString('base64'));
-    }
-  });
-});
 
 describe('FTMS', () => {
   it('parses indoor bike data with speed, cadence, power', () => {
@@ -76,10 +65,10 @@ describe('protobuf', () => {
 });
 
 describe('Zwift controllers', () => {
-  it('identifies devices from manufacturer data', () => {
-    expect(zwiftKindFromManufacturerData(bytesToBase64([0x4a, 0x09, 0x09]))).toBe('click');
-    expect(zwiftKindFromManufacturerData(bytesToBase64([0x4a, 0x09, 0x08, 0x01]))).toBe('rideLeft');
-    expect(zwiftKindFromManufacturerData(bytesToBase64([0x4c, 0x00, 0x09]))).toBeNull();
+  it('identifies devices from their name', () => {
+    expect(kindFromName('Zwift Ride')).toBe('rideLeft');
+    expect(kindFromName('Zwift Click')).toBe('click');
+    expect(kindFromName(undefined)).toBe('unknown');
   });
 
   it('decodes Click v1: 0 = pressed', () => {

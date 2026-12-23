@@ -16,7 +16,10 @@ npm-debug.*
 *.pem
 .env*.local
 *.tsbuildinfo
-# Generated native projects (Continuous Native Generation: run `npx expo prebuild`)
+# Left over from the Android version (see docs/zwift-hardware.md)
 /android
 /ios
 *.apk
+
+# Downloaded map sources (tools/map/fetch.py)
+tools/map/cache/

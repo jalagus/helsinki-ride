@@ -1,0 +1,77 @@
+// Loads the map files made by tools/map/build.py.
+
+export interface Building {
+  /** Outline and holes, [x, z] in metres. */
+  p: [number, number][]; i?: [number, number][][];
+  /** Height to the eaves, floors, use, roof shape, year built, facade material. */
+  h: number; f: number; u: 'home' | 'house' | 'cabin' | 'shed' | 'work'; r: 'flat' | 'gabled' | 'hipped'; y: number; m: string;
+  c?: string; n?: string;
+}
+export interface Edge {
+  a: number; b: number; p: [number, number][];
+  /** OSM road kind, width, street name, bridge index, one-way for cars. */
+  k: string; w: number; n?: string; d?: number; o?: 1;
+}
+export interface Bridge {
+  o: [number, number][]; p: [number, number, number][]; m: Record<string, number[]>; big: 0 | 1;
+}
+export interface World {
+  half: number; grid: number; tile: number;
+  tiles: [number, number, [number, number, number, number, 0 | 1][]][];
+  buildings: Building[]; bridges: Bridge[]; nodes: [number, number][]; edges: Edge[];
+  trees: [number, number, 'pine' | 'spruce' | 'birch' | 'leaf' | 'bush', number][];
+  piers: [number, number][][]; lamps: [number, number, number][]; benches: [number, number, number][];
+  bins: [number, number][]; shelters: [number, number, number][];
+  barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail'; p: [number, number][]; h?: number }[];
+  stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
+  places: { n: string; x: number; z: number; k: string }[];
+  shore: [number, number][][];
+}
+export interface MapData {
+  world: World;
+  /** Terrain heights in metres on the grid, row by row from north-west. */
+  heights: Float32Array; size: number;
+  /** Surface class per square metre; WATER, or with SOLID set under buildings. */
+  surface: Uint8Array;
+  /** Mesh data that `world.tiles` points into. */
+  mesh: ArrayBuffer;
+}
+
+async function load(url: string, onBytes: (n: number) => void): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok || !res.body) throw new Error(`Could not load ${url} (${res.status})`);
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    onBytes(value.length);
+  }
+  const blob = new Blob(chunks);
+  // Some servers unpack .gz files on the way; look at the content instead of guessing.
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return blob.arrayBuffer();
+  return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
+const TOTAL_BYTES = 17_000_000; // about; only for the progress bar
+
+export async function loadMap(onProgress: (fraction: number) => void): Promise<MapData> {
+  let got = 0;
+  const bytes = (n: number) => { got += n; onProgress(Math.min(1, got / TOTAL_BYTES)); };
+  const base = import.meta.env.BASE_URL;
+  const [json, bin] = await Promise.all([load(`${base}map/world.json.gz`, bytes), load(`${base}map/ground.bin.gz`, bytes)]);
+  return parseMap(json, bin);
+}
+
+export function parseMap(json: ArrayBuffer, bin: ArrayBuffer): MapData {
+  const world = JSON.parse(new TextDecoder().decode(json)) as World;
+  const [size] = new Uint32Array(bin, 0, 1);
+  const raw = new Uint16Array(bin, 8, size * size);
+  const heights = Float32Array.from(raw, (v) => v / 500 - 5);
+  let at = 8 + raw.byteLength;
+  at += (4 - (at % 4)) % 4;
+  const cells = (2 * world.half) ** 2;
+  return { world, heights, size, surface: new Uint8Array(bin, at, cells), mesh: bin.slice(at + cells) };
+}

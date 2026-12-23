@@ -3,7 +3,6 @@
 // Constants and decoding are based on the open-source BikeControl project
 // (github.com/OpenBikeControl/bikecontrol, lib/bluetooth/devices/zwift/*):
 // bare "RideOn" handshake, unencrypted protobuf notifications.
-import { base64ToBytes } from './bytes';
 import { decodeProtobuf, firstInt, zigzag } from './protobuf';
 
 export const ZWIFT_SERVICE = '00000001-19ca-4651-86e5-fa29dcdd09d1';
@@ -28,28 +27,19 @@ export const canVibrate = (kind: ZwiftDeviceKind) =>
 export type ZwiftDeviceKind =
   | 'click' | 'clickV2' | 'playLeft' | 'playRight' | 'rideLeft' | 'rideRight' | 'unknown';
 
-const KIND_BY_BYTE: Record<number, ZwiftDeviceKind> = {
-  0x09: 'click',
-  0x0a: 'clickV2', // marked "unconfirmed" upstream
-  0x0b: 'clickV2',
-  0x02: 'playRight',
-  0x03: 'playLeft',
-  0x0e: 'playRight', // Play firmware 2
-  0x07: 'rideRight',
-  0x08: 'rideLeft',
-};
+/** Device type byte that follows the company id in the Ride right unit's advertisement. */
+export const RIDE_RIGHT_TYPE = 0x07;
 
 /**
- * Identify a Zwift controller from base64 manufacturer data as returned by
- * ble-plx. The layout is [companyId LE (2 bytes), deviceType, ...].
+ * Web Bluetooth does not reveal the advertised device type of the device the
+ * user picked, only its name. The Ride's left unit is the only one offered.
  */
-export function zwiftKindFromManufacturerData(b64?: string | null): ZwiftDeviceKind | null {
-  if (!b64) return null;
-  const d = base64ToBytes(b64);
-  if (d.length < 3) return null;
-  const company = d[0] | (d[1] << 8);
-  if (company !== ZWIFT_COMPANY_ID) return null;
-  return KIND_BY_BYTE[d[2]] ?? 'unknown';
+export function kindFromName(name?: string | null): ZwiftDeviceKind {
+  if (!name) return 'unknown';
+  if (/ride/i.test(name)) return 'rideLeft';
+  if (/play/i.test(name)) return 'playLeft';
+  if (/click/i.test(name)) return 'click';
+  return 'unknown';
 }
 
 export const Opcode = {
