@@ -17,9 +17,11 @@ export interface Edge {
 export interface Bridge {
   o: [number, number][]; p: [number, number, number][]; m: Record<string, number[]>; big: 0 | 1;
 }
+/** Outdoor stairs: middle of the foot and of the top as [x, z, height], width, number of steps. */
+export interface Stairs { a: [number, number, number]; b: [number, number, number]; w: number; n: number }
 export interface World {
   half: number; grid: number; tile: number;
-  tiles: [number, number, [number, number, number, number, 0 | 1][]][];
+  tiles: [number, number, [number, number, number, number, 0 | 1, 0 | 1][]][];
   buildings: Building[]; bridges: Bridge[]; nodes: [number, number][]; edges: Edge[];
   trees: [number, number, 'pine' | 'spruce' | 'birch' | 'leaf' | 'bush', number][];
   piers: [number, number][][]; lamps: [number, number, number][]; benches: [number, number, number][];
@@ -28,6 +30,11 @@ export interface World {
   stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
   places: { n: string; x: number; z: number; k: string }[];
   shore: [number, number][][];
+  /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
+  upper?: { o: [number, number][][]; h: [number, number][] };
+  stairs?: Stairs[];
+  /** Low walls and drops that stop people, as lines. */
+  block?: [number, number][][];
 }
 export interface MapData {
   world: World;

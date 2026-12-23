@@ -174,8 +174,9 @@ export class Rider {
       // Slide along the shore instead of stopping dead.
       const dry = (x: number, z: number) => !this.terrain.wet(x, z, this.y) && !this.terrain.wet(x + Math.sin(this.heading) * 0.7, z + Math.cos(this.heading) * 0.7, this.y);
       if (dry(this.x + dx, this.z + dz)) { this.x += dx; this.z += dz; } else if (dry(this.x + dx, this.z)) this.x += dx; else if (dry(this.x, this.z + dz)) this.z += dz;
+      // Walls do not count on a bridge, but they do from the moment the bike rolls off it.
       // Too narrow, or pushed into the water: stay. But someone who starts out squeezed may wriggle free.
-      if (solid && (this.settle(6) > Math.max(0.03, tight) || (this.terrain.wet(this.x, this.z, this.y) && !this.terrain.wet(was.x, was.z, this.y)))) { undo(); break; }
+      if ((solid || !this.terrain.onDeck(this.x, this.z, this.y)) && (this.settle(6) > Math.max(0.03, tight) || (this.terrain.wet(this.x, this.z, this.y) && !this.terrain.wet(was.x, was.z, this.y)))) { undo(); break; }
       was = { x: this.x, z: this.z, heading: this.heading };
     }
     const moved = Math.hypot(this.x - from.x, this.z - from.z);

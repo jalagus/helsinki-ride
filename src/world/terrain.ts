@@ -1,5 +1,5 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
-import type { Bridge, MapData } from './data';
+import type { Bridge, MapData, Stairs } from './data';
 import { rockRise, rockRoom } from './rock';
 import { WATER } from './surfaces';
 
@@ -44,15 +44,23 @@ export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs'>> }) {
     this.half = data.world.half;
     this.room = rockRoom(data.surface, 2 * this.half, ROCK);
     this.boxes = data.world.bridges.map((b) => {
       const xs = b.o.map((p) => p[0]), zs = b.o.map((p) => p[1]);
       return { b, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
     });
+    const { upper, stairs = [] } = data.world;
+    this.raised = new Map(upper?.h);
+    this.upper = (upper?.o ?? []).map((o) => { const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]); return { o, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
+    this.flights = stairs;
     this.kerbs = this.lowerKerbs();
   }
+  private upper: { o: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
+  private raised: Map<number, number>;
+  /** Outdoor stairs. */
+  readonly flights: Stairs[];
   private kerbs: Float32Array;
   private room: Uint8Array;
 
@@ -98,23 +106,41 @@ export class Terrain {
     return (k[j * n + i] * (1 - a) + k[j * n + i + 1] * a) * (1 - b) + (k[(j + 1) * n + i] * (1 - a) + k[(j + 1) * n + i + 1] * a) * b;
   }
 
-  /** Terrain height, with the shape of bare rock. */
-  ground(x: number, z: number): number { return this.survey(x, z) + this.rise(x, z); }
+  /** Is this point on ground that ends at a drop? */
+  level(x: number, z: number): 0 | 1 {
+    return this.upper.some((u) => x >= u.x0 && x <= u.x1 && z >= u.z0 && z <= u.z1 && inRing(x, z, u.o)) ? 1 : 0;
+  }
+
+  /** Height of the slope along stairs at this point, if there are any. */
+  private stair(x: number, z: number): number {
+    for (const { a, b, w } of this.flights) {
+      const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), t = ((x - a[0]) * dx + (z - a[1]) * dz) / (l * l);
+      if (t >= 0 && t <= 1.03 && Math.abs((x - a[0]) * dz - (z - a[1]) * dx) / l <= w / 2) return a[2] + (b[2] - a[2]) * Math.min(1, t);
+    }
+    return -Infinity;
+  }
+
+  /** Terrain height, with the shape of bare rock and the slope of stairs. */
+  ground(x: number, z: number): number { return Math.max(this.survey(x, z, this.level(x, z)) + this.rise(x, z), this.stair(x, z)); }
+
+  /** Height of the bare ground, taken from the upper or the lower side at a drop. */
+  side(x: number, z: number, level: 0 | 1): number { return this.survey(x, z, level) + this.rise(x, z); }
 
   /** The surveyed height. Uses the same triangles as the ground mesh, so wheels touch it exactly. */
-  private survey(x: number, z: number): number {
-    const { heights: h, size: n, world: { grid } } = this.data;
+  private survey(x: number, z: number, level: 0 | 1): number {
+    const { heights, size: n, world: { grid } } = this.data;
     const u = Math.max(0, Math.min(n - 1.001, (x + this.half) / grid));
     const v = Math.max(0, Math.min(n - 1.001, (z + this.half) / grid));
     const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
-    const a = h[j * n + i], b = h[j * n + i + 1], c = h[(j + 1) * n + i], d = h[(j + 1) * n + i + 1];
+    const k = j * n + i, up = level ? this.raised : undefined, h = (q: number) => up?.get(q) ?? heights[q];
+    const a = h(k), b = h(k + 1), c = h(k + n), d = h(k + n + 1);
     return fu > fv ? a + fu * (b - a) + fv * (d - b) : a + fv * (c - a) + fu * (d - c);
   }
 
   /** Smooth surface normal, written to `out` as x, y, z. */
-  normal(x: number, z: number, out: { x: number; y: number; z: number }) {
-    let dx = (this.survey(x + 3, z) - this.survey(x - 3, z)) / 6;
-    let dz = (this.survey(x, z + 3) - this.survey(x, z - 3)) / 6;
+  normal(x: number, z: number, out: { x: number; y: number; z: number }, level = this.level(x, z)) {
+    let dx = (this.survey(x + 3, z, level) - this.survey(x - 3, z, level)) / 6;
+    let dz = (this.survey(x, z + 3, level) - this.survey(x, z - 3, level)) / 6;
     if (this.surface(x, z) === ROCK) { dx += (this.rise(x + 0.3, z) - this.rise(x - 0.3, z)) / 0.6; dz += (this.rise(x, z + 0.3) - this.rise(x, z - 0.3)) / 0.6; }
     const l = Math.hypot(dx, 1, dz);
     out.x = -dx / l; out.y = 1 / l; out.z = -dz / l;

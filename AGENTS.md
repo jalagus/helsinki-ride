@@ -30,12 +30,15 @@ Run lint, typecheck and tests before declaring any task done.
 - Realism comes before frame rate: the owner has said smoothness on their M3 Pro
   is not a limit. Ultra is the default; keep Low and Medium light.
 - `textures.ts` paints the surface materials (colour, height, normals) on the GPU at
-  start. `landmarks.ts` holds buildings modelled by hand. `sunShadow.ts` patches
+  start. `landmarks.ts` holds buildings modelled by hand, `lauttis.ts` the shopping centre, `manor.ts` the manor and its garden. `sunShadow.ts` patches
   Three's sun shadow shader; recheck it when updating Three.
 - `daylight.ts` holds the clock: sun and moon position, and brightness by sun height. `Game.setHour` applies it;
   the sky is repainted one strip per frame. Lamps light the ground through a map (`lamplight.ts`), not real lights:
   materials added later must go through `Lamplight.reach`.
 - `rock.ts` shapes bare rock, `boulders.ts` scatters stones. `Terrain.ground()` includes the rock, so wheels and feet follow it.
+- The ground at Lauttis and at Lauttasaari manor has two levels, split at walls: `tools/map/lauttis.py` and `manor.py` hold the outline,
+  stairs and blocked lines, `Terrain.level()` tells which one a point is on. Use `Terrain.side()` right at the edge. Positions in
+  `lauttis.ts` and `manor.ts` must match. `shapes.ts` has the shared pieces for buildings modelled by hand.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
   `walker.ts` is the player on foot (E gets off the bike).

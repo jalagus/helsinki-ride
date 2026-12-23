@@ -5,10 +5,9 @@ import type { Building, World } from './data';
 import type { SurfaceUniforms } from './surfaces';
 import { LAYER, SHADED, SURFACE_GLSL } from './textures';
 import { landmark, stackLook } from './landmarks';
+import { STYLE, TEXTURE } from './styles';
 import { inRing, type Terrain } from './terrain';
 
-export const STYLE = { plain: 0, home: 1, work: 2, shop: 3, roof: 4, tile: 5, balcony: 6, metal: 7, glazed: 8, sheet: 9 };
-export const TEXTURE = { plaster: 0, brick: 1, concrete: 2, wood: 3, metal: 4, stone: 2, glass: 4, render: 5, pebble: 6, rock: 7, copper: 4, glassy: 8 } as Record<string, number>;
 
 const PALETTE = {
   plaster: ['#e6dcc4', '#eadfb8', '#dfd3bd', '#e9e6dc', '#d9c9a5', '#dccdc0', '#cfd2c8', '#e3cda8', '#d8d5cd'],
@@ -195,7 +194,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain) {
 }
 
 /** A slab with an upright front, a handrail, and sometimes glass up to the ceiling. */
-function balcony(m: Mesher, at: (u: number, o: number, h: number) => number[], u0: number, u1: number, out: number, what: string, front: THREE.Color, wall: THREE.Color, seed: number, closed: boolean) {
+export function balcony(m: Mesher, at: (u: number, o: number, h: number) => number[], u0: number, u1: number, out: number, what: string, front: THREE.Color, wall: THREE.Color, seed: number, closed: boolean) {
   const slab = new THREE.Color('#b9b6ad').lerp(wall, 0.35), plain = [STYLE.plain, 0, seed], rail = [STYLE.metal, 0, seed], dark = new THREE.Color('#3a3d3f');
   const brick = (a0: number, a1: number, o0: number, o1: number, h0: number, h1: number, c: THREE.Color, s: number[], ends = true) => {
     const L = a1 - a0, H = h1 - h0;

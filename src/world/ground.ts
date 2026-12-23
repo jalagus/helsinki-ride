@@ -4,7 +4,7 @@ import type { Bridge, MapData } from './data';
 import { refine } from './rock';
 import { deckHeight, type Terrain } from './terrain';
 
-const ROAD = 1, ROCK = 9, PAVER = 4, KERB = 12, PAINT = 16;
+const ROAD = 1, ROCK = 9, PAVER = 4, LAWN = 6, KERB = 12, PAINT = 16;
 
 /** One mesh per tile, so the ones out of view are skipped. */
 export function buildGround(data: MapData, terrain: Terrain, material: THREE.Material): THREE.Group {
@@ -14,23 +14,23 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
   for (const [x0, z0, parts] of data.world.tiles) {
     for (const r of rocks(data, x0, z0, parts, terrain, material)) group.add(r);
     const vertices = parts.reduce((s, p) => s + (p[0] === ROCK ? 0 : p[1]), 0);
-    const pos = new Float32Array(vertices * 3), nor = new Int8Array(vertices * 3), cls = new Uint8Array(vertices);
+    const pos = new Float32Array(vertices * 3), nor = new Int8Array(vertices * 3), cls = new Uint8Array(vertices), side = new Uint8Array(vertices);
     const idx = new Uint32Array(parts.reduce((s, p) => s + (p[0] === ROCK ? 0 : p[2]), 0));
     let v = 0, k = 0;
-    for (const [c, nv, ni, at, big] of parts) {
+    for (const [c, nv, ni, at, big, level] of parts) {
       if (c === ROCK) continue; // see rocks()
       const xz = new Uint16Array(data.mesh, at, nv * 2);
       const src = big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni);
       for (let i = 0; i < ni; i++) idx[k++] = src[i] + v;
       for (let i = 0; i < nv; i++, v++) {
         const x = x0 + (xz[i * 2] / 65535) * tile, z = z0 + (xz[i * 2 + 1] / 65535) * tile;
-        terrain.normal(x, z, n);
-        pos.set([x, terrain.ground(x, z) - (c === ROAD || c === PAINT ? terrain.sunk(x, z) : 0), z], v * 3);
+        terrain.normal(x, z, n, level);
+        pos.set([x, terrain.side(x, z, level) - (c === ROAD || c === PAINT ? terrain.sunk(x, z) : 0), z], v * 3);
         nor.set([n.x * 127, n.y * 127, n.z * 127], v * 3);
-        cls[v] = c;
+        cls[v] = c; side[v] = level;
       }
     }
-    const steps = kerbFaces(pos, cls, idx, terrain, x0, z0, tile);
+    const steps = kerbFaces(pos, cls, side, idx, terrain, x0, z0, tile);
     if (steps) { const m = steps.mesh(material); m.receiveShadow = true; group.add(m); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -41,20 +41,27 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  // Where the upper level ends without a wall, earth closes the small gap down to the lower one.
+  const cut = new Builder();
+  for (const rim of data.world.upper?.o ?? []) rim.forEach(([ax, az], i) => {
+    const [bx, bz] = rim[(i + 1) % rim.length], len = Math.hypot(bx - ax, bz - az), k = Math.ceil(len / 1.5), at = (s: number, level: 0 | 1) => { const x = ax + ((bx - ax) * s) / k, z = az + ((bz - az) * s) / k; return [x, terrain.side(x, z, level), z]; };
+    for (let s = 0; s < k; s++) if (at(s + 0.5, 1)[1] - at(s + 0.5, 0)[1] < 1.2) cut.quad(at(s, 1), at(s + 1, 1), at(s + 1, 0), at(s, 0), [(bz - az) / len, 0.2, -(bx - ax) / len], LAWN);
+  });
+  if (!cut.empty) group.add(cut.mesh(material));
   return group;
 }
 
 /** Bare rock as a finer mesh, bent to its real shape. */
 function rocks(data: MapData, x0: number, z0: number, parts: MapData['world']['tiles'][number][2], terrain: Terrain, material: THREE.Material): THREE.Mesh[] {
   const { tile } = data.world, n = { x: 0, y: 0, z: 0 };
-  return parts.filter((p) => p[0] === ROCK).map(([, nv, ni, at, big]) => {
+  return parts.filter((p) => p[0] === ROCK).map(([, nv, ni, at, big, level]) => {
     const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => (i % 2 ? z0 : x0) + (v / 65535) * tile);
     const idx = refine(xz, Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni)), 0.85), count = xz.length / 2;
     const pos = new Float32Array(count * 3), nor = new Int8Array(count * 3);
     for (let i = 0; i < count; i++) {
       const x = xz[i * 2], z = xz[i * 2 + 1];
-      terrain.normal(x, z, n);
-      pos.set([x, terrain.ground(x, z), z], i * 3); nor.set([n.x * 127, n.y * 127, n.z * 127], i * 3);
+      terrain.normal(x, z, n, level);
+      pos.set([x, terrain.side(x, z, level), z], i * 3); nor.set([n.x * 127, n.y * 127, n.z * 127], i * 3);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -68,7 +75,7 @@ function rocks(data: MapData, x0: number, z0: number, parts: MapData['world']['t
 }
 
 /** Upright kerb faces wherever a road's edge lies below what it borders. */
-function kerbFaces(pos: Float32Array, cls: Uint8Array, idx: Uint32Array, terrain: Terrain, x0: number, z0: number, tile: number): Builder | null {
+function kerbFaces(pos: Float32Array, cls: Uint8Array, side: Uint8Array, idx: Uint32Array, terrain: Terrain, x0: number, z0: number, tile: number): Builder | null {
   const near = (a: number, b: number) => Math.abs(a - b) < 0.02, road = (i: number) => cls[idx[i]] === ROAD || cls[idx[i]] === PAINT;
   // Road and paint triangles by square, to ask whether a point is still on the road.
   const S = 4, n = Math.ceil(tile / S) + 1, bins: number[][] = Array.from({ length: n * n }, () => []);
@@ -98,7 +105,7 @@ function kerbFaces(pos: Float32Array, cls: Uint8Array, idx: Uint32Array, terrain
     let nx = (b[2] - a[2]) / len, nz = -(b[0] - a[0]) / len;
     if (nx * (c[0] - a[0]) + nz * (c[2] - a[2]) < 0) { nx = -nx; nz = -nz; } // towards the road
     if (onRoad((a[0] + b[0]) / 2 - nx * 0.03, (a[2] + b[2]) / 2 - nz * 0.03)) continue;
-    const ha = terrain.ground(a[0], a[2]), hb = terrain.ground(b[0], b[2]);
+    const level = side[e[0]] ? 1 : 0, ha = terrain.side(a[0], a[2], level), hb = terrain.side(b[0], b[2], level);
     if (ha - a[1] < 0.004 && hb - b[1] < 0.004) continue;
     // A worn, rounded top edge, then the face.
     const at = (p: number[], y: number, o: number) => [p[0] + nx * o, y, p[2] + nz * o], up = 0.018;

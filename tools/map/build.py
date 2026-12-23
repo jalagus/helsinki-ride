@@ -15,6 +15,7 @@ import json
 import math
 import struct
 import time
+import itertools
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 
@@ -28,6 +29,8 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, shap
 from shapely.ops import linemerge, polygonize, substring, unary_union
 
 import facades
+import lauttis
+import manor
 from area import CACHE, E0, GRID, HALF, N0, OUT, TILE
 
 # Surface classes; the same numbers are used in src/world/surfaces.ts.
@@ -220,19 +223,28 @@ def osm_area_class(t):
 
 
 # ---- terrain -----------------------------------------------------------------------
-# Where the 2021 survey caught something that was not ground: the building site around Lauttis and the metro.
-FALSE_GROUND = [(42, -346, 168, -258)]
+MAPPED_WALLS = lauttis.MAPPED_WALLS.union(manor.MAPPED_WALLS)
+SITES = (lauttis, manor)  # places where the ground has two levels
+UPPER = unary_union([s.UPPER for s in SITES])
 
 
-def level(dem, x0, z0, x1, z1):
-    """Replace a rectangle with a smooth sheet stretched between its edges."""
+def split_level(dem, site):
+    """The two levels at a place as grids like the survey: where they start, the lower one, the upper one."""
+    r = site.EDGE.buffer(40).bounds
+    x0, z0, x1, z1 = (int(math.floor(v)) for v in r)
     a = dem[z0 + HALF:z1 + HALF, x0 + HALF:x1 + HALF]
-    h, w = a.shape
-    u, v = np.linspace(0, 1, w)[None, :], np.linspace(0, 1, h)[:, None]
-    side = a[:, :1] * (1 - u) + a[:, -1:] * u
-    ends = a[:1] * (1 - v) + a[-1:] * v
-    corners = (a[0, 0] * (1 - u) + a[0, -1] * u) * (1 - v) + (a[-1, 0] * (1 - u) + a[-1, -1] * u) * v
-    a[:] = ndimage.gaussian_filter(side + ends - corners, 4, mode="nearest")
+    gx, gz = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(z0, z1) + 0.5)
+    inside = lambda g: shapely.contains_xy(g, gx, gz)
+    upper, unsure = inside(site.UPPER), inside(site.UNSURE)
+
+    def only(ok):
+        near = ndimage.distance_transform_edt(~ok, return_distances=False, return_indices=True)
+        return ndimage.gaussian_filter(a[tuple(near)], 2)
+
+    low, high = only(~upper & ~unsure), only(upper & ~unsure)
+    # Under the building and close to it the survey shows its roof garden.
+    a[unsure] = np.where(upper, high, low)[unsure]
+    return (x0, z0), low, high
 
 
 def terrain(sea):
@@ -242,8 +254,7 @@ def terrain(sea):
         e, nn = map(int, p.stem.split("_"))
         col, row = e - (E0 - HALF), (N0 + HALF) - (nn + 800)
         dem[row:row + 800, col:col + 800] = tifffile.imread(p)
-    for r in FALSE_GROUND:
-        level(dem, *r)
+    levels = [(site, *split_level(dem, site)) for site in SITES]
     xs = np.arange(n) - HALF + 0.5
     shapely.prepare(sea)
     gx, gz = np.meshgrid(xs, xs)
@@ -254,7 +265,27 @@ def terrain(sea):
     dem = ndimage.gaussian_filter(dem, 1.6)
     k = np.arange(0, n + 1, GRID) - 0.5
     kz, kx = np.meshgrid(k, k, indexing="ij")
-    return ndimage.map_coordinates(dem, [kz, kx], order=1, mode="nearest"), dem
+    h = ndimage.map_coordinates(dem, [kz, kx], order=1, mode="nearest")
+    # Close to the walls every corner gets a height for each level; further away they are the same.
+    upper, stairs = {}, []
+    for site, (x0, z0), low, high in levels:
+        def at(g, x, z):
+            return float(ndimage.map_coordinates(g, [[z - z0 - 0.5], [x - x0 - 0.5]], order=1, mode="nearest")[0])
+        ex0, ez0, ex1, ez1 = (int(v) for v in site.EDGE.bounds)
+        for z in range(ez0 // GRID * GRID - 12, ez1 + 16, GRID):
+            for x in range(ex0 // GRID * GRID - 12, ex1 + 16, GRID):
+                w = min(1, max(0, (12 - site.EDGE.distance(Point(x, z))) / 5))
+                if w > 0:
+                    j, i = (z + HALF) // GRID, (x + HALF) // GRID
+                    upper[j * len(k) + i] = round(float(h[j, i] + (at(high, x, z) - h[j, i]) * w), 3)
+                    h[j, i] += (at(low, x, z) - h[j, i]) * w
+        for a, b, w, n in site.STAIRS:
+            if site.UPPER.buffer(0.3).contains(Point(b)):
+                ya, yb = at(low, *a), at(high, *b)
+            else:  # steps laid on a slope: just clear of the ground as it is drawn
+                ya, yb = (0.1 + float(ndimage.map_coordinates(h, [[(z + HALF) / GRID], [(x + HALF) / GRID]], order=1)[0]) for x, z in (a, b))
+            stairs.append({"a": [*a, round(ya, 2)], "b": [*b, round(yb, 2)], "w": w, "n": n})
+    return h, upper, stairs
 
 
 def height_at(h, x, z):
@@ -368,7 +399,10 @@ def tile_mesh(job):
     tris = np.concatenate([up, lo]).astype(float)
     cells = shapely.polygons(tris)
     out = {}
-    for cls, g in parts.items():
+    split = UPPER if UPPER.intersects(area) else None
+    for (cls, g), up in itertools.product(parts.items(), (0, 1) if split else (0,)):
+        if split:
+            g = clean(overlay(shapely.intersection if up else shapely.difference, g, split))
         found = []
         for p in polys(g):
             if p.area < 0.01:
@@ -388,7 +422,7 @@ def tile_mesh(job):
         if found:
             c = oriented(np.concatenate(found))
             if len(c):
-                out[cls] = c
+                out[cls, up] = c
     # The same surfaces as a 1 m grid, for collisions and the in-game map.
     px, pz = np.meshgrid(x0 + np.arange(TILE) + 0.5, z0 + np.arange(TILE) + 0.5)
     grid = np.full((TILE, TILE), WATER, np.uint8)
@@ -580,7 +614,14 @@ def building_list(osm, land):
     for i, (t, g) in enumerate(named):
         if i not in used and len(seen.query(g, predicate="intersects")) == 0 and t.get("building") != "construction":
             add(g, {}, t)
-    return out + more, union(covered[:])
+    # Lauttis is modelled by hand on one outline.
+    out, more = ([b for b in part if b.get("n") != "Lauttis" and not Point(b["p"][0]).buffer(0.5).within(Polygon(lauttis.PYLON).buffer(1))] for part in (out, more))
+    out.append({"p": lauttis.MALL, "h": 27, "f": 8, "u": "work", "r": "flat", "y": 2016, "m": "brick", "n": "Lauttis"})
+    out.append({"p": lauttis.PYLON, "h": 8, "f": 1, "u": "shed", "r": "flat", "y": 2016, "m": "metal", "n": "Lauttis sign"})
+    for b in out:
+        if any(Polygon(b["p"]).contains(Point(p)) for p in manor.SHAFTS):
+            b["n"] = "Länsimetron pystykuilu"
+    return out + more, union(covered + [lauttis.MALL_AREA])
 
 
 # ---- plants -----------------------------------------------------------------------
@@ -714,7 +755,7 @@ def main():
     osm = Osm()
     sea = union([g for _, g in load("Merialue_kantakartasta")]).intersection(AREA)
     land = AREA.difference(sea)
-    h, _ = terrain(sea)
+    h, upper, stairs = terrain(sea)
     say("terrain", h.shape, round(float(h.max()), 1), "m; land km2", round(land.area / 1e6, 2))
 
     decks = bridges(osm, h)
@@ -773,7 +814,7 @@ def main():
     on_ground = union([w for w in [road]]).difference(deck_all)
     paint = markings(osm, on_ground, deck_all)
     say("markings", len(paint))
-    layers = [(YARD, AREA)] + low + green + street_green + ways + hard + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
+    layers = [(YARD, AREA)] + low + green + street_green + ways + hard + [(PAVER, g) for g in lauttis.SQUARE] + [(GRAVEL, manor.GARDEN), (PAVER, manor.SLABS)] + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
     geoms = np.array([g for _, g in layers], dtype=object)
     tree = STRtree(geoms)
     jobs = []
@@ -792,10 +833,10 @@ def main():
     total = 0
     for x0, z0, meshes, _, _ in tiles:
         groups = []
-        for cls, tris in sorted(meshes.items()):
+        for (cls, up), tris in sorted(meshes.items()):
             v, idx = pack(tris, x0, z0, TILE)
             big = len(v) > 65535
-            groups.append([cls, len(v), len(idx), len(blob), int(big)])
+            groups.append([cls, len(v), len(idx), len(blob), int(big), up])
             blob += v.tobytes() + idx.astype(np.uint32 if big else np.uint16).tobytes()
             blob += b"\0" * (-len(blob) % 4)
             total += len(idx) // 3
@@ -809,6 +850,9 @@ def main():
     # The register and the road lines disagree by a metre here and there: nobody rides through a trunk.
     lines = STRtree([LineString(e["p"]) for e in edges])
     trees = [t for t in trees if t[2] == "bush" or not len(lines.query(Point(t[0], t[1]), predicate="dwithin", distance=0.9))]
+    trees = [t for t in trees if all(math.hypot(t[0] - x, t[1] - z) > 2 for x, z in lauttis.PLANTERS)]
+    trees += [[x, z, "pine", 2.6] for x, z in lauttis.PLANTERS]
+    trees += [[*t] for t in manor.TREES if all(u[2] == "bush" or math.hypot(u[0] - t[0], u[1] - t[1]) > 3 for u in trees)]
     say("trees and bushes", len(trees))
 
     surface = np.full((2 * HALF, 2 * HALF), WATER, np.uint8)
@@ -888,11 +932,11 @@ def main():
         n = q.interpolate(q.project(p))
         return [round(p.x, 1), round(p.y, 1), round(math.atan2(n.x - p.x, n.y - p.y), 2)]
 
-    barriers = []
+    barriers = [{"k": "hedge", "p": [list(p) for p in line], "h": h} for line, h in manor.HEDGES]
     for w in osm.ways:
         kind = w["t"].get("barrier")
         kind = {"retaining_wall": "wall", "guard_rail": "rail", "handrail": "rail"}.get(kind, kind)
-        if kind in ("fence", "hedge", "wall", "rail") and np.all(np.abs(w["pts"]) < HALF):
+        if kind in ("fence", "hedge", "wall", "rail") and np.all(np.abs(w["pts"]) < HALF) and not LineString(w["pts"]).within(MAPPED_WALLS):
             barriers.append({"k": kind, "p": w["pts"].tolist(), **({"h": num(w["t"]["height"])} if num(w["t"].get("height")) else {})})
 
     stacks = []
@@ -912,6 +956,7 @@ def main():
         "piers": [ring(p) for p in piers], "lamps": [facing(p) for p in lamps], "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p) for p in shelters],
         "barriers": barriers, "stacks": stacks, "places": places, "shore": shore,
+        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "block": lauttis.BLOCK + manor.BLOCK,
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "ground.bin.gz").write_bytes(gzip.compress(struct.pack("<II", *heights.shape) + heights.tobytes() + b"\0" * (-heights.nbytes % 4) + surface.tobytes() + bytes(blob), 9))

@@ -19,7 +19,7 @@ function fromWall([ax, az, bx, bz]: Cell['walls'][number], x: number, z: number)
 export class Obstacles {
   private cells = new Map<number, Cell>();
 
-  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'>, boulders: { x: number; z: number; r: number }[] = []) {
+  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block'>>, boulders: { x: number; z: number; r: number }[] = []) {
     for (const b of world.buildings) {
       if ((b.lo ?? 0) > HEADROOM) continue;
       const xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), rings = [b.p, ...(b.i ?? [])];
@@ -29,6 +29,10 @@ export class Obstacles {
         const [bx, bz] = r[(i + 1) % r.length];
         this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
       });
+    }
+    for (const line of world.block ?? []) for (let i = 1; i < line.length; i++) {
+      const [ax, az] = line[i - 1], [bx, bz] = line[i];
+      this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     }
     const post = (x: number, z: number, r: number) => this.cover(x - r, z - r, x + r, z + r, (c) => c.posts.push([x, z, r]));
     // Bushes give way.
