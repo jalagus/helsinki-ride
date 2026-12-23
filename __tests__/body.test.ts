@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CRANK, CRANK_LEN, leg } from '../src/game/body';
+import { ARM, armOf, CRANK, CRANK_LEN, leg, posture, type Doing } from '../src/game/body';
 import { ball, sculpt } from '../src/game/sculpt';
 
 describe('sculpt', () => {
@@ -28,5 +28,25 @@ describe('leg', () => {
       expect(l.knee.distanceTo(l.ankle)).toBeCloseTo(0.43, 2);
       expect(Math.hypot(l.shoe.y - 0.046 - CRANK.y, l.shoe.z + 0.05 - CRANK.z)).toBeCloseTo(CRANK_LEN, 3);
     }
+  });
+});
+
+describe('the rest of the body', () => {
+  const each = (f: (d: Doing) => void) => {
+    for (const stand of [0, 0.5, 1]) for (const hard of [0, 1]) for (const effort of [0, 1]) for (const steer of [-0.5, -0.15, 0, 0.15, 0.5]) for (let k = 0; k < 24; k++)
+      f({ angle: (k / 24) * Math.PI * 2, effort, hard, stand, steer, lean: steer, time: k * 1.7, breaths: k * 0.21 });
+  };
+  it('keeps the hands on the bars and the feet on the pedals', () => {
+    each((d) => {
+      const p = posture(d);
+      for (const side of [1, -1]) {
+        const a = armOf(p, side); expect(a.shoulder.distanceTo(a.hand), JSON.stringify(d)).toBeLessThan(ARM[0] + ARM[1]);
+        const l = leg(d.angle, side, p.hips); expect(l.hip.distanceTo(l.ankle), JSON.stringify(d)).toBeLessThan(0.879);
+      }
+    });
+  });
+  it('moves hips, chest and head with the pedals, the head least of all', () => {
+    const turn = (part: 'hips' | 'chest' | 'head') => { let lo = 9, hi = -9; for (let k = 0; k < 40; k++) { const e = posture({ angle: k * 0.157, effort: 1, hard: 0.5, stand: 0, steer: 0, lean: 0, time: 0, breaths: 0 })[part].elements, z = Math.atan2(e[1], e[0]); lo = Math.min(lo, z); hi = Math.max(hi, z); } return hi - lo; };
+    expect(turn('hips')).toBeGreaterThan(0.06); expect(turn('chest')).toBeGreaterThan(0.03); expect(turn('head')).toBeLessThan(turn('chest'));
   });
 });

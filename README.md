@@ -1,3 +1,5 @@
+<img src="public/favicon.svg" width="96" alt="" />
+
 # Helsinki Ride
 
 A cycling game: ride around Helsinki on an indoor trainer, steering and

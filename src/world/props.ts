@@ -140,7 +140,7 @@ export class Props {
   }
 
   /** Street lamps, 0 to 1. */
-  light(on: number) { this.bulbs.emissiveIntensity = on * 26; }
+  light(on: number) { this.bulbs.emissiveIntensity = on * 7; }
 
   update(x: number, z: number) {
     for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < c.range;

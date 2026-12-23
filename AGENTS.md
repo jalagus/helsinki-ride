@@ -32,9 +32,15 @@ Run lint, typecheck and tests before declaring any task done.
 - `textures.ts` paints the surface materials (colour, height, normals) on the GPU at
   start. `landmarks.ts` holds buildings modelled by hand. `sunShadow.ts` patches
   Three's sun shadow shader; recheck it when updating Three.
+- `daylight.ts` holds the clock: sun and moon position, and brightness by sun height. `Game.setHour` applies it;
+  the sky is repainted one strip per frame. Lamps light the ground through a map (`lamplight.ts`), not real lights:
+  materials added later must go through `Lamplight.reach`.
+- `rock.ts` shapes bare rock, `boulders.ts` scatters stones. `Terrain.ground()` includes the rock, so wheels and feet follow it.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.
+  Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
   `walker.ts` is the player on foot (E gets off the bike).
-  `body.ts` sculpts the rider from distance functions (`sculpt.ts`) and bends it with bones.
+  `body.ts` sculpts the rider from distance functions (`sculpt.ts`) and bends it with bones; `posture()` there decides how hips, back and head move, `armOf()` and `leg()` keep hands and feet in place.
+- The logo is `public/favicon.svg`, used for the tab, the main menu and the README.
 - `src/ui/`: menus, HUD, map and bike screens. `App.tsx` maps keys and pad.
 - Axes: x east, y up, z south, metres. Heading 0 is +z and grows to the left.
 - In dev, `window.game` is the running game.

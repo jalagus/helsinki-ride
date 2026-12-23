@@ -1,0 +1,94 @@
+// Loose boulders: along the shore, on the rocks and in the woods.
+import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { World } from './data';
+import { SURFACES, WATER } from './surfaces';
+import type { Terrain } from './terrain';
+
+/** Where the middle stands, half its size across, a turn, and which shape. */
+export interface Boulder { x: number; z: number; r: number; turn: number; shape: number }
+const SHAPES = 6, ROCK = SURFACES.indexOf('rock'), WILD = new Set([ROCK, SURFACES.indexOf('forest'), SURFACES.indexOf('meadow')]);
+
+export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
+  let seed = 77;
+  const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const out: Boulder[] = [];
+  const add = (x: number, z: number, r: number) => out.push({ x, z, r, turn: rand() * 6.283, shape: Math.floor(rand() * SHAPES) });
+  const wild = (x: number, z: number, r: number) => [0, 1, 2, 3, 4, 5].every((k) => { const s = terrain.surface(x + Math.cos(k * 1.047) * r, z + Math.sin(k * 1.047) * r); return s === WATER || WILD.has(s); });
+  // Natural shores: a broken line of stones, some of them in the water.
+  for (const ring of world.shore) for (let i = 1; i < ring.length; i++) {
+    const [ax, az] = ring[i - 1], [bx, bz] = ring[i], len = Math.hypot(bx - ax, bz - az), n = len / 1.5, most = Math.floor(n) + (rand() < n % 1 ? 1 : 0);
+    for (let k = 0; k < most; k++) {
+      const t = rand(), off = (rand() - 0.6) * 2.6, x = ax + (bx - ax) * t + ((bz - az) / len) * off, z = az + (bz - az) * t - ((bx - ax) / len) * off, r = 0.22 + 0.75 * rand() ** 2.6;
+      if (rand() < 0.6 && wild(x, z, 3) && terrain.ground(x, z) < 2.2) add(x, z, r);
+    }
+  }
+  // Left behind by the ice, in small groups.
+  const h = world.half - 20;
+  for (let k = 0; k < 26000; k++) {
+    const x = (rand() * 2 - 1) * h, z = (rand() * 2 - 1) * h, s = terrain.surface(x, z);
+    if (!WILD.has(s) || rand() < (s === ROCK ? 0.35 : 0.7) || !wild(x, z, 3)) continue;
+    const r = 0.25 + 0.95 * rand() ** 3;
+    add(x, z, r);
+    for (let q = 0; q < 3; q++) if (rand() < 0.45) { const a = rand() * 6.283, d = r * (1.3 + rand()), u = x + Math.cos(a) * d, w = z + Math.sin(a) * d; if (WILD.has(terrain.surface(u, w))) add(u, w, r * (0.25 + 0.3 * rand())); }
+  }
+  // Nothing on or beside a way that someone rides.
+  const taken = new Set<string>(), key = (x: number, z: number) => `${Math.floor(x / 3)},${Math.floor(z / 3)}`;
+  for (const e of world.edges) for (let i = 1; i < e.p.length; i++) {
+    const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 1.5);
+    for (let k = 0; k <= n; k++) for (const [u, w] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) taken.add(key(ax + ((bx - ax) * k) / n + u, az + ((bz - az) * k) / n + w));
+  }
+  return out.filter((b) => !taken.has(key(b.x, b.z)));
+}
+
+/** A ball cut by planes and roughened: split faces with worn edges. One metre in radius. */
+function stone(variant: number): THREE.BufferGeometry {
+  let seed = 991 * (variant + 1);
+  const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 5).deleteAttribute('normal').deleteAttribute('uv')), p = g.attributes.position, v = new THREE.Vector3();
+  const cuts = Array.from({ length: 11 }, () => ({ n: new THREE.Vector3(rand() * 2 - 1, rand() * 1.6 - 0.6, rand() * 2 - 1).normalize(), d: 0.58 + 0.3 * rand() }));
+  const waves = Array.from({ length: 9 }, (_, i) => ({ k: new THREE.Vector3(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).normalize().multiplyScalar(2.5 + i * 1.7), a: 0.055 / (1 + i * 0.5), f: rand() * 6.28 }));
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    let r = 1;
+    // A soft minimum, so that the edges between the cuts are rounded.
+    let sum = Math.exp(-14 * r);
+    for (const c of cuts) { const along = v.dot(c.n); if (along > 0.05) sum += Math.exp(-14 * (c.d / along)); }
+    r = -Math.log(sum) / 14;
+    for (const w of waves) r += w.a * Math.sin(v.dot(w.k) + w.f);
+    v.multiplyScalar(r);
+    p.setXYZ(i, v.x, v.y * 0.78, v.z);
+  }
+  g.computeVertexNormals();
+  g.setAttribute('aClass', new THREE.BufferAttribute(new Uint8Array(p.count).fill(ROCK), 1));
+  return g;
+}
+
+const CHUNK = 120;
+export class Boulders {
+  readonly group = new THREE.Group();
+  private chunks: { x: number; z: number; mesh: THREE.InstancedMesh }[] = [];
+  /** How far away they are drawn. */
+  reach = 260;
+
+  constructor(list: Boulder[], terrain: Terrain, material: THREE.Material) {
+    const shapes = Array.from({ length: SHAPES }, (_, i) => stone(i)), cells = new Map<string, Boulder[]>();
+    for (const b of list) { const k = `${Math.floor(b.x / CHUNK)},${Math.floor(b.z / CHUNK)},${b.shape}`, l = cells.get(k); if (l) l.push(b); else cells.set(k, [b]); }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    for (const [k, l] of cells) {
+      const [i, j, shape] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(shapes[shape], material, l.length);
+      l.forEach((b, n) => {
+        const low = terrain.surface(b.x, b.z) === WATER ? -0.15 : terrain.ground(b.x, b.z), wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1));
+        mesh.setMatrixAt(n, m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x) * 0.25, b.turn, Math.cos(b.z) * 0.25)), new THREE.Vector3(b.r * wide, b.r, b.r / wide)));
+      });
+      const grey = new THREE.Color();
+      l.forEach((b, n) => { const k = 0.42 + 0.3 * Math.abs(Math.sin(b.z * 5.3)); mesh.setColorAt(n, grey.setRGB(k, k * 0.97, k * 0.94)); });
+      mesh.computeBoundingSphere();
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.chunks.push({ x: (i + 0.5) * CHUNK, z: (j + 0.5) * CHUNK, mesh });
+      this.group.add(mesh);
+    }
+  }
+
+  update(x: number, z: number) { for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < this.reach; }
+}

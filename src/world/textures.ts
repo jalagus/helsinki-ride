@@ -6,8 +6,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 /** Width and height covered in metres, and depth from the highest to the lowest point. */
 const LAYERS = {
-  asphalt: [2, 2, 0.006], cobble: [1.44, 1.44, 0.028], paver: [1.68, 1.68, 0.012], gravel: [1.6, 1.6, 0.018], turf: [1.8, 1.8, 0.035], litter: [2, 2, 0.03],
-  rock: [5, 5, 0.12], sand: [2.4, 2.4, 0.03], planks: [2.24, 2.24, 0.016], granite: [1.2, 1.2, 0.004], brick: [2.16, 2.04, 0.012], render: [1.6, 1.6, 0.011],
+  asphalt: [2, 2, 0.011], cobble: [1.44, 1.44, 0.028], paver: [1.68, 1.68, 0.012], gravel: [1.6, 1.6, 0.018], turf: [1.8, 1.8, 0.035], litter: [2, 2, 0.03],
+  rock: [5, 5, 0.17], sand: [2.4, 2.4, 0.03], planks: [2.24, 2.24, 0.016], granite: [1.2, 1.2, 0.004], brick: [2.16, 2.04, 0.012], render: [1.6, 1.6, 0.011],
   smooth: [3, 3, 0.003], boards: [1.6, 3.2, 0.024], tiles: [2.4, 2.72, 0.055], felt: [3, 3, 0.006], seam: [2.4, 2.4, 0.03], pebble: [1.2, 1.2, 0.012],
 } as const;
 export type Layer = keyof typeof LAYERS;
@@ -104,7 +104,7 @@ const PATTERNS = `
     } else if (uLayer == ${LAYER.rock}) {
       // Ice-smoothed granite with cracks, lichen and coarse crystals.
       vec2 w = uv + 0.05 * vec2(vn(uv, vec2(4.0), 2.0), vn(uv, vec2(4.0), 6.0)); float swell = fbm(w, 3.0, 1.0), ridge = 1.0 - abs(2.0 * fbm(w, 5.0, 8.0) - 1.0);
-      vec3 cr = cells(w + 0.02 * fbm(uv, 12.0, 2.0), vec2(4.0, 3.0), 3.0, 1.0); float crack = smoothstep(0.030, 0.0, cr.y) * smoothstep(0.35, 0.6, vn(uv, vec2(6.0), 12.0));
+      vec3 cr = cells(w + 0.13 * vec2(fbm(uv, 6.0, 2.0), fbm(uv, 6.0, 41.0)), vec2(2.0, 3.0), 3.0, 1.0); float crack = smoothstep(0.012, 0.0, cr.y) * smoothstep(0.58, 0.72, vn(uv, vec2(5.0), 12.0));
       h = 0.55 * swell + 0.22 * ridge + 0.09 * fbm(uv, 40.0, 5.0) + 0.05 * cr.z + 0.02 * fine + 0.1; h -= 0.32 * crack;
       vec3 k = cells(uv, vec2(330.0), 2.0, 1.0);
       c = mix(vec3(0.235, 0.225, 0.215), vec3(0.40, 0.36, 0.335), fbm(uv, 7.0, 6.0)); c = mix(c, vec3(0.40, 0.29, 0.255), smoothstep(0.45, 0.75, fbm(uv, 4.0, 22.0)) * 0.6);
@@ -175,7 +175,7 @@ const PATTERNS = `
 
 const quad = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
-export interface SurfaceTextures { colour: THREE.Texture; relief: THREE.Texture }
+export interface SurfaceTextures { colour: THREE.Texture; relief: THREE.Texture; lumps: THREE.Texture }
 
 export function surfaceTextures(renderer: THREE.WebGLRenderer, size = 1024): SurfaceTextures {
   const array = () => {
@@ -217,8 +217,77 @@ export function surfaceTextures(renderer: THREE.WebGLRenderer, size = 1024): Sur
   });
   renderer.setRenderTarget(null);
   [make, first, second].forEach((m) => m.dispose()); draft.dispose(); pass.dispose();
-  return { colour: colour.texture, relief: relief.texture };
+  return { colour: colour.texture, relief: relief.texture, lumps: lumpTextures(renderer) };
 }
+
+/** Metres covered by one repeat of the larger relief. */
+const LUMP_SPAN = 8;
+/**
+ * Relief between the size of a stone and the size of a road: dents and worn
+ * patches, cracks, clods, split rock. Two channels of slope, height in metres, and
+ * how hollow each point is, 0 to 1.
+ */
+function lumpTextures(renderer: THREE.WebGLRenderer, size = 1024): THREE.Texture {
+  const out = new THREE.WebGLArrayRenderTarget(size, size, 4, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
+  out.texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const draft = new THREE.WebGLRenderTarget(size, size, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
+  const uniforms = { uLayer: { value: 0 }, uSpan: { value: new THREE.Vector2(LUMP_SPAN, LUMP_SPAN) }, uDraft: { value: draft.texture } };
+  const material = (fragmentShader: string) => new THREE.ShaderMaterial({ uniforms, vertexShader: quad, fragmentShader, depthTest: false, depthWrite: false });
+  const shape = material(`${PATTERNS}
+    void main() {
+      vec2 uv = vUv; float h = 0.0, low = 0.0;
+      if (uLayer == 0) {
+        // Rolled asphalt: slightly wavy, with coarser places where the binder has gone, and shallow dents.
+        float bare = smoothstep(0.50, 0.68, fbm(uv, 6.0, 3.0)); vec3 k = cells(uv, vec2(170.0), 5.0, 1.0), dent = cells(uv, vec2(9.0), 8.0, 1.0);
+        h = (fbm(uv, 5.0, 1.0) - 0.5) * 0.035 + (fbm(uv, 26.0, 2.0) - 0.5) * 0.013 + (vn(uv, vec2(110.0), 4.0) - 0.5) * 0.0030;
+        float stones = smoothstep(0.0, 0.35, k.y) * k.z; h += bare * (stones * 0.008 - 0.007); low = bare * (1.0 - stones) * 0.75;
+        float hole = smoothstep(0.34, 0.12, dent.x + 0.25 * (fbm(uv, 40.0, 6.0) - 0.5)) * step(0.80, dent.z); h -= hole * 0.016; low = max(low, hole * 0.55);
+      } else if (uLayer == 1) {
+        // Cracks: long ones that wander, and nets of small ones where the ground has given way.
+        vec2 w = uv + 0.035 * vec2(fbm(uv, 7.0, 1.0), fbm(uv, 7.0, 9.0)) + 0.006 * vec2(fbm(uv, 60.0, 4.0), fbm(uv, 60.0, 7.0));
+        vec3 a = cells(w, vec2(3.0), 2.0, 1.0), b = cells(w, vec2(38.0), 5.0, 1.0);
+        float some = smoothstep(0.52, 0.62, vn(uv, vec2(5.0), 6.0)), net = smoothstep(0.66, 0.76, fbm(uv, 4.0, 12.0));
+        low = max(smoothstep(0.0042, 0.0008, a.y) * some, 0.7 * smoothstep(0.034, 0.006, b.y) * net); h = -0.007 * low - 0.008 * net + 0.002 * net * b.z;
+      } else if (uLayer == 2) {
+        // Trodden earth: clods, hollows and stones.
+        vec3 k = cells(uv + 0.02 * fbm(uv, 12.0, 3.0), vec2(26.0), 5.0, 1.0); float stones = smoothstep(0.05, 0.42, k.y) * step(0.80, k.z);
+        h = (fbm(uv, 9.0, 1.0) - 0.5) * 0.15 + (fbm(uv, 44.0, 2.0) - 0.5) * 0.040 + stones * 0.030; low = smoothstep(0.50, 0.30, fbm(uv, 9.0, 1.0)) * 0.7;
+      } else {
+        // Split and weathered rock: tilted faces, steps between them, and pits.
+        vec2 w = uv + 0.05 * vec2(fbm(uv, 5.0, 1.0), fbm(uv, 5.0, 9.0)); vec3 a = cells(w * vec2(1.0, 1.0), vec2(7.0, 11.0), 2.0, 1.0), b = cells(w, vec2(23.0, 31.0), 6.0, 1.0);
+        float joint = smoothstep(0.022, 0.0, a.y) * smoothstep(0.50, 0.62, vn(uv, vec2(4.0), 21.0)), rough = fbm(uv, 12.0, 3.0), ridge = 1.0 - abs(2.0 * fbm(w, 8.0, 14.0) - 1.0);
+        h = 0.055 * a.z * smoothstep(0.0, 0.30, a.y) + 0.016 * b.z * smoothstep(0.0, 0.4, b.y) + (rough - 0.5) * 0.24 + 0.09 * ridge + (fbm(uv, 48.0, 5.0) - 0.5) * 0.060 - 0.03 * joint;
+        low = max(0.8 * joint, 0.6 * smoothstep(0.46, 0.30, rough));
+      }
+      gl_FragColor = vec4(h, min(low, 1.0), 0.0, 1.0);
+    }`);
+  const slope = material(`varying vec2 vUv; uniform sampler2D uDraft; float at(float x, float y) { return texture2D(uDraft, vUv + vec2(x, y) / ${size.toFixed(1)}).r; }
+    void main() {
+      float s = ${(size / LUMP_SPAN / 8).toFixed(2)}; vec2 m = texture2D(uDraft, vUv).rg;
+      gl_FragColor = vec4(((at(1., 0.) - at(-1., 0.)) * 2.0 + at(1., 1.) - at(-1., 1.) + at(1., -1.) - at(-1., -1.)) * s, ((at(0., 1.) - at(0., -1.)) * 2.0 + at(1., 1.) - at(1., -1.) + at(-1., 1.) - at(-1., -1.)) * s, m);
+    }`);
+  const pass = new FullScreenQuad(shape);
+  for (let i = 0; i < 4; i++) {
+    uniforms.uLayer.value = i;
+    pass.material = shape; renderer.setRenderTarget(draft); pass.render(renderer);
+    out.texture.generateMipmaps = i === 3;
+    pass.material = slope; renderer.setRenderTarget(out, i); pass.render(renderer);
+  }
+  renderer.setRenderTarget(null);
+  [shape, slope].forEach((m) => m.dispose()); draft.dispose(); pass.dispose();
+  return out.texture;
+}
+
+/** `lump(kind, p, px, py)`: the larger relief at `p` metres, from two copies turned apart so that no repeat shows. */
+export const LUMP_GLSL = `
+  uniform sampler2DArray uLumps;
+  vec4 lump(int kind, vec2 p, vec2 px, vec2 py) {
+    const mat2 R = mat2(0.788, 0.616, -0.616, 0.788); float l = float(kind);
+    vec4 a = textureGrad(uLumps, vec3(p / ${LUMP_SPAN.toFixed(1)}, l), px / ${LUMP_SPAN.toFixed(1)}, py / ${LUMP_SPAN.toFixed(1)}), b = textureGrad(uLumps, vec3(R * p / 13.0 + 0.37, l), R * px / 13.0, R * py / 13.0);
+    b.xy = (b.xy * R) * ${(LUMP_SPAN / 13).toFixed(3)}; b.z *= 1.2;
+    return vec4(a.xy + b.xy, a.z + b.z, max(a.w, b.w));
+  }`;
+
 
 /**
  * Reading the textures. `readSurface` finds the point the eye really sees on
@@ -235,7 +304,7 @@ export const SURFACE_GLSL = `
     // Where a pattern has no fixed grid, move it about so that it never visibly repeats.
     vec2 a = vec2(0.0), b = vec2(0.0); float mixed = 0.0;
     if (roam.x >= 0.0) { float k = roam.x * 9.0, i = floor(k); a = sin(vec2(3.0, 7.0) * i) * 5.3; b = sin(vec2(3.0, 7.0) * (i + 1.0)) * 5.3; mixed = smoothstep(0.35, 0.65, fract(k)); if (mixed > 0.5) { vec2 t = a; a = b; b = t; mixed = 1.0 - mixed; } }
-    float deep = span.z < 0.01 ? 0.0 : uDeep * span.z * (1.0 - smoothstep(7.0, 18.0, away));
+    float deep = span.z < 0.01 ? 0.0 : uDeep * span.z * (1.0 - smoothstep(12.0, 32.0, away));
     if (deep > 0.0004 && eye.z > 0.03) {
       vec2 slope = eye.xy / max(eye.z, 0.10) * deep / span.xy; float steps = mix(22.0, 9.0, eye.z), layerH = 1.0 / steps, h = 1.0, was = 1.0, seen = textureGrad(uColour, vec3(uv + a, l), dx, dy).a, before = seen;
       for (int i = 0; i < 22 && seen < h; i++) { was = h; before = seen; h -= layerH; seen = textureGrad(uColour, vec3(uv + a + slope * (1.0 - h), l), dx, dy).a; }
@@ -245,7 +314,7 @@ export const SURFACE_GLSL = `
         // Walk towards the sun over the relief; anything higher on the way casts a shadow here.
         vec2 to = sun.xy / max(sun.z, 0.08) * deep / span.xy; float block = 0.0;
         for (int i = 1; i <= 8; i++) { float t = float(i) / 8.0; t *= t; block = max(block, (textureGrad(uColour, vec3(uv + a + to * t * (1.0 - h), l), dx, dy).a - (h + t * (1.0 - h))) * 7.0 * (1.2 - t)); }
-        s.lit = 1.0 - clamp(block, 0.0, 1.0) * (1.0 - smoothstep(6.0, 16.0, away));
+        s.lit = 1.0 - clamp(block, 0.0, 1.0) * (1.0 - smoothstep(10.0, 28.0, away));
       }
     }
     vec4 c = textureGrad(uColour, vec3(uv + a, l), dx, dy), r = textureGrad(uRelief, vec3(uv + a, l), dx, dy);

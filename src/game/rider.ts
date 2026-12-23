@@ -1,6 +1,7 @@
 // The rider: pedalling power in, movement over the map out.
 import type { Edge } from '../world/data';
 import { DRAG, SOLID, WATER } from '../world/surfaces';
+import type { Obstacles } from '../world/obstacles';
 import type { Terrain } from '../world/terrain';
 import { Route, type RoadGraph } from './roads';
 
@@ -12,6 +13,7 @@ export interface Controls {
   brake: number;
 }
 
+const WHEEL = 0.55, WIDE = 0.4; // metres from the middle to each end, and kept clear around them
 const G = 9.81, RHO = 1.225, CDA = 0.32, CRR = 0.004, BIKE_KG = 9;
 
 /** Next speed in m/s after `dt` seconds. */
@@ -39,7 +41,7 @@ export class Rider {
   private peak = 0;
   private offNow = 0;
 
-  constructor(private terrain: Terrain, private graph: RoadGraph) {
+  constructor(private terrain: Terrain, private graph: RoadGraph, private obstacles: Pick<Obstacles, 'push'>) {
     this.route = new Route(graph, 0, 0, 0);
   }
 
@@ -114,7 +116,7 @@ export class Rider {
   private along(step: number, dt: number) {
     this.route.advance(step);
     // Change sides of the road gradually when the road's width changes.
-    const target = keepRight(this.route.edge);
+    const target = this.clearSide(keepRight(this.route.edge));
     this.offNow += (target - this.offNow) * Math.min(1, step * 0.15);
     const p = this.route.sample(0, () => this.offNow);
     const fade = Math.exp(-dt * 1.6);
@@ -127,22 +129,56 @@ export class Rider {
     this.heading += d * Math.min(1, dt * 9);
   }
 
+  /** The usual side of the road, or closer to the middle where a wall or a trunk is in the way just ahead. */
+  private clearSide(usual: number) {
+    if (this.terrain.onDeck(this.x, this.z, this.y)) return usual;
+    for (let off = usual; off > -usual; off -= 0.3) {
+      if (![0, 2.5, 5].some((d) => { const p = this.route.sample(d, () => off); return this.obstacles.push(p.x, p.z, WIDE, this.shove); })) return off;
+    }
+    return usual;
+  }
+
+  private shove = { x: 0, z: 0 };
+
+  /** Slide the bike clear of what it touches. Returns how much it still overlaps after that. */
+  private settle(tries: number): number {
+    const p = this.shove;
+    let left = 0;
+    for (let i = 0; i <= tries; i++) {
+      left = 0;
+      for (const at of [WHEEL, -WHEEL]) {
+        const s = Math.sin(this.heading), c = Math.cos(this.heading);
+        if (!this.obstacles.push(this.x + s * at, this.z + c * at, WIDE, p)) continue;
+        left = Math.max(left, Math.hypot(p.x, p.z));
+        if (i === tries) continue;
+        this.x += p.x; this.z += p.z;
+        // A push on one end from the side also turns the bike along the wall.
+        this.heading += Math.max(-0.05, Math.min(0.05, (p.x * c - p.z * s) * Math.sign(at) * 0.6));
+      }
+      if (!left) return 0;
+    }
+    return left;
+  }
+
   private freely(step: number, dt: number) {
+    const from = { x: this.x, z: this.z }, solid = !this.terrain.onDeck(this.x, this.z, this.y), tight = solid ? this.settle(0) : 0;
+    let was = { x: this.x, z: this.z, heading: this.heading };
+    const undo = () => { this.x = was.x; this.z = was.z; this.heading = was.heading; };
     // Tight at walking pace, wide at speed. Turning on the spot helps out of corners.
     // Heading grows towards +x from +z, which is a left turn on the map, so right is negative.
     this.heading -= this.steer * Math.min(1.5, 0.7 + this.speed * 0.4, 5.5 / Math.max(1, this.speed)) * dt;
-    const dx = Math.sin(this.heading) * step, dz = Math.cos(this.heading) * step;
-    // Some roads run under buildings. A rider who is already inside one may ride out.
-    const inside = this.terrain.blocked(this.x, this.z, this.y);
-    const free = (x: number, z: number) => inside || !this.terrain.blocked(x, z, this.y);
-    // Both the front wheel and the body must fit.
-    const nx = Math.sin(this.heading) * 0.7, nz = Math.cos(this.heading) * 0.7;
-    const fits = (mx: number, mz: number) => free(this.x + mx, this.z + mz) && free(this.x + mx + nx, this.z + mz + nz);
-    if (fits(dx, dz)) { this.x += dx; this.z += dz; return; }
-    // Slide along the wall instead of stopping dead.
-    this.speed *= Math.exp(-dt * 4);
-    if (fits(dx, 0)) this.x += dx;
-    else if (fits(0, dz)) this.z += dz;
-    else this.speed = 0;
+    // Short steps, so that speed never carries the bike through anything.
+    const n = Math.max(1, Math.ceil(step / 0.2));
+    for (let i = 0; i < n; i++) {
+      const dx = (Math.sin(this.heading) * step) / n, dz = (Math.cos(this.heading) * step) / n;
+      // Slide along the shore instead of stopping dead.
+      const dry = (x: number, z: number) => !this.terrain.wet(x, z, this.y) && !this.terrain.wet(x + Math.sin(this.heading) * 0.7, z + Math.cos(this.heading) * 0.7, this.y);
+      if (dry(this.x + dx, this.z + dz)) { this.x += dx; this.z += dz; } else if (dry(this.x + dx, this.z)) this.x += dx; else if (dry(this.x, this.z + dz)) this.z += dz;
+      // Too narrow, or pushed into the water: stay. But someone who starts out squeezed may wriggle free.
+      if (solid && (this.settle(6) > Math.max(0.03, tight) || (this.terrain.wet(this.x, this.z, this.y) && !this.terrain.wet(was.x, was.z, this.y)))) { undo(); break; }
+      was = { x: this.x, z: this.z, heading: this.heading };
+    }
+    const moved = Math.hypot(this.x - from.x, this.z - from.z);
+    if (moved < step * 0.95) this.speed = Math.max(moved / dt, this.speed * Math.exp(-dt * 8));
   }
 }

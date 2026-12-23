@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react';
-import type { TimeOfDay } from '../world/sky';
+import type { TimeOfDay } from '../world/daylight';
 
 export interface Settings {
   steering: 'road' | 'free';
-  time: TimeOfDay;
+  daylight: TimeOfDay;
   quality: 'low' | 'medium' | 'high' | 'ultra';
   camera: Camera;
   jersey: string;
@@ -15,7 +15,7 @@ export const CAMERAS = ['behind', 'far', 'saddle', 'side'] as const;
 export type Camera = (typeof CAMERAS)[number];
 export const JERSEYS = ['#1f6feb', '#d43f3a', '#2f9e58', '#f2b632', '#7a4fd0', '#e8e8e4'];
 
-export const DEFAULTS: Settings = { steering: 'road', time: 'day', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5 };
+export const DEFAULTS: Settings = { steering: 'road', daylight: 'cycle', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5 };
 const KEY = 'settings.v2', OLD = 'settings.v1';
 
 export function loadSettings(): Settings {

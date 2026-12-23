@@ -52,7 +52,7 @@ export function Hud({ game }: { game: Game }) {
 
       <div className="hud-map">
         <canvas ref={mini} width={400} height={400} aria-label="Map around you" />
-        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Free riding')}</div>
+        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Free riding')} <span className="clock">{s.hour}</span></div>
       </div>
 
       {s.walking && (

@@ -1,5 +1,6 @@
 import { Rider, nextSpeed } from '../src/game/rider';
 import { RoadGraph, Route } from '../src/game/roads';
+import { Obstacles } from '../src/world/obstacles';
 import { Walker } from '../src/game/walker';
 import type { Edge } from '../src/world/data';
 import { Terrain, deckHeight } from '../src/world/terrain';
@@ -80,6 +81,8 @@ describe('riding physics', () => {
   });
 });
 
+const nothing = { buildings: [], trees: [], lamps: [], stacks: [] };
+
 describe('terrain', () => {
   // 100 m square, 4 m grid, a slope of 10% rising to the east; water beyond x = 30.
   const size = 26, heights = Float32Array.from({ length: size * size }, (_, i) => (i % size) * 0.4);
@@ -91,12 +94,12 @@ describe('terrain', () => {
     expect(deckHeight(bridge, 34, 1)).toBeCloseTo(10);
   });
   it('keeps riders out of the water but lets them onto a bridge', () => {
-    expect(terrain.blocked(35, 20, 8)).toBe(true);
-    expect(terrain.blocked(35, 0, 10)).toBe(false);
-    expect(terrain.blocked(35, 0, 2)).toBe(true); // far below the deck
+    expect(terrain.wet(35, 20, 8)).toBe(true);
+    expect(terrain.wet(35, 0, 10)).toBe(false);
+    expect(terrain.wet(35, 0, 2)).toBe(true); // far below the deck
   });
   it('steers right towards the west when riding south', () => {
-    const r = new Rider(terrain, graph);
+    const r = new Rider(terrain, graph, new Obstacles(nothing));
     r.x = 0; r.z = -20; r.y = 5; r.heading = 0; r.speed = 5; r.setFollow(false);
     for (let i = 0; i < 20; i++) r.update(0.05, { powerW: 200, steer: 1, brake: 0 });
     expect(r.x).toBeLessThan(-0.5);
@@ -105,18 +108,35 @@ describe('terrain', () => {
 });
 
 describe('walking', () => {
-  const flat = { blocked: (x: number) => x > 5, ride: () => 0, surface: () => 0 } as unknown as Terrain;
+  const flat = { wet: () => false, onDeck: () => false, ground: () => 0, ride: () => 0, surface: () => 0 } as unknown as Terrain;
+  // A house to the east with its wall at x = 5, and a tree in the south.
+  const things = new Obstacles({ ...nothing, buildings: [{ p: [[5, -50], [20, -50], [20, 50], [5, 50]], h: 9, f: 3, u: 'home', r: 'flat', y: 1950, m: '' }], trees: [[0, 10, 'leaf', 12], [-3, 10, 'bush', 1]] });
   const go = (w: Walker, p: Partial<Parameters<Walker['update']>[1]>, n = 40) => { for (let i = 0; i < n; i++) w.update(0.05, { ahead: 0, side: 0, run: false, turn: 0, tilt: 0, ...p }); };
   it('walks forwards and sideways relative to where it looks', () => {
-    const w = new Walker(flat);
+    const w = new Walker(flat, things);
     w.place(0, 0, 0, Math.PI); // north
     go(w, { ahead: 1 }); expect(w.z).toBeLessThan(-2); expect(w.x).toBeCloseTo(0);
     const z = w.z; go(w, { side: 1 }, 20); expect(w.x).toBeGreaterThan(1); expect(Math.abs(w.z - z)).toBeLessThan(0.3);
   });
   it('slides along a wall and never looks past straight up', () => {
-    const w = new Walker(flat);
+    const w = new Walker(flat, things);
     w.place(4, 0, 0, Math.PI * 0.75); // north-east, wall to the east
     go(w, { ahead: 1 }, 80); expect(w.x).toBeLessThan(5); expect(w.z).toBeLessThan(-2);
     w.look(0, 9); expect(w.tilt).toBeLessThan(Math.PI / 2);
+  });
+  it('goes round a trunk but through a bush', () => {
+    const w = new Walker(flat, things);
+    w.place(0.1, 7, 0, 0); // south, almost straight at the tree
+    let near = 9;
+    for (let i = 0; i < 100; i++) { go(w, { ahead: 1 }, 1); near = Math.min(near, Math.hypot(w.x, w.z - 10)); }
+    expect(near).toBeGreaterThan(0.6); expect(w.z).toBeGreaterThan(11);
+    w.place(-3, 7, 0, 0); go(w, { ahead: 1 }, 60); expect(w.x).toBeCloseTo(-3); expect(w.z).toBeGreaterThan(11);
+  });
+  it('stops a free rider at walls and trunks at full speed, and lets them ride along a wall', () => {
+    const r = new Rider(flat, graph, things);
+    const ride = (x: number, z: number, heading: number, speed: number) => { r.x = x; r.z = z; r.heading = heading; r.speed = speed; r.follow = false; for (let i = 0; i < 40; i++) { r.update(0.05, { powerW: 100, steer: 0, brake: 0 }); for (const d of [0.9, -0.9]) expect(things.indoors(r.x + Math.sin(r.heading) * d, r.z + Math.cos(r.heading) * d)).toBe(false); } };
+    ride(-10, 0, Math.PI / 2, 20); expect(r.x).toBeLessThan(4.2); // straight at the house
+    ride(0, -8, 0, 20); expect(Math.hypot(r.x, r.z - 10)).toBeGreaterThan(0.6); // straight at the tree
+    ride(3.8, -40, 0.3, 6); expect(r.z).toBeGreaterThan(-33); // at a slant along the wall
   });
 });

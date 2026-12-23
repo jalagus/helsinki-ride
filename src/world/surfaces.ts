@@ -1,11 +1,11 @@
 // Ground surfaces: class numbers shared with tools/map/build.py, and the
 // material that paints them. Everything is computed; there are no image files.
 import * as THREE from 'three';
-import { LAYER, SHADED, SURFACE_GLSL, type Layer, type SurfaceTextures } from './textures';
+import { LAYER, LUMP_GLSL, SHADED, SURFACE_GLSL, type Layer, type SurfaceTextures } from './textures';
 
 /** Shared by every material that shows relief. `uDeep` 1 = full depth, 0 = flat. */
-export interface SurfaceUniforms { uColour: THREE.IUniform; uRelief: THREE.IUniform; uSun: THREE.IUniform; uDeep: THREE.IUniform<number> }
-export const surfaceUniforms = (t: SurfaceTextures, sun: THREE.Vector3): SurfaceUniforms => ({ uColour: { value: t.colour }, uRelief: { value: t.relief }, uSun: { value: sun }, uDeep: { value: 1 } });
+export interface SurfaceUniforms { uLumps: THREE.IUniform; uColour: THREE.IUniform; uRelief: THREE.IUniform; uSun: THREE.IUniform; uDeep: THREE.IUniform<number> }
+export const surfaceUniforms = (t: SurfaceTextures, sun: THREE.Vector3): SurfaceUniforms => ({ uColour: { value: t.colour }, uRelief: { value: t.relief }, uLumps: { value: t.lumps }, uSun: { value: sun }, uDeep: { value: 1 } });
 
 export const SURFACES = [
   'yard', 'road', 'path', 'cobble', 'paver', 'gravel', 'lawn', 'meadow', 'forest', 'rock', 'sand', 'plants',
@@ -89,17 +89,25 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
     Object.assign(s.uniforms, look, { uNoise: { value: noise }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) } });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aClass; flat varying int vClass; varying vec3 vW, vWn;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvClass = int(aClass + 0.5); vW = (modelMatrix * vec4(position, 1.0)).xyz; vWn = normal;');
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvClass = int(aClass + 0.5); 
+#ifdef USE_INSTANCING
+  vW = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz; mat3 turnW = mat3(instanceMatrix); vWn = normalize(turnW * (normal / vec3(dot(turnW[0], turnW[0]), dot(turnW[1], turnW[1]), dot(turnW[2], turnW[2]))));
+#else
+  vW = (modelMatrix * vec4(position, 1.0)).xyz; vWn = normal;
+#endif
+`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         flat varying int vClass; varying vec3 vW, vWn;
-        uniform sampler2D uNoise; ${GREEN_GLSL} ${SURFACE_GLSL}
+        uniform sampler2D uNoise; ${GREEN_GLSL} ${SURFACE_GLSL} ${LUMP_GLSL}
         const int LOOK[${SURFACES.length}] = int[${SURFACES.length}](${LOOKS_LIKE.map((l) => LAYER[l]).join(', ')});
-        /** Thin wandering lines where a noise field crosses its middle. */
-        float cracks(vec2 p, float w) {
-          vec2 q = p + (texture2D(uNoise, p * 0.09).rg - 0.5) * 0.9 + (texture2D(uNoise, p * 0.7).rg - 0.5) * 0.07;
-          float n = texture2D(uNoise, q * 0.0085).g - 0.5;
-          return smoothstep(w, w * 0.3, abs(n)) * smoothstep(0.60, 0.70, texture2D(uNoise, p * 0.0091 + 0.21).g) * smoothstep(45.0, 8.0, length(vViewPosition));
+        float lot(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        /** Repairs: squares of newer asphalt with a sealed edge. Slope of the edge, how much of it is new, and the tar. */
+        vec4 repairs(vec2 p) {
+          vec2 q = mat2(0.94, 0.34, -0.34, 0.94) * p / 9.0, i = floor(q); if (lot(i) < 0.72) return vec4(0.0);
+          vec2 size = vec2(0.5 + 1.3 * lot(i + 3.0), 0.4 + 0.7 * lot(i + 5.0)), d = (q - i - 0.3 - 0.4 * vec2(lot(i + 7.0), lot(i + 9.0))) * 9.0, a = abs(d) - size;
+          float e = max(a.x, a.y) + 0.05 * (texture2D(uNoise, p * 0.9).g - 0.5), lip = smoothstep(0.05, 0.0, abs(e)); vec2 out_ = a.x > a.y ? vec2(sign(d.x), 0.0) : vec2(0.0, sign(d.y));
+          return vec4((out_ * mat2(0.94, 0.34, -0.34, 0.94)) * lip * -0.22, smoothstep(0.02, -0.02, e), lip);
         }
         float gRough, gLit = 1.0, gOpen = 1.0; vec3 gNormal;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -115,13 +123,20 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           p += s.shift;
           vec4 big = texture2D(uNoise, p * 0.006), mid = texture2D(uNoise, p * 0.045 + 0.37), fine = texture2D(uNoise, p * 0.31), grain = texture2D(uNoise, p * 1.7);
           vec3 c = s.colour; float rough = s.rough;
+          // Relief larger than single stones: dents and wear, clods, split rock.
+          int kind = layer == ${LAYER.asphalt} ? 0 : vClass == 9 ? 3 : 2;
+          float much = kind != 2 ? 1.0 : vClass == 3 ? 0.22 : vClass == 4 || vClass == 12 ? 0.10 : vClass == 15 || vClass == 17 ? 0.0 : vClass == 6 ? 0.55 : 0.85;
+          vec4 bumps = lump(kind, p, px, py) * much;
           if (layer == ${LAYER.asphalt} && vClass != 17) {
             c *= vClass == 1 ? vec3(0.98, 1.03, 1.08) : vec3(1.26, 1.30, 1.32);
             c *= 0.78 + 0.26 * mid.r + 0.30 * (big.r - 0.5) + 0.16 * (fine.g - 0.5);
             // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.
             float stain = smoothstep(0.55, 0.85, texture2D(uNoise, p * 0.052 + 0.11).g), fresh = smoothstep(0.62, 0.66, texture2D(uNoise, p * 0.0075 + 0.7).g);
+            // How worn the street is changes from block to block.
+            float worn_ = smoothstep(0.40, 0.62, texture2D(uNoise, p * 0.0052 + 0.4).r) * (1.0 - fresh); vec4 split = lump(1, p, px, py), fix = vClass == 1 ? repairs(p) * smoothstep(60.0, 30.0, away) : vec4(0.0);
+            split *= worn_ * (1.0 - fix.z); bumps.xy += split.xy * 1.2 - fix.xy; bumps.w = max(bumps.w * (0.5 + 0.5 * worn_) * (1.0 - fix.z), split.w);
+            c *= (1.0 - 0.50 * split.w) * (1.0 - 0.26 * bumps.w) * (1.0 + 5.0 * bumps.z); c = mix(c, vec3(0.050, 0.050, 0.053) + 0.35 * c, fix.z * 0.55) * (1.0 - 0.55 * fix.w); rough = mix(rough, 0.55, fix.w * 0.7);
             c *= (1.0 - 0.16 * stain) * (1.0 - 0.12 * fresh); rough -= 0.10 * stain;
-            float crack = cracks(p, 0.0022); c *= 1.0 - 0.55 * crack;
             if (vClass == 16) {
               // Paint sits on the stones and has worn off their neighbours.
               float worn = smoothstep(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.22 - 0.10);
@@ -141,6 +156,12 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             c *= 0.72 + 0.55 * mid.r; c = mix(c, vec3(0.075, 0.105, 0.030) * (0.5 + 1.1 * grain.b), smoothstep(0.52, 0.64, mid.g * 0.55 + big.r * 0.45 + 0.10 * (0.5 - s.height)) * 0.9 * smoothstep(0.5, 0.8, N.y));
           } else if (vClass == 12) { c *= 0.75 + 0.4 * mid.r; }
           else { c *= 0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5); }
+          if (kind == 3) c *= (1.0 - 0.55 * bumps.w) * (0.85 + 2.2 * bumps.z);
+          else if (kind == 2) c *= clamp(1.0 + 3.5 * bumps.z, 0.55, 1.35) * (1.0 - 0.25 * bumps.w);
+          s.normal = normalize(vec3(s.normal.xy - bumps.xy * s.normal.z, s.normal.z)); s.open *= 1.0 - 0.55 * bumps.w;
+          #if defined(USE_COLOR) || defined(USE_INSTANCING_COLOR)
+            c *= vColor.rgb; // boulders, each its own shade
+          #endif
           diffuseColor.rgb = max(c, 0.0); gRough = clamp(rough, 0.05, 1.0); gLit = s.lit; gOpen = mix(1.0, s.open, 0.9);
           gNormal = normalize(N * s.normal.z + T * s.normal.x + B * s.normal.y);
         }`)

@@ -1,6 +1,7 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
 import type { Bridge, MapData } from './data';
-import { SOLID, WATER } from './surfaces';
+import { rockRise, rockRoom } from './rock';
+import { WATER } from './surfaces';
 
 /** Is [x, z] inside the ring? */
 export function inRing(x: number, z: number, ring: readonly (readonly [number, number])[]): boolean {
@@ -17,6 +18,7 @@ const KERB = 0.11;
 const CELL = 2; // metres in the grid of kerb heights
 const isRoad = (s: number) => s === 1 || s === 16;
 
+const ROCK = 9;
 const APPROACH = 5; // metres at each end where a deck lies on the ground
 
 /**
@@ -44,6 +46,7 @@ export class Terrain {
 
   constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges'>> }) {
     this.half = data.world.half;
+    this.room = rockRoom(data.surface, 2 * this.half, ROCK);
     this.boxes = data.world.bridges.map((b) => {
       const xs = b.o.map((p) => p[0]), zs = b.o.map((p) => p[1]);
       return { b, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
@@ -51,6 +54,18 @@ export class Terrain {
     this.kerbs = this.lowerKerbs();
   }
   private kerbs: Float32Array;
+  private room: Uint8Array;
+
+  /** How far bare rock stands above the survey here. */
+  rise(x: number, z: number): number {
+    const n = 2 * this.half, u = x + this.half - 0.5, v = z + this.half - 0.5, i = Math.floor(u), j = Math.floor(v), r = this.room;
+    if (i < 0 || j < 0 || i > n - 2 || j > n - 2) return 0;
+    const k = j * n + i, a = r[k], b = r[k + 1], c = r[k + n], d = r[k + n + 1];
+    // Only well inside: every cell around must be rock, so that the edges stay where the neighbours are.
+    if (!a || !b || !c || !d) return 0;
+    const fu = u - i, fv = v - j;
+    return rockRise(x, z, ((a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv) * 0.05 - 1);
+  }
 
   /** Kerbs sink to nothing where paths and driveways meet the road, and at bridges. */
   private lowerKerbs() {
@@ -83,8 +98,11 @@ export class Terrain {
     return (k[j * n + i] * (1 - a) + k[j * n + i + 1] * a) * (1 - b) + (k[(j + 1) * n + i] * (1 - a) + k[(j + 1) * n + i + 1] * a) * b;
   }
 
-  /** Terrain height. Uses the same triangles as the ground mesh, so wheels touch it exactly. */
-  ground(x: number, z: number): number {
+  /** Terrain height, with the shape of bare rock. */
+  ground(x: number, z: number): number { return this.survey(x, z) + this.rise(x, z); }
+
+  /** The surveyed height. Uses the same triangles as the ground mesh, so wheels touch it exactly. */
+  private survey(x: number, z: number): number {
     const { heights: h, size: n, world: { grid } } = this.data;
     const u = Math.max(0, Math.min(n - 1.001, (x + this.half) / grid));
     const v = Math.max(0, Math.min(n - 1.001, (z + this.half) / grid));
@@ -95,8 +113,9 @@ export class Terrain {
 
   /** Smooth surface normal, written to `out` as x, y, z. */
   normal(x: number, z: number, out: { x: number; y: number; z: number }) {
-    const dx = (this.ground(x + 3, z) - this.ground(x - 3, z)) / 6;
-    const dz = (this.ground(x, z + 3) - this.ground(x, z - 3)) / 6;
+    let dx = (this.survey(x + 3, z) - this.survey(x - 3, z)) / 6;
+    let dz = (this.survey(x, z + 3) - this.survey(x, z - 3)) / 6;
+    if (this.surface(x, z) === ROCK) { dx += (this.rise(x + 0.3, z) - this.rise(x - 0.3, z)) / 0.6; dz += (this.rise(x, z + 0.3) - this.rise(x, z - 0.3)) / 0.6; }
     const l = Math.hypot(dx, 1, dz);
     out.x = -dx / l; out.y = 1 / l; out.z = -dz / l;
   }
@@ -116,17 +135,22 @@ export class Terrain {
     return deck != null && deck <= y + 1.5 && (deck > ground || here === WATER) ? deck : ground;
   }
 
+  /** On a bridge, out of reach of what stands below it? */
+  onDeck(x: number, z: number, y: number): boolean {
+    const deck = this.deck(x, z);
+    return deck != null && Math.abs(deck - y) < 1.5 && deck - this.ground(x, z) > 0.5;
+  }
+
   surface(x: number, z: number): number {
     const n = 2 * this.half;
     const i = Math.floor(x + this.half), j = Math.floor(z + this.half);
     return i < 0 || j < 0 || i >= n || j >= n ? WATER : this.data.surface[j * n + i];
   }
 
-  /** Water, a building or the edge of the map. */
-  blocked(x: number, z: number, y: number): boolean {
+  /** Open water or the edge of the map. What stands on land is in Obstacles. */
+  wet(x: number, z: number, y: number): boolean {
     if (Math.abs(x) > this.half - 6 || Math.abs(z) > this.half - 6) return true;
-    const s = this.surface(x, z);
-    if (s !== WATER && !(s & SOLID)) return false;
+    if (this.surface(x, z) !== WATER) return false;
     const deck = this.deck(x, z);
     return deck == null || deck > y + 1.5;
   }

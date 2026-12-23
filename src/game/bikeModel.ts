@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUMP } from '../world/surfaces';
-import { Body, CRANK, CRANK_LEN, type Part } from './body';
+import { Body, posture, CRANK, CRANK_LEN, type Part } from './body';
 import { melt, rod, sculpt } from './sculpt';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -123,6 +123,12 @@ export class BikeModel {
   private light: THREE.Mesh;
   private stand: THREE.Mesh;
   private clock = 0;
+  // Eased, so that the body never jumps when the numbers do.
+  private effort = 0;
+  private hard = 0;
+  private risen = 0;
+  private steer = 0;
+  private breaths = 0;
 
   constructor() {
     const mat = (color: string, roughness = 0.6, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -233,7 +239,7 @@ export class BikeModel {
     const before = this.tilt.children.length, looks: Record<Part, THREE.Material> = { jersey: this.jersey, bib: black, skin, sock: white, glove: black, upper: shoes, sole: carbon };
     this.body = new Body((part) => looks[part]);
     this.tilt.add(this.body.group);
-    // Head gear moves with the chest; positions are the body's own.
+    // Head gear moves with the head; positions are the body's own.
     this.body.wear(this.upper);
     add(new THREE.CylinderGeometry(0.099, 0.095, 0.036, 24, 1, true, -1.15, 2.3).scale(0.82, 1, 1).translate(0, 1.594, 0.245), new THREE.MeshPhysicalMaterial({ color: '#0c0f16', roughness: 0.05, metalness: 0.6, clearcoat: 1, side: THREE.DoubleSide }), this.upper);
     // Helmet: a shell with real vents between its ribs.
@@ -248,16 +254,23 @@ for (const e of [-1, 1]) for (const from of [V(e * 0.082, 1.612, 0.262), V(e * 0
   park(on: boolean) { this.stand.visible = on; }
   showRider(on: boolean) { this.rider.forEach((o) => { o.visible = on; }); }
 
-  update(dt: number, s: { speed: number; cadence: number; lean: number; pitch: number; steer: number }) {
+  update(dt: number, s: { speed: number; cadence: number; lean: number; pitch: number; steer: number; hard: number; stand: boolean }) {
     for (const w of this.wheels) w.rotation.x += (s.speed * dt) / R;
     this.angle += (s.cadence / 60) * Math.PI * 2 * dt;
     this.tilt.rotation.z = -s.lean; // positive lean is to the left, which is +x
     this.tilt.rotation.x = -s.pitch;
-    this.fork.rotation.y = s.steer;
     this.clock += dt;
     (this.light.material as THREE.MeshStandardMaterial).emissiveIntensity = 3 + 6 * Math.max(0, Math.sin(this.clock * 5)) ** 4;
-    const effort = Math.min(1, s.cadence / 90);
+    const ease = (now: number, to: number, rate: number) => now + (to - now) * (1 - Math.exp(-dt * rate));
+    this.effort = ease(this.effort, Math.min(1, s.cadence / 85), 3);
+    this.hard = ease(this.hard, s.hard, 1.5);
+    this.risen = ease(this.risen, s.stand ? 1 : 0, 3.2);
+    this.steer = ease(this.steer, s.steer, 12);
+    this.breaths += dt * (0.28 + 0.42 * this.hard);
+    const p = posture({ angle: this.angle, effort: this.effort, hard: this.hard, stand: this.risen, steer: this.steer, lean: s.lean, time: this.clock, breaths: this.breaths });
+    this.tilt.rotation.z += p.rock;
+    this.fork.rotation.y = this.steer;
     this.crank.rotation.x = this.angle;
-    this.body.pose(this.angle, Math.sin(this.angle) * 0.014 * effort, Math.cos(this.angle * 2) * 0.0025 * effort);
+    this.body.pose(this.angle, p);
   }
 }

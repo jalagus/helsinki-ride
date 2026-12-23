@@ -7,8 +7,12 @@ import { Grass } from '../world/grass';
 import { Plants } from '../world/plants';
 import { Post, shoreTexture } from '../world/post';
 import { Props } from '../world/props';
-import { Sky, type TimeOfDay } from '../world/sky';
+import { Sky } from '../world/sky';
+import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
+import { Boulders, scatterBoulders } from '../world/boulders';
+import { Lamplight } from '../world/lamplight';
 import { groundMaterial, noiseTexture, surfaceUniforms, WATER, type SurfaceUniforms } from '../world/surfaces';
+import { Obstacles } from '../world/obstacles';
 import { Terrain } from '../world/terrain';
 import { surfaceTextures } from '../world/textures';
 import { BikeModel } from './bikeModel';
@@ -24,7 +28,7 @@ export interface BikeLink { connected: () => boolean; power: () => number; caden
 
 export interface Snapshot {
   x: number; z: number; heading: number; speedKmh: number; powerW: number; cadence: number; grade: number; altitude: number;
-  distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; walking: boolean; bike: { x: number; z: number; near: boolean }; turn: Turn; turnIn: number | null; turnTo: Omit<Offer, 'distance'> | null; left: Offer | null; right: Offer | null; camera: Camera; fps: number;
+  distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; hour: string; walking: boolean; bike: { x: number; z: number; near: boolean }; turn: Turn; turnIn: number | null; turnTo: Omit<Offer, 'distance'> | null; left: Offer | null; right: Offer | null; camera: Camera; fps: number;
 }
 
 const ROADS_ONLY = (e: { k: string }) => e.k !== 'service' && e.k !== 'path' && e.k !== 'footway' && e.k !== 'track';
@@ -39,6 +43,9 @@ export class Game {
   walking = false;
   mode: 'menu' | 'ride' | 'paused' = 'menu';
   private graph: RoadGraph;
+  private obstacles: Obstacles;
+  private boulders: Boulders;
+  private reach = 1; // how much of the camera's usual distance has room
   private link: BikeLink | null = null;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -63,6 +70,7 @@ export class Game {
   private frames = { n: 0, t: 0, fps: 60 };
   private power = 0;
   private cadence = 0;
+  private standing = false;
   private sentAt = 0;
   /** Set by the interface: keys and controller. */
   readonly keys = { pedal: false, sprint: false, cruise: false, left: false, right: false, brake: false };
@@ -76,9 +84,11 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.terrain = new Terrain(data);
+    const stones = scatterBoulders(data.world, this.terrain);
+    this.obstacles = new Obstacles(data.world, stones);
     this.graph = new RoadGraph(data.world);
-    this.rider = new Rider(this.terrain, this.graph);
-    this.walker = new Walker(this.terrain, data.world.piers);
+    this.rider = new Rider(this.terrain, this.graph, this.obstacles);
+    this.walker = new Walker(this.terrain, this.obstacles, data.world.piers);
     this.sky = new Sky(this.scene, this.renderer);
     const noise = noiseTexture();
     this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), this.sky.dir);
@@ -87,13 +97,17 @@ export class Game {
     this.post = new Post(this.renderer, this.sky, noise, shoreTexture(data.surface, data.world.half, WATER), data.world.half);
     this.plants = new Plants(data.world, this.terrain, this.renderer);
     this.props = new Props(data.world, this.terrain, noise, ground);
+    this.boulders = new Boulders(stones, this.terrain, ground);
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
     const land = buildGround(data, this.terrain, ground);
     this.grass = new Grass(data, land, noise);
     this.scene.add(
-      land, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
+      land, this.boulders.group, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
       buildBuildings(data.world, this.terrain, this.facade), this.plants.group, this.props.group, this.bike.group,
     );
+    this.lamplight = new Lamplight(data.world, this.terrain);
+    this.headlight.position.set(0, 0.95, 0.55); this.headlight.target.position.set(0, 0, 9);
+    this.bike.group.add(this.headlight, this.headlight.target);
     this.map = mapImage(data);
     this.start(STARTS[0].id);
     this.apply(settings);
@@ -104,10 +118,22 @@ export class Game {
 
   setLink(link: BikeLink) { this.link = link; }
 
-  private time?: TimeOfDay;
+  private daylight?: TimeOfDay;
+  private lamplight: Lamplight;
+  private headlight = new THREE.SpotLight('#fff0d8', 0, 45, 0.42, 0.75, 1.6);
+  /** Time on the clock, in hours. */
+  hour = HOURS.cycle;
+
+  /** Set the clock, and everything that shines by it. */
+  setHour(hour: number, atOnce = true) {
+    this.hour = ((hour % 24) + 24) % 24;
+    this.sky.aim(this.hour, this.facade);
+    const on = this.sky.look.lamps;
+    this.props.light(on); this.lamplight.power = on * 1.15; this.headlight.intensity = on * 26;
+    if (atOnce) this.sky.repaint(); else this.sky.follow();
+  }
   private quality?: Settings['quality'];
   apply(s: Settings) {
-    if (s.time !== this.time) { this.time = s.time; this.sky.set(s.time, this.facade); this.props.light(Math.min(1, this.sky.look.windows)); }
     const q = {
       low: { px: 0.8, shadow: 1024, reach: 160, near: 35, far: 800, grass: [], post: { samples: 2, occlusion: false, reflections: false, bounce: false, steady: false } },
       medium: { px: 1.25, shadow: 2048, reach: 260, near: 55, far: 1200, grass: [{ step: 0.14, from: 0, to: 14, blades: 3 }, { step: 0.34, from: 10, to: 34, blades: 4 }], post: { samples: 4, occlusion: true, reflections: true, bounce: false, steady: true } },
@@ -120,12 +146,14 @@ export class Game {
     this.renderer.setPixelRatio(this.pixels);
     this.sky.shadows(q.shadow, q.reach);
     this.post.setQuality(q.post);
-    this.plants.nearDistance = q.near; this.plants.farDistance = q.far;
+    this.plants.nearDistance = q.near; this.plants.farDistance = q.far; this.boulders.reach = Math.min(420, q.far * 0.18);
     if (s.quality !== this.quality) { this.quality = s.quality; this.grass.setRings(q.grass); }
     this.bike.setJersey(s.jersey);
     this.rider.riderKg = s.riderKg;
     this.rider.setFollow(s.steering === 'road');
     this.setCamera(s.camera);
+    this.lamplight.reach(this.scene);
+    if (s.daylight !== this.daylight) { this.daylight = s.daylight; this.setHour(HOURS[s.daylight]); }
     this.resize();
   }
 
@@ -203,7 +231,7 @@ export class Game {
   snapshot(): Snapshot {
     const r = this.rider, on = this.walking, at = on ? this.walker : r;
     return {
-      x: at.x, z: at.z, heading: at.heading, speedKmh: at.speed * 3.6, walking: on, bike: { x: r.x, z: r.z, near: this.nearBike() }, powerW: this.power, cadence: this.cadence, grade: r.grade, altitude: r.y,
+      x: at.x, z: at.z, heading: at.heading, speedKmh: at.speed * 3.6, hour: clockText(this.hour), walking: on, bike: { x: r.x, z: r.z, near: this.nearBike() }, powerW: this.power, cadence: this.cadence, grade: r.grade, altitude: r.y,
       distance: r.distance, climb: r.climb, seconds: r.seconds, joules: r.joules, street: on ? this.streetHere() : r.street, follow: r.follow,
       turn: r.follow ? r.route.turn : null, turnIn: r.follow ? r.route.turnIn : null,
       turnTo: r.follow ? r.route.turnTo : null, left: r.follow ? r.route.offer('left') : null, right: r.follow ? r.route.offer('right') : null, camera: this.view, fps: this.frames.fps,
@@ -246,18 +274,23 @@ export class Game {
   /** Advance the ride and the view. Public so a test can run it without waiting for frames. */
   step(dt: number) {
     this.clock += dt;
+    if (this.daylight === 'cycle' && this.mode !== 'paused') this.setHour(this.hour + dt * pace(this.hour), false);
     const r = this.rider, moving = this.mode === 'ride' && !this.walking;
     if (moving) this.pedal(dt); else if (this.mode === 'ride') this.walker.update(dt, this.pace);
     this.bike.group.position.set(r.x, r.y, r.z);
     this.bike.group.rotation.y = r.heading;
     if (this.mode !== 'paused') {
-      this.bike.update(dt, { speed: moving ? r.speed : 0, cadence: moving ? this.cadence : 0, lean: this.walking ? 0.16 : r.lean, pitch: Math.atan(r.grade / 100), steer: this.walking ? 0.25 : Math.max(-0.5, Math.min(0.5, r.lean * 0.35 - (r.follow ? 0 : r.steer * 0.25))) });
+      // Riders stand up to sprint, and sit down again a little below the power they stood up at.
+      const perKg = moving ? this.power / this.rider.riderKg : 0;
+      this.standing = moving && this.cadence > 30 && perKg > (this.standing ? 4.2 : 5.2);
+      this.bike.update(dt, { hard: Math.max(0, Math.min(1, (perKg - 1.2) / 4)), stand: this.standing, speed: moving ? r.speed : 0, cadence: moving ? this.cadence : 0, lean: this.walking ? 0.16 : r.lean, pitch: Math.atan(r.grade / 100), steer: this.walking ? 0.25 : Math.max(-0.5, Math.min(0.5, r.lean * 0.35 - (r.follow ? 0 : r.steer * 0.25))) });
       this.place(dt);
     }
     this.plants.time.value = this.grass.time.value = this.clock;
     this.plants.update(this.camera.position);
     this.grass.update(this.camera.position, this.renderer);
     this.props.update(this.camera.position.x, this.camera.position.z);
+    this.boulders.update(this.camera.position.x, this.camera.position.z);
     this.camera.updateMatrixWorld();
     this.sky.update(this.camera.position);
   }
@@ -336,8 +369,14 @@ export class Game {
     if (!this.cut && this.mode === 'ride') { this.eye.add(this.moved); this.look.add(this.moved); }
     this.was.set(r.x, r.y, r.z);
     this.eye.lerp(eye, k); this.look.lerp(look, k);
-    this.cut = false;
     this.camera.position.copy(this.eye);
+    if (this.mode !== 'menu' && this.view !== 'saddle' && !this.terrain.onDeck(r.x, r.z, r.y)) {
+      // Never look out from inside a house: come closer at once, move back gently.
+      const room = Math.max(0.3, this.obstacles.sight(r.x, r.z, this.eye.x, this.eye.z, 0.35));
+      this.reach = room < this.reach || this.cut ? room : this.reach + (room - this.reach) * (1 - Math.exp(-dt * 2.5));
+      this.camera.position.set(r.x + (this.eye.x - r.x) * this.reach, this.eye.y, r.z + (this.eye.z - r.z) * this.reach);
+    }
+    this.cut = false;
     this.camera.up.set(0, 1, 0);
     if (this.mode === 'ride' && this.view === 'saddle') this.camera.up.set(c * r.lean * 0.6, 1, -s * r.lean * 0.6).normalize();
     this.camera.lookAt(this.look);

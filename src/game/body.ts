@@ -1,5 +1,6 @@
 // The rider's body, sculpted as one piece in the riding position with both
-// pedals forward, then bent at hips, knees and ankles as the cranks turn.
+// pedals forward, then bent by bones: legs that follow the pedals, arms that
+// hold the bars, and hips, back and head that move with the effort.
 import * as THREE from 'three';
 import { ball, carve, melt, rod, sculpt, type Field, type Vec } from './sculpt';
 
@@ -18,12 +19,15 @@ export function joint(a: THREE.Vector3, b: THREE.Vector3, l1: number, l2: number
 }
 
 /** Where a leg's joints are for a crank angle; side 1 is the rider's left. */
-export function leg(angle: number, side: number) {
+export function leg(angle: number, side: number, hips?: THREE.Matrix4) {
   const pedal = V(side * 0.118, CRANK.y - Math.sin(angle) * CRANK_LEN, CRANK.z + Math.cos(angle) * CRANK_LEN);
   // The heel drops through the push and lifts through the pull.
   const toe = 0.24 + 0.22 * Math.sin(angle - 0.35), shoe = pedal.clone().add(V(0, 0.046, -0.05));
   const ankle = shoe.clone().add(V(0, 0.052 * Math.cos(toe) + 0.045 * Math.sin(toe), -0.045 * Math.cos(toe) + 0.052 * Math.sin(toe)));
-  const hip = V(side * 0.088, 0.985, -0.225), knee = joint(hip, ankle, THIGH, SHIN, V(side * 0.04, 0.3, 1));
+  const hip = V(side * 0.088, 0.985, -0.225);
+  if (hips) hip.applyMatrix4(hips);
+  // Knees swing out a little at the top of the stroke and in on the way down.
+  const knee = joint(hip, ankle, THIGH, SHIN, V(side * 0.04 + (hips ? side * 0.045 * Math.sin(-angle - 0.3) : 0), 0.3, 1));
   return { hip, knee, ankle, shoe, toe };
 }
 
@@ -186,28 +190,83 @@ const sole: Field = (x, y, z) => Math.max(upper(x, Math.max(-0.028, Math.min(-0.
 
 export type Part = 'jersey' | 'bib' | 'skin' | 'sock' | 'glove' | 'upper' | 'sole';
 
-/** Share of each vertex that moves with thigh, shin and foot. */
+// Bones: hips, chest, head, then thigh, shin, foot of each leg, then upper arm, forearm, hand of each arm.
+const HIPS = 0, CHEST = 1, HEAD = 2, LEGS = 3, ARMS = 9;
+
+/** Share of each vertex that moves with each bone. */
 function weigh(g: THREE.BufferGeometry) {
   const p = g.attributes.position, idx = new Uint16Array(p.count * 4), w = new Float32Array(p.count * 4), S = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // Along a limb, 0 to 1, and the distance from its middle line.
+  const limb = (x: number, y: number, z: number, a: Vec, b: Vec) => {
+    const u = b[0] - a[0], v = b[1] - a[1], q = b[2] - a[2], t = ((x - a[0]) * u + (y - a[1]) * v + (z - a[2]) * q) / (u * u + v * v + q * q), c = Math.max(0, Math.min(1, t));
+    return [t, Math.hypot(x - a[0] - u * c, y - a[1] - v * c, z - a[2] - q * c)];
+  };
   for (let i = 0; i < p.count; i++) {
-    const x = Math.abs(p.getX(i)), y = p.getY(i), z = p.getZ(i), o = p.getX(i) > 0 ? 0 : 3;
+    const x = Math.abs(p.getX(i)), y = p.getY(i), z = p.getZ(i), right = p.getX(i) > 0 ? 0 : 3;
     const tx = KNEE[0] - HIP[0], ty = KNEE[1] - HIP[1], tz = KNEE[2] - HIP[2], t = ((x - HIP[0]) * tx + (y - HIP[1]) * ty + (z - HIP[2]) * tz) / (THIGH * THIGH);
     const far = Math.hypot(x - HIP[0] - tx * t, y - HIP[1] - ty * t, z - HIP[2] - tz * t);
     let thigh = S(-0.14, 0.34, t) * (1 - S(0.105, 0.165, far)) * S(-0.004, 0.045, x), shin = 0, foot = 0;
-    const hands = z > 0.36 && y > 0.88;
-    if (hands) thigh = 0;
+    // The arm fades into the chest around the shoulder; everything out by the bars is arm.
+    const [up, upFar] = limb(x, y, z, SHOULDER, ELBOW), [low] = limb(x, y, z, ELBOW, HAND), bars = z > 0.36 && y > 0.88 && y < 1.2;
+    const reach = bars || low > 0.12 && y > 0.9 && x > 0.17 ? 1 : y > 1.0 ? S(-0.25, 0.42, up) * (1 - S(0.066, 0.115, upFar)) : 0;
+    if (reach > 0) thigh = 0;
     const s = shinT(x, y, z);
-    if (!hands && y < 0.93 && t > 0.6) { const bend = S(-0.10, 0.115, s * (t > 1.12 ? 1.4 : 1)); shin = bend; thigh = 1 - shin; }
+    if (!reach && y < 0.93 && t > 0.6) { const bend = S(-0.10, 0.115, s * (t > 1.12 ? 1.4 : 1)); shin = bend; thigh = 1 - shin; }
     if (y < 0.55) { foot = S(0.93, 1.04, s); shin = 1 - foot; thigh = 0; }
-    // The upper body sways as one; hands stay on the bars and hips on the saddle.
-    const chest = y > 1.0 ? S(1.02, 1.22, y) : 0, still = S(0.22, 0.44, z) * (1 - S(1.40, 1.46, y));
-    const sway = Math.max(chest, z > 0.2 && y > 0.9 && x > 0.12 ? 1 : 0) * (1 - still) * (1 - thigh);
-    const list = [[0, 1 - thigh - shin - foot - sway], [1, sway], [2 + o, thigh], [3 + o, shin], [4 + o, foot]].filter((q) => q[1] > 0.001).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = list.reduce((a, q) => a + q[1], 0);
+    const fore = bars ? 1 : S(-0.13, 0.13, low), hand_ = S(0.86, 1.0, low);
+    const rest = 1 - thigh - shin - foot - reach, head = S(1.43, 1.525, y + 0.25 * (z - 0.17)) * (1 - S(0.10, 0.14, x)), chest = S(1.0, 1.27, y + 0.3 * (z + 0.1));
+    const list = [[HIPS, rest * (1 - chest) * (1 - head)], [CHEST, rest * chest * (1 - head)], [HEAD, rest * head], [LEGS + right, thigh], [LEGS + 1 + right, shin], [LEGS + 2 + right, foot],
+      [ARMS + right, reach * (1 - fore)], [ARMS + 1 + right, reach * fore * (1 - hand_)], [ARMS + 2 + right, reach * fore * hand_]].filter((q) => q[1] > 0.001).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = list.reduce((a, q) => a + q[1], 0);
     list.forEach(([b, v], k) => { idx[i * 4 + k] = b; w[i * 4 + k] = v / sum; });
   }
   g.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
   return g;
+}
+
+const SADDLE = V(0, 0.97, -0.25), WAIST = V(0, 1.05, -0.18), NAPE = V(0, 1.44, 0.17), STEERER = V(0, 0.83, 0.34);
+export const ARM = [0.285, 0.265] as const;
+
+/** What the rider is doing. All but the angles run from 0 to 1. */
+export interface Doing {
+  /** Crank angle, with the left pedal straight ahead at 0. */
+  angle: number;
+  /** How briskly the legs turn, how hard they push, and how far the rider has stood up. */
+  effort: number; hard: number; stand: number;
+  /** Turn of the bars and lean of the bike, positive to the left. */
+  steer: number; lean: number;
+  /** Seconds, and breaths so far. */
+  time: number; breaths: number;
+}
+export interface Posture { hips: THREE.Matrix4; chest: THREE.Matrix4; head: THREE.Matrix4; /** Turn of the hands with the bars. */ steer: number; /** Tilt of the bike under the rider. */ rock: number }
+
+/** Where hips, chest and head go: each matrix moves the body as sculpted to where it is now. */
+export function posture(d: Doing): Posture {
+  const { effort: e, hard: h, stand: st } = d, s = Math.sin(d.angle), c = Math.cos(d.angle), twice = (lag: number) => Math.cos(2 * d.angle - lag);
+  // Pushing down on one side tips the bike to the other; the rider stays over the wheels.
+  const rock = e * (0.005 + 0.012 * h * (1 - st) + 0.085 * st) * Math.cos(d.angle - 0.35);
+  // Nobody sits perfectly still: slow shifts that never quite repeat.
+  const drift = Math.sin(d.time * 0.53) * 0.6 + Math.sin(d.time * 0.31 + 2) * 0.4, breath = Math.sin(d.breaths * Math.PI * 2);
+  const move = (from: THREE.Vector3, to: THREE.Vector3, x: number, y: number, z: number, size = 1) => new THREE.Matrix4()
+    .compose(to, new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), V(size, size, size)).multiply(new THREE.Matrix4().makeTranslation(-from.x, -from.y, -from.z));
+  // The hips rock towards the leg that is reaching down.
+  const hips = move(SADDLE, SADDLE.clone().add(V(rock * 0.9 + 0.007 * e * s * (1 - st), st * (0.062 + 0.010 * twice(0.6)) + 0.002 * e * twice(0), st * 0.19)),
+    st * 0.12 + 0.010 * h, 0.030 * e * c, -0.042 * e * (1 + 0.35 * h) * s - rock * 0.8);
+  // The back gives with every push, twice a turn; the shoulders answer the hips and dip over the pushing leg.
+  const pitch = 0.035 + 0.045 * h * (1 - st) + (0.010 + 0.012 * h) * e * twice(0.5) + 0.007 * breath + 0.35 * Math.abs(d.steer);
+  const chest = move(WAIST, WAIST.clone().applyMatrix4(hips), pitch, 0.8 * d.steer - (0.026 + 0.02 * h) * e * c + 0.010 * drift,
+    (0.020 + 0.016 * h) * e * Math.sin(d.angle - 0.4) - 0.022 * e * (1 - st) * Math.cos(d.angle - 0.3) - rock * 0.7 + 0.006 * drift, 1 + 0.008 * breath);
+  // The eyes stay on the road: the head undoes most of what the body does, and looks into the turn.
+  const head = move(NAPE, NAPE.clone().applyMatrix4(chest), 0.35 * pitch - 0.012 + 0.010 * (1 + h) * e * twice(1.3) + 0.014 * Math.sin(d.time * 0.37 + 1), 0.9 * d.steer + 0.35 * d.lean + 0.030 * Math.sin(d.time * 0.23), 0.55 * d.lean - rock * 0.9 + 0.010 * e * s);
+  return { hips, chest, head, steer: d.steer, rock };
+}
+const AS_SCULPTED: Posture = { hips: new THREE.Matrix4(), chest: new THREE.Matrix4(), head: new THREE.Matrix4(), steer: 0, rock: 0 };
+
+/** Shoulder, elbow and hand on one side; the hand holds the bars. */
+export function armOf(p: Posture, side: number) {
+  const shoulder = V(SHOULDER[0] * side, SHOULDER[1], SHOULDER[2]).applyMatrix4(p.chest);
+  const hand = V(HAND[0] * side, HAND[1], HAND[2]).sub(STEERER).applyAxisAngle(V(0, 1, 0), p.steer).add(STEERER);
+  return { shoulder, hand, elbow: joint(shoulder, hand, ARM[0], ARM[1], V(0.75 * side, -0.45, -0.45)) };
 }
 
 /** Bone that sits at `a` and points to `b`. */
@@ -219,11 +278,11 @@ function aim(bone: THREE.Bone, a: THREE.Vector3, b: THREE.Vector3) {
 
 export class Body {
   readonly group = new THREE.Group();
-  private bones = Array.from({ length: 8 }, () => new THREE.Bone());
+  private bones = Array.from({ length: 15 }, () => new THREE.Bone());
   private shoes: THREE.Group[] = [];
 
   constructor(material: (part: Part) => THREE.Material) {
-    this.pose(REST, 0, 0, REST);
+    this.pose(REST, AS_SCULPTED, REST);
     this.bones.forEach((b) => { this.group.add(b); b.updateMatrixWorld(true); });
     const skeleton = new THREE.Skeleton(this.bones);
     const add = (f: Field, lo: Vec, hi: Vec, cell: number, part: Part) => {
@@ -250,20 +309,21 @@ export class Body {
       this.shoes.push(shoe);
       this.group.add(shoe);
     }
-    this.pose(0, 0, 0);
   }
 
-  /** Hang something on the chest and head, placed in the body's own coordinates. */
-  wear(o: THREE.Object3D) { const g = new THREE.Group(); g.position.set(0, -1.05, 0.18); g.add(o); this.bones[1].add(g); }
+  /** Hang something on the head, placed in the body's own coordinates. */
+  wear(o: THREE.Object3D) { this.bones[HEAD].add(o); }
 
   /** `other` sets the right leg's angle; opposite the left one unless given. */
-  pose(angle: number, sway: number, lift: number, other = angle + Math.PI) {
-    this.bones[1].position.set(0, 1.05 + lift, -0.18); this.bones[1].rotation.set(lift * 1.5, sway * 0.5, sway);
+  pose(angle: number, p: Posture, other = angle + Math.PI) {
+    ([[HIPS, p.hips], [CHEST, p.chest], [HEAD, p.head]] as const).forEach(([i, m]) => m.decompose(this.bones[i].position, this.bones[i].quaternion, this.bones[i].scale));
     [1, -1].forEach((side, i) => {
-      const l = leg(i ? other : angle, side), o = 2 + i * 3;
+      const l = leg(i ? other : angle, side, p === AS_SCULPTED ? undefined : p.hips), o = LEGS + i * 3, a = armOf(p, side), q = ARMS + i * 3;
       aim(this.bones[o], l.hip, l.knee); aim(this.bones[o + 1], l.knee, l.ankle);
       this.bones[o + 2].position.copy(l.ankle); this.bones[o + 2].rotation.x = l.toe;
       if (this.shoes[i]) { this.shoes[i].position.copy(l.shoe); this.shoes[i].rotation.x = l.toe; }
+      aim(this.bones[q], a.shoulder, a.elbow); aim(this.bones[q + 1], a.elbow, a.hand);
+      this.bones[q + 2].position.copy(a.hand); this.bones[q + 2].rotation.y = p.steer;
     });
   }
 }

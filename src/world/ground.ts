@@ -1,6 +1,7 @@
 // Terrain mesh, shoreline walls and bridges.
 import * as THREE from 'three';
 import type { Bridge, MapData } from './data';
+import { refine } from './rock';
 import { deckHeight, type Terrain } from './terrain';
 
 const ROAD = 1, ROCK = 9, PAVER = 4, KERB = 12, PAINT = 16;
@@ -11,11 +12,13 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
   const { tile } = data.world;
   const n = { x: 0, y: 0, z: 0 };
   for (const [x0, z0, parts] of data.world.tiles) {
-    const vertices = parts.reduce((s, p) => s + p[1], 0);
+    for (const r of rocks(data, x0, z0, parts, terrain, material)) group.add(r);
+    const vertices = parts.reduce((s, p) => s + (p[0] === ROCK ? 0 : p[1]), 0);
     const pos = new Float32Array(vertices * 3), nor = new Int8Array(vertices * 3), cls = new Uint8Array(vertices);
-    const idx = new Uint32Array(parts.reduce((s, p) => s + p[2], 0));
+    const idx = new Uint32Array(parts.reduce((s, p) => s + (p[0] === ROCK ? 0 : p[2]), 0));
     let v = 0, k = 0;
     for (const [c, nv, ni, at, big] of parts) {
+      if (c === ROCK) continue; // see rocks()
       const xz = new Uint16Array(data.mesh, at, nv * 2);
       const src = big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni);
       for (let i = 0; i < ni; i++) idx[k++] = src[i] + v;
@@ -39,6 +42,29 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
     group.add(mesh);
   }
   return group;
+}
+
+/** Bare rock as a finer mesh, bent to its real shape. */
+function rocks(data: MapData, x0: number, z0: number, parts: MapData['world']['tiles'][number][2], terrain: Terrain, material: THREE.Material): THREE.Mesh[] {
+  const { tile } = data.world, n = { x: 0, y: 0, z: 0 };
+  return parts.filter((p) => p[0] === ROCK).map(([, nv, ni, at, big]) => {
+    const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => (i % 2 ? z0 : x0) + (v / 65535) * tile);
+    const idx = refine(xz, Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni)), 0.85), count = xz.length / 2;
+    const pos = new Float32Array(count * 3), nor = new Int8Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const x = xz[i * 2], z = xz[i * 2 + 1];
+      terrain.normal(x, z, n);
+      pos.set([x, terrain.ground(x, z), z], i * 3); nor.set([n.x * 127, n.y * 127, n.z * 127], i * 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+    g.setAttribute('aClass', new THREE.BufferAttribute(new Uint8Array(count).fill(ROCK), 1));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+    const mesh = new THREE.Mesh(g, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  });
 }
 
 /** Upright kerb faces wherever a road's edge lies below what it borders. */

@@ -63,6 +63,7 @@ progress { width: min(320px, 70vw); height: 6px; accent-color: var(--accent); }
 .stack { display: grid; gap: 8px; }
 .title { width: min(400px, 100%); display: grid; gap: 12px; }
 .title h1 { font-size: 46px; line-height: 1.05; letter-spacing: -0.02em; }
+.title h1 img { display: block; width: 84px; height: 84px; margin-bottom: 14px; }
 .title h1 + p { font-size: 20px; color: #cbd5df; }
 .label { font-size: 13px; font-weight: 600; color: #cbd5df; margin-top: 14px; }
 .starts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
@@ -113,6 +114,7 @@ th { color: var(--dim); font-size: 13px; font-weight: 600; }
 .turn-arrow { font-size: 24px; line-height: 1; }
 .hud-map { position: absolute; right: 16px; bottom: 16px; width: 200px; }
 .hud-map canvas { display: block; width: 200px; height: 200px; border-radius: 12px 12px 0 0; }
+.clock { margin-left: 6px; font-weight: 400; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .street { background: rgb(14 17 22 / 0.85); border-radius: 0 0 12px 12px; padding: 7px 10px; text-align: center; font-size: 14px; font-weight: 600; }
 .hint { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); background: rgb(14 17 22 / 0.78); border-radius: 10px; padding: 10px 16px; white-space: nowrap; }
 kbd { font: inherit; font-weight: 700; background: #30363d; border-radius: 4px; padding: 1px 7px; }

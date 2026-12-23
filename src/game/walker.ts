@@ -1,6 +1,6 @@
 // Someone on foot: walks where there is ground, looks wherever they like.
+import type { Obstacles } from '../world/obstacles';
 import { inRing, type Terrain } from '../world/terrain';
-import { WATER } from '../world/surfaces';
 
 export interface Pace {
   /** -1 to 1: forwards, and to the right. */
@@ -22,7 +22,7 @@ export class Walker {
   private vx = 0; private vz = 0;
   private piers: { ring: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private terrain: Terrain, piers: [number, number][][] = []) {
+  constructor(private terrain: Terrain, private obstacles: Pick<Obstacles, 'push'>, piers: [number, number][][] = []) {
     this.piers = piers.map((ring) => { const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]); return { ring, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
   }
 
@@ -53,21 +53,31 @@ export class Walker {
   }
 
   private step(dx: number, dz: number) {
-    if (this.fits(this.x + dx, this.z + dz)) { this.x += dx; this.z += dz; }
-    // Slide along what is in the way.
-    else if (this.fits(this.x + dx, this.z)) { this.x += dx; this.vz = 0; }
-    else if (this.fits(this.x, this.z + dz)) { this.z += dz; this.vx = 0; }
+    const was = { x: this.x, z: this.z };
+    if (this.dry(this.x + dx, this.z + dz)) { this.x += dx; this.z += dz; }
+    // Slide along the water's edge.
+    else if (this.dry(this.x + dx, this.z)) { this.x += dx; this.vz = 0; }
+    else if (this.dry(this.x, this.z + dz)) { this.z += dz; this.vx = 0; }
     else this.vx = this.vz = 0;
+    // And along walls and round trunks, by being pushed out of them.
+    if (this.terrain.onDeck(this.x, this.z, this.y)) return;
+    const p = this.shove;
+    for (let i = 0; i < 6 && this.obstacles.push(this.x, this.z, BODY, p); i++) { this.x += p.x; this.z += p.z; }
+    if (!this.fits(this.x, this.z) && this.fits(was.x, was.z)) { this.x = was.x; this.z = was.z; }
   }
 
-  /** Room for a body here. Anyone who is already somewhere too tight may walk out of it. */
+  private shove = { x: 0, z: 0 };
+
+  /** Room for a body here? */
   fits(x: number, z: number): boolean {
-    const room = (u: number, w: number) => [[0, 0], [BODY, 0], [-BODY, 0], [0, BODY], [0, -BODY]].filter(([a, b]) => this.shut(u + a, w + b)).length;
-    const there = room(x, z);
-    return there === 0 || (this.shut(this.x, this.z) && there <= room(this.x, this.z));
+    return this.dry(x, z) && (this.terrain.onDeck(x, z, this.y) || !this.obstacles.push(x, z, BODY - 0.03, this.shove));
   }
 
-  private shut(x: number, z: number) { return this.terrain.blocked(x, z, this.y) && !(this.terrain.surface(x, z) === WATER && this.onPier(x, z)); }
+  private dry(x: number, z: number) {
+    // Someone already in the water may walk out of it.
+    const wet = (u: number, w: number) => this.terrain.wet(u, w, this.y) && !this.onPier(u, w);
+    return wet(this.x, this.z) || ![[0, 0], [BODY, 0], [-BODY, 0], [0, BODY], [0, -BODY]].some(([a, b]) => wet(x + a, z + b));
+  }
 
   private onPier(x: number, z: number) { return this.piers.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1 && inRing(x, z, p.ring)); }
 

@@ -36,7 +36,7 @@ export function MainMenu({ onRide, onOpen }: { onRide: (start: string) => void; 
   return (
     <div className="overlay left" ref={nav}>
       <section className="title">
-        <h1>Helsinki Ride</h1>
+        <h1><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" /> Helsinki Ride</h1>
         <p>Lauttasaari</p>
         <h2 className="label">Start from</h2>
         <div className="starts">
@@ -109,7 +109,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
     <Panel title="Settings" onBack={onBack}>
       <Choice label="Steering" value={s.steering} onChange={(steering) => update({ steering })} options={[['road', 'Follow roads'], ['free', 'Free']]} />
       <Choice label="Camera" value={s.camera} onChange={(camera) => update({ camera })} options={[['behind', 'Behind'], ['far', 'Far'], ['saddle', 'Saddle'], ['side', 'Side']]} />
-      <Choice label="Time of day" value={s.time} onChange={(time) => update({ time })} options={[['morning', 'Morning'], ['day', 'Day'], ['evening', 'Evening']]} />
+      <Choice label="Time of day" value={s.daylight} onChange={(daylight) => update({ daylight })} options={[['cycle', 'Day and night'], ['morning', 'Morning'], ['day', 'Day'], ['evening', 'Evening'], ['night', 'Night']]} />
       <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
       <fieldset>
         <legend>Jersey</legend>

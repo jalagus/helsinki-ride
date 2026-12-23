@@ -630,7 +630,7 @@ def plants(classes, buildings, hard):
 
 
 # ---- roads as a graph ---------------------------------------------------------------
-def graph(osm, decks, sea):
+def graph(osm, decks, sea, buildings):
     def rideable(t):
         kind = t.get("highway")
         if kind in ("secondary", "secondary_link", "tertiary", "tertiary_link", "residential", "unclassified", "living_street", "cycleway", "track", "pedestrian"):
@@ -669,6 +669,14 @@ def graph(osm, decks, sea):
                               **({"n": t["name"]} if t.get("name") else {}), **({"d": on_deck[id(w["pts"])]} if id(w["pts"]) in on_deck else {}),
                               **({"o": 1} if t.get("oneway") == "yes" and t["highway"] != "cycleway" else {})})
                 start = k
+    # Ways through a courtyard door or a parking hall: the buildings are solid here, so leave those out.
+    shut = STRtree(buildings)
+    def inside(e):
+        line = LineString(e["p"])
+        return "d" not in e and sum(line.intersection(buildings[i]).length for i in shut.query(line, predicate="intersects")) > 1.5
+    before = len(edges)
+    edges = [e for e in edges if not inside(e)]
+    print("  left out, inside buildings:", before - len(edges))
     # Keep the main connected network, so the rider never starts on an island of path.
     adj = defaultdict(list)
     for i, e in enumerate(edges):
@@ -735,28 +743,37 @@ def main():
     ways = []
     for w in sorted(osm.ways, key=lambda w: w["t"].get("highway") in CARS):
         t = w["t"]
-        if t.get("highway") not in ROAD_WIDTH or t.get("area") == "yes" or t.get("tunnel") not in (None, "no") or t.get("bridge") not in (None, "no") or t.get("indoor") == "yes":
+        if t.get("highway") not in ROAD_WIDTH or (t.get("area") == "yes" and t["highway"] != "service") or t.get("tunnel") not in (None, "no") or t.get("bridge") not in (None, "no") or t.get("indoor") == "yes":
             continue
-        line, width = LineString(w["pts"]), way_width(t)
-        for piece in shapely.get_parts(line.difference(near_paved)):
-            if piece.length > 6 or piece.length > 0.9 * line.length:
-                c = way_class(t)
-                g = piece.buffer(width / 2, cap_style="round" if width < 9 else "flat")
+        line, width, c = LineString(w["pts"]), way_width(t), way_class(t)
+        for piece in shapely.get_parts(line.difference(paved)):
+            if t["highway"] not in CARS:
+                # A path drawn just beside the real pavement is that pavement. Only what leads away from it is new.
+                beside = [q for q in shapely.get_parts(piece.intersection(near_paved)) if q.length > 25]
+                piece = piece.difference(unary_union(beside).buffer(0.01)) if beside else piece
+            for q in shapely.get_parts(piece):
+                if q.length < 0.05:
+                    continue
+                # Reach in under the paving at both ends, so that no strip of grass is left between them.
+                g = unary_union([q, line.intersection(q.buffer(min(2, width / 2)))]).buffer(width / 2, cap_style="round" if width < 9 else "flat")
                 ways.append((c, g))
                 if t["highway"] in CARS and c == ROAD:
                     base_cars.append(g)
     road = union(carriageway + base_cars)
     # A thin granite kerb where the measured carriageway ends.
     kerb = union(carriageway).buffer(0)
-    kerb = kerb.boundary.buffer(0.13, cap_style="flat").difference(kerb.buffer(-0.14))
+    kerb = kerb.boundary.buffer(0.13, cap_style="flat").difference(kerb.buffer(-0.14)).difference(union([g for _, g in ways]))
     say("surfaces", len(low), len(green), len(hard), "osm ways", len(ways))
 
     bldg, footprints = building_list(osm, land)
     say("buildings", len(bldg))
+    solid = [clean(Polygon(b["p"], b.get("i", []))) for b in bldg if b.get("lo", 0) < 2.5]
+    nodes, edges = graph(osm, decks, sea, solid)
+    say("road graph", len(nodes), len(edges))
     on_ground = union([w for w in [road]]).difference(deck_all)
     paint = markings(osm, on_ground, deck_all)
     say("markings", len(paint))
-    layers = [(YARD, AREA)] + low + green + ways + street_green + hard + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
+    layers = [(YARD, AREA)] + low + green + street_green + ways + hard + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
     geoms = np.array([g for _, g in layers], dtype=object)
     tree = STRtree(geoms)
     jobs = []
@@ -789,6 +806,9 @@ def main():
     classes = {c: MultiPolygon([p for t in tiles if c in t[3] for p in polys(t[3][c])]) for c in PLANTED}
     hard_all = union([g for c, g in hard] + [g for _, g in ways] + [deck_all])
     trees = plants(classes, footprints, hard_all)
+    # The register and the road lines disagree by a metre here and there: nobody rides through a trunk.
+    lines = STRtree([LineString(e["p"]) for e in edges])
+    trees = [t for t in trees if t[2] == "bush" or not len(lines.query(Point(t[0], t[1]), predicate="dwithin", distance=0.9))]
     say("trees and bushes", len(trees))
 
     surface = np.full((2 * HALF, 2 * HALF), WATER, np.uint8)
@@ -804,8 +824,6 @@ def main():
         surface[cell] = np.where(surface[cell] == WATER, WATER, surface[cell] | SOLID)
 
     heights = np.round((h + 5) * 500).astype(np.uint16)  # 2 mm steps from -5 m
-    nodes, edges = graph(osm, decks, sea)
-    say("road graph", len(nodes), len(edges))
 
     deck_out = []
     for d in decks:

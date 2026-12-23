@@ -2,13 +2,12 @@
 
 Everything learned while building Pedal (`~/dev/hobby/zwift-clone`) about
 talking to a Wahoo KICKR CORE (Zwift Cog) and Zwift Ride controllers over
-Bluetooth, first from a React Native app. This project is a web app: the
-protocol modules in `src/ble/` and `src/sim/` are Pedal's, and the connection
-code was rewritten for Web Bluetooth. This file is the reasoning behind it and
+Bluetooth. The protocol modules in `src/ble/` and `src/sim/` are Pedal's; the
+connection code was written anew for Web Bluetooth. This file is the reasoning behind it and
 the list of things that went wrong on the way.
 
-"Confirmed" below means seen on the real trainer or controllers, from Pedal on
-Android. Anything else is marked. **The Web Bluetooth connection code has only
+"Confirmed" below means seen on the real trainer or controllers, with Pedal.
+Anything else is marked. **The Web Bluetooth connection code has only
 been tested against fake devices so far**, not the real hardware.
 
 ## The hardware
@@ -17,7 +16,7 @@ been tested against fake devices so far**, not the real hardware.
   virtual gears). Speaks FTMS, Cycling Power, and Zwift's own trainer protocol.
 - **Controllers:** Zwift Ride handlebar (left and right units). Also decoded,
   from BikeControl's source and not tried on hardware: Click, Click v2, Play.
-- **Computer:** a Mac with Chrome or Edge. Pedal ran on Android (OnePlus).
+- **Computer:** a Mac with Chrome or Edge.
 
 ## Where things are
 
@@ -80,7 +79,7 @@ Rules that cost time to find:
 - **Do not also request FTMS control** in this mode; the two fight.
 - **Frames need an MTU above the default 20-byte payload.** Otherwise they
   arrive split and fail to decode (the parsers return null on a fragment
-  rather than throwing). On Android we asked for 247. Web Bluetooth has no way
+  rather than throwing). Pedal asked for 247. Web Bluetooth has no way
   to ask; macOS should negotiate it by itself (not checked). If speed or power
   is missing in `zwift` mode, look here first.
 - Only send what changed (`setZwiftState` keeps the last frames and compares).
@@ -113,7 +112,6 @@ The physical ratio is estimated from trainer speed and cadence
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| No bike data and no control on Android; every subscribe and write failed | Android caches the GATT table of a bonded device; after a trainer firmware update the cache is stale and writes land on the wrong handle | On Android, connect with `refreshGatt: 'OnConnected'`. No equivalent in a browser; try turning Bluetooth off and on |
 | Power swung wildly on a climb (245 → 33 → 144 → 29 W) | ERG target recomputed from cadence every second fought the trainer's own ERG loop | Use simulation mode or the Zwift protocol; the trainer then has no feedback loop to fight |
 | Hills felt far steeper than in Zwift | Zwift sends only half the gradient by default ("trainer difficulty" 50%) | `gradeFeel` 0.5 in `RiderParams`; scale the gradient before sending |
 | Low gears felt wrong under FTMS | Resistance floor of the trainer in simulation mode | Zwift protocol |
@@ -190,7 +188,7 @@ Debugging: raw packets go to the browser console. Filter it with
   are behind a Chrome flag (checked December 2026).
 - On an unexpected drop, retry up to five times with a growing delay. Removing
   a device stops that.
-- The trainer or controllers may not be offered while another app or phone is
+- The trainer or controllers may not be offered while another app or device is
   connected to them.
 - Bluetooth callbacks capture React state at subscribe time. Keep the latest
   gear, gradient and rider in refs and read those inside callbacks.
@@ -198,9 +196,4 @@ Debugging: raw packets go to the browser console. Filter it with
 ## Heart rate (not wired up here)
 
 `HeartRateConnection` reads any standard strap (service `0x180D`). To use it,
-add a chooser option for that service in `pickDevice`. Pedal's Wear OS
-companion app cannot reach a web page.
-
-## The Android version
-
-Commit `b9c3a9a` is the last React Native version, with its build notes.
+add a chooser option for that service in `pickDevice`.

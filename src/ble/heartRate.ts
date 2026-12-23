@@ -1,5 +1,5 @@
-// Bluetooth SIG Heart Rate Service. Chest straps, and watches broadcasting HR
-// (Wear OS 6 "share heart rate", or apps like HR Transmitter) all speak this.
+// Bluetooth SIG Heart Rate Service. Chest straps, and watches that broadcast
+// heart rate, all speak this.
 export const HR_SERVICE = '0000180d-0000-1000-8000-00805f9b34fb';
 export const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';
 

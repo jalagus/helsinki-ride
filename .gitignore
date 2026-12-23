@@ -1,25 +1,13 @@
 node_modules/
-.expo/
 dist/
-web-build/
-expo-env.d.ts
-.kotlin/
 *.orig.*
-*.jks
-*.p8
 *.p12
 *.key
-*.mobileprovision
-.metro-health-check*
 npm-debug.*
 .DS_Store
 *.pem
 .env*.local
 *.tsbuildinfo
-# Left over from the Android version (see docs/zwift-hardware.md)
-/android
-/ios
-*.apk
 
 # Downloaded map sources (tools/map/fetch.py)
 tools/map/cache/
