@@ -148,8 +148,8 @@ export class Props {
 
   private barriers(world: World, terrain: Terrain, noise: THREE.Texture) {
     const metal: number[] = [];
-    const solid: Record<'hedge' | 'wall', number[]> = { hedge: [], wall: [] };
-    for (const b of world.barriers) for (let i = 1; i < b.p.length; i++) {
+    const solid = { hedge: [] as number[], wall: [] as number[] };
+    for (const b of world.barriers) if (b.k === 'wall') masonry(solid.wall, b.p, Math.min(2.5, b.h ?? 0.7), terrain); else for (let i = 1; i < b.p.length; i++) {
       const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az);
       const step = b.k === 'fence' || b.k === 'rail' ? 2.4 : 3, n = Math.max(1, Math.round(len / step));
       for (let s = 0; s < n; s++) {
@@ -161,8 +161,7 @@ export class Props {
           if (b.k === 'fence') { bar(metal, p, q, h * 0.15, 0.015); for (let k = 1; k < 8; k++) post(metal, p.map((v, d) => v + ((q[d] - v) * k) / 8), h, 0.008); }
           else bar(metal, p, q, h * 0.5, 0.015);
         } else {
-          const h = b.k === 'hedge' ? Math.min(2, b.h ?? 1.1) * 0.60 : Math.min(2.5, b.h ?? 0.7);
-          slab(solid[b.k], p, q, h, b.k === 'hedge' ? 0.24 : 0.16);
+          slab(solid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.60, 0.24);
         }
       }
     }
@@ -219,6 +218,27 @@ export class Props {
       }
     });
     kinds.forEach((spots, k) => scattered(this.group, boat(k === 0), spots, mat, () => 0.05, 1200, this.chunks));
+  }
+}
+
+/** A wall with a straight top: it clears the higher ground beside it, runs evenly along a slope, and reaches down to the lower side. */
+function masonry(out: number[], line: [number, number][], height: number, terrain: Terrain) {
+  const at: { x: number; z: number; low: number; high: number }[] = [];
+  for (let i = 1; i < line.length; i++) {
+    const [ax, az] = line[i - 1], [bx, bz] = line[i], len = Math.hypot(bx - ax, bz - az); if (len < 0.05) continue;
+    const n = Math.max(1, Math.round(len / 1.5)), nx = -(bz - az) / len, nz = (bx - ax) / len;
+    for (let s = i === 1 ? 0 : 1; s <= n; s++) {
+      const x = ax + ((bx - ax) * s) / n, z = az + ((bz - az) * s) / n, y = [-0.6, -0.2, 0.2, 0.6].map((o) => terrain.ground(x + nx * o, z + nz * o)); at.push({ x, z, low: Math.min(...y), high: Math.max(...y) });
+    }
+  }
+  // The highest ground nearby, then evened out: the top is never below the ground and has no steps.
+  const near = (v: number[], f: (w: number[]) => number) => v.map((_, i) => f(v.slice(Math.max(0, i - 3), i + 4))), mean = (w: number[]) => w.reduce((s, y) => s + y, 0) / w.length;
+  const top = near(near(at.map((p) => p.high), (w) => Math.max(...w)), mean);
+  for (let i = 1; i < at.length; i++) {
+    const a = at[i - 1], b = at[i], over = Math.min(height, 0.35 + 0.35 * height), ya = Math.max(a.low + height, top[i - 1] + over), yb = Math.max(b.low + height, top[i] + over), dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * 0.16, nz = (dx / l) * 0.16;
+    const c = (p: typeof a, s: number, y: number) => [p.x + nx * s, y, p.z + nz * s], quad = (p: number[], q: number[], u: number[], v: number[]) => out.push(...p, ...q, ...u, ...p, ...u, ...v), da = a.low - 0.3, db = b.low - 0.3;
+    quad(c(a, 1, da), c(b, 1, db), c(b, 1, yb), c(a, 1, ya)); quad(c(b, -1, db), c(a, -1, da), c(a, -1, ya), c(b, -1, yb)); quad(c(a, 1, ya), c(b, 1, yb), c(b, -1, yb), c(a, -1, ya));
+    if (i === 1) quad(c(a, -1, da), c(a, 1, da), c(a, 1, ya), c(a, -1, ya)); if (i === at.length - 1) quad(c(b, 1, db), c(b, -1, db), c(b, -1, yb), c(b, 1, yb));
   }
 }
 

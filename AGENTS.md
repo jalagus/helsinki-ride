@@ -38,7 +38,12 @@ Run lint, typecheck and tests before declaring any task done.
 - Close trunks and branches wear the `bark*` layers of `textures.ts`, chosen by `aBark` in `treeModels.ts`; the bark in `foliage.ts` is only for pictures of far trees.
 - `rock.ts` shapes bare rock (ice-smoothed backs, clefts, broken walls), `boulders.ts` scatters stones and heaps of split blocks under steep rock. `Terrain.ground()` includes the rock, so wheels and feet follow it.
 - The survey is kept every 4 m, and every 1 m where the ground is rough (`fine_heights` in `build.py`, `Terrain.isRough`, `cutFine`).
-  `tools/map/curves.py` rounds road bends and corners, `outcrops.py` finds bare rock from the shape of the ground; the whole build takes about 115 s.
+  `tools/map/curves.py` rounds road bends and corners, `outcrops.py` finds bare rock from the shape of the ground; the whole build takes about 135 s. `unstep()` takes small jogs out of kerbs.
+- Corrections to the open data in `build.py`: `REDRAWN` moves a way that is mapped wrong, `FINE` lets a lane use the 1 m heights, `without_bridges()` takes small bridges out of
+  the survey where a road goes beneath. Kerbs are cut along their centre line, so ways that only touch them do not shave them. Each crossing is painted once.
+- Natural shores (`stony_shore()`, the slope in `fine_heights`, `buildShore` in `ground.ts`) slope under the water; harbour edges stay walls. `boulders.ts` strews stones along `world.stony`.
+- Roads lie up to a kerb lower than `Terrain.ground()`: put anything that stands on them at `Terrain.street()`.
+- In `surfaces.ts` texture axes on steep natural ground are fixed; only laid surfaces follow the wall. Per-pixel axes make zigzags. `masonry()` in `props.ts` draws walls with straight tops.
 - Underpasses are listed in `tools/map/underpass.py` and drawn in `src/world/underpass.ts`. One point then has two floors: pass `y` to
   `Terrain.ride()`, `bore()` and `Obstacles.push()`. `ground()` is the top.
 - `groundMap.ts` draws the ground's classes from above around the eye; `border()` there makes neighbouring surfaces blend, for ground and grass alike.
@@ -51,11 +56,16 @@ Run lint, typecheck and tests before declaring any task done.
 - Other buildings modelled by hand: `villas.ts`, `civic.ts`, `ruoholahti.ts`, all on the helpers of `kit.ts` (`Plan`, `front`, `roof`). `BY_NAME` in
   `landmarks.ts` maps names to models; names the map lacks are given in `tools/map/sights.py`. `monuments.ts` holds guns, graves and sculptures.
 - `church.ts` and `tools/map/church.py` hold the stairs, ramps and walls round Lauttasaari church; a flight with `n` 0 is a ramp.
-- `perch.ts` is the bird tower that can be climbed: its floors come from `Terrain.stand()`, its rails from `Perch.walls()`; `birdTower` in `villas.ts` must match.
+- `perch.ts` is the bird tower that can be climbed: its floors come from `Terrain.stand()`, its rails from `Perch.walls()`; `birdTower` in `villas.ts` draws it from the same measures
+  (read from the owner's photo and the aerial picture), and `FEET` in `tools/map/sights.py` must match. `STYLE.timber` is bare grey wood with grain along the second wall coordinate.
 - Mapped fences, hedges and walls stop people (`obstacles.ts`). `gates()` in `build.py` opens them where a road or path goes through.
 - `Sky` fades each newly painted sky and its ambient light in over several frames: never swap them at once, the whole picture jumps. The light changes from sun to moon at `MOONLIT`, where
   neither shines, so scale anything that reads `sky.dir` by the light's power; the painted sky keeps the sun until `DARK`.
-- `cars.ts` sweeps smooth car bodies from outlines and draws windows, lamps and gaps on them in the shader (`bodyMaterial`), sized by `SHAPES`; `tools/map/cars.py` decides where they are parked. `src/game/life.ts` has traffic, cyclists, walkers, gulls and swans around the viewer.
+- `cars.ts` sweeps smooth car bodies from outlines and draws windows, lamps and gaps on them in the shader (`bodyMaterial`), sized by `SHAPES`; `tools/map/cars.py` decides where they are parked: aisles, kerbs of wide streets, walls and rows in asphalt yards. `src/game/life.ts` has traffic, cyclists, walkers, gulls and swans around the viewer.
+- On streets the rider keeps off the kerb as drawn (`clearSide` in `rider.ts`), since widths in the map are guesses. Cars stay `TAIL` metres behind a cyclist: the camera rides in between.
+  `yieldTo()` in `life.ts` tries speeds against the rider's path ahead (`Rider.foresee`, every `STEP` seconds), so traffic does not drive through them; `swung` is how far the rider is off their usual line.
+- Shade in daylight is set by `ambient` in `daylight.ts` and by the curve in `film()` in `post.ts`; judge both on shaded asphalt, which should be mid grey, not black.
+  `Sky.ready` takes the red of lit clouds out of the shade when the sun is low; measure it at 6, 7, 19 and 20 h.
 - `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). `src/game/sights.ts` lists the sights with a
   sourced fact each: do not add facts without a source.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.

@@ -6,7 +6,7 @@ import { Walker } from '../src/game/walker';
 import { FIRST } from '../src/world/church';
 import { parseMap } from '../src/world/data';
 import { Obstacles } from '../src/world/obstacles';
-import { HIGH, LOWER, Perch, REST, UPPER } from '../src/world/perch';
+import { HIGH, LOWER, Perch, TOP, UPPER } from '../src/world/perch';
 import { Terrain } from '../src/world/terrain';
 
 const read = (f: string) => { const b = gunzipSync(readFileSync(`public/map/${f}`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
@@ -19,8 +19,8 @@ function walk(w: Walker, points: [number, number][], seconds = 14) {
 }
 
 describe('the bird tower', () => {
-  const p = terrain.perch!, up: [number, number][] = [[0.6, -0.55], [0.5, -1.35], [REST.u0 + 0.45, LOWER.v], [REST.u0 + 0.45, UPPER.v], [1.22, UPPER.v], [1.2, -4]].map(([u, v]) => Perch.at(u, v));
-  const outside = Perch.at(2.5, 2), start = () => { const w = walker(); w.place(...outside, terrain.ground(...outside), 0); return w; };
+  const p = terrain.perch!, up: [number, number][] = [[-1.2, LOWER.mid], [0.4, LOWER.mid], [UPPER.mid, LOWER.mid], [UPPER.mid, (TOP.v0 + TOP.v1) / 2], [3.5, (TOP.v0 + TOP.v1) / 2], [2, -3.5]].map(([u, v]) => Perch.at(u, v));
+  const outside = Perch.at(-2.2, -3), start = () => { const w = walker(); w.place(...outside, terrain.ground(...outside), 0); return w; };
   it('can be climbed to the platform and left again', () => {
     const w = start();
     expect(walk(w, up)).toBeLessThan(0.2);
@@ -31,10 +31,10 @@ describe('the bird tower', () => {
   });
   it('has rails that nobody falls through', () => {
     const w = start(); walk(w, up);
-    for (const [u, v] of [[-3, -4], [2.7, -9], [9, -2], [2.7, 3], [2.5, -2.5]]) { walk(w, [Perch.at(u, v)], 4); expect(w.y).toBeCloseTo(p.y + HIGH, 1); }
+    for (const [u, v] of [[-3, -4], [2.7, -9], [9, -3.2], [2.7, 3], [2.5, -2.5]]) { walk(w, [Perch.at(u, v)], 4); expect(w.y).toBeCloseTo(p.y + HIGH, 1); }
   });
   it('does not lift those who walk underneath', () => {
-    const w = start(); walk(w, [Perch.at(2.5, -0.4), Perch.at(2.5, -4)], 5);
+    const w = start(); walk(w, [Perch.at(2.5, 1), Perch.at(2.5, -4)], 5);
     expect(w.y).toBeLessThan(p.y + 1);
   });
 });

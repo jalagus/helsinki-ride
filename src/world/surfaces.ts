@@ -129,10 +129,10 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           vec3 c = s.colour; float rough = s.rough;
           // Relief larger than single stones: dents and wear, clods, split rock.
           int kind = layer == ${LAYER.asphalt} ? 0 : k == 9 ? 3 : 2;
-          float much = kind != 2 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : 0.85;
+          float much = kind != 2 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : k == 10 ? 0.40 : 0.85;
           vec4 bumps = lump(kind, p, px, py) * much;
           if (layer == ${LAYER.asphalt} && k != 17) {
-            c *= k == 1 ? vec3(0.98, 1.03, 1.08) : vec3(1.26, 1.30, 1.32);
+            c *= k == 1 ? vec3(1.20, 1.22, 1.23) : vec3(1.40, 1.42, 1.42);
             c *= 0.78 + 0.26 * mid.r + 0.30 * (big.r - 0.5) + 0.16 * (fine.g - 0.5);
             // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.
             float stain = smoothstep(0.55, 0.85, texture2D(uNoise, p * 0.052 + 0.11).g), fresh = smoothstep(0.62, 0.66, texture2D(uNoise, p * 0.0075 + 0.7).g);
@@ -171,7 +171,16 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             vec4 tuft = texture2D(uNoise, p * 5.3); float moss = smoothstep(0.50, 0.545, mid.g * 0.42 + big.r * 0.22 + fine.g * 0.24 + 0.16 * (1.0 - s.height) - 0.10 * (1.0 - flat_));
             c = mix(c, mix(vec3(0.050, 0.066, 0.012), vec3(0.205, 0.215, 0.026), clamp(0.55 * fine.b + 0.9 * (tuft.g - 0.25), 0.0, 1.0)) * (0.55 + 0.75 * tuft.b), moss * smoothstep(0.34, 0.62, N.y));
             s.normal.xy += moss * (vec2(tuft.g, tuft.b) - 0.5) * 0.9;
-          } else if (k == 12) { c *= 0.75 + 0.4 * mid.r; }
+          } else if (k == 12) {
+            c *= 0.75 + 0.4 * mid.r;
+            // Upright faces: rain has drawn dark streaks down them, and algae hold on in patches.
+            if (N.y < 0.5) { vec4 run = texture2D(uNoise, vec2(p.x * 0.11, p.y * 0.022) + 0.4); c *= 0.80 * (1.0 - 0.30 * smoothstep(0.42, 0.78, run.g * 0.6 + run.b * 0.4)); c = mix(c, vec3(0.090, 0.105, 0.052) * (0.6 + 0.8 * grain.b), 0.30 * smoothstep(0.50, 0.72, mid.g * 0.6 + fine.r * 0.4)); }
+          }
+          else if (k == 10) {
+            // Dry sand is pale, trodden and damp sand a little darker and browner; needles and grit gather here and there.
+            c *= 0.62 + 0.14 * mid.r + 0.10 * (big.r - 0.5) + 0.10 * (fine.g - 0.5); c *= mix(vec3(1.0), vec3(0.80, 0.77, 0.72), smoothstep(0.42, 0.70, big.g * 0.5 + mid.g * 0.5));
+            c = mix(c, vec3(0.16, 0.125, 0.085), 0.35 * smoothstep(0.60, 0.74, fine.r * 0.6 + grain.g * 0.4));
+          }
           else { c *= 0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5); }
           if (kind == 3) c *= (1.0 - 0.55 * bumps.w) * (0.85 + 2.2 * bumps.z);
           else if (kind == 2) c *= clamp(1.0 + 3.5 * bumps.z, 0.55, 1.35) * (1.0 - 0.25 * bumps.w);
@@ -183,9 +192,9 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 N = normalize(vWn), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0);
-          // Rock shows its broken faces.
+          // Rock shows its broken faces. Laid walls are straight, so their courses follow them; on uneven ground that would swing the pattern about.
           if (vClass == 9) { vec3 flat_ = normalize(cross(dFdx(vW), dFdy(vW))); flat_ *= sign(dot(flat_, N)); N = normalize(mix(N, flat_, 0.28)); }
-          if (abs(N.y) < (vClass == 9 ? 0.74 : 0.6)) { T = vClass != 9 ? normalize(vec3(N.z, 0.0, -N.x)) : abs(N.x) > abs(N.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B = vec3(0.0, 1.0, 0.0); }
+          if (abs(N.y) < (vClass == 9 ? 0.74 : 0.6)) { T = vClass == 4 || vClass == 12 || vClass == 3 || vClass == 15 ? normalize(vec3(N.z, 0.0, -N.x)) : abs(N.x) > abs(N.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B = vec3(0.0, 1.0, 0.0); }
           vec2 p = vec2(dot(vW, T), dot(vW, B)); vec2 px = dFdx(p), py = dFdy(p);
           vec3 eye = normalize(vW - cameraPosition), e = vec3(dot(eye, T), dot(eye, B), abs(dot(eye, N))), sun = vec3(dot(uSun, T), dot(uSun, B), dot(uSun, N));
           float away = length(vW - cameraPosition);

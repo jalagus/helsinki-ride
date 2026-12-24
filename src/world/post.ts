@@ -214,6 +214,8 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       c += texture2D(uBounce, vUv).rgb * tint * mix(0.40, 0.16, bright);
     }
 
+    // Stone and sand stay dark where the waves have just been.
+    if (!sky && dist < 400.0) { float wet = uEye.y + ray.y * dist; if (wet < 0.3) { vec3 at = uEye + ray * dist; c *= mix(0.66, 1.0, smoothstep(0.05, 0.13, wet + 0.09 * (texture2D(uNoise, at.xz * 0.23).b - 0.5))); } }
     float hit = ray.y < -0.0002 ? (0.02 - uEye.y) / ray.y : 1e9;
     if (hit < (sky ? 90000.0 : dist)) {
       vec3 w = uEye + ray * hit;
@@ -238,16 +240,16 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       float deep = sky ? 60.0 : max(0.0, dist - hit);
       vec2 bend = vUv + s * 0.05 * min(1.0, deep) / (1.0 + hit * 0.1);
       if (depthAt(bend) * len < hit) bend = vUv;
-      vec3 clear = exp(-deep * vec3(0.95, 0.5, 0.62)), up = skyAt(vec3(0.0, 1.0, 0.0), 6.0);
-      vec3 body = vec3(0.030, 0.062, 0.055) * (up * 0.9 + uSunColour * max(uSun.y, 0.0) * 0.30);
+      vec3 clear = exp(-deep * vec3(0.86, 0.54, 0.88)), up = skyAt(vec3(0.0, 1.0, 0.0), 6.0);
+      vec3 body = vec3(0.032, 0.054, 0.043) * (up * 0.9 + uSunColour * max(uSun.y, 0.0) * 0.30);
       body *= 1.0 + 0.5 * smoothstep(0.35, 0.0, shore);
-      vec3 water = mix(body, texture2D(uColour, bend).rgb * 0.75, clear);
+      vec3 water = mix(body, texture2D(uColour, bend).rgb * 0.62, clear);
       vec3 half_ = normalize(uSun + v); float nh = max(dot(n, half_), 0.0), a2 = pow(rough * 0.9 + 0.02, 2.0) * 0.5;
       float glint = min(a2 / pow(nh * nh * (a2 - 1.0) + 1.0, 2.0) * 0.08, 60.0) * (0.02 + 0.98 * pow(1.0 - max(dot(half_, v), 0.0), 5.0));
       water = mix(water, mirror, clamp(f, 0.0, 1.0)) + uSunColour * glint * smoothstep(0.0, 0.05, uSun.y);
       // A thin broken line of foam where the water meets the land.
-      float foam = smoothstep(0.55, 0.05, deep) * smoothstep(0.42, 0.62, texture2D(uNoise, w.xz * 0.35 + s * 0.4 + uTime * 0.01).b + 0.10 * sin(uTime * 0.9 + w.x * 0.3 + w.z * 0.2));
-      water = mix(water, (up + uSunColour * 0.25) * 0.55, foam * 0.55);
+      float foam = smoothstep(0.55, 0.05, deep) * smoothstep(0.030, 0.006, abs(deep * -ray.y - 0.012 - 0.012 * sin(uTime * 0.7 + w.x * 0.21 - w.z * 0.17))) * smoothstep(0.42, 0.62, texture2D(uNoise, w.xz * 0.35 + s * 0.4 + uTime * 0.01).b + 0.10 * sin(uTime * 0.9 + w.x * 0.3 + w.z * 0.2));
+      water = mix(water, (up + uSunColour * 0.25) * 0.24, foam * 0.5);
       c = mix(c, water, smoothstep(0.0, 0.05, deep));
       dist = hit; sky = false;
     }
@@ -284,15 +286,15 @@ const FINISH = `varying vec2 vUv; uniform sampler2D uImage, uBloom; uniform vec2
   #include <tonemapping_pars_fragment>
   vec3 film(vec3 c) {
     c = AgXToneMapping(c);
-    // Richer colour and a firmer curve than plain AgX.
+    // Richer colour and a firmer curve than plain AgX; at night eyes see less colour.
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = max(mix(vec3(l), c, 1.20), 0.0);
+    c = max(mix(vec3(l), c, mix(1.20, 0.92, smoothstep(2.4, 4.2, uExposure))), 0.0);
     c *= 1.05 * pow(l + 1e-4, 0.09);
     vec3 g = pow(c, vec3(0.4545));
-    g = mix(g, g * g * (3.0 - 2.0 * g), 0.70);
+    g = mix(g, g * g * (3.0 - 2.0 * g), 0.42);
     // Cool shadows, warm highlights.
     float k = dot(g, vec3(0.333));
-    return g * mix(vec3(0.965, 0.997, 1.045), vec3(1.004, 1.0, 0.992), smoothstep(0.1, 0.8, k));
+    return g * mix(vec3(0.982, 0.998, 1.022), vec3(1.004, 1.0, 0.992), smoothstep(0.1, 0.8, k));
   }
   void main() {
     vec3 c = texture2D(uImage, vUv).rgb;

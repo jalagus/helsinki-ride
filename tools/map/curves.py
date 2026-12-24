@@ -109,12 +109,37 @@ def corners(g, r, keep_out, most=0.75):
     return out
 
 
+def unstep(p, most=0.8, long=1.6):
+    """Take small sideways steps out of a ring: a short edge between two longer ones that go on the same way."""
+    p = list(p)
+    i = tried = 0
+    while tried < len(p) and len(p) > 6:
+        n = len(p)
+        a, b, c, d = (p[(i + k) % n] for k in range(4))
+        u, v, w = b - a, c - b, d - c
+        lu, lv, lw = (np.linalg.norm(q) for q in (u, v, w))
+        if lv < most * 1.5 and lu > long and lw > long:
+            side = abs(u[0] * v[1] - u[1] * v[0]) / lu
+            if side < most and float(np.dot(u, w)) / lu / lw > 0.94 and (side > 0.02 or lv < 0.3):
+                mid = (b + c) / 2
+                j, k = (i + 1) % n, (i + 2) % n
+                p[j] = mid
+                p.pop(k)
+                i = max(0, min(i, len(p) - 1) - 2)
+                tried = 0
+                continue
+        i = (i + 1) % n
+        tried += 1
+    return np.array(p)
+
+
 def ease_outline(g, radius, keep_out):
     """Pieces to add to and to take from the measured area `g` so that its outline bends instead of breaking."""
     def ring(r):
         p = np.array(shapely.simplify(r, 0.03).coords)[:-1]
         if len(p) < 4:
             return np.array(r.coords)
+        p = unstep(p)
         out = []
         for i in range(len(p)):
             c = bend(p[i - 1], p[i], p[(i + 1) % len(p)], radius, 0.48, 0.48)

@@ -3,7 +3,7 @@ import type { Edge } from '../world/data';
 import { DRAG, SOLID, WATER } from '../world/surfaces';
 import type { Obstacles } from '../world/obstacles';
 import type { Terrain } from '../world/terrain';
-import { Route, type RoadGraph } from './roads';
+import { ROADS, Route, type RoadGraph } from './roads';
 
 export interface Controls {
   powerW: number;
@@ -25,6 +25,8 @@ export function nextSpeed(v: number, powerW: number, gradePct: number, brake: nu
   return Math.min(22, Math.max(0, v + ((push - resist) / m) * dt));
 }
 
+/** Asphalt, setts and paint: what lies between the kerbs. */
+const CARRIAGEWAY = new Set([1, 3, 16]);
 /** How far right of a road's middle to ride. */
 export const keepRight = (e: Edge) => (e.k === 'cycleway' || e.k === 'path' || e.k === 'footway' || e.k === 'track' || e.k === 'pedestrian' ? Math.min(0.7, e.w * 0.2) : Math.min(2.6, e.w * 0.28));
 
@@ -35,11 +37,16 @@ export class Rider {
   speed = 0; lean = 0; grade = 0; steer = 0;
   distance = 0; climb = 0; seconds = 0; joules = 0;
   follow = true;
+  /** Metres to swing left of the usual line, to pass someone. */
+  dodge = 0;
   riderKg = 75;
   route: Route;
   private pull = { x: 0, z: 0 }; // offset from the riding line, faded out after joining it
   private peak = 0;
   private offNow = 0;
+  private usual = 0;
+  /** Metres left of the usual line right now. */
+  get swung() { return this.usual - this.offNow; }
 
   constructor(private terrain: Terrain, private graph: RoadGraph, private obstacles: Pick<Obstacles, 'push'>) {
     this.route = new Route(graph, 0, 0, 0);
@@ -116,7 +123,7 @@ export class Rider {
   private along(step: number, dt: number) {
     this.route.advance(step);
     // Change sides of the road gradually when the road's width changes.
-    const target = this.clearSide(keepRight(this.route.edge));
+    const usual = this.usual = this.clearSide(keepRight(this.route.edge)), target = this.dodge ? Math.max(usual - this.dodge, -Math.max(0.3, this.route.edge.w / 2 - 0.7)) : usual;
     this.offNow += (target - this.offNow) * Math.min(1, step * 0.15);
     const p = this.route.sample(0, () => this.offNow, 56);
     const fade = Math.exp(-dt * 1.6);
@@ -129,13 +136,24 @@ export class Rider {
     this.heading += d * Math.min(1, dt * 9);
   }
 
+  /** Where the rider will be `t` seconds from now at this speed. */
+  foresee(t: number): { x: number; z: number } {
+    const d = this.speed * t; if (!this.follow) return { x: this.x + Math.sin(this.heading) * d, z: this.z + Math.cos(this.heading) * d };
+    const p = this.route.sample(d, () => this.offNow, 56), fade = Math.exp(-t * 1.6); return { x: p.x + this.pull.x * fade, z: p.z + this.pull.z * fade };
+  }
+
   /** The usual side of the road, or closer to the middle where a wall or a trunk is in the way just ahead. */
   private clearSide(usual: number) {
     if (this.terrain.onDeck(this.x, this.z, this.y)) return usual;
+    const street = ROADS.has(this.route.edge.k); let free: number | null = null;
     for (let off = usual; off > -usual; off -= 0.3) {
-      if (![0, 2.5, 5].some((d) => { const p = this.route.sample(d, () => off); return this.obstacles.push(p.x, p.z, WIDE, this.shove, this.y); })) return off;
+      const line = [0, 2.5, 5].map((d) => this.route.sample(d, () => off));
+      if (line.some((p) => this.obstacles.push(p.x, p.z, WIDE, this.shove, this.y))) continue;
+      // Some streets are narrower than the map says: stay off the kerb and what is behind it.
+      if (!street || line.every((p) => [0, 0.55].every((r) => CARRIAGEWAY.has(this.terrain.surface(p.x - p.dz * r, p.z + p.dx * r))))) return off;
+      free ??= off;
     }
-    return usual;
+    return free ?? usual;
   }
 
   private shove = { x: 0, z: 0 };

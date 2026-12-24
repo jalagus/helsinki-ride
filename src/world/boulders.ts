@@ -24,6 +24,16 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
       if (rand() < 0.6 && wild(x, z, 3) && terrain.ground(x, z) < 2.2) add(x, z, r);
     }
   }
+  // Where waves have washed the shore bare it is stones upon stones, the small ones highest up.
+  const bed = new Set([...WILD, SURFACES.indexOf('gravel'), WATER]);
+  for (const line of world.stony ?? []) for (let i = 1; i < line.length; i++) {
+    const [ax, az] = line[i - 1], [bx, bz] = line[i], len = Math.hypot(bx - ax, bz - az); if (len > 6) continue;
+    const many = 4 + 2.5 * Math.sin(ax * 0.09 + az * 0.07), most = Math.floor(len * many + rand());
+    for (let k = 0; k < most; k++) {
+      const t = rand(), off = (rand() + rand() - 1) * 4.2, x = ax + (bx - ax) * t + ((bz - az) / len) * off, z = az + (bz - az) * t - ((bx - ax) / len) * off, wet = terrain.surface(x, z) === WATER;
+      if (bed.has(terrain.surface(x, z)) && terrain.ground(x, z) < 2.4) add(x, z, (wet ? 0.16 : 0.07) + (wet ? 0.8 : 0.65) * rand() ** 5, false);
+    }
+  }
   // Left behind by the ice, in small groups.
   const h = world.half - 20;
   for (let k = 0; k < 26000; k++) {
@@ -96,13 +106,14 @@ export function stone(variant: number, detail = variant >= ROUND ? 11 : 6): THRE
 const CHUNK = 120;
 export class Boulders {
   readonly group = new THREE.Group();
-  private chunks: { x: number; z: number; mesh: THREE.InstancedMesh }[] = [];
+  private chunks: { x: number; z: number; mesh: THREE.InstancedMesh; far: number }[] = [];
   /** How far away they are drawn. */
   reach = 260;
 
   constructor(list: Boulder[], terrain: Terrain, material: THREE.Material) {
-    const shapes = Array.from({ length: SHAPES }, (_, i) => stone(i)), cells = new Map<string, Boulder[]>();
-    for (const b of list) { const k = `${Math.floor(b.x / CHUNK)},${Math.floor(b.z / CHUNK)},${b.shape}`, l = cells.get(k); if (l) l.push(b); else cells.set(k, [b]); }
+    const shapes = [...Array.from({ length: SHAPES }, (_, i) => stone(i)), ...Array.from({ length: ROUND }, (_, i) => stone(i, 2))], // the last ones are for pebbles
+      cells = new Map<string, Boulder[]>();
+    for (const b of list) { const k = `${Math.floor(b.x / CHUNK)},${Math.floor(b.z / CHUNK)},${b.r < 0.26 && b.shape < ROUND ? SHAPES + b.shape : b.shape}`, l = cells.get(k); if (l) l.push(b); else cells.set(k, [b]); }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (const [k, l] of cells) {
       const [i, j, shape] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(shapes[shape], material, l.length);
@@ -114,10 +125,10 @@ export class Boulders {
       l.forEach((b, n) => { const k = 0.80 + 0.3 * Math.abs(Math.sin(b.z * 5.3)); mesh.setColorAt(n, grey.setRGB(k, k * 0.97, k * 0.94)); });
       mesh.computeBoundingSphere();
       mesh.castShadow = mesh.receiveShadow = true;
-      this.chunks.push({ x: (i + 0.5) * CHUNK, z: (j + 0.5) * CHUNK, mesh });
+      this.chunks.push({ x: (i + 0.5) * CHUNK, z: (j + 0.5) * CHUNK, mesh, far: shape < SHAPES ? 1 : 0.6 });
       this.group.add(mesh);
     }
   }
 
-  update(x: number, z: number) { for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < this.reach; }
+  update(x: number, z: number) { for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < this.reach * c.far; }
 }

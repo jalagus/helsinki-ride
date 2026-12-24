@@ -180,7 +180,7 @@ const PATTERNS = `
       float chip = vn(uv, vec2(130.0), 3.0), e = smoothBox(q + 0.0016 * (vec2(r, r2) - 0.5), uSpan / n * 0.5 - 0.0062, 0.003) + 0.0022 * (chip - 0.62), face = smoothstep(-0.0006, 0.0010, e);
       float pit = smoothstep(0.70, 0.92, vn(uv, vec2(260.0), 8.0)), fold = vn(uv, vec2(26.0, 240.0), 9.0);
       h = mix(0.16 + 0.10 * fine + 0.05 * grain, 0.74 + 0.10 * r + 0.10 * smoothstep(0.0, 0.004, e) + 0.05 * fold - 0.10 * pit + dot(q, vec2(r2 - 0.5, 0.0)) * 0.5, face);
-      vec3 t = vec3(0.5) * (0.74 + 0.46 * r) * (0.80 + 0.26 * fine + 0.18 * fold); t = mix(t, t * vec3(0.60, 0.56, 0.60), step(0.88, r2)); t = mix(t, t * vec3(1.12, 1.02, 0.92), step(0.7, fract(r * 9.0))); t *= 1.0 - 0.22 * pit; t = mix(t, vec3(0.46, 0.45, 0.43), smoothstep(0.66, 0.85, fbm(uv, 11.0, 15.0)) * 0.22);
+      vec3 t = vec3(0.5) * (0.74 + 0.46 * r) * (0.80 + 0.26 * fine + 0.18 * fold); t = mix(t, t * vec3(0.72, 0.68, 0.71), step(0.88, r2)); t = mix(t, t * vec3(1.12, 1.02, 0.92), step(0.7, fract(r * 9.0))); t *= 1.0 - 0.22 * pit; t = mix(t, vec3(0.46, 0.45, 0.43), smoothstep(0.66, 0.85, fbm(uv, 11.0, 15.0)) * 0.22);
       c = mix(vec3(0.42, 0.405, 0.38) * (0.72 + 0.4 * grain), t, face); rough = mix(0.97, 0.84, face);
     } else if (uLayer == ${LAYER.render}) {
       // Spatter-dash render: blobs of mortar thrown at the wall.

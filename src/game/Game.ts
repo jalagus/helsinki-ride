@@ -20,7 +20,7 @@ import { Obstacles } from '../world/obstacles';
 import { Terrain } from '../world/terrain';
 import { surfaceTextures } from '../world/textures';
 import { BikeModel } from './bikeModel';
-import { Life } from './life';
+import { Life, STEP } from './life';
 import { Sound } from './sound';
 import { SIGHTS, type Sight } from './sights';
 import { mapImage } from './mapImage';
@@ -347,7 +347,7 @@ export class Game {
     this.monuments.update(this.camera.position.x, this.camera.position.z);
     this.parked.update(this.camera.position.x, this.camera.position.z);
     const me = this.walking ? this.walker : r;
-    if (this.life.amount) this.life.update(this.mode === 'paused' ? 0 : dt, { x: me.x, z: me.z, speed: me.speed, heading: me.heading, walking: this.walking });
+    if (this.life.amount) this.life.update(this.mode === 'paused' ? 0 : dt, { x: me.x, z: me.z, speed: me.speed, heading: me.heading, walking: this.walking, path: this.walking ? undefined : Array.from({ length: 11 }, (_, k) => this.rider.foresee(k * STEP)) });
     this.sound.update(dt, { x: me.x, y: me.y, z: me.z, heading: me.heading, speed: me.speed, cadence: this.cadence, power: this.power, walking: this.walking, braking: this.keys.brake, strides: this.afoot.strides, hour: this.hour, paused: this.mode !== 'ride' });
     this.camera.updateMatrixWorld();
     this.sky.update(this.camera.position);
@@ -367,6 +367,7 @@ export class Game {
     const steer = (k.right ? 1 : 0) - (k.left ? 1 : 0);
     // Small steps keep steering and collisions honest when frames are slow.
     const n = Math.ceil(dt / 0.034);
+    this.rider.dodge = this.life.amount ? this.life.dodge({ x: this.rider.x, z: this.rider.z, speed: this.rider.speed, heading: this.rider.heading, walking: false }, this.rider.swung) : 0;
     for (let i = 0; i < n; i++) this.rider.update(dt / n, { powerW: this.power, steer, brake: k.brake ? 1 : 0 });
     if (real && this.clock - this.sentAt > 0.5) {
       this.sentAt = this.clock;

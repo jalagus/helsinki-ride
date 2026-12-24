@@ -2,9 +2,9 @@
 import { box, type Mesher } from './buildings';
 import type { Building } from './data';
 import { chimney, deck, flagpole, front, look, Plan, plinth, roof, row, type Win } from './kit';
-import { beam, C, cap, clockwise, FLAT, glass, lump, METAL, type P2, side, walls } from './shapes';
+import { beam, C, cap, chance, clockwise, FLAT, glass, lump, METAL, type P2, side, walls } from './shapes';
 import { STYLE, TEXTURE } from './styles';
-import { ALONG, CORNER, HIGH, HOLE, LEAN, LOWER, Perch, REST, UPPER, WIDTH } from './perch';
+import { ALONG, CORNER, HIGH, LEAN, LOWER, Perch, RAIL, REST, TOP, UPPER, WIDTH } from './perch';
 import type { Terrain } from './terrain';
 
 const BOARD = [STYLE.plain, TEXTURE.wood, 0.3], FLOWERS = ['#c22026', '#d43a3e', '#b01c2c'];
@@ -146,43 +146,76 @@ export function parasols(m: Mesher, t: Terrain, a: Plan, spots: P2[], c: string)
   }
 }
 
-/** The bird tower on Myllykallio: four leaning legs of heavy timber, braces, ladders and a railed platform. */
+/** The bird tower on Myllykallio: four leaning legs of grey round timber with one great cross on each side, a boarded platform, and stairs outside the frame. */
 export function birdTower(m: Mesher, b: Building, t: Terrain) {
-  const a = new Plan(CORNER, ALONG), W = WIDTH, y = t.perch?.y ?? highest(b.p as P2[], t), low = lowest(b.p as P2[], t) - 0.6, H = HIGH, wood = C('#6f5b45'), pale = C('#86705a'), lean = LEAN;
-  const leg = (i: number, h: number): P2 => { const k = lean * Math.min(1, h / H), u = i === 0 || i === 3 ? k : W - k, v = i < 2 ? -k : -(W - k); return [u, v]; };
-  const spar = (p: number[], q: number[], r: number, c = wood) => {
-    // A squared timber between two points.
-    const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(...d), n = d.map((v) => v / l), side1 = Math.abs(n[1]) > 0.9 ? [a.ux, 0, a.uz] : (() => { const f = Math.hypot(n[0], n[2]); return [-n[2] / f, 0, n[0] / f]; })(), up = [n[1] * side1[2] - n[2] * side1[1], n[2] * side1[0] - n[0] * side1[2], n[0] * side1[1] - n[1] * side1[0]];
-    const e = (o: number[], s: number, w: number) => o.map((v, i) => v + side1[i] * s * r + up[i] * w * r), c4 = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    c4.forEach(([s, w], i) => { const [s2, w2] = c4[(i + 1) % 4]; m.face([e(p, s, w), e(q, s, w), e(q, s2, w2), e(p, s2, w2)], c, BOARD, false, [[0, 0], [0, l], [r * 2, l], [r * 2, 0]]); }); m.face(c4.map(([s, w]) => e(q, s, w)), c, FLAT);
+  const a = new Plan(CORNER, ALONG), W = WIDTH, H = HIGH, y = t.perch?.y ?? highest(b.p as P2[], t), grey = C('#837d73'), pale = C('#968f85'), dark = C('#6b6761'), seeds = { k: 0 }, hole = C('#1c1a17');
+  type P = number[];
+  const at = (u: number, v: number, h: number): P => a.at(u, v, y + h), ground = (u: number, v: number) => t.ground(...Perch.at(u, v)) - y;
+  /** A round timber between two points, its grain running along it. */
+  const log = (p: P, q: P, r: number, c = grey, r1 = r) => {
+    const d = q.map((v, i) => v - p[i]), l = Math.hypot(...d), n = d.map((v) => v / l), f = Math.hypot(n[0], n[2]), s = f < 1e-3 ? [1, 0, 0] : [-n[2] / f, 0, n[0] / f], w = [n[1] * s[2] - n[2] * s[1], n[2] * s[0] - n[0] * s[2], n[0] * s[1] - n[1] * s[0]], N = 14, shift = (p[0] * 7.3 + p[1] * 3.1 + p[2]) % 5;
+    const out = (k: number) => { const g = (k / N) * Math.PI * 2; return s.map((v, i) => v * Math.cos(g) + w[i] * Math.sin(g)); }, end = (o: P, k: number, z: number) => o.map((v, i) => v + out(k)[i] * z), kind = [STYLE.timber, 0, chance(1.7, seeds.k++)];
+    for (let k = 0; k < N; k++) {
+      const c4: [P, number, number, number][] = [[p, k, r, 0], [p, k + 1, r, 0], [q, k + 1, r1, l], [q, k, r1, l]];
+      for (const j of [0, 2, 1, 0, 3, 2]) { const [o, i, z, h] = c4[j]; m.vertex(end(o, i, z), out(i), c, [shift + (i / N) * Math.PI * 2 * r, shift + h, 0, 3], kind); }
+    }
+    for (const [o, z, up] of [[p, r, -1], [q, r1, 1]] as const) for (let k = 0; k < N; k++) for (const v of up > 0 ? [o, end(o, k + 1, z), end(o, k, z)] : [o, end(o, k, z), end(o, k + 1, z)]) m.vertex(v, n.map((x) => x * up), c === grey ? dark : c, [v[0], v[1], 0, 3], c === grey ? kind : METAL);
   };
-  const P = (uv: P2, h: number) => a.at(uv[0], uv[1], h);
+  /** A sawn board between two points: `side` is the way of its width. */
+  const board = (p: P, q: P, side: P, wide: number, thick: number, c = pale) => {
+    const d = q.map((v, i) => v - p[i]), l = Math.hypot(...d), n = d.map((v) => v / l), sl = Math.hypot(...side), s = side.map((v) => v / sl), w = [n[1] * s[2] - n[2] * s[1], n[2] * s[0] - n[0] * s[2], n[0] * s[1] - n[1] * s[0]], g = chance(5.1, seeds.k) * 4, kind = [STYLE.timber, 0, chance(2.9, seeds.k++)];
+    const e = (o: P, i: number, j: number) => o.map((v, k) => v + s[k] * i * wide / 2 + w[k] * j * thick / 2), ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    ring.forEach(([i, j], k) => { const [i2, j2] = ring[(k + 1) % 4], z = k % 2 ? thick : wide; m.face([e(p, i, j), e(p, i2, j2), e(q, i2, j2), e(q, i, j)], c, kind, false, [[g, g], [g + z, g], [g + z, g + l], [g, g + l]]); });
+    m.face(ring.map(([i, j]) => e(q, i, j)), c, FLAT, false); m.face([...ring].reverse().map(([i, j]) => e(p, i, j)), c, FLAT, false);
+  };
+  const shade = (k: number) => pale.clone().multiplyScalar(0.76 + 0.40 * chance(3.3, k)), U: P = [a.ux, 0, a.uz], V: P = [-a.uz, 0, a.ux], UP: P = [0, 1, 0];
+  /** Where a leg is at a height, moved out (+) or in along both sides. */
+  const lean = LEAN / H, leg = (i: number, h: number, o = 0): P2 => { const k = lean * h - o; return [i === 0 || i === 3 ? k : W - k, i < 2 ? -k : k - W]; };
+  const L = (i: number, h: number, o = 0) => at(...leg(i, h, o), h), mix = (p: P, q: P, f: number) => p.map((v, i) => v + (q[i] - v) * f);
+  const feet = [0, 1, 2, 3].map((i) => ground(...leg(i, 0))), ring = 0.5;
   for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4; spar(P(leg(i, 0), low), P(leg(i, H), y + H + 1.05), 0.13);
-    for (const h of [2.1, 4.2]) spar(P(leg(i, h), y + h), P(leg(j, h), y + h), 0.075);
-    for (const h of i === 0 ? [2.1, 4.2] : [0.1, 2.1, 4.2]) { const h1 = h < 1 ? 2.1 : h + 2; spar(P(leg(i, h), y + h), P(leg(j, h1), y + h1), 0.055, pale); spar(P(leg(j, h), y + h), P(leg(i, h1), y + h1), 0.055, pale); }
-    // Railing of boards round the platform.
-    for (const h of [0.35, 0.65, 0.98]) spar(P(leg(i, H), y + H + h), P(leg(j, H), y + H + h), 0.055, pale);
+    const j = (i + 1) % 4, foot = feet[i] - 0.5; log(L(i, foot), L(i, H + RAIL - 0.04), 0.145, grey, 0.115);
+    // A beam near the ground and one under the platform on the outside of the legs, with a great cross between them.
+    const out = at(...leg(i, 0), 0).map((v, k) => (v + at(...leg(j, 0), 0)[k]) / 2 - at(W / 2, -W / 2, 0)[k]), ol = Math.hypot(...out), move = (p: P, o: number) => p.map((v, k) => v + (out[k] / ol) * o), past = (p: P, q: P, o: number) => mix(p, q, -o / Math.hypot(...p.map((v, k) => v - q[k])));
+    const p0 = move(L(i, ring), 0.13), q0 = move(L(j, ring), 0.13), p1 = move(L(i, H - 0.16), 0.1), q1 = move(L(j, H - 0.16), 0.1);
+    log(past(p0, q0, 0.12), past(q0, p0, 0.12), 0.125); log(past(p1, q1, 0.1), past(q1, p1, 0.1), 0.1);
+    const lo = ring + 0.3, hi = H - 0.42; log(move(L(i, lo), 0.03), move(L(j, hi), 0.03), 0.115); log(move(L(j, lo), 0.17), move(L(i, hi), 0.17), 0.115);
+    // Bolts sunk into the timber.
+    for (const [q, h] of [[i, ring + 0.18], [i, H - 0.3], [j, ring + 0.18], [j, H - 0.3]]) log(move(L(q, h), 0.1), move(L(q, h), 0.147), 0.022, hole);
+    // Upright boards between the legs round the platform, and a broad plank on top. On the right they leave the way in open.
+    const right = i === 1, n = 30, f0 = right ? (-TOP.v0 - LEAN + 0.04) / (W - 2 * LEAN) : 0;
+    for (let k = Math.ceil(f0 * n); k < n; k++) { const f = (k + 0.5) / n, b0 = mix(L(i, H - 0.08), L(j, H - 0.08), f), b1 = mix(L(i, H + RAIL - 0.03), L(j, H + RAIL - 0.03), f), wide = (W - 2 * LEAN) / n - 0.012; board(b0, b1, i % 2 ? V : U, wide, 0.026, shade(k + i * 40)); }
+    const r0 = L(i, H + RAIL, 0.04), r1 = L(j, H + RAIL, 0.04), inner = (h: number, o: number) => [mix(move(L(i, h), -o), move(L(j, h), -o), f0), move(L(j, h), -o)] as const;
+    board(mix(past(r0, r1, 0.1), r1, f0), past(r1, r0, 0.1), out, 0.24, 0.045, pale); for (const h of [H + 0.35, H + RAIL - 0.2]) { const [p, q] = inner(h, 0.05); board(p, q, UP, 0.1, 0.05, grey); }
+    if (right) board(at(TOP.u0 + 0.06, TOP.v0 - 0.04, H - 0.1), at(TOP.u0 + 0.02, TOP.v0 - 0.04, H + RAIL - 0.03), U, 0.09, 0.09, grey);
   }
-  // The platform, open where the stairs come up.
-  const d = lean - 0.15; for (let u = d; u < W - d; u += 0.2) {
-    const m0 = u + 0.09, open = m0 > HOLE.u0 && m0 < HOLE.u1, part = (v0: number, v1: number) => a.box(m, m0, (v0 + v1) / 2, 0.085, (v0 - v1) / 2, y + H - 0.06, y + H, pale);
-    if (open) { part(-d, HOLE.v1); part(HOLE.v0, d - W); } else part(-d, d - W);
+  // The round way mark on the left leg.
+  { const [u, v] = leg(0, 0.95), n = a.at(0, 1, 0).map((q, k) => q - a.at(0, 0, 0)[k]), p = at(u - 0.11, v + 0.12, 0.95), move = (o: number) => p.map((q, k) => q + n[k] * o); log(move(-0.03), move(0.03), 0.125, C('#e6e2da')); const half = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const g = Math.PI * (1 + k / 8); return move(0.034).map((q, i) => q + (U[i] * Math.cos(g) + UP[i] * Math.sin(g)) * 0.12); }); m.face(half, C('#d9793a'), METAL, false); m.face([...half].reverse(), C('#d9793a'), METAL, false); }
+  // Joists along the front, planks across them.
+  const inset = LEAN - 0.02; for (let k = 0; k < 7; k++) { const v = -inset - 0.12 - (k * (W - 2 * inset - 0.24)) / 6; board(at(inset, v, H - 0.14), at(W - inset, v, H - 0.14), UP, 0.17, 0.07, dark); }
+  const deck = (u0: number, u1: number, v0: number, v1: number, h: number, seed: number) => { const n = Math.round((u1 - u0) / 0.125), w = (u1 - u0) / n; for (let k = 0; k < n; k++) board(at(u0 + (k + 0.5) * w, v0, h - 0.025), at(u0 + (k + 0.5) * w, v1, h - 0.025), U, w - 0.008, 0.05, shade(k + seed)); };
+  deck(inset, W - inset, inset - W, -inset, H, 200); deck(W - inset, TOP.u1, TOP.v0, TOP.v1, H, 260); deck(REST.u0, REST.u1, REST.v0, REST.v1, LOWER.h1, 300);
+  for (const v of [TOP.v0 + 0.05, TOP.v1 - 0.05]) board(at(W - inset - 0.6, v, H - 0.14), at(TOP.u1, v, H - 0.14), UP, 0.18, 0.07, grey);
+  for (const v of [REST.v0 + 0.05, (REST.v0 + REST.v1) / 2, REST.v1 - 0.05]) board(at(REST.u0, v, LOWER.h1 - 0.14), at(REST.u1, v, LOWER.h1 - 0.14), UP, 0.18, 0.07, grey);
+  // Railings of upright slats under a flat rail; the heights are those of the floor at both ends.
+  const rail = (u0: number, v0: number, h0: number, u1: number, v1: number, h1: number, high = 1.08) => {
+    const p = at(u0, v0, h0), q = at(u1, v1, h1), flat = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(flat / 0.155)), lift = (o: P, h: number) => [o[0], o[1] + h, o[2]], along = [q[0] - p[0], 0, q[2] - p[2]], across = [-along[2], 0, along[0]];
+    board(lift(p, high), lift(q, high), across, 0.13, 0.045); for (const h of [high - 0.09, -0.02]) board(lift(p, h), lift(q, h), UP, 0.1, 0.045, grey);
+    for (let k = 0; k <= n; k++) { const o = mix(p, q, k / n), post = k === 0 || k === n; board(lift(o, post ? -0.2 : -0.09), lift(o, high - 0.02), along, post ? 0.09 : 0.05, post ? 0.09 : 0.032, post ? grey : shade(k * 7)); }
+  };
+  const R = REST, D = LOWER, E = UPPER, in0 = D.mid + D.half + 0.03, out0 = D.mid - D.half - 0.03;
+  for (const v of [in0, out0]) rail(D.from, v, D.h0, D.to, v, D.h1); for (const u of [E.mid - E.half - 0.01, E.mid + E.half + 0.03]) rail(u, E.from, E.h0, u, E.to, E.h1);
+  rail(R.u0, R.v0, D.h1, R.u1, R.v0, D.h1); rail(R.u1, R.v0, D.h1, R.u1, R.v1, D.h1); rail(R.u0, in0, D.h1, R.u0, R.v1, D.h1, 1.0);
+  rail(TOP.u1, TOP.v0, H, TOP.u1, TOP.v1, H, RAIL - 0.05); rail(TOP.u1, TOP.v1, H, TOP.u0 + 0.1, TOP.v1, H, RAIL - 0.05);
+  // Open steps between two strings.
+  for (const [s, across] of [[D, true], [E, false]] as const) {
+    const n = Math.round((s.h1 - s.h0) / 0.19), q = (o: number, w: number, h: number) => (across ? at(o, w, h) : at(w, o, h));
+    for (const o of [-1, 1]) { const w = s.mid + o * (s.half - 0.02), run = (s.h1 - s.h0) / (s.to - s.from), foot = across ? Math.min(0, ground(s.from, w)) - 0.15 : 0, u0 = across ? s.from + foot / run : s.from; board(q(u0, w, s.h0 + foot - 0.1), q(s.to, w, s.h1 - 0.1), UP, 0.24, 0.06, grey); }
+    for (let k = across ? 0 : 1; k < n; k++) { const f = k / n, o = s.from + (s.to - s.from) * f, h = s.h0 + (s.h1 - s.h0) * f; board(q(o, s.mid - s.half + 0.03, h - 0.025), q(o, s.mid + s.half - 0.03, h - 0.025), across ? U : V, 0.25, 0.05, shade(k + 400)); }
   }
-  for (const v of [HOLE.v1 + 0.05, HOLE.v0 - 0.05, -W + d + 0.1, -d - 0.1]) a.box(m, W / 2, v, W / 2 - d, 0.05, y + H - 0.26, y + H - 0.06, wood);
-  for (const u of [HOLE.u0 - 0.05, HOLE.u1 + 0.05]) a.box(m, u, -W / 2, 0.05, W / 2 - d, y + H - 0.24, y + H - 0.06, wood);
-  // A rail round the opening, except where one steps out of it.
-  const rail = (u0: number, v0: number, u1: number, v1: number, h: number) => { for (const [u, v] of [[u0, v0], [u1, v1]]) a.box(m, u, v, 0.04, 0.04, y + h - 0.05, y + h + 1.02, wood); for (const k of [0.35, 0.65, 0.98]) spar(a.at(u0, v0, y + h + k), a.at(u1, v1, y + h + k), 0.035, pale); };
-  for (const v of [HOLE.v0, HOLE.v1]) rail(HOLE.u0 + 0.1, v, HOLE.u1, v, H); rail(HOLE.u1, HOLE.v0, HOLE.u1, HOLE.v1, H);
-  // Two flights with a landing between them, inside the frame.
-  for (const s of [LOWER, UPPER]) {
-    const n = Math.round((s.h1 - s.h0) / 0.22), foot = s === LOWER ? t.ground(...Perch.at(s.u0, s.v)) - y - 0.1 : s.h0;
-    for (const o of [-0.56, 0.56]) { spar(a.at(s.u0, s.v + o, y + foot), a.at(s.u1, s.v + o, y + s.h1 - 0.04), 0.06); spar(a.at(s.u0, s.v + o, y + s.h0 + 0.95), a.at(s.u1, s.v + o, y + s.h1 + 0.95), 0.035, pale); a.box(m, s.u0, s.v + o, 0.04, 0.04, y + foot, y + s.h0 + 0.98, wood); }
-    for (let k = 1; k < n; k++) { const f = k / n; a.box(m, s.u0 + (s.u1 - s.u0) * f, s.v, 0.13, 0.54, y + s.h0 + (s.h1 - s.h0) * f - 0.045, y + s.h0 + (s.h1 - s.h0) * f, pale); }
-  }
-  const rest = LOWER.h1; a.box(m, (REST.u0 + REST.u1) / 2, (REST.v0 + REST.v1) / 2, (REST.u1 - REST.u0) / 2, (REST.v1 - REST.v0) / 2, y + rest - 0.06, y + rest, pale);
-  rail(REST.u1, REST.v0, REST.u1, REST.v1, rest); rail(REST.u0, REST.v1, REST.u1, REST.v1, rest); rail(REST.u0, REST.v0, REST.u1, REST.v0, rest);
-  for (const [u, v] of [[REST.u0, REST.v0], [REST.u0, REST.v1], [REST.u1, REST.v0], [REST.u1, REST.v1]]) a.box(m, u, v, 0.05, 0.05, low, y + rest, wood);
+  // Slanting props under the landing at the corner.
+  for (const [u, v, u1, v1] of [[R.u1 - 0.1, R.v0 + 0.1, R.u1 + 0.15, R.v0 - 0.15], [R.u1 - 0.1, R.v1 - 0.15, R.u1 + 0.2, R.v1 - 0.1], [R.u0 + 0.05, R.v0 + 0.1, R.u0, R.v0 - 0.15]]) log(at(u1, v1, ground(u1, v1) - 0.4), at(u, v, D.h1 - 0.2), 0.085);
+  log(L(1, 2.2, 0.02), at(TOP.u1 - 0.12, TOP.v1 - 0.12, H - 0.2), 0.07);
 }
 
 /** Hut with a cone of shingles, in the woods at Särkiniemi. */

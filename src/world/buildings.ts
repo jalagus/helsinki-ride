@@ -253,7 +253,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           vec2 o = p + seed * vec2(37.0, 11.0); vec4 a = texture2D(uNoise, o * 0.031), b = texture2D(uNoise, o * 0.17 + 0.3), d = texture2D(uNoise, o * 1.13 + 0.6);
           float old = 0.22 + 0.58 * pow(fract(seed * 61.0), 1.6), near = 1.0 - smoothstep(5.0, 16.0, away), close = 1.0 - smoothstep(18.0, 60.0, away);
           // Faded and darkened in clouds, from whole storeys down to a hand's width.
-          float cloud = a.r * 0.45 + b.r * 0.35 + d.g * 0.20; c *= 1.0 + (cloud - 0.5) * 0.95 * old;
+          float cloud = a.r * 0.45 + b.r * 0.35 + d.g * 0.20; c *= 1.0 + (cloud - 0.5) * 0.75 * old;
           c = mix(c, c * vec3(0.80, 0.78, 0.72), smoothstep(0.50, 0.68, a.g * 0.5 + b.g * 0.5) * 0.65 * old);
           // Sand in the paint, down to a millimetre.
           vec4 s1 = texture2D(uNoise, o * 3.7), s2 = texture2D(uNoise, o * 11.0); c *= 1.0 + near * ((s1.b - 0.5) * 0.30 + (s2.g - 0.5) * 0.24); n.xy += near * soft * (vec2(s1.b, texture2D(uNoise, o * 3.7 + 0.5).b) - 0.5) * 0.45;
@@ -267,8 +267,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           c = mix(c, vec3(0.34, 0.325, 0.30) * (0.75 + 0.5 * s1.b), flake * 0.85); rough = mix(rough, 0.97, flake);
           // Streaks of soot and lichen from above, worst on the weather side; green on walls that never dry.
           float runs = texture2D(uNoise, vec2(o.x * 0.23, o.y * 0.011)).g * 0.6 + texture2D(uNoise, vec2(o.x * 0.9, o.y * 0.022)).b * 0.4;
-          c *= 1.0 - 0.42 * old * smoothstep(0.50, 0.70, runs) * (0.5 + 0.8 * a.g) * (0.45 + 0.55 * soft);
-          float north = smoothstep(0.1, -0.8, N.z); c = mix(c, vec3(0.10, 0.115, 0.055) * (0.6 + 0.8 * d.b), (0.10 + 0.35 * old) * smoothstep(0.48, 0.66, b.r * 0.5 + d.g * 0.2 + 0.34 * exp(-max(p.y + 0.4, 0.0) * 0.55) + 0.10 * north));
+          c *= 1.0 - 0.27 * old * smoothstep(0.50, 0.70, runs) * (0.5 + 0.8 * a.g) * (0.45 + 0.55 * soft);
+          float north = smoothstep(0.1, -0.8, N.z); c = mix(c, vec3(0.10, 0.115, 0.055) * (0.6 + 0.8 * d.b), (0.06 + 0.24 * old) * smoothstep(0.48, 0.66, b.r * 0.5 + d.g * 0.2 + 0.34 * exp(-max(p.y + 0.4, 0.0) * 0.55) + 0.10 * north));
           // Rain throws earth at the foot of the wall.
           c = mix(c, vec3(0.155, 0.130, 0.098) * (0.6 + 0.8 * d.b), 0.45 * smoothstep(0.75 + 0.5 * b.g, -0.45, p.y + 0.35 * d.g) * smoothstep(0.25, 0.6, d.g * 0.6 + b.r * 0.4 + 0.12));
         }
@@ -311,11 +311,13 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           bool windows = vWall.z > 0.0 && kind >= 1 && kind <= 3 && p.y > 0.0;
           int layer = kind == 4 ? ${LAYER.felt} : kind == 5 ? ${LAYER.tiles} : kind == 9 ? ${LAYER.seam} : tex == 1 ? ${LAYER.brick} : tex == 3 ? ${LAYER.boards} : tex == 4 ? ${LAYER.seam} : tex == 5 ? ${LAYER.render} : tex == 6 ? ${LAYER.pebble} : tex == 7 ? ${LAYER.rock} : ${LAYER.smooth};
           bool plinth = p.y < 0.0 && kind < 4; if (plinth) layer = tex == 5 || tex == 1 ? ${LAYER.render} : ${LAYER.smooth};
-          bool bare = kind == 7 || kind == 8 || (kind == 6 && tex == 8); vec4 big = texture2D(uNoise, p * 0.021 + vStyle.z), fine = texture2D(uNoise, p * 0.43);
+          bool bare = kind == 7 || kind == 8 || kind == 10 || (kind == 6 && tex == 8); vec4 big = texture2D(uNoise, p * 0.021 + vStyle.z), fine = texture2D(uNoise, p * 0.43);
           Surf s; s.lit = 1.0; s.open = 1.0; s.normal = vec3(0.0, 0.0, 1.0); s.rough = 0.45; s.height = 0.5;
           if (!bare) {
             bool laid = layer == ${LAYER.brick} || layer == ${LAYER.tiles} || layer == ${LAYER.boards} || layer == ${LAYER.seam};
             s = readSurface(layer, p + vStyle.z * (laid ? vec2(0.0) : vec2(7.0, 3.0)), px, py, e, sun, away, vec2(laid ? -1.0 : texture2D(uNoise, p * 0.03 + vStyle.z * 3.0).r));
+            // From afar single bricks melt into one tone; without this the pattern shows as blotches that repeat.
+            if (layer == ${LAYER.brick}) { float far_ = 0.72 * smoothstep(0.012, 0.060, fw); vec3 mean = textureLod(uColour, vec3(p / 2.1, float(layer)), 7.0).rgb; s.colour = mix(s.colour, mean * mean * 0.94, far_); s.height = mix(s.height, 0.62, far_); s.normal = normalize(mix(s.normal, vec3(0.0, 0.0, 1.0), far_)); }
             if (plinth) c = mix(vec3(0.27, 0.262, 0.25), c, 0.22) * s.colour * 2.0;
             else if (layer == ${LAYER.brick}) c = mix(s.colour * 0.92, c * s.colour * 2.1, smoothstep(0.34, 0.50, s.height));
             else if (layer == ${LAYER.rock}) c = s.colour * 1.05;
@@ -333,6 +335,14 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               gGlass = 0.9 * (1.0 - joint); gGlow = c * (1.0 - joint) * mix(0.10, 0.34, depth) * (0.6 + 0.4 * clamp(p.y, 0.0, 1.5)) * vec3(0.95, 1.0, 1.02); c *= 0.10; gRough = 0.05;
             } }
           else if (kind == 7) { c *= 0.88 + 0.16 * fine.r; gRough = 0.42; }
+          else if (kind == 10) {
+            // Unpainted timber turned grey: long grain, drying cracks, knots, silver where the rain reaches and brown where it does not.
+            vec2 o = p + vStyle.z * vec2(37.0, 11.0); float g1 = texture2D(uNoise, o * vec2(7.0, 0.20)).r, g2 = texture2D(uNoise, o * vec2(23.0, 0.55) + 0.3).g, slow = texture2D(uNoise, o * vec2(1.3, 0.16) + 0.7).b;
+            float split = 1.0 - smoothstep(0.0, 0.035 + fw * 2.0, abs(texture2D(uNoise, o * vec2(3.1, 0.07) + 0.5).g - 0.5)), some = smoothstep(0.52, 0.62, texture2D(uNoise, o * vec2(1.7, 0.45) + 0.2).r), near = clamp(1.0 - fw * 60.0, 0.0, 1.0);
+            vec2 cell = floor(o / vec2(0.16, 0.62)), k = (fract(o / vec2(0.16, 0.62)) - 0.25 - 0.5 * vec2(rnd(cell), rnd(cell + 3.7))) * vec2(0.16, 0.62); float knot = step(0.55, rnd(cell + 8.1)) * smoothstep(0.016, 0.007, length(k * vec2(1.0, 0.6)));
+            c *= 0.62 + 0.46 * g1 + 0.30 * g2; c = mix(c, c * vec3(1.03, 0.97, 0.89), smoothstep(0.45, 0.62, slow)); c *= 1.0 - 0.42 * split * some * mix(0.5, 1.0, near); c = mix(c, vec3(0.085, 0.062, 0.045), 0.7 * knot);
+            c = mix(c, c * vec3(0.66, 0.56, 0.44), smoothstep(-0.2, -0.8, N.y)); n.x += near * ((g1 - 0.5) * 0.9 + (g2 - 0.5) * 0.7); gRough = 0.92; gOpen *= 1.0 - 0.4 * split * some;
+          }
           else if (kind == 8) {
             // A wall of glass between slender posts. Room for one storey behind each row of panes.
             vec2 cell = floor(p / vWall.zw), q = p - cell * vWall.zw, a = min(q, vWall.zw - q); float id = rnd(cell + vStyle.z * 91.0), post = 1.0 - smoothstep(0.045, 0.045 + fw, a.x), rail = 1.0 - smoothstep(0.035, 0.035 + fw, a.y), f = max(post, rail);

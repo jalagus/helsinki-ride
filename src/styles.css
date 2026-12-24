@@ -137,3 +137,5 @@ kbd { font: inherit; font-weight: 700; background: #30363d; border-radius: 4px; 
   .cell { min-width: 0; padding: 0 6px; } .cell strong { font-size: 16px; } .cell.big { min-width: 0; } .cell.big strong { font-size: 22px; }
   .hud-map, .hud-map canvas { width: 130px; } .hud-map canvas { height: 130px; } .hint { white-space: normal; width: 90%; text-align: center; }
 }
+/* Leave room for the hint in the middle. */
+@media (max-width: 1360px) { .sight { bottom: 84px; } }

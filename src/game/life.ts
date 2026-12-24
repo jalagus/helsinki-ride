@@ -66,9 +66,31 @@ export class Trip {
 }
 
 interface Mover { kind: Kind; trip: Trip | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; bike?: BikeModel; walker?: Pedestrian; lean: number }
-export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean }
+export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean; /** Where a rider will be, every STEP seconds from now. */ path?: { x: number; z: number }[] }
+export const STEP = 0.4;
 
 const COUNT = { car: 16, bike: 5, foot: 9 } as const;
+/**
+ * The speed to drive at so as not to meet the rider: `top` if that keeps clear, or else a slower or faster one that does.
+ * `way` is the driver's own line, `d` metres on; `size` half the vehicle's length and width, `fast` how fast it may go to clear the way.
+ */
+export function yieldTo(v: number, top: number, way: (d: number) => { x: number; z: number; dx: number; dz: number }, path: { x: number; z: number }[], size: [number, number], fast = 8): number {
+  let best = top, most = -1;
+  for (const want of [top, top * 0.6, 0, Math.max(top, fast)]) {
+    let now = v, d = 0, room = 9;
+    for (let k = 0; k < path.length && room > 0; k++) {
+      if (k) { const next = want > now ? Math.min(want, now + 2 * STEP) : Math.max(want, now - 6 * STEP); d += ((now + next) / 2) * STEP; now = next; }
+      const p = way(d), x = path[k].x - p.x, z = path[k].z - p.z;
+      room = Math.min(room, Math.hypot(Math.max(0, Math.abs(x * p.dx + z * p.dz) - size[0]), Math.max(0, Math.abs(x * p.dz - z * p.dx) - size[1])));
+    }
+    if (room > 0.9) return want;
+    if (room > most + 0.05) { most = room; best = want; }
+  }
+  return best;
+}
+
+/** How far behind a cyclist drivers stay until they can pass, metres: the camera rides in between. */
+const TAIL = 13;
 /** Metres: appear no closer than this, up to this far, and are forgotten beyond. */
 const RING = { car: [150, 280, 340], bike: [90, 170, 220], foot: [55, 120, 160] } as const;
 const SIDE: Record<Kind, (e: Edge) => number> = { car: (e) => (e.o ? 0 : e.k === 'residential' || e.k === 'unclassified' ? Math.min(1.3, e.w * 0.22) : Math.min(3.2, e.w * 0.25)), bike: (e) => (WAYS.car.has(e.k) ? Math.min(2.8, e.w * 0.3) : e.w * 0.22), foot: (e) => e.w * 0.5 + 0.1 };
@@ -141,6 +163,17 @@ export class Life {
     this.birds.update(dt, v, 1 - this.night);
   }
 
+  /** How far left of their usual line someone riding should swing to pass a slower vehicle in front, metres; `swung` is how far they are now. */
+  dodge(v: Viewer, swung: number): number {
+    const s = Math.sin(v.heading), c = Math.cos(v.heading); let out = 0;
+    for (const m of this.movers) {
+      if (!m.trip || m.kind === 'foot' || Math.cos(m.heading - v.heading) < 0.6) continue;
+      const dx = m.x - v.x, dz = m.z - v.z, ahead = dx * s + dz * c, left = dx * c - dz * s, long = m.kind === 'car' ? 3.4 : 1.8, wide = m.kind === 'car' ? 2.1 : 1.35;
+      if (ahead > -long && ahead < long + 5 + (v.speed - m.v) * 3 && (v.speed > m.v || Math.abs(ahead) < long) && Math.abs(left) < wide + 1 && left + swung < wide * 0.9) out = Math.max(out, wide + left + swung);
+    }
+    return out;
+  }
+
   private move(m: Mover, dt: number, v: Viewer): boolean {
     const s = Math.sin(m.heading), c = Math.cos(m.heading), trip = m.trip!; let top = m.kind === 'car' ? (LIMIT[trip.edge.k] ?? 7) * m.want : m.want, aside = 0;
     if (m.kind === 'car') { const a = trip.at(9, SIDE.car, 3), bend = Math.abs(turn(Math.atan2(a.dx, a.dz) - m.heading)); top = Math.min(top, 11.5 - 7.5 * Math.min(1, bend / 1.0)); }
@@ -149,15 +182,29 @@ export class Life {
       const dx = x - m.x, dz = z - m.z, ahead = dx * s + dz * c, left = dx * c - dz * s, same = Math.cos(heading - m.heading) > 0.3;
       if (m.kind === 'foot') { if (Math.abs(ahead) < 5 && Math.abs(left) < 1.3) aside = left > 0 ? 0.7 : -0.5; return; }
       if (ahead < -6 || ahead > 30) return;
-      if (m.kind === 'car' && rider && same && Math.abs(left) < 3 && !this.movers.some((o) => o !== m && o.trip && o.kind === 'car' && Math.abs((o.x - m.x) * s + (o.z - m.z) * c - 25) < 35 && Math.cos(o.heading - m.heading) < -0.3)) { if (ahead < 24) aside = -2.4; if (ahead > 0 && ahead < 18 && Math.abs(left) < 2.4) top = Math.min(top, speed + (ahead - 7) * 0.5); return; }
-      if (m.kind === 'bike' && rider && same && Math.abs(left) < 1.6 && ahead < 12) { aside = left > 0.3 ? 1 : -1.3; if (ahead > 0 && ahead < 5 && Math.abs(left) < 0.9) top = Math.min(top, speed + (ahead - 2.6)); return; }
-      const room = (big ? 5.4 : m.kind === 'car' ? 4 : 2.2); if (ahead > 0 && Math.abs(left) < (m.kind === 'car' ? 1.9 : 0.8) && ahead < room + 4 + m.v * 1.6) top = Math.min(top, Math.max(0, (same ? speed : 0) + (ahead - room) * 0.7));
+      // Once beside a cyclist, finish passing whatever comes: swerving back would hit them.
+      if (m.kind === 'car' && rider && same && ahead < 7 && left < -1.3 && left > -4) { aside = Math.max(-3.4, Math.min(-2.4, m.aside - 2.8 - left)); return; }
+      if (m.kind === 'car' && rider && same && (ahead < 0 || (left > 0.9 && ahead < 14))) { aside = Math.max(aside, 0.4); if (ahead > 0) top = Math.min(top, speed + (ahead - TAIL) * 0.3); return; } // being passed
+      if (m.kind === 'car' && rider && same && Math.abs(left) < 3 && !this.movers.some((o) => o !== m && o.trip && o.kind === 'car' && Math.abs((o.x - m.x) * s + (o.z - m.z) * c - 25) < 35 && Math.cos(o.heading - m.heading) < -0.3)) { if (ahead < 24) aside = -2.4; if (ahead > 0 && ahead < 18 && Math.abs(left) < 2.4) top = Math.min(top, speed + (ahead - TAIL) * 0.5); return; }
+      // Meeting a cyclist on a narrow street: move over to the right and slow down.
+      if (m.kind === 'car' && rider && !same && Math.cos(heading - m.heading) < -0.3 && ahead < 26 && left > -0.6 && left - m.aside < 2.5) { aside = Math.max(aside, Math.min(1.2, 2.5 - (left - m.aside))); if (ahead > 0) top = Math.min(top, 5); if (left > 1.2) return; }
+      if (m.kind === 'bike' && rider && same && ahead < 2.5 && left < -0.5 && left > -3) { aside = -1.6; return; }
+      if (m.kind === 'bike' && rider && same && Math.abs(left) < 1.6 && ahead < 12) { aside = ahead < 0 ? 0.6 : left > 0.3 ? 1 : -1.6; if (ahead > 0 && ahead < 5 && Math.abs(left) < 0.9) top = Math.min(top, speed + (ahead - 2.6)); return; }
+      const room = (big ? 5.4 : m.kind === 'car' ? (rider && same ? TAIL : 4) : 2.2); if (ahead > 0 && Math.abs(left) < (m.kind === 'car' ? 1.9 : 0.8) && ahead < room + 4 + m.v * 1.6) top = Math.min(top, Math.max(0, (same ? speed : 0) + (ahead - room) * 0.7));
     };
-    mind(v.x, v.z, v.speed, v.heading, !v.walking, false);
-    if (m.stuck < 5) for (const o of this.movers) if (o !== m && o.trip && Math.abs(o.x - m.x) < 32 && Math.abs(o.z - m.z) < 32) {
-      mind(o.x, o.z, o.v, o.heading, false, o.kind === 'car');
-      // Where two ways cross, one lets the other go first.
-      if (m.kind === 'car' && o.kind === 'car' && o.v > 0.5 && m.number < o.number && Math.abs(Math.cos(o.heading - m.heading)) < 0.8) for (const t of [0.8, 1.6]) mind(o.x + Math.sin(o.heading) * o.v * t, o.z + Math.cos(o.heading) * o.v * t, 0, o.heading, false, true);
+    mind(v.x, v.z, v.speed, v.heading, !v.walking, false); 
+    const alone = top;
+    // Drivers who block each other for good are taken away once nobody sees it.
+    if (m.kind === 'car' && m.stuck > 5) { const dx = m.x - v.x, dz = m.z - v.z, d = Math.hypot(dx, dz); if (d > 80 || (d > 12 && dx * Math.sin(v.heading) + dz * Math.cos(v.heading) < 0 && !v.walking)) return false; }
+    if (m.stuck < 14) for (const o of this.movers) if (o !== m && o.trip && Math.abs(o.x - m.x) < 32 && Math.abs(o.z - m.z) < 32) {
+      if (m.kind !== 'car' || o.kind !== 'car' || Math.abs(Math.cos(o.heading - m.heading)) >= 0.8) { mind(o.x, o.z, o.v, o.heading, false, o.kind === 'car'); continue; }
+      // Where two cars cross, one lets the other go first; the other only minds one that stands in its way.
+      const goes = m.number < o.number ? o.v : 0; if (!goes && o.v > 0.5) continue;
+      top = yieldTo(m.v, top, (d) => trip.at(d, (e) => SIDE.car(e) + m.aside, 4), Array.from({ length: 8 }, (_, k) => o.trip!.at(goes * k * STEP, (e) => SIDE.car(e) + o.aside, 4)), [3.4, 3.0], 0);
+    }
+    if (m.kind !== 'foot' && !v.walking && v.speed > 0.5 && Math.hypot(v.x - m.x, v.z - m.z) < 60) {
+      const path = v.path ?? Array.from({ length: 11 }, (_, k) => ({ x: v.x + Math.sin(v.heading) * v.speed * k * STEP, z: v.z + Math.cos(v.heading) * v.speed * k * STEP }));
+      top = yieldTo(m.v, top, (d) => trip.at(d, (e) => SIDE[m.kind](e) + m.aside, m.kind === 'car' ? 4 : 1.6), path, m.kind === 'car' ? [3, 1.2] : [1.6, 0.5], top < alone ? 0 : 8);
     }
     // Close to a wall people keep to the middle of the path.
     if (m.kind === 'foot') { const p = trip.at(1.2, SIDE.foot, 1); if (this.walls.push(p.x, p.z, 0.4, this.out, m.y)) aside = -trip.edge.w * 0.45; }

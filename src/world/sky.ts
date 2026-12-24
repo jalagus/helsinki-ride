@@ -308,7 +308,9 @@ export class Sky {
     u.uBelow.value.set('#8d8f7c').multiply(ground).multiplyScalar(4).addScalar(0.03 * Math.min(1, l.sky + 0.06) * Math.min(1, 1.3 / l.exposure));
     // A camera set for warm light sees the shade as cool, so ambient light leans blue when the sun is low.
     const warm = 1 - Math.min(1, Math.max(0, Math.asin(this.dir.y)) / 0.7);
-    u.uTint.value.setRGB(1 - 0.20 * warm, 1, 1 + 0.26 * warm);
+    // Around sunrise and sunset the lit clouds alone would dye all shade red, so most of that is taken out, as eyes do.
+    const high = (Math.asin(this.dir.y) * 180) / Math.PI, low = high < -3 ? 0 : 1 - Math.min(1, Math.max(0, (high - 1.5) / 11));
+    u.uTint.value.setRGB((1 - 0.10 * warm) * (1 - 0.36 * low), 1 - 0.10 * low + 0.18 * low ** 4, (1 + 0.12 * warm) * (1 + 0.16 * low - 0.22 * low ** 4));
     const s = new THREE.Scene(), was = this.dome.position.clone(), old = this.env;
     s.add(this.dome);
     this.dome.position.set(0, 0, 0);

@@ -7,7 +7,7 @@ interface Leg { edge: number; dir: 1 | -1 }
 export interface Offer { to: string; towards: string | null; distance: number }
 export interface Pose { x: number; z: number; dx: number; dz: number }
 
-const ROADS = new Set(['secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street']);
+export const ROADS = new Set(['secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street']);
 const KINDS: Record<string, string> = { cycleway: 'Cycle path', path: 'Path', footway: 'Path', track: 'Path', pedestrian: 'Walkway' };
 const deg = (a: number) => (a * 180) / Math.PI;
 

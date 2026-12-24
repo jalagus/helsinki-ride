@@ -39,6 +39,8 @@ export interface World {
   /** Parked cars: place, heading, and a number from 0 to 999 that decides make and colour. */
   cars?: [number, number, number, number][];
   shore: [number, number][][];
+  /** Stretches of shore strewn with stones. */
+  stony?: [number, number][][];
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };
   stairs?: Stairs[];

@@ -5,7 +5,7 @@ import { cutFine, refine } from './rock';
 import { SOLID, WATER } from './surfaces';
 import { deckHeight, inRing, type Terrain } from './terrain';
 
-const ROAD = 1, ROCK = 9, PAVER = 4, LAWN = 6, KERB = 12, PAINT = 16;
+const ROAD = 1, ROCK = 9, PAVER = 4, GRAVEL = 5, LAWN = 6, SAND = 10, KERB = 12, PAINT = 16;
 
 /** One mesh per tile, so the ones out of view are skipped. */
 export function buildGround(data: MapData, terrain: Terrain, material: THREE.Material): THREE.Group {
@@ -177,18 +177,32 @@ class Builder {
   }
 }
 
-/** Walls from the land's edge down below the water. */
+/** The land's edge down below the water: a sloping bed where the shore is natural, a wall where it is built. */
 export function buildShore(data: MapData, terrain: Terrain, material: THREE.Material): THREE.Mesh {
-  const b = new Builder();
-  for (const ring of data.world.shore) for (let i = 1; i < ring.length; i++) {
-    const [ax, az] = ring[i - 1], [bx, bz] = ring[i];
-    const len = Math.hypot(bx - ax, bz - az);
-    const steps = Math.max(1, Math.ceil(len / 4));
-    for (let s = 0; s < steps; s++) {
-      const x0 = ax + ((bx - ax) * s) / steps, z0 = az + ((bz - az) * s) / steps;
-      const x1 = ax + ((bx - ax) * (s + 1)) / steps, z1 = az + ((bz - az) * (s + 1)) / steps;
-      const y0 = terrain.ground(x0, z0), y1 = terrain.ground(x1, z1);
-      b.quad([x0, y0, z0], [x1, y1, z1], [x1, -3, z1], [x0, -3, z0], [(bz - az) / len, 0.2, -(bx - ax) / len], Math.max(y0, y1) > 1.3 ? PAVER : ROCK);
+  const b = new Builder(), BED = [[-0.6, -0.05], [0, -0.03], [2.5, -0.42], [6, -1.0], [9, -3]];
+  for (const ring of data.world.shore) {
+    // The outline in short steps, with a direction out to sea at every point.
+    const line: { x: number; z: number; y: number; nx: number; nz: number }[] = [];
+    for (let i = 1; i < ring.length; i++) {
+      const [ax, az] = ring[i - 1], [bx, bz] = ring[i], len = Math.hypot(bx - ax, bz - az), steps = Math.max(1, Math.ceil(len / 2)); if (len < 0.01) continue;
+      for (let s = 0; s < steps; s++) { const x = ax + ((bx - ax) * s) / steps, z = az + ((bz - az) * s) / steps; line.push({ x, z, y: terrain.ground(x, z), nx: (bz - az) / len, nz: -(bx - ax) / len }); }
+    }
+    const n = line.length; if (n < 3) continue;
+    // Which side the sea is on depends on the way the outline runs.
+    let side = 0; for (const p of line) side += (terrain.surface(p.x + p.nx, p.z + p.nz) === WATER ? 1 : 0) - (terrain.surface(p.x - p.nx, p.z - p.nz) === WATER ? 1 : 0);
+    if (side < 0) { line.reverse(); for (const p of line) { p.nx = -p.nx; p.nz = -p.nz; } }
+    const out = line.map((p, i) => { let nx = 0, nz = 0; for (let k = -2; k <= 1; k++) { const q = line[(i + k + n) % n]; nx += q.nx; nz += q.nz; } const l = Math.hypot(nx, nz); return l < 0.2 ? [p.nx, p.nz] : [nx / l, nz / l]; });
+    for (let i = 0; i < n; i++) {
+      const p = line[i], j = (i + 1) % n, q = line[j], up: [number, number, number] = [p.nx, 0.2, p.nz];
+      const high = Math.max(p.y, q.y), foot = high > 0.4 ? -0.35 : null; // a low wall stands on the bed
+      if (high > 0.4) { b.quad([p.x, p.y, p.z], [q.x, q.y, q.z], [q.x, -3, q.z], [p.x, -3, p.z], up, high > 1.3 ? PAVER : ROCK); if (high > 1.3) continue; }
+      const under = terrain.surface(p.x - p.nx * 1.2, p.z - p.nz * 1.2) & 127, k = under === SAND || under === ROCK ? under : GRAVEL;
+      for (let r = 1; r < BED.length; r++) {
+        const at = (e: typeof p, o: number[], [d, y]: number[]) => [e.x + o[0] * d, (foot ?? Math.min(e.y, 0.02)) + y, e.z + o[1] * d];
+        const c = [at(p, out[i], BED[r - 1]), at(q, out[j], BED[r - 1]), at(q, out[j], BED[r]), at(p, out[i], BED[r])], n3 = [p.nx * 0.17, 0.98, p.nz * 0.17];
+        // Triangles must face up to be seen; in a tight bay the strips cross and would turn over.
+        for (const t of [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]) { const up_ = (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]) - (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]); b.tri(t[0], up_ > 0 ? t[1] : t[2], up_ > 0 ? t[2] : t[1], n3, k); }
+      }
     }
   }
   const m = b.mesh(material);

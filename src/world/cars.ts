@@ -93,7 +93,9 @@ const HULL: [number, number, number, number][] = [[0, 0.13, 0.16, 0.14], [0.03, 
 
 /** Strokes of the characters on a number plate: width, height and place; and which of them make up each character. */
 const BARS: Record<string, [number, number, number, number]> = { a: [0.036, 0.009, 0, 0.028], b: [0.009, 0.034, 0.0135, 0.0145], c: [0.009, 0.034, 0.0135, -0.0145], d: [0.036, 0.009, 0, -0.028], e: [0.009, 0.034, -0.0135, -0.0145], f: [0.009, 0.034, -0.0135, 0.0145], g: [0.03, 0.009, 0, 0] };
-const PLATE = ['afged', 'fed', 'fbgec', 'abgcd', 'abc', 'abged'].map((c) => [...c]);
+const STROKES: Record<string, string> = { A: 'abcefg', C: 'afed', E: 'afged', F: 'afge', H: 'fbgec', J: 'bcde', L: 'fed', P: 'abfge', U: 'fbecd', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgecd', 7: 'abc', 8: 'abcdefg', 9: 'abfgcd' };
+/** A plate for each kind of car; made up. */
+const PLATES = ['ELH372', 'CJA614', 'FUP285', 'JHE947', 'LPC536', 'HAF861'];
 
 /** One kind of car: the painted body with all that the shader draws on it, and everything else. `fine` false is for far away. */
 export function carModel(s: Shape, fine = true) {
@@ -148,7 +150,7 @@ export function carModel(s: Shape, fine = true) {
       // Number plate: white, a blue strip, black characters.
       const y = e > 0 ? Math.max(s.sill + 0.25, s.lamp[0] - 0.2) : s.plate, z = e * (end + 0.006 - (e < 0 ? 0.02 * s.tail : 0));
       solid(new THREE.BoxGeometry(0.46, 0.112, 0.014).translate(0, y, z), TRIM); solid(new THREE.BoxGeometry(0.44, 0.095, 0.016).translate(0, y, z + e * 0.002), ['#dfe0dc', 0.45, 0]); solid(new THREE.BoxGeometry(0.035, 0.095, 0.016).translate(-e * -0.2 * -1, y, z + e * 0.003), ['#123a86', 0.45, 0]);
-      PLATE.forEach((bars, i) => { const x = -0.135 + i * 0.056 + (i > 2 ? 0.03 : 0); for (const k of bars) { const [w, h, dx, dy] = BARS[k]; solid(new THREE.BoxGeometry(w, h, 0.016).translate(e * (x + dx), y + dy, z + e * 0.0035), ['#121212', 0.6, 0]); } });
+      [...PLATES[Object.values(SHAPES).indexOf(s) % PLATES.length]].forEach((mark, i) => { const bars = STROKES[mark]; const x = -0.135 + i * 0.056 + (i > 2 ? 0.03 : 0); for (const k of bars) { const [w, h, dx, dy] = BARS[k]; solid(new THREE.BoxGeometry(w, h, 0.016).translate(e * (x + dx), y + dy, z + e * 0.0035), ['#121212', 0.6, 0]); } });
       solid(new THREE.CylinderGeometry(0.042, 0.042, 0.02, 24).rotateX(Math.PI / 2).translate(0, e > 0 ? (s.lamp[0] + s.lamp[1]) / 2 : s.plate + 0.17, e * (end - (e > 0 ? 0.035 * s.nose : 0.045 * s.tail))), CHROME);
     }
     if (s !== SHAPES.van) solid(new THREE.ConeGeometry(0.05, 0.075, 12).scale(0.42, 1, 1.7).translate(0, height(s.roof, z2 + 0.22) + 0.045, z2 + 0.22), TRIM);
@@ -270,7 +272,7 @@ export class CarSet {
   begin() { for (const s of this.sets) s.n = 0; }
   put(x: number, z: number, heading: number, number: number, distance: number, y?: number, lean?: [number, number]) {
     const kind = CarSet.kind(number), s = this.sets.find((q) => q.kind === kind && q.fine === distance < NEAR)!; if (s.n >= s.meshes[0].instanceMatrix.count) return;
-    const c = Math.cos(heading), k = Math.sin(heading), at = (u: number, v: number) => this.t.ground(x + k * u + c * v, z + c * u - k * v);
+    const c = Math.cos(heading), k = Math.sin(heading), at = (u: number, v: number) => this.t.street(x + k * u + c * v, z + c * u - k * v);
     if (y == null) { const f = (at(1.35, 0.8) + at(1.35, -0.8)) / 2, b = (at(-1.35, 0.8) + at(-1.35, -0.8)) / 2, l = (at(1.35, 0.8) + at(-1.35, 0.8)) / 2, r = (at(1.35, -0.8) + at(-1.35, -0.8)) / 2; y = (f + b) / 2; lean = [-Math.atan((f - b) / 2.7), Math.atan((l - r) / 1.6)]; }
     this.m.compose(new THREE.Vector3(x, y, z), this.q.setFromEuler(this.e.set(lean?.[0] ?? 0, heading, lean?.[1] ?? 0)), this.one);
     for (const o of s.meshes) o.setMatrixAt(s.n, this.m);

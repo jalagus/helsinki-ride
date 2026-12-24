@@ -157,6 +157,9 @@ export class Terrain {
   /** Terrain height, with the shape of bare rock and the slope of stairs. */
   ground(x: number, z: number): number { return Math.max(this.survey(x, z, this.level(x, z)) + this.rise(x, z), this.stair(x, z)); }
 
+  /** Height of what wheels touch: roads lie a kerb lower than the ground around them. */
+  street(x: number, z: number): number { return this.ground(x, z) - (isRoad(this.surface(x, z)) ? this.sunk(x, z) : 0); }
+
   /** Height of the bare ground, taken from the upper or the lower side at a drop. */
   side(x: number, z: number, level: Level): number { return this.survey(x, z, level) + this.rise(x, z); }
 
@@ -222,7 +225,7 @@ export class Terrain {
     const bore = this.bore(x, z, y);
     if (bore) return bore.floor(x, z);
     const deck = this.deck(x, z);
-    const here = this.surface(x, z), ground = this.ground(x, z) - (isRoad(here) ? this.sunk(x, z) : 0);
+    const here = this.surface(x, z), ground = this.street(x, z);
     return deck != null && deck <= y + 1.5 && (deck > ground || here === WATER) ? deck : ground;
   }
 

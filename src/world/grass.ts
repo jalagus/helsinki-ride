@@ -104,7 +104,7 @@ export class Grass {
           float turn = r1 * 6.2832, y = position.y; vec2 facing = vec2(cos(turn), sin(turn));
           vec2 wind = vec2(sin(uTime * 1.3 + root.x * 0.35 + root.y * 0.2), cos(uTime * 1.1 + root.y * 0.3)) * 0.16 + (texture2D(uNoise, root * 0.012 - uTime * 0.03).rg - 0.5) * 0.9;
           vec2 bend = (vec2(-facing.y, facing.x) * (0.25 + 0.55 * r0) + wind) * tall * y * y;
-          vec3 transformed = tall < 0.01 || byMouth(root) ? vec3(0.0, -100.0, 0.0) : vec3(root.x + facing.x * position.x * thin + bend.x, groundAt(root) + y * tall * 0.95 - 0.005, root.y + facing.y * position.x * thin + bend.y);
+          vec3 transformed = tall < 0.01 || byMouth(root) || groundAt(root) < 0.05 + 0.10 * r1 ? vec3(0.0, -100.0, 0.0) : vec3(root.x + facing.x * position.x * thin + bend.x, groundAt(root) + y * tall * 0.95 - 0.005, root.y + facing.y * position.x * thin + bend.y);
           vec3 c = greenColour(max(kind, 0), big, mid, fine, texture2D(uNoise, root * 1.7));
           vTint = c * (0.75 + 0.6 * r0) * mix(vec3(1.0), vec3(1.35, 1.12, 0.6), step(0.86, r1) * 0.7);
           // Ears of grass bleach first; here and there something flowers.
