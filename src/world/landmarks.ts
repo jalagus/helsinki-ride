@@ -4,6 +4,7 @@ import { addBuilding, area, box, rectangle, type Mesher } from './buildings';
 import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
 import { lauttis, lauttisSign } from './lauttis';
+import { bjerges } from './bjerges';
 import { airShaft, manor, redVilla, workshop } from './manor';
 import { baseOf, C, cap, grow, ledge, outward, type P2, sign, walls } from './shapes';
 import type { Terrain } from './terrain';
@@ -136,7 +137,7 @@ function power(m: Mesher, b: Building, t: Terrain) {
 const BY_NAME: Record<string, (m: Mesher, b: Building, t: Terrain) => void> = {
   'Lauttasaaren kirkko': church, 'Koivusaaren metroasema': koivusaari, Lauttis: lauttis, 'Lauttis sign': lauttisSign, 'Lauttasaaren kartano': manor, Haitaritalo: accordion,
   Urhonlinna: (m, b, t) => (b.h > 8 ? bays(m, b, t, '#8d7a66') : addBuilding(m, b, t)),
-  'Punainen huvila': redVilla, 'Työpaja': workshop, 'Länsimetron pystykuilu': airShaft,
+  'Villa Bjerges': bjerges, 'Punainen huvila': redVilla, 'Työpaja': workshop, 'Länsimetron pystykuilu': airShaft,
   Kaapelitehdas: (m, b, t) => addBuilding(m, { ...b, m: 'brick', c: '#9c6349', y: 1941 }, t),
   'Salmisaari B': power, 'Salmisaari A (Salmisaaren höyryvoima-asema)': power,
 };

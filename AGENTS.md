@@ -46,6 +46,8 @@ Run lint, typecheck and tests before declaring any task done.
 - The ground at Lauttis and at Lauttasaari manor has two levels, split at walls: `tools/map/lauttis.py` and `manor.py` hold the outline,
   stairs and blocked lines, `Terrain.level()` tells which one a point is on. Use `Terrain.side()` right at the edge. Positions in
   `lauttis.ts` and `manor.ts` must match. `shapes.ts` has the shared pieces for buildings modelled by hand.
+- `bjerges.ts` holds Villa Bjerges and the walls, steps and pond of its rock garden, `flowers.ts` the planting (species as in the real garden) and hand-laid stones;
+  `tools/map/bjerges.py` has the ground, steps and trees, and positions must match.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
   `walker.ts` is the player on foot (E gets off the bike), `pedestrian.ts` their body and gait; the head is left out of the picture but casts a shadow.

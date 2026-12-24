@@ -10,11 +10,11 @@ import type { Terrain } from './terrain';
 const CREAM = C('#e6d8b0'), TRIM = C('#e3ddcb'), ROOF = C('#4a4f55'), GRANITE = C('#8a6f63'), FIELDSTONE = C('#80746a'), RED = C('#6e1f19'), WHITE = C('#e4e1d8'), DARK = C('#2c2e30'), OAK = C('#7a4a26');
 const RENDER = [STYLE.plain, TEXTURE.plaster, 0.3], BOARDS = [STYLE.plain, TEXTURE.wood, 0.3], STONE = [STYLE.plain, TEXTURE.rock, 0.4], SHEET = [STYLE.sheet, 0, 0.2];
 
-interface Hole { u0: number; u1: number; y0: number; y1: number }
+export interface Hole { u0: number; u1: number; y0: number; y1: number; /** Depth of the opening, if not the usual one. */ deep?: number }
 const hole = (u: number, w: number, y0: number, y1: number): Hole => ({ u0: u - w / 2, u1: u + w / 2, y0, y1 });
 
 /** A wall with openings cut through it, each with its reveal. */
-function pierced(m: Mesher, s: Side, y0: number, y1: number, holes: Hole[], c: THREE.Color, style: number[], deep: number) {
+export function pierced(m: Mesher, s: Side, y0: number, y1: number, holes: Hole[], c: THREE.Color, style: number[], deep: number) {
   const cuts = [...new Set([0, s.len, ...holes.flatMap((h) => [h.u0, h.u1])])].sort((a, b) => a - b);
   for (let i = 1; i < cuts.length; i++) {
     const [a, b] = [cuts[i - 1], cuts[i]], over = holes.filter((h) => h.u0 < b - 1e-6 && h.u1 > a + 1e-6).sort((p, q) => p.y0 - q.y0);
@@ -26,7 +26,7 @@ function pierced(m: Mesher, s: Side, y0: number, y1: number, holes: Hole[], c: T
   }
   for (const h of holes) {
     const e = [[h.u0, h.y0], [h.u0, h.y1], [h.u1, h.y1], [h.u1, h.y0]];
-    e.forEach(([u, y], i) => { const [v, w] = e[(i + 1) % 4]; m.face([s.at(u, 0, y), s.at(v, 0, w), s.at(v, -deep, w), s.at(u, -deep, y)], c, [STYLE.plain, 0, 0.2], false); });
+    e.forEach(([u, y], i) => { const [v, w] = e[(i + 1) % 4]; m.face([s.at(u, 0, y), s.at(v, 0, w), s.at(v, -(h.deep ?? deep), w), s.at(u, -(h.deep ?? deep), y)], c, [STYLE.plain, 0, 0.2], false); });
   }
 }
 

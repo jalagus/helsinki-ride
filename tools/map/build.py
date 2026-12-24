@@ -29,6 +29,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box, shap
 from shapely.ops import linemerge, polygonize, substring, unary_union
 
 import curves
+import bjerges
 import facades
 import lauttis
 import manor
@@ -230,7 +231,7 @@ def osm_area_class(t):
 
 
 # ---- terrain -----------------------------------------------------------------------
-MAPPED_WALLS = lauttis.MAPPED_WALLS.union(manor.MAPPED_WALLS)
+MAPPED_WALLS = lauttis.MAPPED_WALLS.union(manor.MAPPED_WALLS).union(bjerges.MAPPED_WALLS)
 SITES = (lauttis, manor)  # places where the ground has two levels
 UPPER = unary_union([s.UPPER for s in SITES])
 LEVELS = [UPPER]  # outlines whose ground has other heights than what is around them: level 1, 2
@@ -293,6 +294,11 @@ def terrain(sea):
             else:  # steps laid on a slope: just clear of the ground as it is drawn
                 ya, yb = (0.1 + float(ndimage.map_coordinates(h, [[(z + HALF) / GRID], [(x + HALF) / GRID]], order=1)[0]) for x, z in (a, b))
             stairs.append({"a": [*a, round(ya, 2)], "b": [*b, round(yb, 2)], "w": w, "n": n})
+    # Steps in the garden of Villa Bjerges lie on the slope as surveyed.
+    on = lambda x, z: float(ndimage.map_coordinates(survey, [[z + HALF - 0.5], [x + HALF - 0.5]], order=1)[0])
+    stairs += [{"a": [*a, round(on(*a) + 0.05, 2)], "b": [*b, round(on(*b) + 0.08, 2)], "w": w, "n": n} for a, b, w, n in bjerges.STAIRS]
+    a, b, w = bjerges.TERRACE
+    stairs.append({"a": [*a, 24.05], "b": [*b, 24.05], "w": w, "n": 1})
     return h, upper, stairs, survey
 
 
@@ -667,6 +673,8 @@ def building_list(osm, land):
     for b in out:
         if any(Polygon(b["p"]).contains(Point(p)) for p in manor.SHAFTS):
             b["n"] = "Länsimetron pystykuilu"
+        if Polygon(b["p"]).contains(Point(bjerges.INSIDE)):
+            b["n"] = bjerges.NAME
     return out + more, union(covered + [lauttis.MALL_AREA])
 
 
@@ -908,7 +916,7 @@ def main():
     on_ground = union([w for w in [road]]).difference(deck_all)
     paint = markings(osm, on_ground, deck_all)
     say("markings", len(paint))
-    layers = [(YARD, AREA)] + low + green + street_green + ways + hard + bends + [(PAVER, g) for g in lauttis.SQUARE] + [(GRAVEL, manor.GARDEN), (PAVER, manor.SLABS)] + mouths + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
+    layers = [(YARD, AREA)] + low + green + street_green + ways + hard + bends + [(PAVER, g) for g in lauttis.SQUARE] + [(GRAVEL, manor.GARDEN), (PAVER, manor.SLABS)] + bjerges.GROUND + mouths + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
     geoms = np.array([g for _, g in layers], dtype=object)
     tree = STRtree(geoms)
     covers = union([b.cover for b in bores])
@@ -948,6 +956,7 @@ def main():
     trees = [t for t in trees if all(math.hypot(t[0] - x, t[1] - z) > 2 for x, z in lauttis.PLANTERS)]
     trees += [[x, z, "pine", 2.6] for x, z in lauttis.PLANTERS]
     trees += [[*t] for t in manor.TREES if all(u[2] == "bush" or math.hypot(u[0] - t[0], u[1] - t[1]) > 3 for u in trees)]
+    trees = [t for t in trees if not bjerges.PLOT.contains(Point(t[0], t[1]))] + [[*t] for t in bjerges.TREES]
     shaped = union([b.rect(-underpass.REACH, b.len + underpass.REACH, b.w / 2 + 1.2) for b in bores])
     trees = [t for t in trees if not shaped.contains(Point(t[0], t[1]))]
     say("trees and bushes", len(trees))
@@ -1068,7 +1077,7 @@ def main():
         "piers": [ring(p) for p in piers], "lamps": [facing(p) for p in lamps], "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p) for p in shelters],
         "barriers": barriers, "stacks": stacks, "places": places, "shore": shore,
-        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "under": under, "block": lauttis.BLOCK + manor.BLOCK,
+        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "under": under, "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK,
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "ground.bin.gz").write_bytes(gzip.compress(struct.pack("<II", *heights.shape) + heights.tobytes() + b"\0" * (-heights.nbytes % 4) + surface.tobytes() + struct.pack("<I", len(cells)) + cells.tobytes() + blocks.astype("<i2").tobytes() + bytes(blob), 9))

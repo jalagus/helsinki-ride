@@ -64,10 +64,10 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
 }
 
 /** A ball cut by planes and roughened: split faces with worn edges. One metre in radius. */
-function stone(variant: number): THREE.BufferGeometry {
+export function stone(variant: number, detail = variant >= ROUND ? 11 : 6): THREE.BufferGeometry {
   let seed = 991 * (variant + 1);
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const block = variant >= ROUND, g = mergeVertices(new THREE.IcosahedronGeometry(1, block ? 11 : 6).deleteAttribute('normal').deleteAttribute('uv')), p = g.attributes.position, v = new THREE.Vector3();
+  const block = variant >= ROUND, g = mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('normal').deleteAttribute('uv')), p = g.attributes.position, v = new THREE.Vector3();
   const cuts = Array.from({ length: 15 }, () => ({ n: new THREE.Vector3(rand() * 2 - 1, rand() * 1.6 - 0.6, rand() * 2 - 1).normalize(), d: 0.55 + 0.33 * rand() }));
   if (block) {
     // Three pairs of nearly square joints, and a corner or two knocked off.

@@ -10,6 +10,7 @@ import { Post, shoreTexture } from '../world/post';
 import { Props } from '../world/props';
 import { Sky } from '../world/sky';
 import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
+import { Garden } from '../world/flowers';
 import { Boulders, scatterBoulders } from '../world/boulders';
 import { Lamplight } from '../world/lamplight';
 import { groundMaterial, noiseTexture, surfaceUniforms, WATER, type SurfaceUniforms } from '../world/surfaces';
@@ -46,6 +47,7 @@ export class Game {
   private graph: RoadGraph;
   private obstacles: Obstacles;
   private boulders: Boulders;
+  private garden: Garden;
   private reach = 1; // how much of the camera's usual distance has room
   private link: BikeLink | null = null;
   private renderer: THREE.WebGLRenderer;
@@ -103,11 +105,12 @@ export class Game {
     this.plants = new Plants(data.world, this.terrain, this.renderer, this.surfaces);
     this.props = new Props(data.world, this.terrain, noise, ground);
     this.boulders = new Boulders(stones, this.terrain, ground);
+    this.garden = new Garden(this.terrain, ground, this.plants.time);
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
     land.add(buildGround(data, this.terrain, ground));
     this.grass = new Grass(data, this.terrain, this.around.uniforms, noise);
     this.scene.add(
-      land, this.boulders.group, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
+      land, this.boulders.group, this.garden.group, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
       buildBuildings(data.world, this.terrain, this.facade), this.plants.group, this.props.group, this.bike.group, this.afoot.group,
     );
     this.lamplight = new Lamplight(data.world, this.terrain);
@@ -151,7 +154,7 @@ export class Game {
     this.renderer.setPixelRatio(this.pixels);
     this.sky.shadows(q.shadow, q.reach);
     this.post.setQuality(q.post);
-    this.plants.nearDistance = q.near; this.plants.farDistance = q.far; this.boulders.reach = Math.min(420, q.far * 0.18);
+    this.plants.nearDistance = q.near; this.plants.farDistance = q.far; this.boulders.reach = Math.min(420, q.far * 0.18); this.garden.reach = Math.min(150, q.near * 1.6);
     if (s.quality !== this.quality) { this.quality = s.quality; this.grass.setRings(q.grass); }
     this.bike.setJersey(s.jersey);
     this.rider.riderKg = s.riderKg;
@@ -299,6 +302,7 @@ export class Game {
     this.grass.update(this.camera.position);
     this.props.update(this.camera.position.x, this.camera.position.z);
     this.boulders.update(this.camera.position.x, this.camera.position.z);
+    this.garden.update(this.camera.position.x, this.camera.position.z);
     this.camera.updateMatrixWorld();
     this.sky.update(this.camera.position);
   }
