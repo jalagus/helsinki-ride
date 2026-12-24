@@ -4,6 +4,7 @@ import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { MAP_SCALE } from '../game/mapImage';
 import type { Offer } from '../game/roads';
+import { SIGHTS, type Sight } from '../game/sights';
 
 export const clock = (s: number) => {
   const t = Math.floor(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, p = (v: number) => String(v).padStart(2, '0');
@@ -55,6 +56,8 @@ export function Hud({ game }: { game: Game }) {
         <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Free riding')} <span className="clock">{s.hour}</span></div>
       </div>
 
+      <SightCard sight={s.sight} />
+
       {s.walking && (
         <p className="hint">{s.speedKmh < 0.5 && <><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk · mouse or arrows look · <kbd>Shift</kbd> run · </>}<kbd>E</kbd> {s.bike.near ? 'get on the bike' : 'bring the bike here'}</p>
       )}
@@ -66,16 +69,34 @@ export function Hud({ game }: { game: Game }) {
 }
 
 const ARROW = { left: '←', right: '→' };
-const SHOWN = 100; // metres before a turn that its sign appears
+const SHOWN = 80; // metres before a turn that its sign appears
 
 function TurnOffer({ side, offer }: { side: 'left' | 'right'; offer: Offer | null }) {
-  if (!offer || offer.distance > SHOWN) return null;
+  // Nameless dead ends are not worth a sign, though a rider can still turn into them.
+  if (!offer || offer.distance > SHOWN || offer.to.endsWith(', dead end')) return null;
   return (
     <div className={`offer ${side}`}>
       <span className="turn-arrow">{ARROW[side]}</span>
       <span><strong>{offer.to}</strong>{offer.towards && <small>{offer.towards}</small>}<small>{Math.max(5, Math.round(offer.distance / 5) * 5)} m</small></span>
     </div>
   );
+}
+
+const FOUND = 'sights.v1', SHOW_MS = 11_000;
+export const foundSights = (): string[] => { try { return JSON.parse(localStorage.getItem(FOUND) ?? '[]'); } catch { return []; } };
+
+/** What is here, for a while after arriving. */
+function SightCard({ sight }: { sight: Sight | null }) {
+  const [shown, show] = useState<{ sight: Sight; count: number } | null>(null), id = sight?.id;
+  useEffect(() => {
+    if (!id) return;
+    const found = new Set([...foundSights(), id]);
+    try { localStorage.setItem(FOUND, JSON.stringify([...found])); } catch { /* private mode */ }
+    const on = setTimeout(() => show({ sight: SIGHTS.find((q) => q.id === id)!, count: found.size }), 0), off = setTimeout(() => show(null), SHOW_MS);
+    return () => { clearTimeout(on); clearTimeout(off); show(null); };
+  }, [id]);
+  if (!shown) return null;
+  return <div className="sight" role="status" key={shown.sight.id}><strong>{shown.sight.name}</strong><p>{shown.sight.fact}</p><small>{shown.count} of {SIGHTS.length} sights seen</small></div>;
 }
 
 function Cell({ value, unit, big }: { value: string; unit: string; big?: boolean }) {

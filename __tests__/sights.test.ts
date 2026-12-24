@@ -1,0 +1,82 @@
+// Landmarks, sights, parked cars and traffic on the real map files.
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { Trip, Ways } from '../src/game/life';
+import { SIGHTS } from '../src/game/sights';
+import { clicks, groundSound, strokes } from '../src/game/sound';
+import { Mesher } from '../src/world/buildings';
+import { carLines } from '../src/world/cars';
+import { parseMap } from '../src/world/data';
+import { landmark } from '../src/world/landmarks';
+import { LINES, SOLID } from '../src/world/monuments';
+import { Obstacles } from '../src/world/obstacles';
+import { SOLID as BUILT, WATER } from '../src/world/surfaces';
+import { Terrain } from '../src/world/terrain';
+
+const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
+const map = parseMap(read('world.json.gz'), read('ground.bin.gz')), terrain = new Terrain(map);
+const HAND_MADE = [
+  'Mutteri', 'Villa Salin', 'Poliisien kesäkoti', 'Suomen Saunaseura', 'Tiirala', 'Kahvila Kasinonranta', 'Myllykallion lintutorni', 'Särkiniemen kota', 'vanha puhelinkeskus', 'Pohjoiskaari 15',
+  'Pajalahden koulu', 'VPK:n paloasema', 'Lauttasaaren kirjasto', 'Lauttasaaren yhteiskoulu', 'Merivoimien talo', 'Radiaattoritalo', 'Partiotalo', 'Marian sairaalan talo', 'Blue Peter', 'Kaapelitehdas', 'Oikeustalo',
+];
+
+describe('landmarks', () => {
+  it.each(HAND_MADE)('%s is on the map and draws without broken triangles', (name) => {
+    const found = map.world.buildings.filter((b) => b.n === name);
+    expect(found.length).toBeGreaterThan(0);
+    for (const b of found) {
+      const m = new Mesher(); let bad = 0;
+      expect(landmark(m, b, terrain)).toBe(true);
+      for (let i = 0; i < m.pos.length; i += 3) if (!(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 0.01) || !Number.isFinite(m.pos[i] + m.pos[i + 1] + m.pos[i + 2])) bad++;
+      expect(bad).toBe(0);
+    }
+  });
+
+  it('has a street or a path near every sight, and no two sights with one id', () => {
+    expect(new Set(SIGHTS.map((s) => s.id)).size).toBe(SIGHTS.length);
+    for (const s of SIGHTS) expect(Math.min(...map.world.edges.filter((e) => e.k !== 'service').flatMap((e) => e.p.map(([x, z]) => Math.hypot(x - s.x, z - s.z)))), s.name).toBeLessThan(80);
+  });
+});
+
+describe('parked cars', () => {
+  const cars = map.world.cars ?? [], walls = new Obstacles(map.world), out = { x: 0, z: 0 };
+  it('stand on dry ground, clear of buildings and of each other', () => {
+    expect(cars.length).toBeGreaterThan(420);
+    const cells = new Set<string>();
+    for (const [x, z] of cars) {
+      const s = terrain.surface(x, z); expect(s === WATER || (s & BUILT) !== 0).toBe(false); expect(walls.indoors(x, z)).toBe(false);
+      const key = `${Math.round(x)},${Math.round(z)}`; expect(cells.has(key)).toBe(false); cells.add(key);
+    }
+  });
+  it('leave every street open to a rider in the middle of it', () => {
+    const o = new Obstacles({ ...map.world, buildings: [], trees: [], lamps: [], stacks: [], block: [...carLines(map.world), ...LINES] }, SOLID);
+    let shut = 0;
+    for (const e of map.world.edges) if (['residential', 'unclassified', 'tertiary', 'secondary', 'living_street'].includes(e.k)) for (const [x, z] of e.p) if (o.push(x, z, 0.4, out)) shut++;
+    expect(shut).toBe(0);
+  });
+});
+
+describe('traffic', () => {
+  it('keeps to its ways, moves smoothly and never drives against a one-way street', () => {
+    let seed = 1; const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (const kind of ['car', 'bike', 'foot'] as const) {
+      const ways = new Ways(map.world.edges, kind);
+      for (let n = 0; n < 40; n++) {
+        const e = ways.list[Math.floor(random() * ways.list.length)], trip = new Trip(ways, { e, dir: 1 }, 0, random); let was = trip.at(0, () => 1, 3);
+        for (let k = 0; k < 400; k++) {
+          if (!trip.go(0.5)) break;
+          const p = trip.at(0, () => 1, 3); expect(Number.isFinite(p.x + p.z + p.dx + p.dz)).toBe(true); expect(Math.hypot(p.x - was.x, p.z - was.z)).toBeLessThan(2.5); was = p;
+          if (kind === 'car' && trip.edge.o && k % 10 === 0) { const [a, b] = [trip.edge.p[0], trip.edge.p[trip.edge.p.length - 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > 20 && trip.edge.p.length === 2) expect(((b[0] - a[0]) * p.dx + (b[1] - a[1]) * p.dz) / l).toBeGreaterThan(-0.5); }
+        }
+      }
+    }
+  });
+});
+
+describe('sound', () => {
+  it('knows the ground, the freewheel and the hours', () => {
+    expect(groundSound(3)).toBe('setts'); expect(groundSound(5)).toBe('gravel'); expect(groundSound(1)).toBe('hard'); expect(groundSound(6 | 128)).toBe('grass');
+    expect(clicks(2.1)).toBeCloseTo(36);
+    expect(strokes(11.99, 12.01)).toBe(12); expect(strokes(12.99, 13.01)).toBe(1); expect(strokes(9.2, 9.4)).toBe(0); expect(strokes(2.99, 3.01)).toBe(0); expect(strokes(9, 15)).toBe(0);
+  });
+});

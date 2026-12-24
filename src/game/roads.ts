@@ -249,9 +249,8 @@ export class Route {
     return { x: p.x - p.dz * o, z: p.z + p.dx * o, dx: p.dx, dz: p.dz };
   }
 
-  /** The riding line `ahead` metres on, kept to the right by `side` metres, with rounded corners. */
-  sample(ahead: number, side: (e: Edge) => number): Pose {
-    const n = 4;
+  /** The riding line `ahead` metres on, kept to the right by `side` metres, with rounded corners: the mean of `n` points before and after, and many of them where a jerk would show. */
+  sample(ahead: number, side: (e: Edge) => number, n = 4): Pose {
     let x = 0, z = 0;
     let first: Pose | null = null, last: Pose | null = null;
     for (let k = -n; k <= n; k++) {

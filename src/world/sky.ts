@@ -6,7 +6,7 @@ import { lookAt, MOONLIT, moonAt, sunAt, type Look, type Place } from './dayligh
 import { sunLight } from './sunShadow';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
-const CLOUDS = 0.33, STRIPS = 32;
+const CLOUDS = 0.33, STRIPS = 32, FADES = 16, DARK = -9.6;
 
 /** Compass bearing to game axes: north is -z, east is +x. */
 function direction(p: Place, out: THREE.Vector3) {
@@ -135,9 +135,12 @@ export class Sky {
   look: Look = lookAt(40);
   private sunDir = new THREE.Vector3();
   private moonlit = false;
+  /** What lights the painted sky, and how strongly. */
+  private above = new THREE.Vector3(); private gain = 1;
   private painted = new THREE.Vector3();
   private strip = STRIPS;
   private next: THREE.WebGLRenderTarget;
+  private newest: THREE.WebGLRenderTarget;
   private copy: FullScreenQuad;
   private blurred: THREE.PMREMGenerator;
   private paint: FullScreenQuad;
@@ -155,8 +158,10 @@ export class Sky {
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: PANORAMA,
     }));
     this.next = new THREE.WebGLRenderTarget(4096, 1024, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+    this.newest = this.next.clone();
     this.copy = new FullScreenQuad(new THREE.ShaderMaterial({
-      uniforms: { uImage: { value: this.next.texture } }, depthTest: false, depthWrite: false,
+      uniforms: { uImage: { value: this.next.texture } }, depthTest: false, depthWrite: false, transparent: true,
+      blending: THREE.CustomBlending, blendSrc: THREE.ConstantAlphaFactor, blendDst: THREE.OneMinusConstantAlphaFactor,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'varying vec2 vUv; uniform sampler2D uImage; void main() { gl_FragColor = texture2D(uImage, vUv); }',
     }));
     this.blurred = new THREE.PMREMGenerator(renderer);
@@ -220,32 +225,51 @@ export class Sky {
     // One light does for both, as they never shine together.
     this.moonlit = sun.height < MOONLIT;
     this.dir.copy(this.moonlit ? this.domeUniforms.uMoon.value : this.sunDir);
+    // The painted sky keeps the last glow of the sun until it has gone out by itself, and only then takes the faint light of the moon:
+    // the moon's sky is as bright as day until it is turned down, so it must never show at the sun's strength.
+    const dusk = sun.height > DARK; this.above.copy(dusk ? this.sunDir : this.domeUniforms.uMoon.value); this.gain = dusk ? 1 : 0.016 * Math.min(1, (DARK - sun.height) / 3.5);
     this.sun.position.copy(this.dir);
     this.sun.color.setRGB(...l.sun); this.sun.intensity = l.power;
     this.scene.environmentIntensity = l.ambient;
     facade.emissive.setScalar(l.windows);
     this.domeUniforms.uDisc.value.setRGB(...l.sun).multiplyScalar(this.moonlit ? 0 : 60 * Math.min(1, l.power / 3));
     this.domeUniforms.uStars.value = l.stars;
+    this.domeUniforms.uBelow.value.setRGB(0.02, 0.045, 0.05).multiplyScalar(Math.min(1, l.sky + 0.05));
   }
 
   /** Repaint everything at once. */
   repaint() {
     this.begin();
     while (this.strip < STRIPS) this.paintStrip();
-    this.finish();
+    this.ready(); this.fade = FADES - 1; this.blend(1);
   }
 
-  /** Keep the painted sky up with the sun, a strip at a time so that no frame has to wait. */
+  /** Keep the painted sky up with the sun, a strip at a time so that no frame has to wait. Each new sky fades in: swapped at once, dusk would come in jerks. */
   follow() {
-    if (this.strip < STRIPS) { this.paintStrip(); if (this.strip === STRIPS) this.finish(); }
-    else if (this.painted.angleTo(this.dir) > 0.004) this.begin();
+    if (this.fade < FADES && this.beat++ % 2) this.blend(1 / (FADES - this.fade));
+    if (this.strip < STRIPS) this.paintStrip();
+    else if (this.fade >= FADES) { if (this.waiting) this.ready(); if (this.painted.angleTo(this.above) > 0.004) this.begin(); }
   }
+  private mix = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { uCube: { value: null }, uFace: { value: 0 }, uLevel: { value: 0 } }, depthTest: false, depthWrite: false, transparent: true,
+    blending: THREE.CustomBlending, blendSrc: THREE.ConstantAlphaFactor, blendDst: THREE.OneMinusConstantAlphaFactor,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `varying vec2 vUv; uniform samplerCube uCube; uniform int uFace; uniform float uLevel;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        vec3 d = uFace == 0 ? vec3(1.0, -p.y, -p.x) : uFace == 1 ? vec3(-1.0, -p.y, p.x) : uFace == 2 ? vec3(p.x, 1.0, p.y) : uFace == 3 ? vec3(p.x, -1.0, -p.y) : uFace == 4 ? vec3(p.x, -p.y, 1.0) : vec3(-p.x, -p.y, -1.0);
+        gl_FragColor = textureLod(uCube, d, uLevel);
+      }`,
+  }));
+  private beat = 0;
+  private fade = FADES;
+  private waiting = false;
 
   private begin() {
-    this.strip = 0;
-    this.painted.copy(this.dir);
+    this.strip = 0; this.waiting = true;
+    this.painted.copy(this.above);
     const u = this.paintUniforms, l = this.look;
-    u.uSun.value.copy(this.dir); u.uGain.value = l.sky; u.uNight.value = Math.max(0, Math.min(1, (l.exposure - 2.2) / 2.2));
+    u.uSun.value.copy(this.above); u.uGain.value = this.gain; u.uNight.value = Math.max(0, Math.min(1, (l.exposure - 2.2) / 2.2));
   }
 
   private paintStrip() {
@@ -257,16 +281,30 @@ export class Sky {
     r.setRenderTarget(null);
   }
 
-  private finish() {
+  /** Move the sky and the light it gives a step towards the newest one. */
+  private blend(share: number) {
+    const r = this.renderer, auto = r.autoClear, m = this.copy.material as THREE.ShaderMaterial;
+    this.fade++; r.autoClear = false; m.blendAlpha = share;
     // Copying also makes the smaller, blurrier versions that haze and rough water read.
-    this.renderer.setRenderTarget(this.panorama);
-    this.copy.render(this.renderer);
-    this.renderer.setRenderTarget(null);
+    m.uniforms.uImage.value = this.newest.texture; r.setRenderTarget(this.panorama); this.copy.render(r);
+    // Three keeps the light it gives as a cube, with a smaller one for each step of roughness.
+    const to = this.shine!, c = this.mix.material as THREE.ShaderMaterial; c.blendAlpha = share; c.uniforms.uCube.value = this.env!.texture;
+    (to.texture.mipmaps as { width: number }[]).forEach(({ width }, level) => {
+      for (let face = 0; face < 6; face++) { c.uniforms.uFace.value = face; c.uniforms.uLevel.value = level; to.viewport.set(0, 0, width, width); r.setRenderTarget(to, face, level); this.mix.render(r); }
+    });
+    to.viewport.set(0, 0, to.width, to.height);
+    r.setRenderTarget(null); r.autoClear = auto;
+  }
+
+  /** A sky is painted: work out the light it gives, and let it fade in. */
+  private ready() {
+    this.waiting = false; this.fade = 0;
+    [this.next, this.newest] = [this.newest, this.next];
 
     // Ambient light and reflections: the panorama above, lit ground below.
-    const u = this.domeUniforms, l = this.look, disc = u.uDisc.value.clone(), stars = u.uStars.value;
+    const u = this.domeUniforms, l = this.look, disc = u.uDisc.value.clone(), stars = u.uStars.value, below = u.uBelow.value.clone();
     const ground = new THREE.Color().setRGB(...l.sun).multiplyScalar(l.power * Math.max(0, this.dir.y) * 0.055);
-    u.uDisc.value.setRGB(0, 0, 0); u.uStars.value = 0;
+    u.uDisc.value.setRGB(0, 0, 0); u.uStars.value = 0; u.uSky.value = this.newest.texture;
     u.uBelow.value.set('#8d8f7c').multiply(ground).multiplyScalar(4).addScalar(0.03 * Math.min(1, l.sky + 0.06) * Math.min(1, 1.3 / l.exposure));
     // A camera set for warm light sees the shade as cool, so ambient light leans blue when the sun is low.
     const warm = 1 - Math.min(1, Math.max(0, Math.asin(this.dir.y)) / 0.7);
@@ -276,12 +314,12 @@ export class Sky {
     this.dome.position.set(0, 0, 0);
     this.env = this.blurred.fromScene(s, 0, 1, 9000);
     old?.dispose();
-    this.scene.environment = this.env.texture;
+    if (!this.shine) { this.shine = this.blurred.fromScene(s, 0, 1, 9000); this.scene.environment = this.shine.texture; }
     this.dome.position.copy(was);
-    u.uTint.value.setRGB(1, 1, 1); u.uDisc.value.copy(disc); u.uStars.value = stars;
-    u.uBelow.value.setRGB(0.02, 0.045, 0.05).multiplyScalar(Math.min(1, l.sky + 0.05));
+    u.uTint.value.setRGB(1, 1, 1); u.uDisc.value.copy(disc); u.uStars.value = stars; u.uBelow.value.copy(below); u.uSky.value = this.panorama.texture;
     this.group.add(this.dome);
   }
+  private shine?: THREE.WebGLRenderTarget;
 
   update(camera: THREE.Vector3) { this.dome.position.copy(camera); }
 }

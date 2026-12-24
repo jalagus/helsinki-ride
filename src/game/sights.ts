@@ -1,0 +1,27 @@
+// Places worth stopping at. Facts are from the city's Lauttasaari brochure, the museums' pages and Wikipedia; see README.
+export interface Sight { id: string; name: string; x: number; z: number; /** Metres from which it counts as reached. */ near: number; fact: string }
+export const SIGHTS: Sight[] = [
+  { id: 'church', name: 'Lauttasaari church', x: -550, z: -178, near: 75, fact: 'The brick church and its bell tower were finished in 1958.' },
+  { id: 'manor', name: 'Lauttasaari manor', x: -16, z: -196, near: 60, fact: 'The main house dates from 1837, long before the island had streets.' },
+  { id: 'red-villa', name: 'Red villa', x: -7, z: -255, near: 35, fact: 'A wooden villa from the 1920s next to the manor.' },
+  { id: 'lauttis', name: 'Lauttis', x: 82, z: -293, near: 60, fact: 'The shopping centre opened in 2016. The metro runs far below it.' },
+  { id: 'exchange', name: 'Old telephone exchange', x: 201, z: -259, near: 40, fact: 'Finished in 1938, three years after the bridge.' },
+  { id: 'haitari', name: 'Haitaritalo', x: 486, z: -257, near: 50, fact: 'The Accordion House of 1940 is named after its folded front.' },
+  { id: 'mutteri', name: 'Mutteri', x: 733, z: -443, near: 45, fact: 'The eight-sided kiosk is a relic of the ferry that ran here from 1914 until the bridge took over.' },
+  { id: 'bridge', name: 'Lauttasaaren silta', x: 960, z: -512, near: 60, fact: 'The first bridge opened in 1935. Before that, people came by ferry.' },
+  { id: 'bjerges', name: 'Villa Bjerges', x: 391, z: -597, near: 40, fact: 'The house at Koillisväylä 13 is known for its prize-winning rock garden.' },
+  { id: 'kotkavuori', name: 'Kotkavuori', x: 440, z: -640, near: 55, fact: 'Bare rock smoothed by the ice sheet, with a view over the rooftops.' },
+  { id: 'myllykallio', name: 'Myllykallio', x: -763, z: -259, near: 50, fact: 'The highest rock on the island, 31 metres. The anti-aircraft gun is a memorial unveiled in 1980 to those who defended Helsinki.' },
+  { id: 'bird-tower', name: 'Bird tower', x: -807, z: -203, near: 30, fact: 'Look for gulls, cormorants, terns, tufted ducks and goosanders. Get off the bike to climb up.' },
+  { id: 'graves', name: 'Life cut short', x: -384, z: -128, near: 45, fact: 'The memorial at the soldiers’ graves, from 1973: trees whose branches and roots have been cut off.' },
+  { id: 'bear', name: 'Sitting bear', x: -683, z: 52, near: 30, fact: 'A concrete bear. Nobody knows who made it.' },
+  { id: 'salin', name: 'Villa Salin', x: -577, z: 296, near: 55, fact: 'A villa by the shore from 1901, when people came here for the summer.' },
+  { id: 'kasino', name: 'Kasinonranta', x: -380, z: 178, near: 70, fact: 'A beach with a café by the water.' },
+  { id: 'chair', name: 'Lookout chair', x: -343, z: 271, near: 25, fact: 'A seat of rough granite blocks by the shore.' },
+  { id: 'police', name: 'Police summer home', x: -1201, z: 506, near: 60, fact: 'By its sauna beach is a giant’s kettle, a hole ground into the rock by stones and meltwater.' },
+  { id: 'sauna', name: 'Finnish Sauna Society', x: -1438, z: -399, near: 60, fact: 'The society’s own house has stood on Vaskiniemi since 1952.' },
+  { id: 'gun88', name: 'Särkiniemi gun', x: 573, z: 1220, near: 40, fact: 'An 88 mm anti-aircraft gun.' },
+  { id: 'rumba', name: 'Rumba', x: 1413, z: -654, near: 55, fact: 'Martti Aiha’s sculpture of black aluminium from 1992 is 15 metres tall.' },
+  { id: 'courthouse', name: 'Courthouse', x: 1251, z: -742, near: 80, fact: 'Built in 1937–40 for the state alcohol company Alko.' },
+  { id: 'cable', name: 'Cable Factory', x: 1389, z: -521, near: 70, fact: 'Built in 1939–44 to make cables. Now it is a home for culture, with the Dance House next to it.' },
+];

@@ -38,16 +38,26 @@ Run lint, typecheck and tests before declaring any task done.
 - Close trunks and branches wear the `bark*` layers of `textures.ts`, chosen by `aBark` in `treeModels.ts`; the bark in `foliage.ts` is only for pictures of far trees.
 - `rock.ts` shapes bare rock (ice-smoothed backs, clefts, broken walls), `boulders.ts` scatters stones and heaps of split blocks under steep rock. `Terrain.ground()` includes the rock, so wheels and feet follow it.
 - The survey is kept every 4 m, and every 1 m where the ground is rough (`fine_heights` in `build.py`, `Terrain.isRough`, `cutFine`).
-  `tools/map/curves.py` rounds road bends and corners, `outcrops.py` finds bare rock from the shape of the ground; the whole build takes about 110 s.
+  `tools/map/curves.py` rounds road bends and corners, `outcrops.py` finds bare rock from the shape of the ground; the whole build takes about 115 s.
 - Underpasses are listed in `tools/map/underpass.py` and drawn in `src/world/underpass.ts`. One point then has two floors: pass `y` to
   `Terrain.ride()`, `bore()` and `Obstacles.push()`. `ground()` is the top.
 - `groundMap.ts` draws the ground's classes from above around the eye; `border()` there makes neighbouring surfaces blend, for ground and grass alike.
 - Facades age in `weather()` in `buildings.ts`.
 - The ground at Lauttis and at Lauttasaari manor has two levels, split at walls: `tools/map/lauttis.py` and `manor.py` hold the outline,
-  stairs and blocked lines, `Terrain.level()` tells which one a point is on. Use `Terrain.side()` right at the edge. Positions in
+  stairs, blocked lines and what is paved whatever the city's drawing says (`PAVED`), `Terrain.level()` tells which one a point is on. Use `Terrain.side()` right at the edge. Positions in
   `lauttis.ts` and `manor.ts` must match. `shapes.ts` has the shared pieces for buildings modelled by hand.
 - `bjerges.ts` holds Villa Bjerges and the walls, steps and pond of its rock garden, `flowers.ts` the planting (species as in the real garden) and hand-laid stones;
   `tools/map/bjerges.py` has the ground, steps and trees, and positions must match.
+- Other buildings modelled by hand: `villas.ts`, `civic.ts`, `ruoholahti.ts`, all on the helpers of `kit.ts` (`Plan`, `front`, `roof`). `BY_NAME` in
+  `landmarks.ts` maps names to models; names the map lacks are given in `tools/map/sights.py`. `monuments.ts` holds guns, graves and sculptures.
+- `church.ts` and `tools/map/church.py` hold the stairs, ramps and walls round Lauttasaari church; a flight with `n` 0 is a ramp.
+- `perch.ts` is the bird tower that can be climbed: its floors come from `Terrain.stand()`, its rails from `Perch.walls()`; `birdTower` in `villas.ts` must match.
+- Mapped fences, hedges and walls stop people (`obstacles.ts`). `gates()` in `build.py` opens them where a road or path goes through.
+- `Sky` fades each newly painted sky and its ambient light in over several frames: never swap them at once, the whole picture jumps. The light changes from sun to moon at `MOONLIT`, where
+  neither shines, so scale anything that reads `sky.dir` by the light's power; the painted sky keeps the sun until `DARK`.
+- `cars.ts` sweeps smooth car bodies from outlines and draws windows, lamps and gaps on them in the shader (`bodyMaterial`), sized by `SHAPES`; `tools/map/cars.py` decides where they are parked. `src/game/life.ts` has traffic, cyclists, walkers, gulls and swans around the viewer.
+- `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). `src/game/sights.ts` lists the sights with a
+  sourced fact each: do not add facts without a source.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
   `walker.ts` is the player on foot (E gets off the bike), `pedestrian.ts` their body and gait; the head is left out of the picture but casts a shadow.

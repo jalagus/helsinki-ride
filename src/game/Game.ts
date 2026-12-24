@@ -12,12 +12,17 @@ import { Sky } from '../world/sky';
 import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
 import { Garden } from '../world/flowers';
 import { Boulders, scatterBoulders } from '../world/boulders';
+import { carLines, ParkedCars } from '../world/cars';
+import { LINES, Monuments, SOLID as MONUMENTS } from '../world/monuments';
 import { Lamplight } from '../world/lamplight';
 import { groundMaterial, noiseTexture, surfaceUniforms, WATER, type SurfaceUniforms } from '../world/surfaces';
 import { Obstacles } from '../world/obstacles';
 import { Terrain } from '../world/terrain';
 import { surfaceTextures } from '../world/textures';
 import { BikeModel } from './bikeModel';
+import { Life } from './life';
+import { Sound } from './sound';
+import { SIGHTS, type Sight } from './sights';
 import { mapImage } from './mapImage';
 import { Rider } from './rider';
 import { RoadGraph, type Offer, type Turn } from './roads';
@@ -30,7 +35,7 @@ export interface BikeLink { connected: () => boolean; power: () => number; caden
 
 export interface Snapshot {
   x: number; z: number; heading: number; speedKmh: number; powerW: number; cadence: number; grade: number; altitude: number;
-  distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; hour: string; walking: boolean; bike: { x: number; z: number; near: boolean }; turn: Turn; turnIn: number | null; turnTo: Omit<Offer, 'distance'> | null; left: Offer | null; right: Offer | null; camera: Camera; fps: number;
+  sight: Sight | null; distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; hour: string; walking: boolean; bike: { x: number; z: number; near: boolean }; turn: Turn; turnIn: number | null; turnTo: Omit<Offer, 'distance'> | null; left: Offer | null; right: Offer | null; camera: Camera; fps: number;
 }
 
 const ROADS_ONLY = (e: { k: string }) => e.k !== 'service' && e.k !== 'path' && e.k !== 'footway' && e.k !== 'track';
@@ -48,6 +53,10 @@ export class Game {
   private obstacles: Obstacles;
   private boulders: Boulders;
   private garden: Garden;
+  private monuments: Monuments;
+  private parked: ParkedCars;
+  private life: Life;
+  private sound: Sound;
   private reach = 1; // how much of the camera's usual distance has room
   private link: BikeLink | null = null;
   private renderer: THREE.WebGLRenderer;
@@ -90,7 +99,7 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.terrain = new Terrain(data);
     const stones = scatterBoulders(data.world, this.terrain);
-    this.obstacles = new Obstacles(data.world, stones, this.terrain.bores);
+    this.obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...LINES, ...carLines(data.world)] }, [...stones, ...MONUMENTS], this.terrain.bores, this.terrain.perch);
     this.graph = new RoadGraph(data.world);
     this.rider = new Rider(this.terrain, this.graph, this.obstacles);
     this.walker = new Walker(this.terrain, this.obstacles, data.world.piers);
@@ -106,11 +115,15 @@ export class Game {
     this.props = new Props(data.world, this.terrain, noise, ground);
     this.boulders = new Boulders(stones, this.terrain, ground);
     this.garden = new Garden(this.terrain, ground, this.plants.time);
+    this.monuments = new Monuments(this.terrain, this.facade, ground);
+    this.parked = new ParkedCars(data.world, this.terrain);
+    this.life = new Life(data.world, this.terrain, this.obstacles);
+    this.sound = new Sound(data.world, this.terrain);
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
     land.add(buildGround(data, this.terrain, ground));
     this.grass = new Grass(data, this.terrain, this.around.uniforms, noise);
     this.scene.add(
-      land, this.boulders.group, this.garden.group, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
+      land, this.boulders.group, this.garden.group, this.monuments.group, this.parked.set.group, this.life.group, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
       buildBuildings(data.world, this.terrain, this.facade), this.plants.group, this.props.group, this.bike.group, this.afoot.group,
     );
     this.lamplight = new Lamplight(data.world, this.terrain);
@@ -137,7 +150,7 @@ export class Game {
     this.hour = ((hour % 24) + 24) % 24;
     this.sky.aim(this.hour, this.facade);
     const on = this.sky.look.lamps;
-    this.props.light(on); this.lamplight.power = on * 1.15; this.headlight.intensity = on * 26;
+    this.props.light(on); this.lamplight.power = on * 1.15; this.headlight.intensity = on * 26; this.life.night = on;
     if (atOnce) this.sky.repaint(); else this.sky.follow();
   }
   private quality?: Settings['quality'];
@@ -159,6 +172,7 @@ export class Game {
     this.bike.setJersey(s.jersey);
     this.rider.riderKg = s.riderKg;
     this.rider.setFollow(s.steering === 'road');
+    this.life.amount = !s.life ? 0 : s.quality === 'low' ? 0.5 : 1; this.life.group.visible = s.life; this.parked.reach = s.quality === 'low' ? 160 : 330; this.sound.setVolume(s.sound);
     this.setCamera(s.camera);
     this.lamplight.reach(this.scene);
     if (s.daylight !== this.daylight) { this.daylight = s.daylight; this.setHour(HOURS[s.daylight]); }
@@ -171,6 +185,32 @@ export class Game {
     this.moveTo(s.x, s.z, bearing(s.heading));
     this.rider.resetTrip();
   }
+
+  /** Start afresh a little way from a sight, riding towards it with nothing in between. */
+  visit(id: string) {
+    const s = SIGHTS.find((q) => q.id === id)!, ways = (e: { k: string }) => e.k !== 'service';
+    const trees = this.data.world.trees.filter((t) => t[2] !== 'bush' && Math.hypot(t[0] - s.x, t[1] - s.z) < 90);
+    let best = { x: s.x, z: s.z, heading: 0, score: -9 };
+    this.graph.edges.forEach((e, i) => {
+      if (!ways(e) || e.t || !e.p.some(([x, z]) => Math.hypot(x - s.x, z - s.z) < 250)) return;
+      for (let d = 2; d < this.graph.length[i]; d += 6) for (const dir of e.o ? [1] as const : [1, -1] as const) {
+        const p = this.graph.pose({ edge: i, dir }, d), dx = s.x - p.x, dz = s.z - p.z, far = Math.hypot(dx, dz); if (far < 14 || far > 90) continue;
+        const ahead = (dx * p.dx + dz * p.dz) / far; if (ahead < 0.5) continue;
+        // The last metres to a building are its own walls.
+        const hidden = trees.filter(([x, z]) => { const u = ((x - p.x) * dx + (z - p.z) * dz) / far; return u > 0 && u < far - 4 && Math.abs((x - p.x) * dz - (z - p.z) * dx) / far < 1 + u * 0.06; }).length;
+        const score = ahead - Math.min(1.6, hidden * 0.4) + Math.min(1, (this.obstacles.sight(p.x, p.z, s.x, s.z, 0.1) * far + 12) / far) * 2.2 - Math.abs(far - 38) / 60; if (score > best.score) best = { x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), score };
+      }
+    });
+    this.onBike(true); this.rider.place(best.x, best.z, best.heading, ways); this.cut = true; this.rider.resetTrip();
+  }
+
+  /** The sight someone is at, if any: the closest one within its own distance. */
+  private sightHere(x: number, z: number): Sight | null {
+    let best: Sight | null = null, near = 1; for (const s of SIGHTS) { const d = Math.hypot(s.x - x, s.z - z) / s.near; if (d < near) { near = d; best = s; } } return best;
+  }
+
+  /** Sound may start only after a key or a click. */
+  wake() { this.sound.start(); }
 
   /** Put the rider on the road nearest to a point on the map. */
   moveTo(x: number, z: number, heading = this.rider.heading) {
@@ -241,7 +281,7 @@ export class Game {
     const r = this.rider, on = this.walking, at = on ? this.walker : r;
     return {
       x: at.x, z: at.z, heading: at.heading, speedKmh: at.speed * 3.6, hour: clockText(this.hour), walking: on, bike: { x: r.x, z: r.z, near: this.nearBike() }, powerW: this.power, cadence: this.cadence, grade: r.grade, altitude: r.y,
-      distance: r.distance, climb: r.climb, seconds: r.seconds, joules: r.joules, street: on ? this.streetHere() : r.street, follow: r.follow,
+      sight: this.sightHere(at.x, at.z), distance: r.distance, climb: r.climb, seconds: r.seconds, joules: r.joules, street: on ? this.streetHere() : r.street, follow: r.follow,
       turn: r.follow ? r.route.turn : null, turnIn: r.follow ? r.route.turnIn : null,
       turnTo: r.follow ? r.route.turnTo : null, left: r.follow ? r.route.offer('left') : null, right: r.follow ? r.route.offer('right') : null, camera: this.view, fps: this.frames.fps,
     };
@@ -256,6 +296,7 @@ export class Game {
   dispose() {
     cancelAnimationFrame(this.frame);
     window.removeEventListener('resize', this.resize);
+    this.sound.dispose();
     this.post.dispose();
     this.renderer.dispose();
   }
@@ -293,7 +334,7 @@ export class Game {
       const perKg = moving ? this.power / this.rider.riderKg : 0;
       this.standing = moving && this.cadence > 30 && perKg > (this.standing ? 4.2 : 5.2);
       this.bike.update(dt, { hard: Math.max(0, Math.min(1, (perKg - 1.2) / 4)), stand: this.standing, speed: moving ? r.speed : 0, cadence: moving ? this.cadence : 0, lean: this.walking ? 0.16 : r.lean, pitch: Math.atan(r.grade / 100), steer: this.walking ? 0.25 : Math.max(-0.5, Math.min(0.5, r.lean * 0.35 - (r.follow ? 0 : r.steer * 0.25))) });
-      if (this.walking) this.afoot.update(dt, this.walker, (x, z) => this.terrain.ride(x, z, this.walker.y));
+      if (this.walking) this.afoot.update(dt, this.walker, (x, z) => this.terrain.stand(x, z, this.walker.y));
       this.place(dt);
     }
     this.plants.time.value = this.grass.time.value = this.clock;
@@ -303,6 +344,11 @@ export class Game {
     this.props.update(this.camera.position.x, this.camera.position.z);
     this.boulders.update(this.camera.position.x, this.camera.position.z);
     this.garden.update(this.camera.position.x, this.camera.position.z);
+    this.monuments.update(this.camera.position.x, this.camera.position.z);
+    this.parked.update(this.camera.position.x, this.camera.position.z);
+    const me = this.walking ? this.walker : r;
+    if (this.life.amount) this.life.update(this.mode === 'paused' ? 0 : dt, { x: me.x, z: me.z, speed: me.speed, heading: me.heading, walking: this.walking });
+    this.sound.update(dt, { x: me.x, y: me.y, z: me.z, heading: me.heading, speed: me.speed, cadence: this.cadence, power: this.power, walking: this.walking, braking: this.keys.brake, strides: this.afoot.strides, hour: this.hour, paused: this.mode !== 'ride' });
     this.camera.updateMatrixWorld();
     this.sky.update(this.camera.position);
   }

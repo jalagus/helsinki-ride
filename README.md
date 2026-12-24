@@ -12,12 +12,12 @@ Firefox do not support it.
 
 The first area is Lauttasaari, 3.2 by 3.2 km, built from open map data:
 streets, paths, buildings, trees, lamps, piers, shoreline and hills are where
-they are in reality. Facades, trees, the bike, the sky and everything else you
-see are generated in code; there are no asset files.
+they are in reality. Facades, trees, cars, people, the sky and everything else you
+see are generated in code, and so is every sound; there are no asset files.
 
 ## Playing
 
-Pick a starting place and pedal. Without a trainer the keyboard does it.
+Pick a starting place, or a sight from the map, and pedal. Without a trainer the keyboard does it.
 
 | Keyboard | Ride controller | |
 |---|---|---|
@@ -29,18 +29,22 @@ Pick a starting place and pedal. Without a trainer the keyboard does it.
 | F | Y | Follow roads or steer freely |
 | C | Z or up | Camera |
 | E | power-up | Get off the bike, or back on |
-| M | | Map; click it to move there |
+| M | | Map and sights; click to move there |
 | Esc or P | A | Pause |
 
 On foot, W A S D walks, Shift runs and the mouse or the arrow keys look around.
 
 Connect the trainer and controllers on the Bike screen.
 
+There are 23 sights to find, from the church and the manor to a concrete bear
+in a park. A short note appears when you reach one, and the map remembers it.
+Sound, traffic and people can be turned down or off in Settings.
+
 ## The map
 
 ```bash
 uv run tools/map/fetch.py   # download the open data into tools/map/cache
-uv run tools/map/build.py   # write public/map (about 30 s)
+uv run tools/map/build.py   # write public/map (about 2 min)
 ```
 
 `tools/map/area.py` sets the area. Sources: City of Helsinki open data
@@ -50,8 +54,12 @@ Facade and roof materials of older buildings come from the Helsinki City Museum'
 Lauttasaari building survey (2001–2002).
 
 Known simplifications: building heights are estimated from floor counts and
-volume, pedestrian tunnels are left out, and the ground is as it was measured
-in 2021, which leaves an odd mound by the metro station.
+volume, and the ground is as it was measured in 2021, which leaves an odd mound
+by the metro station. Works of art are impressions of the originals, not copies.
+
+Facts about the sights come from the city's
+[Lauttasaari brochure](https://www.hel.fi/static/ymk/esitteet/lauttasaari-en.pdf),
+[HAM Helsinki Art Museum](https://www.hamhelsinki.fi/en/) and Finnish Wikipedia.
 
 ## What the game builds on
 

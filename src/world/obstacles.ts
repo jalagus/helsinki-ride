@@ -1,6 +1,7 @@
 // What stands in the way of anyone moving freely: house walls, tree trunks, lamp posts, chimneys.
 import type { World } from './data';
-import { type Bore, inRing } from './terrain';
+import { TOWER } from './perch';
+import { type Bore, inRing, type Terrain } from './terrain';
 
 const CELL = 16; // metres
 /** Trunk radius at hand height, per metre of tree height; as drawn in treeModels.ts. */
@@ -23,9 +24,9 @@ function fromWall([ax, az, bx, bz]: Cell['walls'][number], x: number, z: number)
 export class Obstacles {
   private cells = new Map<number, Cell>();
 
-  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = []) {
+  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'barriers'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch']) {
     for (const b of world.buildings) {
-      if ((b.lo ?? 0) > HEADROOM) continue;
+      if ((b.lo ?? 0) > HEADROOM || (perch && b.n === TOWER)) continue;
       const xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), rings = [b.p, ...(b.i ?? [])];
       const house = { rings, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
       this.cover(house.x0, house.z0, house.x1, house.z1, (c) => c.houses.push(house));
@@ -38,6 +39,10 @@ export class Obstacles {
       const [ax, az] = line[i - 1], [bx, bz] = line[i];
       this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     }
+    // Fences, hedges and low walls stop people but not a look, which the heights say.
+    const low = (w: Wall) => this.cover(Math.min(w[0], w[2]), Math.min(w[1], w[3]), Math.max(w[0], w[2]), Math.max(w[1], w[3]), (c) => c.walls.push(w));
+    for (const b of world.barriers ?? []) for (let i = 1; i < b.p.length; i++) low([...b.p[i - 1], ...b.p[i], -99, 99]);
+    for (const w of perch?.walls() ?? []) low(w);
     // The sides of an underpass hold those inside it; its parapets hold those on top.
     for (const b of bores) {
       const h = b.u.w / 2, wall = (s0: number, t0: number, s1: number, t1: number, lo: number, hi: number) => {
@@ -51,7 +56,7 @@ export class Obstacles {
     // Bushes give way.
     for (const [x, z, kind, h] of world.trees) if (kind !== 'bush') post(x, z, Math.max(0.08, TRUNK[kind] * h));
     for (const [x, z] of world.lamps) post(x, z, 0.08);
-    for (const [x, z, r] of world.stacks) post(x, z, r);
+    for (const [x, z, r] of world.stacks) if (!perch?.covers(x, z)) post(x, z, r);
     // Anything lower can be stepped over.
     for (const b of boulders) if (b.r > 0.4) post(b.x, b.z, b.r * 0.75);
   }

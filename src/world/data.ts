@@ -36,6 +36,8 @@ export interface World {
   barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail'; p: [number, number][]; h?: number }[];
   stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
   places: { n: string; x: number; z: number; k: string }[];
+  /** Parked cars: place, heading, and a number from 0 to 999 that decides make and colour. */
+  cars?: [number, number, number, number][];
   shore: [number, number][][];
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };

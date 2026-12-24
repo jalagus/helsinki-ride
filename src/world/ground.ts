@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import type { Bridge, Level, MapData } from './data';
 import { cutFine, refine } from './rock';
-import { deckHeight, type Terrain } from './terrain';
+import { SOLID, WATER } from './surfaces';
+import { deckHeight, inRing, type Terrain } from './terrain';
 
 const ROAD = 1, ROCK = 9, PAVER = 4, LAWN = 6, KERB = 12, PAINT = 16;
 
@@ -39,11 +40,15 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
     mesh.receiveShadow = true;
     group.add(mesh);
   }
-  // Where the upper level ends without a wall, earth closes the small gap down to the lower one.
+  // Where the upper level ends without a wall, a face closes the small gap down to the lower one: of what lies on top, or stone beside paving.
   const cut = new Builder();
   for (const rim of data.world.upper?.o ?? []) rim.forEach(([ax, az], i) => {
     const [bx, bz] = rim[(i + 1) % rim.length], len = Math.hypot(bx - ax, bz - az), k = Math.ceil(len / 1.5), at = (s: number, level: Level) => { const x = ax + ((bx - ax) * s) / k, z = az + ((bz - az) * s) / k; return [x, terrain.side(x, z, level), z]; };
-    for (let s = 0; s < k; s++) if (at(s + 0.5, 1)[1] - at(s + 0.5, 0)[1] < 1.2) cut.quad(at(s, 1), at(s + 1, 1), at(s + 1, 0), at(s, 0), [(bz - az) / len, 0.2, -(bx - ax) / len], LAWN);
+    for (let s = 0; s < k; s++) {
+      const [x, y1, z] = at(s + 0.5, 1), step = y1 - at(s + 0.5, 0)[1]; if (step > 1.2 || Math.abs(step) < 0.004) continue;
+      const beside = [-0.6, 0.6].map((o) => terrain.surface(x + ((bz - az) / len) * o, z - ((bx - ax) / len) * o) & ~SOLID);
+      cut.quad(at(s, 1), at(s + 1, 1), at(s + 1, 0), at(s, 0), [(bz - az) / len, 0.2, -(bx - ax) / len], beside.some((c) => (c > 0 && c < 6) || c === 13) ? KERB : LAWN);
+    }
   });
   if (!cut.empty) group.add(cut.mesh(material));
   group.add(bores(terrain, material));
@@ -82,10 +87,20 @@ function rocks(data: MapData, x0: number, z0: number, parts: MapData['world']['t
   return parts.filter((p) => p[0] === ROCK).map((part) => {
     const level = part[5], { xz, idx: whole } = finer(data, x0, z0, part, terrain), idx = refine(xz, whole, 0.38), count = xz.length / 2;
     const pos = new Float32Array(count * 3), nor = new Int8Array(count * 3);
+    for (let i = 0; i < count; i++) { const x = xz[i * 2], z = xz[i * 2 + 1]; pos[i * 3] = x; pos[i * 3 + 1] = terrain.side(x, z, level); pos[i * 3 + 2] = z; }
+    // Inside, the triangles tell which way the rock faces. Along the edge it is worked out from the ground, to agree with the neighbours.
+    const sum = new Float32Array(count * 3), uses = new Map<number, number>();
+    for (let t = 0; t < idx.length; t += 3) {
+      const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]], A = a * 3, B = b * 3, C = c * 3, ux = pos[B] - pos[A], uy = pos[B + 1] - pos[A + 1], uz = pos[B + 2] - pos[A + 2], vx = pos[C] - pos[A], vy = pos[C + 1] - pos[A + 1], vz = pos[C + 2] - pos[A + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      for (const k of [A, B, C]) { sum[k] += nx; sum[k + 1] += ny; sum[k + 2] += nz; }
+      for (const [p, q] of [[a, b], [b, c], [c, a]]) { const key = p < q ? p * count + q : q * count + p; uses.set(key, (uses.get(key) ?? 0) + 1); }
+    }
+    const rim = new Uint8Array(count); for (const [key, k] of uses) if (k === 1) { rim[Math.floor(key / count)] = 1; rim[key % count] = 1; }
     for (let i = 0; i < count; i++) {
-      const x = xz[i * 2], z = xz[i * 2 + 1];
-      terrain.normal(x, z, n, level);
-      pos.set([x, terrain.side(x, z, level), z], i * 3); nor.set([n.x * 127, n.y * 127, n.z * 127], i * 3);
+      const k = i * 3, l = Math.sqrt(sum[k] ** 2 + sum[k + 1] ** 2 + sum[k + 2] ** 2);
+      if (rim[i] || l < 1e-9) terrain.normal(pos[k], pos[k + 2], n, level); else { n.x = sum[k] / l; n.y = sum[k + 1] / l; n.z = sum[k + 2] / l; }
+      nor[k] = n.x * 127; nor[k + 1] = n.y * 127; nor[k + 2] = n.z * 127;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -188,10 +203,19 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
   for (const br of data.world.bridges) {
     const y = (x: number, z: number) => deckHeight(br, x, z, terrain.ground(x, z));
     for (const [k, m] of Object.entries(br.m)) for (let i = 0; i < m.length; i += 6) {
-      const p = [0, 2, 4].map((o) => [m[i + o], y(m[i + o], m[i + o + 1]) + (k === '16' ? 0.004 : 0), m[i + o + 1]]);
+      const p = [0, 2, 4].map((o) => [m[i + o], y(m[i + o], m[i + o + 1]) + (k === '16' ? 0.004 : k === '12' ? 0.13 : 0), m[i + o + 1]]);
       b.tri(p[0], p[1], p[2], [0, 1, 0], Number(k));
     }
-    const depth = br.big ? 1.3 : 0.6;
+    // Upright sides for the kerbs: along sides that belong to one triangle only.
+    const kerb = br.m['12'], once = new Map<string, number[] | null>();
+    for (let i = 0; kerb && i < kerb.length; i += 6) for (const [p, q, r] of [[0, 2, 4], [2, 4, 0], [4, 0, 2]]) {
+      const a = kerb.slice(i + p, i + p + 2), c = kerb.slice(i + q, i + q + 2), key = [a.join(), c.join()].sort().join(' '); once.set(key, once.has(key) ? null : [...a, ...c, kerb[i + r], kerb[i + r + 1]]);
+    }
+    for (const e of once.values()) if (e) {
+      const [ax, az, cx, cz, ox, oz] = e, l = Math.hypot(cx - ax, cz - az) || 1; let nx = (cz - az) / l, nz = -(cx - ax) / l; if (nx * (ox - ax) + nz * (oz - az) > 0) { nx = -nx; nz = -nz; }
+      const ya = y(ax, az), yc = y(cx, cz); b.quad([ax, ya + 0.13, az], [cx, yc + 0.13, cz], [cx, yc, cz], [ax, ya, az], [nx, 0, nz], KERB);
+    }
+    const depth = br.big ? 0.42 : 0.6; // big ones rest on steel girders
     const [sx, sz] = br.p[0], [ex, ez] = br.p[br.p.length - 1];
     const along = [ex - sx, ez - sz].map((v) => v / Math.hypot(ex - sx, ez - sz));
     for (let i = 0; i < br.o.length; i++) {
@@ -206,7 +230,8 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
         b.quad(p, r, [r[0], r[1] - depth, r[2]], [p[0], p[1] - depth, p[2]], [(bz - az) / len, 0, -(bx - ax) / len], PAVER);
         // Railings on the long sides, but not where the deck has met the ground.
         if (side && Math.max(p[1] - terrain.ground(p[0], p[2]), r[1] - terrain.ground(r[0], r[2])) > 0.4) {
-          bar(rails, p, r, 1.1, 0.035); bar(rails, p, r, 0.75, 0.015); bar(rails, p, r, 0.4, 0.015); post(rails, p, 1.1);
+          bar(rails, p, r, 1.1, 0.035); bar(rails, p, r, 0.75, 0.015); bar(rails, p, r, br.big ? 0.12 : 0.4, 0.015); post(rails, p, 1.1);
+          if (br.big) for (let k = 1, n = Math.round(len / steps / 0.25); k < n; k++) stave(rails, q((s + k / n) / steps), 0.12, 1.08, 0.009);
         }
       }
     }
@@ -216,7 +241,8 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
       const p = [4, 2, 0].map((o) => [top[i + o], y(top[i + o], top[i + o + 1]) - depth, top[i + o + 1]]);
       b.tri(p[0], p[1], p[2], [0, -1, 0], PAVER);
     }
-    addPiers(b, br, terrain, depth);
+    const piers = addPiers(b, br, terrain, br.big ? depth + 2.1 : depth);
+    if (br.big) girders(rails, br, y, piers, depth, terrain);
   }
   const deck = b.mesh(material);
   deck.castShadow = deck.receiveShadow = true;
@@ -229,18 +255,42 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
   return group;
 }
 
-function addPiers(b: Builder, br: Bridge, terrain: Terrain, depth: number) {
+/** Steel beams under the deck, deeper towards the piers. */
+function girders(out: number[], br: Bridge, y: (x: number, z: number) => number, piers: number[][], depth: number, terrain: Terrain) {
+  const path: number[][] = [];
+  for (let i = 1; i < br.p.length; i++) { const [ax, az] = br.p[i - 1], [bx, bz] = br.p[i], l = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(l / 2.5)); if (l < 0.01) continue; for (let k = i > 1 ? 1 : 0; k <= n; k++) path.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n, (bx - ax) / l, (bz - az) / l]); }
+  const wide = br.o.reduce((s, [ax, az], i) => { const [bx, bz] = br.o[(i + 1) % br.o.length]; return s + ax * bz - bx * az; }, 0), half = Math.abs(wide) / 2 / Math.max(1, 2.5 * path.length) / 2, n = Math.max(2, Math.round(half / 1.9));
+  for (let g = 0; g <= n; g++) {
+    const o = -half * 0.86 + (half * 1.72 * g) / n, at = path.map(([x, z, dx, dz]) => {
+      const px = x - dz * o, pz = z + dx * o, near = Math.min(99, ...piers.map(([a, b]) => Math.hypot(a - x, b - z))), top = y(px, pz) - depth, low = top - 1.15 - 0.95 * Math.max(0, 1 - near / 13) ** 2;
+      return { x: px, z: pz, nx: -dz, nz: dx, top, low, on: inRing(px, pz, br.o) && (terrain.surface(px, pz) === WATER || low - terrain.ground(px, pz) > 0.3) };
+    });
+    for (let i = 1; i < at.length; i++) {
+      const p = at[i - 1], q = at[i]; if (!p.on || !q.on) continue;
+      const c = (v: typeof p, s: number, h: number) => [v.x + v.nx * s, h, v.z + v.nz * s], face = (a: number[], b: number[], d: number[], e: number[]) => out.push(...a, ...b, ...d, ...a, ...d, ...e);
+      for (const s of [-1, 1]) { const w = s * 0.03, e = s * 0.24, f = [c(p, w, p.top), c(q, w, q.top), c(q, w, q.low), c(p, w, p.low)], l = [c(p, w, p.low + 0.02), c(q, w, q.low + 0.02), c(q, e, q.low), c(p, e, p.low)]; if (s < 0) { f.reverse(); l.reverse(); } face(f[0], f[1], f[2], f[3]); face(l[0], l[1], l[2], l[3]); }
+      face(c(p, -0.24, p.low), c(p, 0.24, p.low), c(q, 0.24, q.low), c(q, -0.24, q.low));
+    }
+  }
+}
+
+/** Uprights under a bridge. Returns where they stand. */
+function addPiers(b: Builder, br: Bridge, terrain: Terrain, depth: number): number[][] {
+  const stand: number[][] = [];
   let run = 0;
   const xs = br.o;
   for (let i = 1; i < br.p.length - 1; i++) {
     const [ax, az] = br.p[i - 1], [x, z, y] = br.p[i], [nx, nz] = br.p[i + 1];
     run += Math.hypot(x - ax, z - az);
-    if (run < 34 || i > br.p.length - 4) continue;
+    if (run < (br.big ? 48 : 34) || i > br.p.length - 4) continue;
     run = 0;
+    stand.push([x, z]);
     const l = Math.hypot(nx - ax, nz - az), dx = (nx - ax) / l, dz = (nz - az) / l;
     // Width of the deck here, measured from its outline near this point.
     const off = xs.filter(([px, pz]) => Math.abs((px - x) * dx + (pz - z) * dz) < 60).map(([px, pz]) => (px - x) * -dz + (pz - z) * dx);
-    const lo = Math.min(-1, ...off) * 0.8, hi = Math.max(1, ...off) * 0.8;
+    // Where the deck widens far away, the pier does not: it stays under the deck above it.
+    const under = (s: number) => inRing(x - dz * s, z + dx * s, br.o), fit = (s: number) => { while (Math.abs(s) > 1 && !under(s * 1.12)) s *= 0.94; return s; };
+    const lo = fit(Math.min(-1, ...off) * 0.8), hi = fit(Math.max(1, ...off) * 0.8);
     const base = Math.min(terrain.ground(x, z), -3);
     const c = (s: number, t: number, h: number) => [x - dz * s + dx * t, h, z + dx * s + dz * t];
     const top = y - depth;
@@ -252,6 +302,13 @@ function addPiers(b: Builder, br: Bridge, terrain: Terrain, depth: number) {
       b.quad(a, d, c(s1, t1, base), c(s0, t0, base), [(d[2] - a[2]) / nl, 0, -(d[0] - a[0]) / nl], PAVER);
     }
   }
+  return stand;
+}
+
+/** One thin upright of a railing. */
+function stave(out: number[], [x, y, z]: number[], h0: number, h1: number, r: number) {
+  const c = [[-r, -r], [r, -r], [r, r], [-r, r]];
+  c.forEach(([ax, az], i) => { const [bx, bz] = c[(i + 1) % 4], a = [x + ax, y + h0, z + az], b = [x + bx, y + h0, z + bz], d = [x + bx, y + h1, z + bz], e = [x + ax, y + h1, z + az]; out.push(...a, ...d, ...b, ...a, ...e, ...d); });
 }
 
 /** A thin square bar between two points, `h` above them. */

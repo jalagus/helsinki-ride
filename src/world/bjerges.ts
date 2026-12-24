@@ -109,7 +109,7 @@ function house(m: Mesher) {
 }
 
 function garden(m: Mesher, t: Terrain) {
-  const [gate, steep, corner] = t.flights.slice(7);
+  const [gate, steep, corner] = t.flights.slice(7, 11);
   // Concrete flights with treads of natural stone. Some risers carry the painted black and white squares.
   for (const f of [gate, steep, corner]) if (f) {
     const l = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), ux = (f.b[0] - f.a[0]) / l, uz = (f.b[1] - f.a[1]) / l, rise = (f.b[2] - f.a[2]) / f.n, run = l / f.n, tint = new THREE.Color();

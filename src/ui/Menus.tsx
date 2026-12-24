@@ -8,11 +8,11 @@ import { BikeCheck } from './BikeCheck';
 import { clock } from './Hud';
 import { useMenuNav } from './useMenuNav';
 
-export function Panel({ title, wide, onBack, children }: { title: string; wide?: boolean; onBack: () => void; children: ReactNode }) {
+export function Panel({ title, wide, full, onBack, children }: { title: string; wide?: boolean; full?: boolean; onBack: () => void; children: ReactNode }) {
   const nav = useMenuNav(onBack);
   return (
     <div className="overlay" ref={nav}>
-      <section className={wide ? 'panel wide' : 'panel'} aria-label={title}>
+      <section className={full ? 'panel full' : wide ? 'panel wide' : 'panel'} aria-label={title}>
         <header><h2>{title}</h2><button className="quiet" data-first onClick={onBack}>Back</button></header>
         {children}
       </section>
@@ -31,7 +31,7 @@ function BikeStatus() {
   );
 }
 
-export function MainMenu({ onRide, onOpen }: { onRide: (start: string) => void; onOpen: (s: 'settings' | 'bike' | 'controls') => void }) {
+export function MainMenu({ onRide, onOpen }: { onRide: (start: string) => void; onOpen: (s: 'settings' | 'bike' | 'controls' | 'map') => void }) {
   const nav = useMenuNav();
   return (
     <div className="overlay left" ref={nav}>
@@ -42,6 +42,7 @@ export function MainMenu({ onRide, onOpen }: { onRide: (start: string) => void; 
         <div className="starts">
           {STARTS.map((s, i) => <button key={s.id} className={i ? 'quiet' : ''} {...(i ? {} : { 'data-first': true })} onClick={() => onRide(s.id)}>{s.name}</button>)}
         </div>
+        <button className="quiet" onClick={() => onOpen('map')}>Map and sights</button>
         <div className="row">
           <button className="quiet" onClick={() => onOpen('bike')}>Bike</button>
           <button className="quiet" onClick={() => onOpen('settings')}>Settings</button>
@@ -106,11 +107,16 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 
 export function SettingsScreen({ settings: s, update, onBack }: { settings: Settings; update: (p: Partial<Settings>) => void; onBack: () => void }) {
   return (
-    <Panel title="Settings" onBack={onBack}>
+    <Panel title="Settings" wide onBack={onBack}>
+      <div className="two">
       <Choice label="Steering" value={s.steering} onChange={(steering) => update({ steering })} options={[['road', 'Follow roads'], ['free', 'Free']]} />
       <Choice label="Camera" value={s.camera} onChange={(camera) => update({ camera })} options={[['behind', 'Behind'], ['far', 'Far'], ['saddle', 'Saddle'], ['side', 'Side']]} />
       <Choice label="Time of day" value={s.daylight} onChange={(daylight) => update({ daylight })} options={[['cycle', 'Day and night'], ['morning', 'Morning'], ['day', 'Day'], ['evening', 'Evening'], ['night', 'Night']]} />
       <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
+      <Choice label="Traffic, people and birds" value={s.life ? 'on' : 'off'} onChange={(v) => update({ life: v === 'on' })} options={[['on', 'On'], ['off', 'Off']]} />
+      <label className="slider">Sound <output>{s.sound ? `${Math.round(s.sound * 100)}%` : 'Off'}</output>
+        <input type="range" min={0} max={100} step={5} value={Math.round(s.sound * 100)} onChange={(e) => update({ sound: Number(e.target.value) / 100 })} />
+      </label>
       <fieldset>
         <legend>Jersey</legend>
         <div className="choice">{JERSEYS.map((c, i) => <button key={c} className="swatch" style={{ background: c }} aria-label={`Jersey colour ${i + 1}`} aria-pressed={c === s.jersey} onClick={() => update({ jersey: c })} />)}</div>
@@ -121,6 +127,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
       <label className="slider">Hill feel on the trainer <output>{Math.round(s.gradeFeel * 100)}%</output>
         <input type="range" min={0} max={100} step={10} value={Math.round(s.gradeFeel * 100)} onChange={(e) => update({ gradeFeel: Number(e.target.value) / 100 })} />
       </label>
+      </div>
     </Panel>
   );
 }

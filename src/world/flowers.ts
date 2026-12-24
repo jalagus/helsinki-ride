@@ -149,7 +149,7 @@ const LEDGES: [number, number, number][] = [[384.4, -594.4, 2.6], [387.6, -577.6
 export function planting(t: Terrain): Planted[] {
   const r = rng(1937), out: Planted[] = [], HARD = new Set(['rock', 'gravel', 'paver', 'path', 'yard', 'road'].map((n) => SURFACES.indexOf(n as (typeof SURFACES)[number])));
   const beside = (x: number, z: number) => Math.min(...PATHS.flatMap((p) => p.slice(1).map(([bx, bz], i) => { const [ax, az] = p[i], dx = bx - ax, dz = bz - az, k = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - ax - dx * k, z - az - dz * k); })));
-  const steps = t.flights.slice(7).map((f) => (x: number, z: number) => { const dx = f.b[0] - f.a[0], dz = f.b[1] - f.a[1], l = Math.hypot(dx, dz), u = ((x - f.a[0]) * dx + (z - f.a[1]) * dz) / l, o = Math.abs((x - f.a[0]) * dz - (z - f.a[1]) * dx) / l; return u > -0.2 && u < l + 0.2 && o < f.w / 2 + 0.15; });
+  const steps = t.flights.slice(7, 11).map((f) => (x: number, z: number) => { const dx = f.b[0] - f.a[0], dz = f.b[1] - f.a[1], l = Math.hypot(dx, dz), u = ((x - f.a[0]) * dx + (z - f.a[1]) * dz) / l, o = Math.abs((x - f.a[0]) * dz - (z - f.a[1]) * dx) / l; return u > -0.2 && u < l + 0.2 && o < f.w / 2 + 0.15; });
   const wet = (x: number, z: number) => Math.hypot((x - POND[0]) / 1.15, (z - POND[1]) / 0.85) < 1.5;
   const free = (x: number, z: number, rock = false) => { const s = t.surface(x, z); return s < 128 && (rock || !HARD.has(s)) && beside(x, z) > 0.62 && !steps.some((f) => f(x, z)) && !onPatio(x, z) && !wet(x, z); };
   const add = (kind: Name, x: number, z: number, size: number, y = t.ground(x, z)) => out.push({ kind, x, y: y - 0.015, z, turn: r() * TAU, size });

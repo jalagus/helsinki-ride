@@ -48,7 +48,7 @@ function loft(rings: [THREE.Vector3, number, number][], sides = 28, steps = 5): 
 }
 
 /** Knitted cloth: a fine weave, folds, and printed panels in the garment's own colours. */
-function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
+export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
   const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.78, sheen: part === 'tape' ? 0 : 0.5, sheenRoughness: 0.45, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.5) });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
@@ -111,19 +111,20 @@ function helmetShell() {
 }
 
 export class BikeModel {
-  private looks: Record<Part, THREE.Material>;
+  readonly looks: Record<Part, THREE.Material>;
   readonly group = new THREE.Group();
   private tilt = new THREE.Group();
   private wheels: THREE.Object3D[] = [];
   private fork = new THREE.Group();
   private crank = new THREE.Group();
   private upper = new THREE.Group();
-  private body: Body;
+  readonly body: Body;
   private angle = 0;
   private jersey = cloth('#1f6feb', 'jersey');
   private rider: THREE.Object3D[] = [];
   private light: THREE.Mesh;
   private stand: THREE.Mesh;
+  private hood: THREE.BufferGeometry;
   private clock = 0;
   // Eased, so that the body never jumps when the numbers do.
   private effort = 0;
@@ -132,7 +133,8 @@ export class BikeModel {
   private steer = 0;
   private breaths = 0;
 
-  constructor() {
+  /** Others on the road share the shapes of the first of them, `like`; `coarse` makes that first one lighter to draw. */
+  constructor(like?: BikeModel, coarse = 1) {
     const mat = (color: string, roughness = 0.6, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
     const paint = new THREE.MeshPhysicalMaterial({ color: '#15181e', roughness: 0.38, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 });
     const shell = new THREE.MeshPhysicalMaterial({ color: '#f0f0ec', roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.12 });
@@ -201,7 +203,8 @@ export class BikeModel {
     const bars = [tube(V(0, 0, 0), V(0, 0.07, -0.005), 0.015), tube(V(0, 0.07, -0.005), V(0, 0.09, 0.09), 0.015), tube(V(-0.2, 0.09, 0.09), V(0.2, 0.09, 0.09), 0.013)];
     for (const s of [-1, 1]) bars.push(tube(V(s * 0.2, 0.09, 0.09), V(s * 0.209, 0.092, 0.17), 0.0145), tube(V(s * 0.209, 0.085, 0.17), V(s * 0.215, 0, 0.175), 0.013), tube(V(s * 0.215, 0, 0.175), V(s * 0.22, -0.045, 0.08), 0.013));
     // Rubber hoods the hands rest on, with brake levers in front.
-    const hood = sculpt((x, y, z) => melt(melt(rod(x, y, z, [0, 0.096, 0.115], [0, 0.112, 0.205], 0.0165, 0.0175), rod(x, y, z, [0, 0.112, 0.205], [0, 0.152, 0.232], 0.0175, 0.0125), 0.02), rod(x, y, z, [0, 0.10, 0.20], [0, 0.075, 0.215], 0.014, 0.010), 0.015), [-0.03, 0.05, 0.08], [0.03, 0.18, 0.26], 0.004);
+    const hood = like?.hood ?? sculpt((x, y, z) => melt(melt(rod(x, y, z, [0, 0.096, 0.115], [0, 0.112, 0.205], 0.0165, 0.0175), rod(x, y, z, [0, 0.112, 0.205], [0, 0.152, 0.232], 0.0175, 0.0125), 0.02), rod(x, y, z, [0, 0.10, 0.20], [0, 0.075, 0.215], 0.014, 0.010), 0.015), [-0.03, 0.05, 0.08], [0.03, 0.18, 0.26], 0.004);
+    this.hood = hood;
     for (const s of [-1, 1]) {
       add(hood.clone().translate(s * 0.211, 0, 0), rubber, this.fork);
       add(mergeGeometries([tube(V(s * 0.211, 0.090, 0.222), V(s * 0.213, 0.045, 0.240), 0.0065, 0.006), tube(V(s * 0.213, 0.045, 0.240), V(s * 0.218, -0.012, 0.226), 0.006, 0.005)])!, carbon, this.fork);
@@ -239,7 +242,7 @@ export class BikeModel {
 
     // Rider.
     const before = this.tilt.children.length, looks: Record<Part, THREE.Material> = { jersey: this.jersey, bib: black, skin, sock: white, glove: black, upper: shoes, sole: carbon };
-    this.body = new Body((part) => looks[part]);
+    this.body = new Body((part) => looks[part], undefined, like?.body, coarse);
     this.looks = looks;
     this.tilt.add(this.body.group);
     // Head gear moves with the head; positions are the body's own.

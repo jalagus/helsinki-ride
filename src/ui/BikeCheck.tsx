@@ -7,6 +7,10 @@ import { RIDE_BUTTON_BITS, type PadButton } from '../ble/zwiftController';
 import { GEAR_RATIOS } from '../sim/physics';
 
 const ALL_BUTTONS = [...Object.keys(RIDE_BUTTON_BITS), 'paddleL', 'paddleR'] as PadButton[];
+const NAMES: Partial<Record<PadButton, string>> = {
+  left: 'Left', up: 'Up', right: 'Right', down: 'Down', shiftUpL: 'Shift up, left', shiftDownL: 'Shift down, left', shiftUpR: 'Shift up, right', shiftDownR: 'Shift down, right',
+  powerUpL: 'Power-up, left', powerUpR: 'Power-up, right', onOffL: 'On/off, left', onOffR: 'On/off, right', paddleL: 'Paddle, left', paddleR: 'Paddle, right',
+};
 
 export function BikeCheck() {
   const bike = useBike();
@@ -20,7 +24,6 @@ export function BikeCheck() {
 
   return (
     <div className="bike-check">
-
       {!bike.supported && (
         <p className="notice">
           Bluetooth is not available here. Open this page in Chrome or Edge, at localhost or over HTTPS.
@@ -55,7 +58,9 @@ export function BikeCheck() {
         )}
       </ul>
 
-      <h3>Test gradient {bike.gradePct}%</h3>
+      <details>
+      <summary>Test the bike</summary>
+      <h3>Gradient {bike.gradePct}%</h3>
       <div className="row">
         {[-5, -1, 1, 5].map((d) => (
           <button key={d} onClick={() => bike.setGrade(bike.gradePct + d)}>{d > 0 ? `+${d}` : d}</button>
@@ -63,18 +68,18 @@ export function BikeCheck() {
       </div>
 
       <h3>Buttons</h3>
-      <p className="dim">Press each one once. Lit: held now. Outlined: seen so far.</p>
+      <p className="dim">A button lights up while you hold it and keeps an outline once it has worked.</p>
       <div className="pad">
         {ALL_BUTTONS.map((b) => (
-          <span key={b} className={held.includes(b) ? 'held' : seen.includes(b) ? 'seen' : ''}>{b}</span>
+          <span key={b} className={held.includes(b) ? 'held' : seen.includes(b) ? 'seen' : ''}>{NAMES[b] ?? b.toUpperCase()}</span>
         ))}
       </div>
-      <p>Seen so far, in order: {seen.join(', ') || 'none'}</p>
 
       <h3>Log</h3>
       <ol className="log">
         {bike.log.slice(0, 30).map((l, i) => <li key={bike.log.length - i}>{l}</li>)}
       </ol>
+      </details>
     </div>
   );
 }

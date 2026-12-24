@@ -25,7 +25,7 @@ const DEPTH = `
 
 /** Half size. Red: how open each point is to the sky. Green: sunlight in the air. Blue: depth, for the blur. Alpha: sun reaching past small things nearby. */
 const OCCLUSION = `${DEPTH}
-  uniform vec2 uTexel; uniform vec3 uSunScreen, uSunView; uniform float uShafts; uniform mat4 uLens;
+  uniform vec2 uTexel; uniform vec3 uSunScreen, uSunView; uniform float uShafts, uDirect; uniform mat4 uLens;
   /** The nearest pixel's own centre: at half size every read would otherwise fall between two rows. */
   vec2 snap(vec2 uv) { return (floor(uv / uTexel - 0.01) + 0.5) * uTexel; }
   void main() {
@@ -62,7 +62,7 @@ const OCCLUSION = `${DEPTH}
         vis += pl * 0.25 * ((-cos(2.0 * h0 - nn) + cos(nn) + 2.0 * h0 * sin(nn)) + (-cos(2.0 * h1 - nn) + cos(nn) + 2.0 * h1 * sin(nn)));
       }
       // Walk a short way towards the sun: thin things such as spokes and railings are lost in the shadow maps.
-      if (z < 60.0) {
+      if (z < 60.0 && uDirect > 0.0) {
         float reach = 0.22 + z * 0.022, grade = max(abs(ex.z), abs(ey.z)) * 1.5, least = z * 0.0012 + grade, thick = 0.05 + z * 0.012 + grade;
         for (int i = 0; i < 14; i++) {
           vec3 q = p + n * z * 0.0012 + uSunView * reach * (float(i) + jitter) / 14.0; vec4 c = uLens * vec4(q, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5;
@@ -70,7 +70,7 @@ const OCCLUSION = `${DEPTH}
           float gap = -q.z - depthAt(uv);
           if (gap > least && gap < thick) { sunny = smoothstep(0.75, 1.0, float(i) / 14.0); break; }
         }
-        sunny = mix(sunny, 1.0, smoothstep(35.0, 60.0, z));
+        sunny = mix(1.0, sunny, uDirect * smoothstep(60.0, 35.0, z));
       }
       open = mix(clamp(vis / 3.0, 0.0, 1.0), 1.0, smoothstep(260.0, 420.0, z));
     }
@@ -116,9 +116,10 @@ const SPREAD = `varying vec2 vUv; uniform sampler2D uImage; uniform vec2 uStep;
   }`;
 
 /** Blend with the frames before, found again through the movement of the camera and the rider. */
-const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore; uniform vec2 uTexel, uTan; uniform mat3 uToWorld; uniform vec3 uEye; uniform mat4 uWas, uInBike, uBikeStep; uniform float uKeep;
-  vec3 squeeze(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
-  vec3 release(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
+const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore; uniform vec2 uTexel, uTan; uniform mat3 uToWorld; uniform vec3 uEye; uniform mat4 uWas, uInBike, uBikeStep; uniform float uKeep, uExposure;
+  // As bright as it will look, so that small bright spots weigh the same by night as by day.
+  vec3 squeeze(vec3 c) { c *= uExposure * 1.5; return c / (1.0 + max(c.r, max(c.g, c.b))); }
+  vec3 release(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3) / (uExposure * 1.5); }
   vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
   vec3 fromY(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
   vec3 before(vec2 uv) {
@@ -136,7 +137,7 @@ const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore; uniform vec2 
       if (x == 0 && y == 0) continue;
       vec4 s = texture2D(uNow, vUv + vec2(x, y) * uTexel); vec3 q = toY(squeeze(s.rgb)); mean += q; sq += q * q; near = min(near, s.a);
     }
-    mean /= 9.0; vec3 dev = sqrt(max(sq / 9.0 - mean * mean, 0.0)) * 1.0;
+    mean /= 9.0; vec3 dev = sqrt(max(sq / 9.0 - mean * mean, 0.0)) * 1.25;
     vec3 ray = normalize(uToWorld * vec3((vUv * 2.0 - 1.0) * uTan, -1.0)), w = uEye + ray * near, l = (uInBike * vec4(w, 1.0)).xyz;
     if (abs(l.x) < 0.42 && l.y > 0.03 && l.y < 1.85 && abs(l.z) < 0.95) w = (uBikeStep * vec4(w, 1.0)).xyz;
     vec4 q = uWas * vec4(w, 1.0); vec2 uv = q.xy / q.w * 0.5 + 0.5; float keep = uKeep;
@@ -263,6 +264,8 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
     gl_FragColor = vec4(min(c, vec3(80.0)), sky ? 30000.0 : min(dist, 30000.0));
   }`;
 
+const COPY = `varying vec2 vUv; uniform sampler2D uImage; void main() { gl_FragColor = texture2D(uImage, vUv); }`;
+
 const DOWN = `varying vec2 vUv; uniform sampler2D uImage; uniform vec2 uTexel; uniform float uFirst;
   vec3 s(float x, float y) { vec3 c = texture2D(uImage, vUv + vec2(x, y) * uTexel).rgb; return uFirst > 0.5 ? c / (1.0 + max(c.r, max(c.g, c.b)) * 0.12) : c; }
   void main() {
@@ -322,10 +325,10 @@ export class Post {
   private black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   private white = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
   private lens = { uFrame: { value: 0 }, uDepth: { value: null as THREE.Texture | null }, uClip: { value: new THREE.Vector3() }, uTan: { value: new THREE.Vector2() } };
-  private occlusion = pass(OCCLUSION, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uSunScreen: { value: new THREE.Vector3() }, uShafts: { value: 0 }, uSunView: { value: new THREE.Vector3() }, uLens: { value: new THREE.Matrix4() } });
+  private occlusion = pass(OCCLUSION, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uSunScreen: { value: new THREE.Vector3() }, uShafts: { value: 0 }, uDirect: { value: 1 }, uSunView: { value: new THREE.Vector3() }, uLens: { value: new THREE.Matrix4() } });
   private bounce = pass(BOUNCE, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uColour: { value: null } });
   private spread = pass(SPREAD, { uImage: { value: null }, uStep: { value: new THREE.Vector2() } });
-  private steady = pass(STEADY, { uNow: { value: null }, uBefore: { value: null }, uTexel: { value: new THREE.Vector2() }, uTan: this.lens.uTan, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uInBike: { value: new THREE.Matrix4() }, uBikeStep: { value: new THREE.Matrix4() }, uKeep: { value: 0 } });
+  private steady = pass(STEADY, { uExposure: { value: 1 }, uNow: { value: null }, uBefore: { value: null }, uTexel: { value: new THREE.Vector2() }, uTan: this.lens.uTan, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uInBike: { value: new THREE.Matrix4() }, uBikeStep: { value: new THREE.Matrix4() }, uKeep: { value: 0 } });
   private bikeWas = new THREE.Matrix4();
   private eyeWas = new THREE.Vector3();
   private fresh = true;
@@ -370,11 +373,20 @@ export class Post {
   setSize(w: number, h: number) {
     if (this.size.x === w && this.size.y === h) return;
     this.size.set(w, h);
-    this.scene.setSize(w, h); this.lit.setSize(w, h); this.past.forEach((t) => t.setSize(w, h)); this.fresh = true;
+    this.scene.setSize(w, h); this.lit.setSize(w, h); this.carry(w, h);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
     [...this.open, ...this.bounced].forEach((t) => t.setSize(hw, hh));
     this.bloom.forEach((t, i) => t.setSize(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))));
   }
+
+  /** Take the blended picture along to a new size. Starting it afresh would flash the whole screen. */
+  private carry(w: number, h: number) {
+    const [spare, was] = this.past, r = this.renderer, auto = r.autoClear, to = r.getRenderTarget();
+    spare.setSize(w, h);
+    if (!this.fresh) { this.copy.u.uImage.value = was.texture; r.autoClear = false; this.run(this.copy, spare); r.autoClear = auto; r.setRenderTarget(to); }
+    was.setSize(w, h); this.past.reverse();
+  }
+  private copy = pass(COPY, { uImage: { value: null } });
 
   private run(p: ReturnType<typeof pass>, to: THREE.WebGLRenderTarget | null) {
     this.renderer.setRenderTarget(to);
@@ -409,7 +421,8 @@ export class Post {
       const u = this.occlusion.u, [a, b] = this.open;
       u.uTexel.value.set(1 / size.x, 1 / size.y);
       u.uSunScreen.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5, ahead);
-      u.uShafts.value = shafts; u.uLens.value.copy(camera.projectionMatrix); u.uSunView.value.copy(sky.dir).transformDirection(camera.matrixWorldInverse);
+      // Neither the sun nor the moon shines while one takes over from the other: no shadows of them then either.
+      u.uShafts.value = shafts; u.uDirect.value = Math.min(1, look.power / 0.12); u.uLens.value.copy(camera.projectionMatrix); u.uSunView.value.copy(sky.dir).transformDirection(camera.matrixWorldInverse);
       this.run(this.occlusion, a);
       this.blur.u.uImage.value = a.texture; this.blur.u.uStep.value.set(1 / a.width, 0); this.run(this.blur, b);
       this.blur.u.uImage.value = b.texture; this.blur.u.uStep.value.set(0, 1 / a.height); this.run(this.blur, a);
@@ -440,6 +453,7 @@ export class Post {
       u.uNow.value = this.lit.texture; u.uBefore.value = was.texture; u.uTexel.value.set(1 / size.x, 1 / size.y);
       u.uToWorld.value.copy(c.uToWorld.value); u.uEye.value.copy(camera.position);
       u.uInBike.value.copy(inBike); u.uBikeStep.value.multiplyMatrices(this.bikeWas, inBike);
+      u.uExposure.value = look.exposure;
       u.uKeep.value = this.fresh || this.eyeWas.distanceTo(camera.position) > 6 ? 0 : 0.89;
       this.run(this.steady, now);
       u.uWas.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);

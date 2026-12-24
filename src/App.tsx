@@ -39,6 +39,12 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   useEffect(() => { game?.apply(settings); }, [game, settings]);
   useEffect(() => { game?.setMode(screen === 'ride' ? 'ride' : screen === 'main' || (parent === 'main' && screen !== 'pause' && screen !== 'summary') ? 'menu' : 'paused'); }, [game, screen, parent]);
 
+  // Browsers let a page make sound only once someone has pressed something.
+  useEffect(() => {
+    const wake = () => game?.wake(), on = ['pointerdown', 'keydown'] as const;
+    on.forEach((e) => window.addEventListener(e, wake)); return () => on.forEach((e) => window.removeEventListener(e, wake));
+  }, [game]);
+
   // The game reads the bike through this link, without waiting for renders.
   const status = useRef(bike.trainer.status);
   useEffect(() => { status.current = bike.trainer.status; }, [bike.trainer.status]);
@@ -166,7 +172,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
         <PauseMenu game={game} onResume={resume} onOpen={(s) => open('pause', s)} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
       )}
       {game && screen === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setWalking(false); setParent('main'); setScreen('main'); }} />}
-      {game && screen === 'map' && <Panel title="Map" wide onBack={back}><MapScreen game={game} onPick={(x, z) => { game.moveTo(x, z); resume(); }} /></Panel>}
+      {game && screen === 'map' && <Panel title="Map" full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.start('metro'); setWalking(false); } game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
       {screen === 'settings' && <SettingsScreen settings={settings} update={update} onBack={back} />}
       {screen === 'bike' && <BikeScreen onBack={back} />}
       {screen === 'controls' && <ControlsScreen onBack={back} />}

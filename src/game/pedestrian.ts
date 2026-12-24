@@ -74,9 +74,9 @@ export class Pedestrian {
   private head: { mesh: THREE.Mesh; look: THREE.Material | THREE.Material[] }[] = [];
   private headShown = true;
 
-  /** `gear` is the helmet and glasses, which are copied. */
-  constructor(like: Body, looks: Record<Part, THREE.Material>, gear: THREE.Object3D) {
-    this.body = new Body((part) => looks[part], like);
+  /** `gear` is the helmet and glasses, which are copied. `trousers` cover the bare legs. */
+  constructor(like: Body, looks: Record<Part, THREE.Material>, gear: THREE.Object3D, same?: Pedestrian, trousers?: THREE.Material) {
+    this.body = new Body((part, leg) => (leg && trousers) || looks[part], like, same?.body);
     const worn = gear.clone();
     this.body.wear(worn);
     for (const o of [this.body.face, worn]) o.traverse((mesh) => { if (mesh instanceof THREE.Mesh) this.head.push({ mesh, look: mesh.material }); });
@@ -84,6 +84,8 @@ export class Pedestrian {
     this.group.add(this.body.group);
     this.group.visible = false;
   }
+
+  get strides() { return this.gait.strides; }
 
   /** The head would be in the way of its own eyes, so it is left out of the picture there. Its shadow stays. */
   showHead(on: boolean) {

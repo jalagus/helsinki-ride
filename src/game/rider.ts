@@ -66,7 +66,7 @@ export class Rider {
     if (!on) return;
     this.route = new Route(this.graph, this.x, this.z, this.heading);
     this.offNow = keepRight(this.route.edge);
-    const p = this.route.sample(0, () => this.offNow);
+    const p = this.route.sample(0, () => this.offNow, 56);
     this.pull = { x: this.x - p.x, z: this.z - p.z };
   }
 
@@ -75,7 +75,7 @@ export class Rider {
     this.route.turnBack();
     this.speed *= 0.3;
     this.offNow = keepRight(this.route.edge);
-    const p = this.route.sample(0, () => this.offNow);
+    const p = this.route.sample(0, () => this.offNow, 56);
     this.pull = { x: this.x - p.x, z: this.z - p.z };
   }
 
@@ -118,7 +118,7 @@ export class Rider {
     // Change sides of the road gradually when the road's width changes.
     const target = this.clearSide(keepRight(this.route.edge));
     this.offNow += (target - this.offNow) * Math.min(1, step * 0.15);
-    const p = this.route.sample(0, () => this.offNow);
+    const p = this.route.sample(0, () => this.offNow, 56);
     const fade = Math.exp(-dt * 1.6);
     this.pull.x *= fade; this.pull.z *= fade;
     const x = p.x + this.pull.x, z = p.z + this.pull.z;

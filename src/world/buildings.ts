@@ -399,7 +399,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               float leaves = leafy * step(length((pot - vec2(0.0, 0.26)) * vec2(1.0, 0.75)) + 0.09 * sin(atan(pot.y - 0.26, pot.x) * 9.0 + id * 40.0), 0.15), clay = leafy * step(abs(pot.x), 0.065 + 0.15 * pot.y) * step(0.0, pot.y) * step(pot.y, 0.12);
               inside = mix(inside, vec3(0.05, 0.11, 0.035), leaves); inside = mix(inside, vec3(0.36, 0.18, 0.10), clay); hung = max(hung, max(leaves, clay));
               float lamp = step(0.55, fract(id * 13.7));
-              gGlow = glass * open * inside * (vec3(0.085, 0.10, 0.12) + hung * lit * max(sd.z, 0.0) * 0.55 * step(0.02, uSun.y) + vec3(1.0, 0.62, 0.30) * lamp * emissive.r * 1.6);
+              gGlow = glass * open * inside * (vec3(0.085, 0.10, 0.12) + hung * lit * max(sd.z, 0.0) * 0.55 * clamp(1.15 - emissive.r, 0.0, 1.0) + vec3(1.0, 0.62, 0.30) * lamp * emissive.r * 1.6);
               gGlow *= 1.0 - 0.4 * smoothstep(0.32, 0.0, mid.y + h.y - g.y);
               gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.035 + (texture2D(uNoise, g * 0.12 + id).rg - 0.5) * 0.02;
               seen = mix(vec3(0.012), frameC, frame);
@@ -447,7 +447,7 @@ export function buildBuildings(world: World, terrain: Terrain, material: THREE.M
   for (const [x, z, r, h, kind] of world.stacks) {
     const y = terrain.ground(x, z), sides = 20, taper = kind === 'chimney' && h > 30 ? 0.7 : 1;
     const c = new THREE.Color(kind === 'chimney' ? stackLook(x, z) : '#c9ccca');
-    if (kind === 'tower' && h > 40) continue; // the church's bell tower is a landmark
+    if (kind === 'tower' && (h > 40 || Math.hypot(x + 805, z + 203) < 6)) continue; // the church's bell tower and the bird tower are modelled by hand
     const ring = (k: number, t: number) => { const a = (k / sides) * Math.PI * 2; return [x + Math.cos(a) * r * t, z + Math.sin(a) * r * t, Math.cos(a), Math.sin(a)]; };
     for (let k = 0; k < sides; k++) {
       const [x0, z0, n0, l0] = ring(k, 1), [x1, z1, n1, l1] = ring(k + 1, 1), [x2, z2] = ring(k + 1, taper), [x3, z3] = ring(k, taper);

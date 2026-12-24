@@ -6,20 +6,23 @@ export type Vec = readonly [number, number, number];
 /** Distance to a shape: negative inside. */
 export type Field = (x: number, y: number, z: number) => number;
 
+// Far faster than Math.hypot, which guards against numbers that never occur here.
+const long = (a: number, b: number, c: number) => Math.sqrt(a * a + b * b + c * c);
+
 /** Union with a soft seam `k` metres wide. */
 export const melt = (a: number, b: number, k: number) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 export const carve = (a: number, b: number, k: number) => -melt(-a, b, k);
 
 export function ball(x: number, y: number, z: number, c: Vec, r: Vec): number {
-  const a = (x - c[0]) / r[0], b = (y - c[1]) / r[1], d = (z - c[2]) / r[2], k0 = Math.hypot(a, b, d), k1 = Math.hypot(a / r[0], b / r[1], d / r[2]);
-  return k0 < 1e-6 ? -Math.min(...r) : (k0 * (k0 - 1)) / k1;
+  const a = (x - c[0]) / r[0], b = (y - c[1]) / r[1], d = (z - c[2]) / r[2], k0 = long(a, b, d), k1 = long(a / r[0], b / r[1], d / r[2]);
+  return k0 < 1e-6 ? -Math.min(r[0], r[1], r[2]) : (k0 * (k0 - 1)) / k1;
 }
 
 /** A rod from a to b that changes thickness, `wide` times broader across x. */
 export function rod(x: number, y: number, z: number, a: Vec, b: Vec, ra: number, rb: number, wide = 1): number {
   const px = (x - a[0]) / wide, py = y - a[1], pz = z - a[2], bx = (b[0] - a[0]) / wide, by = b[1] - a[1], bz = b[2] - a[2];
   const t = Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz)));
-  return Math.hypot(px - bx * t, py - by * t, pz - bz * t) - (ra + (rb - ra) * t);
+  return long(px - bx * t, py - by * t, pz - bz * t) - (ra + (rb - ra) * t);
 }
 
 /** Mesh of the surface inside a box, with cells of `cell` metres. */

@@ -5,7 +5,11 @@ import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
 import { lauttis, lauttisSign } from './lauttis';
 import { bjerges } from './bjerges';
+import { churchyard } from './church';
 import { airShaft, manor, redVilla, workshop } from './manor';
+import { birdTower, hut, kasino, mutteri, police, salin, sauna, tiirala } from './villas';
+import { bluePeter, exchange, fireStation, library, navy, pajalahti, radiator, scouts, ward, yellowBlock, yhteiskoulu } from './civic';
+import { cableFactory, courthouse } from './ruoholahti';
 import { baseOf, C, cap, grow, ledge, outward, type P2, sign, walls } from './shapes';
 import type { Terrain } from './terrain';
 
@@ -20,6 +24,7 @@ function church(m: Mesher, b: Building, t: Terrain) {
     ledge(m, ring, 0.35, base + 4.45, base + 4.65, COPPER, STYLE.metal);
     ledge(m, ring, 0.45, base + 13.6, base + 15.1, COPPER, STYLE.sheet);
     cap(m, grow(ring, 0.45), base + 15.1, COPPER, STYLE.sheet);
+    churchyard(m, t);
     // Slim copper posts in front of the glass.
     ring.forEach(([ax, az], i) => {
       const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az), n = Math.round(len / 2.5);
@@ -138,7 +143,10 @@ const BY_NAME: Record<string, (m: Mesher, b: Building, t: Terrain) => void> = {
   'Lauttasaaren kirkko': church, 'Koivusaaren metroasema': koivusaari, Lauttis: lauttis, 'Lauttis sign': lauttisSign, 'Lauttasaaren kartano': manor, Haitaritalo: accordion,
   Urhonlinna: (m, b, t) => (b.h > 8 ? bays(m, b, t, '#8d7a66') : addBuilding(m, b, t)),
   'Villa Bjerges': bjerges, 'Punainen huvila': redVilla, 'Työpaja': workshop, 'Länsimetron pystykuilu': airShaft,
-  Kaapelitehdas: (m, b, t) => addBuilding(m, { ...b, m: 'brick', c: '#9c6349', y: 1941 }, t),
+  Kaapelitehdas: cableFactory, Oikeustalo: courthouse,
+  Mutteri: mutteri, 'Villa Salin': salin, 'Poliisien kesäkoti': police, 'Suomen Saunaseura': sauna, Tiirala: tiirala, 'Kahvila Kasinonranta': kasino, 'Myllykallion lintutorni': birdTower, 'Särkiniemen kota': hut,
+  'vanha puhelinkeskus': exchange, 'Pohjoiskaari 15': yellowBlock, 'Pajalahden koulu': pajalahti, 'VPK:n paloasema': fireStation, 'Lauttasaaren kirjasto': library, 'Lauttasaaren yhteiskoulu': yhteiskoulu,
+  'Merivoimien talo': navy, Radiaattoritalo: radiator, Partiotalo: scouts, 'Marian sairaalan talo': ward, 'Blue Peter': bluePeter,
   'Salmisaari B': power, 'Salmisaari A (Salmisaaren höyryvoima-asema)': power,
 };
 

@@ -11,12 +11,12 @@ export function noise2(x: number, z: number, s: number): number {
 /** One of the loose cells that the rock is split into: its number, how near its edge the point is, and where the point is in it. */
 function cell(x: number, z: number, s: number) {
   const i = Math.floor(x), j = Math.floor(z);
-  let d0 = 9, d1 = 9, ci = 0, cj = 0, cx = 0, cz = 0;
+  let d0 = 81, d1 = 81, ci = 0, cj = 0, cx = 0, cz = 0;
   for (let q = j - 1; q <= j + 1; q++) for (let p = i - 1; p <= i + 1; p++) {
-    const px = p + 0.12 + 0.76 * hash(p, q, s), pz = q + 0.12 + 0.76 * hash(p, q, s + 1), d = Math.hypot(px - x, pz - z);
+    const px = p + 0.12 + 0.76 * hash(p, q, s), pz = q + 0.12 + 0.76 * hash(p, q, s + 1), d = (px - x) * (px - x) + (pz - z) * (pz - z);
     if (d < d0) { d1 = d0; d0 = d; ci = p; cj = q; cx = px; cz = pz; } else if (d < d1) d1 = d;
   }
-  return { gap: d1 - d0, dx: x - cx, dz: z - cz, of: (n: number) => hash(ci, cj, s + n) };
+  return { gap: Math.sqrt(d1) - Math.sqrt(d0), dx: x - cx, dz: z - cz, of: (n: number) => hash(ci, cj, s + n) };
 }
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 /** From 0 at an edge to 1 inside, rising like the shoulder of a dome. */

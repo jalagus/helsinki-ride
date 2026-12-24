@@ -22,7 +22,7 @@ export class Walker {
   vx = 0; vz = 0;
   private piers: { ring: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private terrain: Terrain, private obstacles: Pick<Obstacles, 'push'>, piers: [number, number][][] = []) {
+  constructor(private terrain: Pick<Terrain, 'onDeck' | 'wet' | 'ride'> & Partial<Pick<Terrain, 'stand'>>, private obstacles: Pick<Obstacles, 'push'>, piers: [number, number][][] = []) {
     this.piers = piers.map((ring) => { const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]); return { ring, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
   }
 
@@ -84,7 +84,7 @@ export class Walker {
   private onPier(x: number, z: number) { return this.piers.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1 && inRing(x, z, p.ring)); }
 
   private floor(x: number, z: number, y: number) {
-    const land = this.terrain.ride(x, z, y);
+    const land = this.terrain.stand?.(x, z, y) ?? this.terrain.ride(x, z, y);
     return land < PIER && this.onPier(x, z) ? PIER : land;
   }
 }

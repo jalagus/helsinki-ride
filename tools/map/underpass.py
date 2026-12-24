@@ -18,6 +18,7 @@ BORES = [
     ([27323295], 4.4),
     ([118324234], 4.4),
     ([120288409, 120288410], 8.4),  # Tammasaarenlaituri
+    ([494030891], 4.0),  # shore path at the east end of the motorway bridge
 ]
 SHELL = 0.35  # thickness of the side walls
 REACH = 7.0  # metres in front of a mouth that are cut to the floor

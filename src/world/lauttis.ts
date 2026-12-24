@@ -7,9 +7,9 @@ import { box, type Mesher } from './buildings';
 import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
 import { beam, C, cap, chance, clockwise, FLAT, flight, glass, grow, ledge, lump, METAL, type P2, pane, railing, retain, type Side, side, sidesOf, sign, STEEL, walls } from './shapes';
-import type { Terrain } from './terrain';
+import { inRing, type Terrain } from './terrain';
 
-const WHITE = C('#e6e4dd'), BRICK = C('#3a3a3f'), BLACK = C('#26272a'), BAND = C('#37322f'), CONCRETE = C('#a5a39d'), GREEN = C('#31481f'), PANE = C('#aebfc3');
+const WHITE = C('#e6e4dd'), BRICK = C('#3a3a3f'), BLACK = C('#26272a'), BAND = C('#37322f'), CONCRETE = C('#a5a39d'), PANE = C('#aebfc3'), EARTH = C('#33261c');
 const BLUE = C('#1767ad'), RED = C('#cf1f2b'), PALE = C('#f4f4ef');
 const GARDEN = 11.6, SHOPS = 13.1, BAR = 12.5, FLOOR = 3, FOOT = 3;
 const LAID = [STYLE.plain, TEXTURE.brick, 0.2];
@@ -268,8 +268,20 @@ function square(m: Mesher, t: Terrain) {
   beam(m, s, 0.6, 5.4, -4.6, -0.8, 11.6, 11.85, BLACK, METAL);
 
   // Planting in two steps beside the wide stairs, and round the sign.
-  const plant = (ring: P2[], y0_: number, y: number) => { const r = grow(clockwise(ring), 0.04); lump(m, r, y0_, y, CONCRETE); lump(m, grow(r, -0.32), y - 0.1, y + 0.42, GREEN, TEXTURE.render); };
-  plant([[59.2, -324.3], [54.9, -323.9], [53.2, -314.2], [57.2, -314.9], [58.2, -319.2]], 4.8, 7.35); plant([[59.25, -324.3], [57, -324.1], [55.2, -314.6], [57.25, -314.95], [58.25, -319.2]], 6, 8.15);
+  const plant = (ring: P2[], y0_: number, y: number, beside?: P2[]) => {
+    const r = grow(clockwise(ring), 0.04), bed = grow(r, -0.3), xs = bed.map((p) => p[0]), zs = bed.map((p) => p[1]);
+    walls(m, r, y0_, y, CONCRETE, STYLE.plain, TEXTURE.concrete);
+    // The rim, and earth a little below it.
+    r.forEach((p, i) => { const k = (i + 1) % r.length; m.face([[p[0], y, p[1]], [r[k][0], y, r[k][1]], [bed[k][0], y, bed[k][1]], [bed[i][0], y, bed[i][1]]], CONCRETE, [STYLE.roof, 0, 0.2]); });
+    walls(m, [...bed].reverse(), y - 0.12, y, CONCRETE, STYLE.plain, TEXTURE.concrete);
+    cap(m, bed, y - 0.1, EARTH, STYLE.roof);
+    const inner = grow(bed, -0.16), out = beside && grow(clockwise(beside), 0.25);
+    for (let x = Math.min(...xs), i = 0; x < Math.max(...xs); x += 0.58) for (let z = Math.min(...zs); z < Math.max(...zs); z += 0.58, i++) {
+      const px = x + chance(x, i) * 0.4, pz = z + chance(z, i) * 0.4;
+      if (chance(px, i + 7) > 0.12 && inRing(px, pz, inner) && !(out && inRing(px, pz, out))) shrub(m, px, y - 0.12, pz, 0.24 + 0.16 * chance(pz, i), i);
+    }
+  };
+  plant([[59.2, -324.3], [54.9, -323.9], [53.2, -314.2], [57.2, -314.9], [58.2, -319.2]], 4.8, 7.35, [[59.25, -324.3], [57, -324.1], [55.2, -314.6], [57.25, -314.95], [58.25, -319.2]]); plant([[59.25, -324.3], [57, -324.1], [55.2, -314.6], [57.25, -314.95], [58.25, -319.2]], 6, 8.15);
   plant([[58.5, -338.4], [57.5, -332.2], [61.9, -331.3], [63.1, -336.6]], 6.2, 8.75);
 
   const [wide, long, short] = t.flights;
@@ -278,12 +290,51 @@ function square(m: Mesher, t: Terrain) {
   const by = side([127.2, -287.7], [125.2, -300.5], [122, -294]);
   for (let k = 0; k < 9; k++) { const a = (by.len * k) / 9, b = (by.len * (k + 1)) / 9, p = by.at((a + b) / 2, 0, 0), h = THREE.MathUtils.clamp((-287.4 - p[2]) / 12.85, 0, 1); beam(m, by, a, b, -0.3, 0, 4.4, 5.4 + h * 3.1 + 0.5, CONCRETE, grey); }
 
-  // Red boxes with small pines, and racks for bicycles, along Otavantie.
-  for (const [x, z] of [[53, -341.5], [57, -341.2], [52.2, -337.5], [50.9, -331.5], [49.6, -324.3], [47.5, -314.5], [45, -302.7], [43.2, -293.9], [40.4, -280.2], [38.8, -272.4]]) { const y = t.ground(x, z); box(m, x, z, 1, 0, 0.75, 0.75, y - 0.3, y + 0.55, C('#a63a24'), 0.2, STYLE.metal); }
+  // Boxes with small pines, and racks for bicycles, along Otavantie.
+  for (const [x, z] of [[53, -341.5], [57, -341.2], [52.2, -337.5], [50.9, -331.5], [49.6, -324.3], [47.5, -314.5], [45, -302.7], [43.2, -293.9], [40.4, -280.2], [38.8, -272.4]]) planter(m, x, z, t);
   for (const [x, z] of [[48.9, -321.8], [44.4, -300.2], [42.6, -291.6], [40, -278.2]]) for (let k = 0; k < 5; k++) {
     const px = x - k * 0.17, pz = z + k * 0.8, y = t.ground(px, pz);
     for (const o of [-0.4, 0.4]) box(m, px + o, pz, 1, 0, 0.025, 0.025, y - 0.1, y + 0.8, STEEL, 0.2, STYLE.metal);
     box(m, px, pz, 1, 0, 0.42, 0.025, y + 0.76, y + 0.81, STEEL, 0.2, STYLE.metal);
+  }
+}
+
+/** A low, round bush of small leaves. */
+function shrub(m: Mesher, x: number, y: number, z: number, r: number, seed: number) {
+  const green = C(['#33491f', '#3f5526', '#2c4022', '#4d5a2a'][seed % 4]);
+  for (let k = 0; k < 130; k++) {
+    // Spread evenly over a dome, some of them further in.
+    const up = (k + 0.5) / 130, a = k * 2.39996 + seed, flat = Math.sqrt(1 - up * up), deep = r * (0.72 + 0.38 * chance(seed + k, 1)), n = new THREE.Vector3(Math.cos(a) * flat, up, Math.sin(a) * flat);
+    const c = n.clone().multiplyScalar(deep), u = new THREE.Vector3(chance(k, seed) - 0.5, chance(k, seed + 1) - 0.2, chance(k, seed + 2) - 0.5).normalize(), v = u.clone().cross(n).normalize(), l = 0.045 + 0.025 * chance(k, 5);
+    const at = (s: number, t: number) => [x + c.x + u.x * l * s + v.x * l * t, y + 0.02 + c.y * 0.95 + u.y * l * s + v.y * l * t, z + c.z + u.z * l * s + v.z * l * t];
+    const leaf = [at(-1, 0), at(0, 0.5), at(1, 0), at(0, -0.5)], shade = green.clone().multiplyScalar((0.45 + 0.75 * up) * (deep / r) * (0.8 + 0.5 * chance(k, 9)));
+    m.face(leaf, shade, METAL); m.face([...leaf].reverse(), shade, METAL);
+  }
+}
+
+/** A box of stained boards with a rim, earth a little below it, and grasses round the foot of the pine. */
+function planter(m: Mesher, x: number, z: number, t: Terrain) {
+  const R = 0.75, y = t.ground(x, z), top = y + 0.56, stain = C('#6b3226'), dark = C('#1f1b19');
+  const low = Math.min(...[[-R, -R], [R, -R], [R, R], [-R, R]].map(([a, b]) => t.ground(x + a, z + b))) - 0.1;
+  const ring = (r: number): P2[] => clockwise([[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]]);
+  // A dark foot set back, so that the box stands on the paving with a shadow under it.
+  walls(m, ring(R - 0.07), low, top - 0.05, dark, STYLE.plain, 0);
+  for (const [ux, uz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    const at = (o: number): P2 => [x - uz * o, z + ux * o];
+    for (let k = 0; k < 3; k++) box(m, ...at(R - 0.035), ux, uz, R - 0.075, 0.025, y + 0.07 + k * 0.155, y + 0.212 + k * 0.155, stain.clone().multiplyScalar(0.82 + 0.36 * chance(x + ux * 3 + uz * 5, k)), 0.2);
+    box(m, x + (ux - uz) * (R - 0.045), z + (uz + ux) * (R - 0.045), ux, uz, 0.045, 0.045, y + 0.03, top - 0.03, stain.clone().multiplyScalar(0.8), 0.2);
+    box(m, ...at(R - 0.055), ux, uz, R + 0.015, 0.07, top - 0.035, top, C('#857a67'), 0.2);
+  }
+  cap(m, ring(R - 0.1), top - 0.1, EARTH, STYLE.roof);
+  // Tufts of grass: blades that lean out from the middle of each tuft.
+  for (let k = 0; k < 26; k++) {
+    const a = chance(x, k) * 6.283, d = 0.16 + 0.42 * Math.sqrt(chance(z, k)), cx = x + Math.cos(a) * d, cz = z + Math.sin(a) * d, tall = 0.16 + 0.2 * chance(x + z, k), leaf = C(['#4c6130', '#5f7038', '#3c5230', '#7a7a45'][k % 4]);
+    for (let q = 0; q < 14; q++) {
+      const b = q * 2.4 + a, out = tall * (0.2 + 0.7 * chance(cx, q)), high = tall * (0.7 + 0.5 * chance(cz, q)), wx = -Math.sin(b) * 0.007, wz = Math.cos(b) * 0.007, g = top - 0.11;
+      const foot = [cx + Math.cos(b) * 0.025, cz + Math.sin(b) * 0.025], tip = [foot[0] + Math.cos(b) * out, g + high, foot[1] + Math.sin(b) * out], mid = [foot[0] + Math.cos(b) * out * 0.35, g + high * 0.68, foot[1] + Math.sin(b) * out * 0.35];
+      const blade = [[foot[0] - wx, g, foot[1] - wz], [mid[0] - wx, mid[1], mid[2] - wz], tip, [mid[0] + wx, mid[1], mid[2] + wz], [foot[0] + wx, g, foot[1] + wz]];
+      for (const f of [[0, 1, 3, 4], [1, 2, 3]]) { m.face(f.map((n) => blade[n]), leaf, METAL); m.face([...f].reverse().map((n) => blade[n]), leaf, METAL); }
+    }
   }
 }
 

@@ -1,4 +1,5 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
+import { Perch, TOWER } from './perch';
 import type { Bridge, Level, MapData, Stairs, Underpass } from './data';
 import { rockRise, rockRoom } from './rock';
 import { WATER } from './surfaces';
@@ -68,7 +69,7 @@ export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'under'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'under' | 'buildings'>> }) {
     this.half = data.world.half;
     this.room = rockRoom(data.surface, 2 * this.half, ROCK);
     this.boxes = data.world.bridges.map((b) => {
@@ -81,6 +82,8 @@ export class Terrain {
     this.flights = stairs;
     this.bores = (data.world.under ?? []).map((u) => new Bore(u));
     this.kerbs = this.lowerKerbs();
+    const tower = data.world.buildings?.find((b) => b.n === TOWER);
+    this.perch = tower && new Perch(tower, this);
   }
   private upper: { o: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
   private raised: Map<number, number>;
@@ -88,6 +91,8 @@ export class Terrain {
   readonly bores: Bore[];
   /** Outdoor stairs. */
   readonly flights: Stairs[];
+  /** The bird tower. */
+  readonly perch?: Perch;
   private kerbs: Float32Array;
   private room: Uint8Array;
 
@@ -220,6 +225,9 @@ export class Terrain {
     const here = this.surface(x, z), ground = this.ground(x, z) - (isRoad(here) ? this.sunk(x, z) : 0);
     return deck != null && deck <= y + 1.5 && (deck > ground || here === WATER) ? deck : ground;
   }
+
+  /** What someone on foot stands on: also the stairs and platform of the bird tower. */
+  stand(x: number, z: number, y: number): number { return Math.max(this.ride(x, z, y), this.perch?.floor(x, z, y) ?? -Infinity); }
 
   /** On a bridge, out of reach of what stands below it? */
   onDeck(x: number, z: number, y: number): boolean {

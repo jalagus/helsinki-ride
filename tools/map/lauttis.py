@@ -49,6 +49,9 @@ def sides(x, z, r=0.75):
 
 BLOCK += [sides(x, z) for x, z in PLANTERS]
 
+# No green here: what the city's drawing leaves open in front, along Otavantie and behind the building is paved too (aerial photo of 2026).
+PAVED = [Polygon([(50, -346), (160, -346), (163.6, -322), (119, -300), (60, -264), (40, -266), (40.5, -275), (46, -315)]),
+         Polygon([(119, -317), (163.6, -323), (180, -325.5), (180, -311), (173, -309.5), (133.4, -303.5), (125.2, -300.5), (120, -299.7)])]
 # Paved with stone slabs all over; the city's drawing leaves parts of it out.
 SQUARE = [Polygon([(63.1, -338), (74.3, -335.5), (69.4, -312), (67.9, -304.2), (54, -302), (54.2, -308), (53.2, -314.2), (57.3, -314.9), (59.3, -324.35), (60.6, -331.1)])]
 SQUARE += [Polygon(sides(x, z, 1.2)) for x, z in PLANTERS]

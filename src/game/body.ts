@@ -324,8 +324,11 @@ export class Body {
   readonly face: THREE.SkinnedMesh;
   private shapes: THREE.BufferGeometry[] = [];
 
-  /** With `like`, someone standing who has that rider's head, hands and shoes. */
-  constructor(material: (part: Part) => THREE.Material, like?: Body) {
+  /**
+   * With `like`, someone standing who has that rider's head, hands and shoes. `same` is a body already made this way,
+   * whose shapes are shared. `coarse` above 1 makes people for the distance, with fewer triangles.
+   */
+  constructor(material: (part: Part, leg?: boolean) => THREE.Material, like?: Body, same?: Body, coarse = 1) {
     limbs(!!like);
     if (like) {
       const side = (v: Vec, s: number) => V(v[0] * s, v[1], v[2]);
@@ -334,7 +337,7 @@ export class Body {
     this.bones.forEach((b) => { this.group.add(b); b.updateMatrixWorld(true); });
     const skeleton = new THREE.Skeleton(this.bones);
     const add = (f: Field, lo: Vec, hi: Vec, cell: number, part: Part) => {
-      const g = like && f === face ? like.shapes[2] : weigh(sculpt(f, lo, hi, cell)), mesh = new THREE.SkinnedMesh(g, material(part));
+      const g = same?.shapes[this.shapes.length] ?? (like && f === face ? like.shapes[2] : weigh(sculpt(f, lo, hi, cell * coarse))), mesh = new THREE.SkinnedMesh(g, material(part, f === skinLeg));
       this.shapes.push(g);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
@@ -368,7 +371,7 @@ export class Body {
       add(fingers, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'skin');
       add(glove, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'glove');
     }
-    const up = like?.shapes[this.shapes.length] ?? sculpt(upper, [-0.06, -0.04, -0.12], [0.06, 0.075, 0.15], 0.0034), low = like?.shapes[this.shapes.length + 1] ?? sculpt(sole, [-0.06, -0.05, -0.12], [0.06, -0.02, 0.15], 0.0034);
+    const from = same ?? like, up = from?.shapes[this.shapes.length] ?? sculpt(upper, [-0.06, -0.04, -0.12], [0.06, 0.075, 0.15], 0.0034 * coarse), low = from?.shapes[this.shapes.length + 1] ?? sculpt(sole, [-0.06, -0.05, -0.12], [0.06, -0.02, 0.15], 0.0034 * coarse);
     this.shapes.push(up, low);
     for (let i = 0; i < 2; i++) {
       const shoe = new THREE.Group();
