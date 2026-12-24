@@ -63,7 +63,7 @@ const STROKES: Record<string, string> = {
 };
 /** Raised letters that read along dx, dz for someone facing the wall. */
 export function sign(m: Mesher, text: string, x: number, y: number, z: number, dx: number, dz: number, size: number, c: THREE.Color) {
-  const u = size / 6, thick = u * 0.42;
+  const u = size / 6, thick = u * 0.42, deep = Math.min(0.07, size * 0.14);
   [...text].forEach((ch, i) => {
     for (const line of (STROKES[ch] ?? '').split(' ').filter(Boolean)) {
       const pts = line.split('-').map(([a, b]) => [Number(a) * u + i * u * 5.6, Number(b) * u]);
@@ -71,8 +71,8 @@ export function sign(m: Mesher, text: string, x: number, y: number, z: number, d
         const [[a0, b0], [a1, b1]] = [pts[k - 1], pts[k]], l = Math.hypot(a1 - a0, b1 - b0) || 1, sx = ((a1 - a0) / l) * thick, sy = ((b1 - b0) / l) * thick;
         const q = ([[a0 - sx - sy, b0 - sy + sx], [a1 + sx - sy, b1 + sy + sx], [a1 + sx + sy, b1 + sy - sx], [a0 - sx + sy, b0 - sy - sx]]);
         const at = (o: number) => q.map(([a, b]) => [x + dx * a - dz * o, y + b, z + dz * a + dx * o]);
-        m.face(at(0.12), c, [STYLE.metal, 0, 0.2], false);
-        const [f, g] = [at(0.12), at(0)];
+        m.face(at(deep), c, [STYLE.metal, 0, 0.2], false);
+        const [f, g] = [at(deep), at(0)];
         for (let e = 0; e < 4; e++) m.face([f[e], f[(e + 1) % 4], g[(e + 1) % 4], g[e]], c, [STYLE.metal, 0, 0.2], false);
       }
     }
@@ -101,6 +101,8 @@ export const glass = (m: Mesher, s: Side, u0: number, u1: number, y0: number, y1
 
 /** A block along a wall, closed on all six sides. */
 export function beam(m: Mesher, s: Side, u0: number, u1: number, o0: number, o1: number, y0: number, y1: number, c: THREE.Color, style = FLAT) {
+  // What stands on the wall reaches a little into it: a back in the wall's own plane would flicker through it.
+  if (o0 === 0) o0 = -0.03;
   const p = (u: number, o: number, y: number) => s.at(u, o, y), L = u1 - u0, H = y1 - y0, D = o1 - o0;
   m.face([p(u0, o1, y0), p(u0, o1, y1), p(u1, o1, y1), p(u1, o1, y0)], c, style, false, [[0, 0], [0, H], [L, H], [L, 0]]);
   m.face([p(u1, o0, y0), p(u1, o0, y1), p(u0, o0, y1), p(u0, o0, y0)], c, style, false, [[0, 0], [0, H], [L, H], [L, 0]]);
@@ -132,7 +134,7 @@ export function flight(m: Mesher, { a, b, w, n }: Stairs, rails: number[], c = C
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) * run, y = a[2] + rise * (i + 1);
     box(m, a[0] + ux * t, a[1] + uz * t, ux, uz, run / 2, w / 2, a[2] - 1.2, y, c, 0.2);
-    box(m, a[0] + ux * (t - run / 2 + 0.02), a[1] + uz * (t - run / 2 + 0.02), ux, uz, 0.035, w / 2, y - 0.03, y + 0.004, C('#6c6a66'), 0.2);
+    box(m, a[0] + ux * (t - run / 2 + 0.02), a[1] + uz * (t - run / 2 + 0.02), ux, uz, 0.035, w / 2 - 0.004, y - 0.03, y + 0.012, C('#6c6a66'), 0.2);
   }
   for (const o of rails) railing(m, [a[0] - uz * o, a[2] + rise, a[1] + ux * o], [b[0] - uz * o, b[2], b[1] + ux * o], 0.95);
 }

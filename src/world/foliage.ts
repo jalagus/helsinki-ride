@@ -1,4 +1,5 @@
-// Leaves, needles and bark, drawn once at start-up into one texture strip.
+// Leaves and needles, drawn once at start-up into one texture strip, with a second strip for the way each leaf faces.
+// The two bark columns are only for pictures of distant trees; close trunks use the bark in textures.ts.
 import * as THREE from 'three';
 
 export function rng(seed: number) {
@@ -10,21 +11,33 @@ export const COLUMNS = 6;
 export const COLUMN = { leaf: 0, birch: 1, spruce: 2, pine: 3, bark: 4, birchBark: 5 };
 export const SIZE = 1024;
 
-export function foliageTexture(): THREE.DataTexture {
+/** Columns in the strip of directions, which has no bark. */
+export const LEAFY = 4;
+
+export function foliageTexture(): { colour: THREE.DataTexture; facing: THREE.Texture } {
   const c = document.createElement('canvas');
   c.width = SIZE * COLUMNS; c.height = SIZE;
   const g = c.getContext('2d', { willReadFrequently: true })!, r = rng(42);
+  // The same strokes again, in colours that say which way each leaf is tilted.
+  const c2 = document.createElement('canvas'); c2.width = SIZE * LEAFY; c2.height = SIZE;
+  const g2 = c2.getContext('2d')!; g2.fillStyle = 'rgb(128,128,255)'; g2.fillRect(0, 0, c2.width, c2.height);
+  /** Tilted by x across and y up the picture, each -1 to 1. */
+  const facing = (x: number, y: number) => `rgb(${Math.round(128 + 120 * Math.max(-1, Math.min(1, x)))},${Math.round(128 + 120 * Math.max(-1, Math.min(1, y)))},255)`;
   const grey = (k: number, warm = 0) => `rgb(${[k + warm, k + warm * 0.6, k - warm].map((v) => Math.max(0, Math.min(255, v * 255))).join()})`;
 
   /** One leaf: two halves shaded differently, a pale rib, and a stem. */
   const leaf = (x: number, y: number, a: number, l: number, w: number, k: number) => {
-    g.save(); g.translate(x, y); g.rotate(a);
+    g.save(); g.translate(x, y); g.rotate(a); g2.save(); g2.translate(x, y); g2.rotate(a);
+    const tx = (r() - 0.5) * 0.9, ty = (r() - 0.5) * 0.9;
     for (const s of [-1, 1]) {
+      // The halves fold up from the rib. The canvas counts down, the strip up.
+      g2.fillStyle = facing(tx + s * 0.5 * Math.sin(a), ty + s * 0.5 * Math.cos(a));
+      g2.beginPath(); g2.moveTo(0, 0); g2.bezierCurveTo(l * 0.25, s * w, l * 0.7, s * w * 0.85, l, 0); g2.closePath(); g2.fill();
       g.fillStyle = grey(k * (s > 0 ? 1.06 : 0.88), 0.02 * r());
       g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(l * 0.25, s * w, l * 0.7, s * w * 0.85, l, 0); g.closePath(); g.fill();
     }
     g.strokeStyle = grey(k * 1.18, 0.05); g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, 0); g.lineTo(l * 0.92, 0); g.stroke();
-    g.restore();
+    g.restore(); g2.restore();
   };
   /** One twig with leaves at both sides, and smaller twigs of its own while `depth` lasts. */
   const twig = (x: number, y: number, a: number, len: number, l: number, w: number, step: number, depth: number) => {
@@ -43,59 +56,79 @@ export function foliageTexture(): THREE.DataTexture {
     }
     leaf(x, y, a, l, w, 0.95);
   };
-  /** A spray of twigs fanning out from the bottom middle. */
+  /** A loose cluster of twigs with no outline of its own: ragged at the rim, open here and there. */
   const spray = (col: number, twigs: number, l: number, w: number, step: number) => {
+    const cx = SIZE * (col + 0.5), cy = SIZE * 0.5, main = Array.from({ length: 5 }, () => [r() * 6.283, 0.22 + 0.16 * r()]);
+    for (const [a, d] of main) { g.strokeStyle = grey(0.36, 0.06); g.lineWidth = 6; g.beginPath(); g.moveTo(cx, SIZE * 0.86); g.quadraticCurveTo(cx + 40 * Math.sin(a), cy + 60, cx + Math.cos(a) * d * SIZE, cy + Math.sin(a) * d * SIZE * 0.8); g.stroke(); }
     for (let t = 0; t < twigs; t++) {
-      const a = -Math.PI / 2 + ((t + 0.5) / twigs - 0.5) * 2.7 + (r() - 0.5) * 0.3;
-      twig(SIZE * (col + 0.5), SIZE * 0.80, a, SIZE * (0.40 + 0.24 * r()) * (1 - 0.28 * Math.abs(a + Math.PI / 2)), l, w, step, 1);
+      const a = t * 2.4 + r() * 0.5, d = Math.sqrt((t + 0.5) / twigs) * (0.72 + 0.36 * r()), x = cx + Math.cos(a) * d * SIZE * 0.36, y = cy + Math.sin(a) * d * SIZE * 0.36;
+      // Outwards, and drooping a little.
+      twig(x, y, Math.atan2(y - cy + 90, x - cx) + (r() - 0.5) * 1.5, SIZE * (0.07 + 0.09 * r()), l, w, step, 1);
     }
   };
-  spray(COLUMN.leaf, 7, 47, 17, 30);
-  spray(COLUMN.birch, 7, 32, 13, 23);
+  spray(COLUMN.leaf, 34, 46, 17, 24);
+  spray(COLUMN.birch, 40, 31, 13, 20);
 
+  /** One needle, round, so that it is lit from one side. */
+  const needle = (x: number, y: number, q: number, l: number, wide: number, k: number) => {
+    const u = x + Math.cos(q) * l, v = y + Math.sin(q) * l, t = (r() - 0.5) * 1.5;
+    for (const [to, look] of [[g, grey(k, 0.01)], [g2, facing(t * Math.sin(q), t * Math.cos(q))]] as const) { to.strokeStyle = look; to.lineWidth = wide; to.beginPath(); to.moveTo(x, y); to.lineTo(u, v); to.stroke(); }
+  };
   // A spruce branch seen from above: a stem with side twigs, thick with needles.
   const needles = (x0: number, y0: number, x1: number, y1: number, len: number, density: number, spread: number, k0: number) => {
     const d = Math.hypot(x1 - x0, y1 - y0), a = Math.atan2(y1 - y0, x1 - x0);
     g.strokeStyle = grey(0.36, 0.07); g.lineWidth = 3; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
     for (let i = 0; i < d * density; i++) {
       const t = i / (d * density), x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, s = i % 2 ? 1 : -1, q = a + s * (spread + 0.35 * r()), l = len * (0.75 + 0.4 * r());
-      g.strokeStyle = grey(k0 * (0.72 + 0.5 * r()) + t * 0.12); g.lineWidth = 2.1;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(q) * l, y + Math.sin(q) * l); g.stroke();
+      needle(x, y, q, l, 2.1, k0 * (0.72 + 0.5 * r()) + t * 0.12);
     }
   };
   {
     const x = SIZE * (COLUMN.spruce + 0.5), top = 14, bottom = SIZE - 4;
-    for (let i = 0; i < 26; i++) {
-      const t = i / 26, y = bottom - 14 - t * (bottom - top - 60), l = SIZE * (0.40 * Math.sin(Math.PI * Math.min(1, 0.26 + t * 0.80)) + 0.05);
-      for (const s of [-1, 1]) needles(x, y, x + s * l * (0.9 + 0.15 * r()), y - l * (0.62 + 0.2 * r()), 21, 0.62, 0.75, 0.66);
+    // Side twigs stand apart, so that light comes through between them.
+    for (let i = 0; i < 17; i++) {
+      const t = i / 17, y = bottom - 14 - t * (bottom - top - 60), l = SIZE * (0.40 * Math.sin(Math.PI * Math.min(1, 0.26 + t * 0.80)) + 0.05);
+      for (const s of [-1, 1]) needles(x, y, x + s * l * (0.9 + 0.15 * r()), y - l * (0.42 + 0.45 * r()), 17, 0.66, 0.70, 0.66);
     }
-    needles(x, bottom, x, top, 23, 0.7, 0.7, 0.72);
+    needles(x, bottom, x, top, 18, 0.7, 0.7, 0.72);
   }
-  // Pine shoots: long needles bursting from twig ends.
+  // Pine: a few forked twigs, each ending in brushes of long needles with sky between them.
   {
-    const cx = SIZE * (COLUMN.pine + 0.5);
-    for (let i = 0; i < 74; i++) {
-      const a = r() * 6.283, d = Math.sqrt(r()) * SIZE * 0.33, x = cx + Math.cos(a) * d, y = SIZE / 2 + Math.sin(a) * d, dir = a + (r() - 0.5) * 1.2, k = 0.55 + 0.32 * r();
-      g.strokeStyle = grey(0.4, 0.09); g.lineWidth = 3.5; g.beginPath(); g.moveTo(cx + Math.cos(a) * d * 0.4, SIZE / 2 + Math.sin(a) * d * 0.4); g.lineTo(x, y); g.stroke();
-      for (let n = 0; n < 95; n++) {
-        const back = r() * 62, q = dir + (r() - 0.5) * 2.5, l = 34 + r() * 34, u = x - Math.cos(dir) * back, v = y - Math.sin(dir) * back;
-        g.strokeStyle = grey(k * (0.75 + 0.55 * r()), 0.01); g.lineWidth = 1.7;
-        g.beginPath(); g.moveTo(u, v); g.lineTo(u + Math.cos(q) * l, v + Math.sin(q) * l); g.stroke();
+    const cx = SIZE * (COLUMN.pine + 0.5), cy = SIZE / 2;
+    const shoot = (x: number, y: number, dir: number, len: number) => {
+      const bend = (r() - 0.5) * 0.9, k = 0.58 + 0.24 * r(), n = Math.round(len * 0.26), at = (t: number) => { const a = dir + bend * t; return [x + Math.cos(a) * len * t, y + Math.sin(a) * len * t, a]; };
+      g.strokeStyle = grey(0.42, 0.10); g.lineWidth = 5; g.beginPath(); g.moveTo(x, y); for (let t = 0.1; t <= 1; t += 0.1) g.lineTo(at(t)[0], at(t)[1]); g.stroke();
+      // Older needles stand out from the twig, the youngest point ahead.
+      for (let i = 0; i < n; i++) {
+        const t = 0.12 + 0.88 * (i / n), [u, v, a] = at(t), side = i % 2 ? 1 : -1, open = (1.25 - 0.80 * t ** 2) * (0.35 + 0.8 * r());
+        needle(u, v, a + side * open, (52 + 40 * r()) * (1 - 0.15 * t), 3.3, k * (0.62 + 0.55 * r()) + 0.12 * t);
       }
+    };
+    for (let i = 0; i < 19; i++) {
+      const a = i * 2.4 + (r() - 0.5) * 0.5, d = SIZE * (0.04 + 0.32 * Math.sqrt((i + 0.5) / 19)), x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+      g.strokeStyle = grey(0.38, 0.09); g.lineWidth = 7; g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke();
+      for (const s of [-1.0, 0, 1.0]) shoot(x, y, a + s + (r() - 0.5) * 0.5, SIZE * (0.07 + 0.06 * r()));
     }
   }
   const img = g.getImageData(0, 0, c.width, c.height), d = img.data;
-  // Bark, tiling up the trunk: furrowed plates, and white birch with dark scars.
-  const wave = Array.from({ length: 24 }, () => [5 + Math.floor(r() * 24), Math.floor(r() * 15) - 7, r() * 6.283]);
+  // Bark, tiling up the trunk: furrows, and white birch with dark scars.
+  // Tiling noise: `nu` by `nv` cells round and up the trunk.
+  const field = (nu: number, nv: number) => {
+    const at = Float32Array.from({ length: nu * nv }, r);
+    return (u: number, v: number) => {
+      const x = u * nu, y = v * nv, i = Math.floor(x), j = Math.floor(y), f = x - i, h = y - j, a = f * f * (3 - 2 * f), b = h * h * (3 - 2 * h);
+      const i0 = ((i % nu) + nu) % nu, i1 = (i0 + 1) % nu, j0 = (((j % nv) + nv) % nv) * nu, j1 = ((((j + 1) % nv) + nv) % nv) * nu;
+      return (at[j0 + i0] * (1 - a) + at[j0 + i1] * a) * (1 - b) + (at[j1 + i0] * (1 - a) + at[j1 + i1] * a) * b;
+    };
+  };
+  const [flake, fibre, sand, patch, furrow] = [[60, 26], [260, 30], [420, 420], [5, 3], [34, 7]].map(([a, b]) => field(a, b));
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    const u = (x / SIZE) * 6.2832, v = (y / SIZE) * 6.2832;
-    let n = 0;
-    for (const [a, b, p] of wave) n += Math.sin(a * u * 1.0 + b * v + p + 0.8 * Math.sin(3 * v + p)) / 6;
-    const ridge = 1 - Math.min(1, Math.abs(n) * 1.25), k = 0.80 - 0.42 * ridge ** 3 + 0.10 * Math.sin(n * 3) + (r() - 0.5) * 0.2;
+    const u = x / SIZE, v = y / SIZE;
+    const k = 0.30 + 0.34 * furrow(u, v) + 0.16 * flake(u, v) + (fibre(u, v) - 0.5) * 0.20 + (sand(u, v) - 0.5) * 0.10 + (patch(u, v) - 0.5) * 0.12;
     let o = (y * c.width + COLUMN.bark * SIZE + x) * 4;
-    d[o] = d[o + 1] = d[o + 2] = 255 * Math.max(0.16, k); d[o + 3] = 255;
+    d[o] = d[o + 1] = d[o + 2] = 255 * Math.min(1, Math.max(0.10, k * 1.12)); d[o + 3] = 255;
     o += SIZE * 4;
-    d[o] = d[o + 1] = d[o + 2] = 255 * (0.88 + (r() - 0.5) * 0.08 + n * 0.03); d[o + 3] = 255;
+    d[o] = d[o + 1] = d[o + 2] = 255 * Math.min(1, 0.80 + (fibre(v, u) - 0.5) * 0.12 + (sand(u, v) - 0.5) * 0.10 + (patch(u, v) - 0.5) * 0.22); d[o + 3] = 255;
   }
   for (let i = 0; i < 120; i++) {
     const x = r() * SIZE, y = Math.floor(r() * (SIZE - 28)) + 12, l = 28 + r() * 180, h = 1.5 + r() ** 4 * 26;
@@ -119,5 +152,7 @@ export function foliageTexture(): THREE.DataTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   t.needsUpdate = true;
-  return t;
+  const f = new THREE.CanvasTexture(c2);
+  f.generateMipmaps = true; f.minFilter = THREE.LinearMipmapLinearFilter; f.anisotropy = 4;
+  return { colour: t, facing: f };
 }

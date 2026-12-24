@@ -1,5 +1,5 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
-import type { Bridge, MapData, Stairs } from './data';
+import type { Bridge, Level, MapData, Stairs, Underpass } from './data';
 import { rockRise, rockRoom } from './rock';
 import { WATER } from './surfaces';
 
@@ -19,6 +19,8 @@ const CELL = 2; // metres in the grid of kerb heights
 const isRoad = (s: number) => s === 1 || s === 16;
 
 const ROCK = 9;
+/** Thickness of the walls of an underpass; the same as in tools/map/underpass.py. */
+export const SHELL = 0.35;
 const APPROACH = 5; // metres at each end where a deck lies on the ground
 
 /**
@@ -40,11 +42,33 @@ export function deckHeight(b: Pick<Bridge, 'p'>, x: number, z: number, ground?: 
   return ground + 0.03 + (y - ground - 0.03) * k * k * (3 - 2 * k);
 }
 
+/** A straight passage below an embankment. */
+export class Bore {
+  readonly len: number;
+  /** Direction from mouth a to mouth b. */
+  readonly dx: number; readonly dz: number;
+  constructor(readonly u: Underpass) {
+    const [ax, az] = u.a, [bx, bz] = u.b;
+    this.len = Math.hypot(bx - ax, bz - az); this.dx = (bx - ax) / this.len; this.dz = (bz - az) / this.len;
+  }
+  /** Metres in from mouth a, and to the side of the middle. */
+  local(x: number, z: number): [number, number] {
+    const p = x - this.u.a[0], q = z - this.u.a[1];
+    return [p * this.dx + q * this.dz, -p * this.dz + q * this.dx];
+  }
+  at(s: number, t: number): [number, number] { return [this.u.a[0] + this.dx * s - this.dz * t, this.u.a[1] + this.dz * s + this.dx * t]; }
+  covers(x: number, z: number): boolean {
+    const [s, t] = this.local(x, z);
+    return s >= 0 && s <= this.len && Math.abs(t) <= this.u.w / 2 + SHELL;
+  }
+  floor(x: number, z: number): number { return this.u.a[2] + (this.u.b[2] - this.u.a[2]) * Math.max(0, Math.min(1, this.local(x, z)[0] / this.len)); }
+}
+
 export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'under'>> }) {
     this.half = data.world.half;
     this.room = rockRoom(data.surface, 2 * this.half, ROCK);
     this.boxes = data.world.bridges.map((b) => {
@@ -55,10 +79,13 @@ export class Terrain {
     this.raised = new Map(upper?.h);
     this.upper = (upper?.o ?? []).map((o) => { const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]); return { o, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.flights = stairs;
+    this.bores = (data.world.under ?? []).map((u) => new Bore(u));
     this.kerbs = this.lowerKerbs();
   }
   private upper: { o: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
   private raised: Map<number, number>;
+  /** Passages below embankments. */
+  readonly bores: Bore[];
   /** Outdoor stairs. */
   readonly flights: Stairs[];
   private kerbs: Float32Array;
@@ -92,6 +119,7 @@ export class Terrain {
       }
     };
     for (const e of edges) {
+      if (e.t) continue;
       let was = -1;
       walk(e.p, 0.5, (x, z) => { const now = isRoad(this.surface(x, z)) ? 1 : 0; if (was >= 0 && now !== was) drop(x, z, e.w * 0.4); was = now; });
     }
@@ -106,8 +134,9 @@ export class Terrain {
     return (k[j * n + i] * (1 - a) + k[j * n + i + 1] * a) * (1 - b) + (k[(j + 1) * n + i] * (1 - a) + k[(j + 1) * n + i + 1] * a) * b;
   }
 
-  /** Is this point on ground that ends at a drop? */
-  level(x: number, z: number): 0 | 1 {
+  /** Is this point on ground that ends at a drop, or on what covers an underpass? */
+  level(x: number, z: number): Level {
+    if (this.bores.some((b) => b.covers(x, z))) return 2;
     return this.upper.some((u) => x >= u.x0 && x <= u.x1 && z >= u.z0 && z <= u.z1 && inRing(x, z, u.o)) ? 1 : 0;
   }
 
@@ -124,24 +153,53 @@ export class Terrain {
   ground(x: number, z: number): number { return Math.max(this.survey(x, z, this.level(x, z)) + this.rise(x, z), this.stair(x, z)); }
 
   /** Height of the bare ground, taken from the upper or the lower side at a drop. */
-  side(x: number, z: number, level: 0 | 1): number { return this.survey(x, z, level) + this.rise(x, z); }
+  side(x: number, z: number, level: Level): number { return this.survey(x, z, level) + this.rise(x, z); }
 
   /** The surveyed height. Uses the same triangles as the ground mesh, so wheels touch it exactly. */
-  private survey(x: number, z: number, level: 0 | 1): number {
-    const { heights, size: n, world: { grid } } = this.data;
+  private survey(x: number, z: number, level: Level): number {
+    const { heights, size: n, fine, rough, world: { grid } } = this.data;
     const u = Math.max(0, Math.min(n - 1.001, (x + this.half) / grid));
     const v = Math.max(0, Math.min(n - 1.001, (z + this.half) / grid));
     const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
     const k = j * n + i, up = level ? this.raised : undefined, h = (q: number) => up?.get(q) ?? heights[q];
     const a = h(k), b = h(k + 1), c = h(k + n), d = h(k + n + 1);
-    return fu > fv ? a + fu * (b - a) + fv * (d - b) : a + fv * (c - a) + fu * (d - c);
+    const y = fu > fv ? a + fu * (b - a) + fv * (d - b) : a + fv * (c - a) + fu * (d - c);
+    if (level === 1 || !fine || !rough?.[j * (n - 1) + i]) return y;
+    // Triangles of one metre within those of four.
+    const s = Math.min(3, Math.floor(fu * grid)), t = Math.min(3, Math.floor(fv * grid)), p = fu * grid - s, q = fv * grid - t, m = (n - 1) * grid + 1, o = (j * grid + t) * m + i * grid + s;
+    const add = level === 2 ? (r: number) => this.lid(r) ?? fine[r] / 100 : (r: number) => fine[r] / 100;
+    const e = add(o), f = add(o + 1), g = add(o + m), l = add(o + m + 1);
+    return y + (p > q ? e + p * (f - e) + q * (l - f) : e + q * (g - e) + p * (l - g));
+  }
+
+  /** How far the cover of an underpass lies above the coarse grid at a node of the fine one. */
+  private lid(node: number): number | undefined {
+    if (!this.lids) {
+      const m = (this.data.size - 1) * this.data.world.grid + 1;
+      this.lids = new Map();
+      for (const b of this.bores) for (const [k, y] of b.u.h) this.lids.set(k, y - this.survey((k % m) - this.half, Math.floor(k / m) - this.half, 1));
+    }
+    return this.lids.get(node);
+  }
+  private lids?: Map<number, number>;
+
+  /** Does the ground have a shape finer than the coarse grid in the cell around this point? */
+  isRough(x: number, z: number): boolean {
+    const { rough, size: n, world: { grid } } = this.data, i = Math.floor((x + this.half) / grid), j = Math.floor((z + this.half) / grid);
+    return !!rough && i >= 0 && j >= 0 && i < n - 1 && j < n - 1 && rough[j * (n - 1) + i] === 1;
+  }
+
+  /** The underpass someone at height `y` is in, if any. */
+  bore(x: number, z: number, y: number): Bore | undefined {
+    return this.bores.find((b) => b.covers(x, z) && y < b.u.c - 0.6);
   }
 
   /** Smooth surface normal, written to `out` as x, y, z. */
   normal(x: number, z: number, out: { x: number; y: number; z: number }, level = this.level(x, z)) {
-    let dx = (this.survey(x + 3, z, level) - this.survey(x - 3, z, level)) / 6;
-    let dz = (this.survey(x, z + 3, level) - this.survey(x, z - 3, level)) / 6;
-    if (this.surface(x, z) === ROCK) { dx += (this.rise(x + 0.3, z) - this.rise(x - 0.3, z)) / 0.6; dz += (this.rise(x, z + 0.3) - this.rise(x, z - 0.3)) / 0.6; }
+    const w = this.isRough(x, z) ? 1.1 : 3;
+    let dx = (this.survey(x + w, z, level) - this.survey(x - w, z, level)) / (2 * w);
+    let dz = (this.survey(x, z + w, level) - this.survey(x, z - w, level)) / (2 * w);
+    if (this.surface(x, z) === ROCK) { dx += (this.rise(x + 0.2, z) - this.rise(x - 0.2, z)) / 0.4; dz += (this.rise(x, z + 0.2) - this.rise(x, z - 0.2)) / 0.4; }
     const l = Math.hypot(dx, 1, dz);
     out.x = -dx / l; out.y = 1 / l; out.z = -dz / l;
   }
@@ -156,6 +214,8 @@ export class Terrain {
 
   /** What a rider at height `y` stands on: the deck if they are on it, or the ground below it. */
   ride(x: number, z: number, y: number): number {
+    const bore = this.bore(x, z, y);
+    if (bore) return bore.floor(x, z);
     const deck = this.deck(x, z);
     const here = this.surface(x, z), ground = this.ground(x, z) - (isRoad(here) ? this.sunk(x, z) : 0);
     return deck != null && deck <= y + 1.5 && (deck > ground || here === WATER) ? deck : ground;

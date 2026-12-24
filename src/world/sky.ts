@@ -164,7 +164,13 @@ export class Sky {
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 20), new THREE.ShaderMaterial({
       uniforms: this.domeUniforms, side: THREE.BackSide, depthWrite: false,
       // Drawn at the far plane, so its depth reads as "nothing here".
-      vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999999; }',
+      vertexShader: `varying vec3 vD;
+        #ifdef USE_REVERSED_DEPTH_BUFFER
+          const float FAR = 0.0000001;
+        #else
+          const float FAR = 0.9999999;
+        #endif
+        void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * FAR; }`,
       fragmentShader: `${SKY_LOOKUP} varying vec3 vD; uniform vec3 uSun, uDisc, uBelow, uTint, uMoon; uniform float uStars;
         float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float soft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + 1.0), f.x), f.y); }

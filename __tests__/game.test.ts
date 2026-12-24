@@ -108,7 +108,7 @@ describe('terrain', () => {
 });
 
 describe('walking', () => {
-  const flat = { wet: () => false, onDeck: () => false, ground: () => 0, ride: () => 0, surface: () => 0 } as unknown as Terrain;
+  const flat = { bore: () => null, wet: () => false, onDeck: () => false, ground: () => 0, ride: () => 0, surface: () => 0 } as unknown as Terrain;
   // A house to the east with its wall at x = 5, and a tree in the south.
   const things = new Obstacles({ ...nothing, buildings: [{ p: [[5, -50], [20, -50], [20, 50], [5, 50]], h: 9, f: 3, u: 'home', r: 'flat', y: 1950, m: '' }], trees: [[0, 10, 'leaf', 12], [-3, 10, 'bush', 1]] });
   const go = (w: Walker, p: Partial<Parameters<Walker['update']>[1]>, n = 40) => { for (let i = 0; i < n; i++) w.update(0.05, { ahead: 0, side: 0, run: false, turn: 0, tilt: 0, ...p }); };

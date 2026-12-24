@@ -1,0 +1,129 @@
+"""Rounding of drawn lines and of the corners where surfaces meet.
+
+OpenStreetMap ways are a few points joined by straight lines, and two strips of
+asphalt that cross leave a square corner. Real ones are laid in curves.
+"""
+import math
+from collections import defaultdict
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Polygon
+
+MOST = 1.3  # metres a rounded line may leave the drawn one
+
+
+def bend(a, b, c, radius, room_a, room_c):
+    """Points of a curve that replaces the corner at b, or None if it is nearly straight. The middle one is the curve's middle."""
+    u, v = a - b, c - b
+    lu, lv = np.linalg.norm(u), np.linalg.norm(v)
+    if lu < 0.3 or lv < 0.3:
+        return None
+    turn = math.pi - math.acos(float(np.clip(np.dot(u, v) / lu / lv, -1, 1)))
+    if turn < math.radians(4) or turn > math.radians(165):
+        return None
+    t = min(radius * math.tan(turn / 2), 2 * MOST / math.sin(turn / 2), room_a * lu, room_c * lv)
+    if t < 0.1:
+        return None
+    p, q = b + u / lu * t, b + v / lv * t
+    n = max(1, math.ceil(math.degrees(turn) / 14))
+    k = np.linspace(0, 1, 2 * n + 1)[:, None]
+    return p * (1 - k) ** 2 + 2 * b * k * (1 - k) + q * k ** 2
+
+
+def round_ways(ways, radius, fixed, blocked):
+    """Give each way `line`, its rounded points, and `where`, the index in it of each of its nodes.
+
+    A corner where one way goes on as another is rounded across both. Other ways that end
+    there move their end to the curve. `fixed` nodes stay, and so does what would touch `blocked`.
+    """
+    meets = defaultdict(list)
+    for w in ways:
+        for k, n in enumerate(w["nodes"]):
+            meets[n].append((w, k))
+    curve, moved = {}, {}
+    for n, uses in meets.items():
+        if n in fixed:
+            continue
+        arms = []
+        for w, k in uses:
+            last = len(w["pts"]) - 1
+            arms += [(w, k, k + s, 0.48 if 0 < k + s < last else 0.48) for s in (-1, 1) if 0 <= k + s <= last]
+        if len(arms) < 2:
+            continue
+        # The pair of arms that goes straightest on is the road; it must be one way, or two that are alike.
+        best = None
+        for i in range(len(arms)):
+            for j in range(i + 1, len(arms)):
+                (w, k, o, _), (v, q, r, _) = arms[i], arms[j]
+                if w is not v and (len(arms) > 2 or abs(radius(w) - radius(v)) > 3):
+                    continue
+                a, b, c = w["pts"][o], w["pts"][k], v["pts"][r]
+                la, lc = np.linalg.norm(a - b), np.linalg.norm(c - b)
+                if la < 0.3 or lc < 0.3:
+                    continue
+                straight = -float(np.dot(a - b, c - b)) / la / lc
+                if best is None or straight > best[0]:
+                    best = straight, arms[i], arms[j]
+        if best is None or best[0] < -0.9:
+            continue
+        (w, k, o, _), (v, q, r, _) = best[1:]
+        c = bend(np.array(w["pts"][o], float), np.array(w["pts"][k], float), np.array(v["pts"][r], float), min(radius(w), radius(v)), 0.48, 0.48)
+        if c is None or shapely.intersects_xy(blocked, *c[len(c) // 2]) or blocked.intersects(LineString(c)):
+            continue
+        m = len(c) // 2
+        moved[n] = c[m]
+        curve[id(w), k, o] = c[:m + 1]  # from the arm in to the middle
+        curve[id(v), q, r] = c[m:][::-1]
+    for w in ways:
+        out, where, last = [], [], len(w["pts"]) - 1
+        for k, n in enumerate(w["nodes"]):
+            if k > 0 and (id(w), k, k - 1) in curve:
+                out += list(curve[id(w), k, k - 1][:-1])
+            where.append(len(out))
+            out.append(moved.get(n, np.array(w["pts"][k], float)))
+            if k < last and (id(w), k, k + 1) in curve:
+                out += list(curve[id(w), k, k + 1][::-1][1:])
+        w["line"], w["where"] = np.array(out), where
+
+
+def corners(g, r, keep_out, most=0.75):
+    """The small pieces that round the inner corners of `g` to a radius of about `r`."""
+    closed = g.buffer(r, quad_segs=10).buffer(-r - 0.01, quad_segs=10)
+    shapely.prepare(keep_out)
+    pieces = np.array([p for p in shapely.get_parts(closed.difference(g.buffer(0.005))) if p.geom_type == "Polygon" and 0.05 < p.area < most * r * r])
+    if not len(pieces):
+        return []
+    b = shapely.bounds(pieces)
+    pieces = pieces[(np.maximum(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]) < 2.6 * r) & ~shapely.intersects(keep_out, pieces)]
+    # A corner is open on one side; a filled gap between two strips touches them nearly all round.
+    near = shapely.unary_union(g.buffer(0)) if not g.is_valid else g
+    rims = shapely.get_parts(near.boundary)
+    rims = np.array([LineString(c[i:i + 40]) for q in rims for c in [np.array(q.coords)] for i in range(0, len(c) - 1, 39)])
+    tree = shapely.STRtree(rims)
+    out = []
+    for p in pieces:
+        rim = shapely.union_all(rims[tree.query(p, predicate="dwithin", distance=0.05)]).buffer(0.04)
+        if p.boundary.intersection(rim).length < 0.93 * p.length:
+            out.append(p.buffer(0.03, join_style="mitre"))
+    return out
+
+
+def ease_outline(g, radius, keep_out):
+    """Pieces to add to and to take from the measured area `g` so that its outline bends instead of breaking."""
+    def ring(r):
+        p = np.array(shapely.simplify(r, 0.03).coords)[:-1]
+        if len(p) < 4:
+            return np.array(r.coords)
+        out = []
+        for i in range(len(p)):
+            c = bend(p[i - 1], p[i], p[(i + 1) % len(p)], radius, 0.48, 0.48)
+            out += [p[i]] if c is None else list(c)
+        return np.array(out + out[:1])
+    shapely.prepare(keep_out)
+    eased = [shapely.make_valid(Polygon(ring(p.exterior), [ring(h) for h in p.interiors])) for p in shapely.get_parts(g) if p.geom_type == "Polygon"]
+    eased = shapely.union_all(eased)
+    def pieces(a, b):
+        q = np.array([p for p in shapely.get_parts(a.difference(b)) if p.geom_type == "Polygon" and 0.015 < p.area < 40])
+        return list(q[~shapely.intersects(keep_out, q)]) if len(q) else []
+    return pieces(eased, g), pieces(g, eased)

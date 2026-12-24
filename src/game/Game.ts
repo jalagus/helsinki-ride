@@ -4,6 +4,7 @@ import { buildBuildings, facadeMaterial } from '../world/buildings';
 import type { MapData } from '../world/data';
 import { buildBridges, buildGround, buildShore } from '../world/ground';
 import { Grass } from '../world/grass';
+import { GroundMap } from '../world/groundMap';
 import { Plants } from '../world/plants';
 import { Post, shoreTexture } from '../world/post';
 import { Props } from '../world/props';
@@ -54,10 +55,12 @@ export class Game {
   private post: Post;
   private plants: Plants;
   private grass: Grass;
+  private around: GroundMap;
   private props: Props;
   private facade: THREE.MeshStandardMaterial;
   private surfaces: SurfaceUniforms;
   private bike = new BikeModel();
+  private afoot = this.bike.afoot();
   private view: Camera = 'behind';
   private eye = new THREE.Vector3();
   private look = new THREE.Vector3();
@@ -79,31 +82,33 @@ export class Game {
   readonly pace: Pace = { ahead: 0, side: 0, run: false, turn: 0, tilt: 0 };
 
   constructor(private canvas: HTMLCanvasElement, readonly data: MapData, settings: Settings) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.NoToneMapping; // done at the end, in Post
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.terrain = new Terrain(data);
     const stones = scatterBoulders(data.world, this.terrain);
-    this.obstacles = new Obstacles(data.world, stones);
+    this.obstacles = new Obstacles(data.world, stones, this.terrain.bores);
     this.graph = new RoadGraph(data.world);
     this.rider = new Rider(this.terrain, this.graph, this.obstacles);
     this.walker = new Walker(this.terrain, this.obstacles, data.world.piers);
     this.sky = new Sky(this.scene, this.renderer);
     const noise = noiseTexture();
     this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), this.sky.dir);
-    const ground = groundMaterial(noise, this.surfaces);
+    const land = new THREE.Group();
+    this.around = new GroundMap(land);
+    const ground = groundMaterial(noise, this.surfaces, this.around.uniforms);
     this.facade = facadeMaterial(noise, this.surfaces);
     this.post = new Post(this.renderer, this.sky, noise, shoreTexture(data.surface, data.world.half, WATER), data.world.half);
-    this.plants = new Plants(data.world, this.terrain, this.renderer);
+    this.plants = new Plants(data.world, this.terrain, this.renderer, this.surfaces);
     this.props = new Props(data.world, this.terrain, noise, ground);
     this.boulders = new Boulders(stones, this.terrain, ground);
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
-    const land = buildGround(data, this.terrain, ground);
-    this.grass = new Grass(data, land, noise);
+    land.add(buildGround(data, this.terrain, ground));
+    this.grass = new Grass(data, this.terrain, this.around.uniforms, noise);
     this.scene.add(
       land, this.boulders.group, this.grass.group, buildShore(data, this.terrain, ground), buildBridges(data, this.terrain, ground, rail),
-      buildBuildings(data.world, this.terrain, this.facade), this.plants.group, this.props.group, this.bike.group,
+      buildBuildings(data.world, this.terrain, this.facade), this.plants.group, this.props.group, this.bike.group, this.afoot.group,
     );
     this.lamplight = new Lamplight(data.world, this.terrain);
     this.headlight.position.set(0, 0.95, 0.55); this.headlight.target.position.set(0, 0, 9);
@@ -199,6 +204,7 @@ export class Game {
     Object.assign(this.keys, { pedal: false, sprint: false, cruise: false, left: false, right: false, brake: false });
     if (!on) this.link?.setGrade(0);
     this.bike.park(!on);
+    this.afoot.group.visible = !on;
     this.bike.showRider(on && this.view !== 'saddle');
   }
 
@@ -269,7 +275,7 @@ export class Game {
     this.draw();
   };
 
-  private draw() { this.post.render(this.scene, this.camera, this.clock, this.bike.group); }
+  private draw() { this.post.render(this.scene, this.camera, this.clock, this.walking ? this.afoot.group : this.bike.group); }
 
   /** Advance the ride and the view. Public so a test can run it without waiting for frames. */
   step(dt: number) {
@@ -284,11 +290,13 @@ export class Game {
       const perKg = moving ? this.power / this.rider.riderKg : 0;
       this.standing = moving && this.cadence > 30 && perKg > (this.standing ? 4.2 : 5.2);
       this.bike.update(dt, { hard: Math.max(0, Math.min(1, (perKg - 1.2) / 4)), stand: this.standing, speed: moving ? r.speed : 0, cadence: moving ? this.cadence : 0, lean: this.walking ? 0.16 : r.lean, pitch: Math.atan(r.grade / 100), steer: this.walking ? 0.25 : Math.max(-0.5, Math.min(0.5, r.lean * 0.35 - (r.follow ? 0 : r.steer * 0.25))) });
+      if (this.walking) this.afoot.update(dt, this.walker, (x, z) => this.terrain.ride(x, z, this.walker.y));
       this.place(dt);
     }
     this.plants.time.value = this.grass.time.value = this.clock;
     this.plants.update(this.camera.position);
-    this.grass.update(this.camera.position, this.renderer);
+    this.around.update(this.camera.position, this.renderer);
+    this.grass.update(this.camera.position);
     this.props.update(this.camera.position.x, this.camera.position.z);
     this.boulders.update(this.camera.position.x, this.camera.position.z);
     this.camera.updateMatrixWorld();
@@ -320,23 +328,28 @@ export class Game {
   private from: { at: THREE.Vector3; turn: THREE.Quaternion; fov: number; left: number } | null = null;
 
   private place(dt: number) {
-    const c = this.camera, f = this.from;
+    const c = this.camera, f = this.from, eyes = new THREE.Vector3();
     let fov = 58;
     if (this.walking) {
       const w = this.walker, flat = Math.cos(w.tilt);
       fov = 66;
-      c.position.set(w.x, w.y + EYE, w.z);
+      // Bending the neck moves the eyes forwards and down.
+      const s = Math.sin(w.heading), k = Math.cos(w.heading), on = 0.17 * Math.max(0, -Math.sin(w.tilt)), x = w.x + s * on, z = w.z + k * on, y = w.y + EYE - on * 0.3;
+      eyes.set(x, y, z); c.position.copy(eyes);
       c.up.set(0, 1, 0);
-      c.lookAt(w.x + Math.sin(w.heading) * flat, w.y + EYE + Math.sin(w.tilt), w.z + Math.cos(w.heading) * flat);
+      c.lookAt(x + s * flat, y + Math.sin(w.tilt), z + k * flat);
     } else this.chase(dt);
     if (f) {
       f.left -= dt / 0.7;
       if (f.left <= 0 || f.at.distanceTo(c.position) > 25) this.from = null;
       else {
         const k = f.left * f.left * (3 - 2 * f.left);
-        c.position.lerp(f.at, k); c.quaternion.slerp(f.turn, k); fov += (f.fov - fov) * k;
+        // Down over the shoulder and helmet, not through them.
+        const over = this.walking ? Math.min(0.9, 0.17 * f.at.distanceTo(c.position)) * Math.sin(Math.PI * f.left) ** 2 : 0;
+        c.position.lerp(f.at, k); c.position.y += over; c.quaternion.slerp(f.turn, k); fov += (f.fov - fov) * k;
       }
     }
+    if (this.walking) this.afoot.showHead(c.position.distanceTo(eyes) > 0.42);
     if (Math.abs(c.fov - fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
   }
 
@@ -362,7 +375,11 @@ export class Game {
       eye.set(r.x - s * back, r.y + up - (r.grade / 100) * back * 0.6, r.z - c * back);
       look.set(r.x + s * 5, r.y + 1.05 + r.grade * 0.03, r.z + c * 5);
     }
-    if (this.mode !== 'menu') eye.y = Math.max(eye.y, this.terrain.ground(eye.x, eye.z) + 0.5);
+    if (this.mode !== 'menu') {
+      eye.y = Math.max(eye.y, this.terrain.ride(eye.x, eye.z, r.y) + 0.5);
+      const bore = this.terrain.bore(eye.x, eye.z, r.y);
+      if (bore) eye.y = Math.min(eye.y, bore.u.c - 0.25);
+    }
     // Follow the position tightly but let the direction trail, which reads as smooth steering.
     const k = this.cut ? 1 : 1 - Math.exp(-dt * quick);
     this.moved.set(r.x, r.y, r.z).sub(this.was);

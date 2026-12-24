@@ -67,6 +67,7 @@ class RingShadow extends SunLightShadow {
       const c = s._cameras[i];
       c.position.copy(centre.applyMatrix4(turn)); c.quaternion.setFromRotationMatrix(turn);
       c.left = c.bottom = -r; c.right = c.top = r; c.near = 0.5; c.far = ceiling - low + 1;
+      (c as unknown as { _reversedDepth: boolean })._reversedDepth = view.reversedDepth;
       c.updateProjectionMatrix(); c.updateMatrixWorld();
       s._viewports[i].set((i % 2) + inset, Math.floor(i / 2) + inset, 1 - 2 * inset, 1 - 2 * inset);
       s._updateMatrix(c, s._matrices[i], s._frustums[i], s._viewports[i]);

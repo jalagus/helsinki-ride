@@ -14,8 +14,10 @@ THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace('g
 
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const DEPTH = `
-  varying vec2 vUv; uniform sampler2D uDepth; uniform vec2 uClip, uTan;
-  float linear(float d) { return uClip.x * uClip.y / (uClip.y - d * (uClip.y - uClip.x)); }
+  varying vec2 vUv; uniform sampler2D uDepth; uniform vec3 uClip; uniform vec2 uTan;
+  float linear(float d) { return uClip.x / (uClip.y + d * uClip.z); }
+  // The sky is drawn at the far plane.
+  const float SKY = 8200.0;
   float depthAt(vec2 uv) { return linear(textureLod(uDepth, uv, 0.0).r); }
   vec3 viewAt(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * uTan * z, -z); }
   uniform float uFrame;
@@ -75,7 +77,7 @@ const OCCLUSION = `${DEPTH}
     float shaft = 0.0;
     if (uShafts > 0.0 && uSunScreen.z > 0.0) {
       vec2 step_ = (uSunScreen.xy - vUv) / 20.0, uv = vUv + step_ * jitter;
-      for (int i = 0; i < 20; i++, uv += step_) shaft += (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 0.35 : step(0.99999, textureLod(uDepth, uv, 0.0).r);
+      for (int i = 0; i < 20; i++, uv += step_) shaft += (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 0.35 : step(SKY, depthAt(uv));
       shaft /= 20.0;
     }
     gl_FragColor = vec4(open, shaft, z, sunny);
@@ -201,7 +203,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
     float dist = z * len;
     vec4 open = texture2D(uOpen, vUv);
     vec4 own = texture2D(uColour, vUv); vec3 c = own.rgb;
-    bool sky = raw > 0.99999;
+    bool sky = z > SKY;
     if (!sky) {
       // Shade the sky's part of the light by how open the place is, and the sun's part by what is close by.
       float bright = clamp(dot(c, vec3(0.3, 0.5, 0.2)) * 0.8, 0.0, 1.0), sunlit = max(1.0 - own.a, bright * 0.55), ao = open.r;
@@ -284,7 +286,7 @@ const FINISH = `varying vec2 vUv; uniform sampler2D uImage, uBloom; uniform vec2
     c = max(mix(vec3(l), c, 1.20), 0.0);
     c *= 1.05 * pow(l + 1e-4, 0.09);
     vec3 g = pow(c, vec3(0.4545));
-    g = mix(g, g * g * (3.0 - 2.0 * g), 0.62);
+    g = mix(g, g * g * (3.0 - 2.0 * g), 0.70);
     // Cool shadows, warm highlights.
     float k = dot(g, vec3(0.333));
     return g * mix(vec3(0.965, 0.997, 1.045), vec3(1.004, 1.0, 0.992), smoothstep(0.1, 0.8, k));
@@ -319,7 +321,7 @@ export class Post {
   private bloom = Array.from({ length: 6 }, () => target());
   private black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   private white = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
-  private lens = { uFrame: { value: 0 }, uDepth: { value: null as THREE.Texture | null }, uClip: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2() } };
+  private lens = { uFrame: { value: 0 }, uDepth: { value: null as THREE.Texture | null }, uClip: { value: new THREE.Vector3() }, uTan: { value: new THREE.Vector2() } };
   private occlusion = pass(OCCLUSION, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uSunScreen: { value: new THREE.Vector3() }, uShafts: { value: 0 }, uSunView: { value: new THREE.Vector3() }, uLens: { value: new THREE.Matrix4() } });
   private bounce = pass(BOUNCE, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uColour: { value: null } });
   private spread = pass(SPREAD, { uImage: { value: null }, uStep: { value: new THREE.Vector2() } });
@@ -348,7 +350,8 @@ export class Post {
   }
 
   private attachDepth() {
-    this.scene.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
+    // Floats that run from 1 near to 0 far keep millimetres apart at any distance; signs and windows lie that close to their walls.
+    this.scene.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
     this.lens.uDepth.value = this.scene.depthTexture;
   }
 
@@ -395,7 +398,8 @@ export class Post {
     r.autoClear = false;
 
     const tan = Math.tan((camera.fov * Math.PI) / 360);
-    this.lens.uClip.value.set(camera.near, camera.far);
+    const n = camera.near, away = camera.far;
+    if (this.renderer.capabilities.reversedDepthBuffer) this.lens.uClip.value.set(n * away, n, away - n); else this.lens.uClip.value.set(n * away, away, n - away);
     this.lens.uTan.value.set(tan * camera.aspect, tan);
     const sun = new THREE.Vector3().copy(sky.dir).multiplyScalar(1000).add(camera.position).project(camera);
     const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).dot(sky.dir);

@@ -53,7 +53,7 @@ export class Rider {
     this.offNow = keepRight(this.route.edge);
     this.x = p.x; this.z = p.z; this.heading = Math.atan2(p.dx, p.dz);
     const d = this.route.edge.d != null ? this.terrain.deck(p.x, p.z) : null;
-    this.y = d ?? this.terrain.ground(p.x, p.z);
+    this.y = this.route.edge.t ? this.terrain.ride(p.x, p.z, -9) : d ?? this.terrain.ground(p.x, p.z);
     this.speed = this.lean = this.grade = this.steer = 0;
     this.peak = this.y;
   }
@@ -84,7 +84,7 @@ export class Rider {
   update(dt: number, c: Controls) {
     if (dt <= 0) return;
     const cls = this.terrain.surface(this.x, this.z);
-    const onDeck = Math.abs(this.y - this.terrain.ground(this.x, this.z)) > 0.6;
+    const onDeck = !!this.terrain.bore(this.x, this.z, this.y) || Math.abs(this.y - this.terrain.ground(this.x, this.z)) > 0.6;
     const drag = this.follow || onDeck || cls === WATER ? 1 : DRAG[cls & ~SOLID] ?? 1;
     this.speed = nextSpeed(this.speed, c.powerW, this.grade, c.brake, dt, this.riderKg, drag);
     const step = this.speed * dt, before = this.heading;
@@ -133,7 +133,7 @@ export class Rider {
   private clearSide(usual: number) {
     if (this.terrain.onDeck(this.x, this.z, this.y)) return usual;
     for (let off = usual; off > -usual; off -= 0.3) {
-      if (![0, 2.5, 5].some((d) => { const p = this.route.sample(d, () => off); return this.obstacles.push(p.x, p.z, WIDE, this.shove); })) return off;
+      if (![0, 2.5, 5].some((d) => { const p = this.route.sample(d, () => off); return this.obstacles.push(p.x, p.z, WIDE, this.shove, this.y); })) return off;
     }
     return usual;
   }
@@ -148,7 +148,7 @@ export class Rider {
       left = 0;
       for (const at of [WHEEL, -WHEEL]) {
         const s = Math.sin(this.heading), c = Math.cos(this.heading);
-        if (!this.obstacles.push(this.x + s * at, this.z + c * at, WIDE, p)) continue;
+        if (!this.obstacles.push(this.x + s * at, this.z + c * at, WIDE, p, this.y)) continue;
         left = Math.max(left, Math.hypot(p.x, p.z));
         if (i === tries) continue;
         this.x += p.x; this.z += p.z;

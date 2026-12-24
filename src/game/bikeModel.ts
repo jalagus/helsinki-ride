@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUMP } from '../world/surfaces';
+import { Pedestrian } from './pedestrian';
 import { Body, posture, CRANK, CRANK_LEN, type Part } from './body';
 import { melt, rod, sculpt } from './sculpt';
 
@@ -110,6 +111,7 @@ function helmetShell() {
 }
 
 export class BikeModel {
+  private looks: Record<Part, THREE.Material>;
   readonly group = new THREE.Group();
   private tilt = new THREE.Group();
   private wheels: THREE.Object3D[] = [];
@@ -238,6 +240,7 @@ export class BikeModel {
     // Rider.
     const before = this.tilt.children.length, looks: Record<Part, THREE.Material> = { jersey: this.jersey, bib: black, skin, sock: white, glove: black, upper: shoes, sole: carbon };
     this.body = new Body((part) => looks[part]);
+    this.looks = looks;
     this.tilt.add(this.body.group);
     // Head gear moves with the head; positions are the body's own.
     this.body.wear(this.upper);
@@ -248,6 +251,9 @@ export class BikeModel {
 for (const e of [-1, 1]) for (const from of [V(e * 0.082, 1.612, 0.262), V(e * 0.084, 1.605, 0.190)]) add(mergeGeometries([tube(from, V(e * 0.0745, 1.540, 0.246), 0.0022), tube(V(e * 0.0745, 1.540, 0.246), V(e * 0.040, 1.496, 0.264), 0.0022), tube(V(e * 0.040, 1.496, 0.264), V(0, 1.484, 0.272), 0.0022)])!, dark, this.upper);
     this.rider = this.tilt.children.slice(before);
   }
+
+  /** The same person off the bike. */
+  afoot(): Pedestrian { return new Pedestrian(this.body, this.looks, this.upper); }
 
   setJersey(colour: string) { this.jersey.color.set(colour); }
   /** Hide the rider's body for the view from the saddle. */

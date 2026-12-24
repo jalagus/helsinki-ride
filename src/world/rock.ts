@@ -8,16 +8,38 @@ export function noise2(x: number, z: number, s: number): number {
   return (hash(i, j, s) * (1 - u) + hash(i + 1, j, s) * u) * (1 - v) + (hash(i, j + 1, s) * (1 - u) + hash(i + 1, j + 1, s) * u) * v;
 }
 
-/** Height in metres above the survey at a point `room` metres in from the rock's edge. */
+/** One of the loose cells that the rock is split into: its number, how near its edge the point is, and where the point is in it. */
+function cell(x: number, z: number, s: number) {
+  const i = Math.floor(x), j = Math.floor(z);
+  let d0 = 9, d1 = 9, ci = 0, cj = 0, cx = 0, cz = 0;
+  for (let q = j - 1; q <= j + 1; q++) for (let p = i - 1; p <= i + 1; p++) {
+    const px = p + 0.12 + 0.76 * hash(p, q, s), pz = q + 0.12 + 0.76 * hash(p, q, s + 1), d = Math.hypot(px - x, pz - z);
+    if (d < d0) { d1 = d0; d0 = d; ci = p; cj = q; cx = px; cz = pz; } else if (d < d1) d1 = d;
+  }
+  return { gap: d1 - d0, dx: x - cx, dz: z - cz, of: (n: number) => hash(ci, cj, s + n) };
+}
+const clamp = (v: number) => Math.min(1, Math.max(0, v));
+/** From 0 at an edge to 1 inside, rising like the shoulder of a dome. */
+const shoulder = (t: number) => 1 - (1 - clamp(t)) ** 3;
+
+/**
+ * Height in metres above the survey at a point `room` metres in from the rock's edge.
+ * Whalebacks worn smooth by the ice, split by deep clefts, with a side broken off here and there.
+ */
 export function rockRise(x: number, z: number, room: number): number {
   if (room <= 0) return 0;
   // Everything leans the same way, as the ice left it.
-  const u = x * 0.82 + z * 0.57, v = z * 0.82 - x * 0.57, bend = noise2(u / 9, v / 9, 1) * 2.4;
-  const swell = noise2(u / 7.5 + bend, v / 4.6, 2);
-  // Broad steps with worn edges.
-  const stair = swell * 4.2 + 0.5 * noise2(u / 1.9, v / 1.4, 3), k = Math.floor(stair), t = stair - k, ledge = (k + ease(Math.min(1, Math.max(0, (t - 0.55) / 0.45)))) / 4.2;
-  const bumps = noise2(u / 1.7, v / 1.1, 4) - 0.5, small = noise2(u / 0.7, v / 0.55, 5) - 0.5;
-  return ease(Math.min(1, room / 3.5)) * (0.85 * ledge + 0.22 * bumps) + Math.min(1, room / 1.2) * 0.07 * small;
+  const u = x * 0.82 + z * 0.57 + 1.6 * (noise2(x / 5, z / 5, 14) - 0.5), v = z * 0.82 - x * 0.57 + 1.6 * (noise2(x / 5, z / 5, 15) - 0.5);
+  const back = cell(u / 8.5, v / 5.5, 20), split = 0.25 + 0.75 * ease(clamp(back.of(5) * 1.6 - 0.2));
+  let y = (0.35 + 1.15 * back.of(2)) * shoulder(back.gap / 0.30) * split + (0.75 + 0.5 * back.of(2)) * (1 - split);
+  // The far side of some was plucked away along a joint: a straight wall and a shelf below it.
+  const way = 0.5 + (back.of(3) - 0.5) * 1.2, over = back.dx * Math.cos(way) + back.dz * Math.sin(way) - 0.12 - 0.2 * back.of(4);
+  if (back.of(6) > 0.35) y -= clamp(over / 0.10) * (0.45 + 0.75 * back.of(7)) * Math.min(1, y);
+  // Lesser joints: slabs a step above or below each other.
+  const slab = cell(u / 3.1, v / 2.1, 30), some = ease(clamp(noise2(u / 11, v / 9, 9) * 2.6 - 0.75));
+  y += some * ((slab.of(2) - 0.5) * 0.55 + slab.dx * (slab.of(3) - 0.5) * 0.5 + slab.dz * (slab.of(4) - 0.5) * 0.5 - 0.22 * clamp(1 - slab.gap / 0.09));
+  y += 0.16 * (noise2(u / 2.4, v / 1.3, 3) - 0.5) + 0.05 * (noise2(u / 0.8, v / 0.6, 4) - 0.5);
+  return Math.max(0.02, y) * shoulder(room / 1.5);
 }
 
 /** Metres from every rock cell of the surface grid to the nearest other surface, in steps of 0.05 m. */
@@ -63,4 +85,53 @@ export function refine(points: number[], tris: number[], most: number): number[]
     if (!split) break;
   }
   return tris;
+}
+
+/**
+ * Cut the triangles in cells of the coarse grid for which `rough` holds along the triangles of the 1 m grid,
+ * so that corners lie on every bend of the fine ground. Every triangle lies within one coarse cell.
+ */
+export function cutFine(xz: number[], idx: number[], rough: (x: number, z: number) => boolean, half: number, grid: number): { xz: number[]; idx: number[] } {
+  const out: number[] = [], known = new Map<number, number>();
+  const point = (x: number, z: number) => {
+    const key = Math.round((x + half) * 1000) * 4194304 + Math.round((z + half) * 1000);
+    let k = known.get(key);
+    if (k == null) { k = xz.length / 2; xz.push(x, z); known.set(key, k); }
+    return k;
+  };
+  type Poly = number[];
+  /** The part of a convex outline on each side of a line where `f` is 0. */
+  const cut = (p: Poly, f: (x: number, z: number) => number, low: Poly, high: Poly) => {
+    for (let i = 0; i < p.length; i += 2) {
+      const j = (i + 2) % p.length, a = f(p[i], p[i + 1]), b = f(p[j], p[j + 1]);
+      if (a <= 1e-6) low.push(p[i], p[i + 1]);
+      if (a >= -1e-6) high.push(p[i], p[i + 1]);
+      if ((a < -1e-6 && b > 1e-6) || (a > 1e-6 && b < -1e-6)) { const t = a / (a - b), x = p[i] + (p[j] - p[i]) * t, z = p[i + 1] + (p[j + 1] - p[i + 1]) * t; low.push(x, z); high.push(x, z); }
+    }
+  };
+  const split = (list: Poly[], at: (x: number, z: number) => number) => {
+    const done: Poly[] = [];
+    for (let p of list) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < p.length; i += 2) { const v = at(p[i], p[i + 1]); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      for (let k = Math.floor(lo + 1e-6) + 1; k < hi - 1e-6; k++) { const low: Poly = [], high: Poly = []; cut(p, (x, z) => at(x, z) - k, low, high); if (low.length > 5) done.push(low); p = high; }
+      if (p.length > 5) done.push(p);
+    }
+    return done;
+  };
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [idx[t] * 2, idx[t + 1] * 2, idx[t + 2] * 2], mx = (xz[a] + xz[b] + xz[c]) / 3, mz = (xz[a + 1] + xz[b + 1] + xz[c + 1]) / 3;
+    if (!rough(mx, mz)) { out.push(idx[t], idx[t + 1], idx[t + 2]); continue; }
+    const size = Math.abs((xz[b] - xz[a]) * (xz[c + 1] - xz[a + 1]) - (xz[b + 1] - xz[a + 1]) * (xz[c] - xz[a]));
+    if (size > grid * grid - 1e-6) {
+      // A whole half of a cell: the same sixteen pieces every time.
+      const at = (i: number, j: number) => point(xz[a] + ((xz[b] - xz[a]) * i + (xz[c] - xz[a]) * j) / grid, xz[a + 1] + ((xz[b + 1] - xz[a + 1]) * i + (xz[c + 1] - xz[a + 1]) * j) / grid);
+      for (let j = 0; j < grid; j++) for (let i = 0; i + j < grid; i++) { out.push(at(i, j), at(i + 1, j), at(i, j + 1)); if (i + j < grid - 1) out.push(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)); }
+      continue;
+    }
+    let list: Poly[] = [[xz[a], xz[a + 1], xz[b], xz[b + 1], xz[c], xz[c + 1]]];
+    list = split(split(split(list, (x) => x + half), (_, z) => z + half), (x, z) => x - z);
+    for (const p of list) { const f = point(p[0], p[1]); for (let i = 2; i + 3 < p.length; i += 2) { const g = point(p[i], p[i + 1]), h = point(p[i + 2], p[i + 3]); if (f !== g && g !== h && f !== h) out.push(f, g, h); } }
+  }
+  return { xz, idx: out };
 }

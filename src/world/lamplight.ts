@@ -4,9 +4,12 @@
 import * as THREE from 'three';
 import type { World } from './data';
 import type { Terrain } from './terrain';
+import { LAMPS } from './underpass';
 
 const STEP = 2, REACH = 26, HEIGHT = 5.6; // metres
-const PARS = 'uniform sampler2D uLampMap; uniform float uLampOn, uLampHalf;';
+/** How many underpasses the shaders look through. */
+export const BORES = 6;
+const PARS = `uniform sampler2D uLampMap; uniform float uLampOn, uLampHalf; uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
 const LIGHT = `
   if (uLampOn > 0.001) {
     // Out of view space: a vector times a rotation is the same as its inverse times the vector.
@@ -16,7 +19,32 @@ const LIGHT = `
     float lampE = lampM.b * lampM.b * (0.12 + 0.88 * max(dot(lampN, normalize(lampL + vec3(0.0, 0.01, 0.0))), 0.0)) * smoothstep(-2.5, 0.5, lampL.y);
     reflectedLight.directDiffuse += material.diffuseColor * vec3(1.0, 0.66, 0.36) * lampE * uLampOn;
   }
-  #include <lights_fragment_end>`;
+  #include <lights_fragment_end>
+  {
+    // Inside an underpass little of the sky is left, and lamps on the ceiling burn all day.
+    vec3 w = cameraPosition - vViewPosition * mat3(viewMatrix), n = normalize(normal * mat3(viewMatrix));
+    for (int i = 0; i < ${BORES}; i++) {
+      vec4 a = uBoreAt[i], b = uBoreSize[i]; vec2 d = w.xz - a.xy; vec2 q = vec2(dot(d, a.zw), dot(d, vec2(-a.w, a.z)));
+      if (b.x < 0.5 || w.y > b.z + 0.03 || w.y < b.w - 0.2 || abs(q.y) > b.y + 0.05 || q.x < -0.5 || q.x > b.x + 0.5) continue;
+      float in_ = max(min(q.x, b.x - q.x), 0.0), sky = 0.07 + 0.66 * exp(-in_ / 2.6);
+      reflectedLight.indirectDiffuse *= sky; reflectedLight.indirectSpecular *= sky;
+      float s = mod(q.x, ${LAMPS.toFixed(1)}) - ${(LAMPS / 2).toFixed(1)}; vec3 along = vec3(a.z, 0.0, a.w), to = along * -s + vec3(-a.w, 0.0, a.z) * -q.y + vec3(0.0, b.z - 0.12 - w.y, 0.0);
+      float near = dot(to, to), e = (0.14 + 0.86 * max(dot(n, to / sqrt(near)), 0.0)) * 7.0 / (near + 0.9) * smoothstep(-0.5, 0.6, in_) * mix(1.0, 0.24, uLampOn);
+      reflectedLight.directDiffuse += material.diffuseColor * vec3(1.0, 0.86, 0.66) * e;
+      if (abs(q.y) < 0.10 && abs(s) < 0.62 && w.y > b.z - 0.10) reflectedLight.directDiffuse += vec3(1.0, 0.88, 0.70) * 5.0 * mix(1.0, 0.3, uLampOn);
+      break;
+    }
+  }`;
+
+/** Where the underpasses are, for shaders: mouth and direction, then length, half width, ceiling and floor. */
+export const boreUniforms = (terrain: Terrain) => {
+  const list = Array.from({ length: BORES }, (_, i) => terrain.bores[i]);
+  return {
+    uBoreAt: { value: list.map((b) => (b ? new THREE.Vector4(b.u.a[0], b.u.a[1], b.dx, b.dz) : new THREE.Vector4())) },
+    uBoreSize: { value: list.map((b) => (b ? new THREE.Vector4(b.len, b.u.w / 2, b.u.c, Math.min(b.u.a[2], b.u.b[2])) : new THREE.Vector4())) },
+  };
+};
+export const BORE_PARS = `uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
 
 export class Lamplight {
   private uniforms;
@@ -42,7 +70,8 @@ export class Lamplight {
     const map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
     map.minFilter = map.magFilter = THREE.LinearFilter;
     map.needsUpdate = true;
-    this.uniforms = { uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half } };
+    this.uniforms = { uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half },
+      ...boreUniforms(terrain) };
   }
 
   set power(on: number) { this.uniforms.uLampOn.value = on; }

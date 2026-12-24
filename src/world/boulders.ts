@@ -7,13 +7,14 @@ import type { Terrain } from './terrain';
 
 /** Where the middle stands, half its size across, a turn, and which shape. */
 export interface Boulder { x: number; z: number; r: number; turn: number; shape: number }
-const SHAPES = 6, ROCK = SURFACES.indexOf('rock'), WILD = new Set([ROCK, SURFACES.indexOf('forest'), SURFACES.indexOf('meadow')]);
+const HARD = 46; // how sharp the edges of a stone are
+const ROUND = 6, SHAPES = 14, ROCK = SURFACES.indexOf('rock'), WILD = new Set([ROCK, SURFACES.indexOf('forest'), SURFACES.indexOf('meadow')]);
 
 export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
   let seed = 77;
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const out: Boulder[] = [];
-  const add = (x: number, z: number, r: number) => out.push({ x, z, r, turn: rand() * 6.283, shape: Math.floor(rand() * SHAPES) });
+  const add = (x: number, z: number, r: number, split = rand() < 0.3) => out.push({ x, z, r, turn: rand() * 6.283, shape: split ? ROUND + Math.floor(rand() * (SHAPES - ROUND)) : Math.floor(rand() * ROUND) });
   const wild = (x: number, z: number, r: number) => [0, 1, 2, 3, 4, 5].every((k) => { const s = terrain.surface(x + Math.cos(k * 1.047) * r, z + Math.sin(k * 1.047) * r); return s === WATER || WILD.has(s); });
   // Natural shores: a broken line of stones, some of them in the water.
   for (const ring of world.shore) for (let i = 1; i < ring.length; i++) {
@@ -32,6 +33,27 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
     add(x, z, r);
     for (let q = 0; q < 3; q++) if (rand() < 0.45) { const a = rand() * 6.283, d = r * (1.3 + rand()), u = x + Math.cos(a) * d, w = z + Math.sin(a) * d; if (WILD.has(terrain.surface(u, w))) add(u, w, r * (0.25 + 0.3 * rand())); }
   }
+  // Blocks split off by frost lie in heaps under steep rock, one heap to a place.
+  const heaps = new Set<string>();
+  for (let k = 0; k < 110000; k++) {
+    // Most of all on Kotkavuori, where the heaps are a sight of their own.
+    const hill = k > 90000, x = hill ? 270 + (rand() * 2 - 1) * 170 : (rand() * 2 - 1) * h, z = hill ? -640 + (rand() * 2 - 1) * 120 : (rand() * 2 - 1) * h;
+    if (!WILD.has(terrain.surface(x, z))) continue;
+    const y = terrain.ground(x, z);
+    let up = 0, a = 0;
+    for (let q = 0; q < 6; q++) { const b = q * 1.047, d = terrain.surface(x + Math.cos(b) * 2.6, z + Math.sin(b) * 2.6) === ROCK ? terrain.ground(x + Math.cos(b) * 2.6, z + Math.sin(b) * 2.6) - y : 0; if (d > up) { up = d; a = b; } }
+    if (up < (hill ? 0.95 : 1.15) || rand() > (up - 0.8) * 0.8 || !wild(x, z, 2)) continue;
+    const place = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
+    if (heaps.has(place)) continue;
+    heaps.add(place);
+    const here: [number, number, number][] = [];
+    // Largest at the wall, lesser ones further down.
+    for (let q = 0, n = 3 + Math.floor(rand() * 6); q < n; q++) {
+      const b = a + Math.PI + (rand() - 0.5) * 2.6, d = q * (0.45 + 0.45 * rand()), r = Math.min(1.5, 0.40 + 0.60 * up * rand()) * (1 - q * 0.09), u = x + Math.cos(b) * d, w = z + Math.sin(b) * d;
+      if (!WILD.has(terrain.surface(u, w)) || here.some(([a1, b1, c1]) => Math.hypot(u - a1, w - b1) < 0.72 * (r + c1))) continue;
+      here.push([u, w, r]); add(u, w, r, true);
+    }
+  }
   // Nothing on or beside a way that someone rides.
   const taken = new Set<string>(), key = (x: number, z: number) => `${Math.floor(x / 3)},${Math.floor(z / 3)}`;
   for (const e of world.edges) for (let i = 1; i < e.p.length; i++) {
@@ -45,19 +67,26 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
 function stone(variant: number): THREE.BufferGeometry {
   let seed = 991 * (variant + 1);
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 5).deleteAttribute('normal').deleteAttribute('uv')), p = g.attributes.position, v = new THREE.Vector3();
-  const cuts = Array.from({ length: 11 }, () => ({ n: new THREE.Vector3(rand() * 2 - 1, rand() * 1.6 - 0.6, rand() * 2 - 1).normalize(), d: 0.58 + 0.3 * rand() }));
-  const waves = Array.from({ length: 9 }, (_, i) => ({ k: new THREE.Vector3(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).normalize().multiplyScalar(2.5 + i * 1.7), a: 0.055 / (1 + i * 0.5), f: rand() * 6.28 }));
+  const block = variant >= ROUND, g = mergeVertices(new THREE.IcosahedronGeometry(1, block ? 11 : 6).deleteAttribute('normal').deleteAttribute('uv')), p = g.attributes.position, v = new THREE.Vector3();
+  const cuts = Array.from({ length: 15 }, () => ({ n: new THREE.Vector3(rand() * 2 - 1, rand() * 1.6 - 0.6, rand() * 2 - 1).normalize(), d: 0.55 + 0.33 * rand() }));
+  if (block) {
+    // Three pairs of nearly square joints, and a corner or two knocked off.
+    const size = [0.92, 0.42 + 0.22 * rand(), 0.50 + 0.25 * rand()], lean = () => (rand() - 0.5) * 0.42;
+    cuts.length = 0;
+    for (let i = 0; i < 3; i++) for (const s of [1, -1]) cuts.push({ n: new THREE.Vector3(i === 0 ? s : lean(), i === 1 ? s : lean(), i === 2 ? s : lean()).normalize(), d: size[i] * (0.85 + 0.25 * rand()) });
+    for (let i = 0; i < 3; i++) cuts.push({ n: new THREE.Vector3(rand() * 2 - 1, rand() * 1.4 - 0.4, rand() * 2 - 1).normalize(), d: 0.62 + 0.2 * rand() });
+  }
+  const hard = block ? 90 : HARD, waves = Array.from({ length: 9 }, (_, i) => ({ k: new THREE.Vector3(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).normalize().multiplyScalar(2.5 + i * 1.7), a: (block ? 0.012 : 0.026) / (1 + i * 0.35), f: rand() * 6.28 }));
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
     let r = 1;
-    // A soft minimum, so that the edges between the cuts are rounded.
-    let sum = Math.exp(-14 * r);
-    for (const c of cuts) { const along = v.dot(c.n); if (along > 0.05) sum += Math.exp(-14 * (c.d / along)); }
-    r = -Math.log(sum) / 14;
+    // A nearly hard minimum: split faces that meet in barely worn edges.
+    let sum = Math.exp(-hard * r);
+    for (const c of cuts) { const along = v.dot(c.n); if (along > 0.05) sum += Math.exp(-hard * (c.d / along)); }
+    r = -Math.log(sum) / hard;
     for (const w of waves) r += w.a * Math.sin(v.dot(w.k) + w.f);
     v.multiplyScalar(r);
-    p.setXYZ(i, v.x, v.y * 0.78, v.z);
+    p.setXYZ(i, v.x, v.y * (block ? 1 : 0.78), v.z);
   }
   g.computeVertexNormals();
   g.setAttribute('aClass', new THREE.BufferAttribute(new Uint8Array(p.count).fill(ROCK), 1));
@@ -79,10 +108,10 @@ export class Boulders {
       const [i, j, shape] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(shapes[shape], material, l.length);
       l.forEach((b, n) => {
         const low = terrain.surface(b.x, b.z) === WATER ? -0.15 : terrain.ground(b.x, b.z), wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1));
-        mesh.setMatrixAt(n, m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x) * 0.25, b.turn, Math.cos(b.z) * 0.25)), new THREE.Vector3(b.r * wide, b.r, b.r / wide)));
+        mesh.setMatrixAt(n, m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)));
       });
       const grey = new THREE.Color();
-      l.forEach((b, n) => { const k = 0.42 + 0.3 * Math.abs(Math.sin(b.z * 5.3)); mesh.setColorAt(n, grey.setRGB(k, k * 0.97, k * 0.94)); });
+      l.forEach((b, n) => { const k = 0.80 + 0.3 * Math.abs(Math.sin(b.z * 5.3)); mesh.setColorAt(n, grey.setRGB(k, k * 0.97, k * 0.94)); });
       mesh.computeBoundingSphere();
       mesh.castShadow = mesh.receiveShadow = true;
       this.chunks.push({ x: (i + 0.5) * CHUNK, z: (j + 0.5) * CHUNK, mesh });

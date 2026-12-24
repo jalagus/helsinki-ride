@@ -1,0 +1,120 @@
+// What lies where around the camera, seen from above: at every point its own
+// surface, the nearest other surface and how far off that is. The ground
+// shader mixes neighbours with it and the grass finds its place by it.
+import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+/** Metres and pixels across: a sharp map close by and a coarse one around it. `step`: metres moved before it is drawn again. */
+const MAPS = [{ span: 128, pixels: 2048, step: 10, jumps: [16, 8, 4, 2, 1, 1] }, { span: 640, pixels: 2048, step: 60, jumps: [4, 2, 1, 1] }] as const;
+const FAR = 2; // metres; borders further away do not matter
+
+/** How far each surface reaches into its neighbours, in metres. 0 keeps a sharp edge. Same order as SURFACES. */
+const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 0, 0.2, 0.9, 0, 0, 0.12];
+
+/** Needs `uNoise`. */
+export const EDGE_GLSL = `
+  uniform sampler2D uNearMap, uFarMap; uniform vec2 uNearAt, uFarAt;
+  const float SOFT[${SOFT.length}] = float[${SOFT.length}](${SOFT.map((v) => v.toFixed(3)).join(', ')});
+  vec4 mapped(sampler2D map, vec2 p, float pixels) {
+    vec2 at = p * pixels - 0.5, f = fract(at); ivec2 i = ivec2(floor(at));
+    float a = texelFetch(map, i, 0).b, b = texelFetch(map, i + ivec2(1, 0), 0).b, c = texelFetch(map, i + ivec2(0, 1), 0).b, d = texelFetch(map, i + ivec2(1, 1), 0).b;
+    vec4 m = texelFetch(map, ivec2(floor(p * pixels)), 0);
+    return vec4(floor(m.r * 255.0 + 0.5) - 1.0, floor(m.g * 255.0 + 0.5) - 1.0, mix(mix(a, b, f.x), mix(c, d, f.x), f.y) * ${FAR.toFixed(1)}, 1.0);
+  }
+  /** Surface at a point, the nearest other one, metres to it; w is 0 outside the maps. */
+  vec4 around(vec2 p) {
+    vec2 q = p - uNearAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[0].span / 2 - 2).toFixed(1)}) return mapped(uNearMap, vec2(q.x, -q.y) / ${MAPS[0].span.toFixed(1)} + 0.5, ${MAPS[0].pixels.toFixed(1)});
+    q = p - uFarAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[1].span / 2 - 4).toFixed(1)}) return mapped(uFarMap, vec2(q.x, -q.y) / ${MAPS[1].span.toFixed(1)} + 0.5, ${MAPS[1].pixels.toFixed(1)});
+    return vec4(-1.0, -1.0, ${FAR.toFixed(1)}, 0.0);
+  }
+  /** Below 0 the neighbour covers this point, above 0 its own surface does. Ragged, and the same seen from both sides. */
+  float border(vec4 m, vec2 p, float relief) {
+    int a = int(m.x), b = int(m.y); if (m.w < 0.5 || a < 0 || b < 0 || a > ${SOFT.length - 1} || b > ${SOFT.length - 1} || SOFT[a] * SOFT[b] == 0.0) return 9.0;
+    float w = 0.5 * (SOFT[a] + SOFT[b]), t = m.z / w; if (t > 1.6) return 9.0;
+    vec4 n = texture2D(uNoise, p * 0.021 / w), k = texture2D(uNoise, p.yx * 0.075 / w + 0.31);
+    float g = (n.g - 0.5) * 1.7 + (n.b - 0.5) * 0.9 + (k.g - 0.5) * 0.8;
+    return t + (a < b ? g : -g) + relief;
+  }`;
+
+const VERTEX = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
+/** Border points: own class and that across. Then every point learns of the nearest border of its own surface. */
+const SEED = `uniform sampler2D uMap; float k(ivec2 p) { return texelFetch(uMap, p, 0).r; }
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy); float a = k(p), b = a;
+    for (int i = 0; i < 4; i++) { float o = k(p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0)); if (o != a && o > 0.0) b = o; }
+    gl_FragColor = a > 0.0 && b != a ? vec4(128.0 / 255.0, 128.0 / 255.0, a, b) : vec4(0.0, 0.0, 0.0, 0.0);
+  }`;
+const JUMP = `uniform sampler2D uMap, uSeeds; uniform int uStep;
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy); float own = texelFetch(uMap, p, 0).r, best = 1e9; vec4 keep = vec4(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      ivec2 o = ivec2(x, y) * uStep; vec4 s = texelFetch(uSeeds, p + o, 0); if (s.b == 0.0 || (s.b != own && s.a != own)) continue;
+      vec2 d = floor(s.rg * 255.0 + 0.5) - 128.0 + vec2(o); float l = dot(d, d);
+      if (l < best && max(abs(d.x), abs(d.y)) < 120.0) { best = l; keep = vec4((d + 128.0) / 255.0, s.ba); }
+    }
+    gl_FragColor = keep;
+  }`;
+const DONE = `uniform sampler2D uMap, uSeeds; uniform float uSize;
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy); float own = texelFetch(uMap, p, 0).r; vec4 s = texelFetch(uSeeds, p, 0);
+    if (s.b == 0.0) { gl_FragColor = vec4(own, 0.0, 1.0, 1.0); return; }
+    vec2 d = floor(s.rg * 255.0 + 0.5) - 128.0; float away = length(d) + (s.b == own ? 0.5 : -0.5);
+    gl_FragColor = vec4(own, s.b == own ? s.a : s.b, clamp(away * uSize / ${FAR.toFixed(1)}, 0.0, 1.0), 1.0);
+  }`;
+
+const flat = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false };
+
+export class GroundMap {
+  readonly uniforms = { uNearMap: { value: null as THREE.Texture | null }, uFarMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) } };
+  private scene = new THREE.Scene();
+  private camera = new THREE.OrthographicCamera();
+  private classes = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    // Paint lies on the road, so it does not count as a surface of its own.
+    vertexShader: 'attribute float aClass; flat varying float vK; void main() { vK = aClass == 16.0 ? 1.0 : aClass; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'flat varying float vK; void main() { gl_FragColor = vec4((vK + 1.0) / 255.0, 0.0, 0.0, 1.0); }',
+  });
+  private u = { uMap: { value: null as THREE.Texture | null }, uSeeds: { value: null as THREE.Texture | null }, uStep: { value: 1 }, uSize: { value: 1 } };
+  private quads = [SEED, JUMP, DONE].map((fragmentShader) => new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader, uniforms: this.u, depthTest: false, depthWrite: false })));
+  private raw = new THREE.WebGLRenderTarget(MAPS[0].pixels, MAPS[0].pixels, { ...flat, format: THREE.RedFormat, depthBuffer: true });
+  private seeds = [0, 1].map(() => new THREE.WebGLRenderTarget(MAPS[0].pixels, MAPS[0].pixels, flat));
+  private out = MAPS.map((m) => new THREE.WebGLRenderTarget(m.pixels, m.pixels, flat));
+  private at = [this.uniforms.uNearAt.value, this.uniforms.uFarAt.value];
+
+  constructor(private ground: THREE.Group) {
+    this.camera.up.set(0, 0, -1);
+    this.uniforms.uNearMap.value = this.out[0].texture; this.uniforms.uFarMap.value = this.out[1].texture;
+  }
+
+  update(eye: THREE.Vector3, renderer: THREE.WebGLRenderer) {
+    // One at a time, so that no frame has to wait for both.
+    const i = MAPS.findIndex((m, k) => Math.hypot(eye.x - this.at[k].x, eye.z - this.at[k].y) >= m.step);
+    if (i < 0) return;
+    const far = Math.hypot(eye.x - this.at[1].x, eye.z - this.at[1].y) > 200;
+    this.draw(i, eye, renderer);
+    if (i === 0 && far) this.draw(1, eye, renderer);
+  }
+
+  private draw(i: number, eye: THREE.Vector3, r: THREE.WebGLRenderer) {
+    const m = MAPS[i], c = this.camera, h = m.span / 2, size = m.span / m.pixels;
+    // Whole pixels only, or borders would shimmer from one drawing to the next.
+    const x = Math.round(eye.x / size) * size, z = Math.round(eye.z / size) * size;
+    this.at[i].set(x, z);
+    c.left = c.bottom = -h; c.right = c.top = h; c.near = 1; c.far = 400;
+    c.position.set(x, 300, z); c.lookAt(x, 0, z); c.updateProjectionMatrix();
+    // Borrow the ground for a moment; it belongs to the main scene.
+    const home = this.ground.parent;
+    this.scene.add(this.ground);
+    this.scene.overrideMaterial = this.classes;
+    r.setRenderTarget(this.raw);
+    r.render(this.scene, c);
+    home?.add(this.ground);
+    const run = (q: number, to: THREE.WebGLRenderTarget) => { r.setRenderTarget(to); this.quads[q].render(r); };
+    this.u.uMap.value = this.raw.texture; this.u.uSize.value = size;
+    run(0, this.seeds[0]);
+    for (const s of m.jumps) { this.u.uSeeds.value = this.seeds[0].texture; this.u.uStep.value = s; run(1, this.seeds[1]); this.seeds.reverse(); }
+    this.u.uSeeds.value = this.seeds[0].texture;
+    run(2, this.out[i]);
+    r.setRenderTarget(null);
+  }
+}

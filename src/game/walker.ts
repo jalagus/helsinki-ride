@@ -19,7 +19,7 @@ export class Walker {
   heading = 0;
   /** Up is positive. */
   tilt = 0;
-  private vx = 0; private vz = 0;
+  vx = 0; vz = 0;
   private piers: { ring: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
 
   constructor(private terrain: Terrain, private obstacles: Pick<Obstacles, 'push'>, piers: [number, number][][] = []) {
@@ -42,7 +42,9 @@ export class Walker {
   update(dt: number, p: Pace) {
     if (dt <= 0) return;
     this.look(p.turn * 1.9 * dt, p.tilt * 1.2 * dt);
-    const s = Math.sin(this.heading), c = Math.cos(this.heading), much = Math.max(1, Math.hypot(p.ahead, p.side)), v = (p.run ? RUN : WALK) / much;
+    const s = Math.sin(this.heading), c = Math.cos(this.heading), much = Math.max(1, Math.hypot(p.ahead, p.side)), level = (p.run ? RUN : WALK) / much;
+    // Steep rock is climbed, not run up.
+    const go = this.speed || 1, ahead = this.floor(this.x + (this.vx / go) * 0.35, this.z + (this.vz / go) * 0.35, this.y), steep = Math.abs(ahead - this.floor(this.x, this.z, this.y)) / 0.35, v = level / (1 + 1.6 * Math.max(0, steep - 0.55));
     const ease = 1 - Math.exp(-dt * 9);
     this.vx += ((s * p.ahead - c * p.side) * v - this.vx) * ease;
     this.vz += ((c * p.ahead + s * p.side) * v - this.vz) * ease;
@@ -62,7 +64,7 @@ export class Walker {
     // And along walls and round trunks, by being pushed out of them.
     if (this.terrain.onDeck(this.x, this.z, this.y)) return;
     const p = this.shove;
-    for (let i = 0; i < 6 && this.obstacles.push(this.x, this.z, BODY, p); i++) { this.x += p.x; this.z += p.z; }
+    for (let i = 0; i < 6 && this.obstacles.push(this.x, this.z, BODY, p, this.y); i++) { this.x += p.x; this.z += p.z; }
     if (!this.fits(this.x, this.z) && this.fits(was.x, was.z)) { this.x = was.x; this.z = was.z; }
   }
 
@@ -70,7 +72,7 @@ export class Walker {
 
   /** Room for a body here? */
   fits(x: number, z: number): boolean {
-    return this.dry(x, z) && (this.terrain.onDeck(x, z, this.y) || !this.obstacles.push(x, z, BODY - 0.03, this.shove));
+    return this.dry(x, z) && (this.terrain.onDeck(x, z, this.y) || !this.obstacles.push(x, z, BODY - 0.03, this.shove, this.y));
   }
 
   private dry(x: number, z: number) {

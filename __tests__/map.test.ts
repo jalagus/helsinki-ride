@@ -72,6 +72,31 @@ describe('the Lauttasaari map', () => {
     expect(far).toBeGreaterThan(200);
   });
 
+  it('can be crossed under and over at every underpass', () => {
+    expect(terrain.bores.length).toBeGreaterThan(3);
+    for (const b of terrain.bores) {
+      const heading = Math.atan2(b.dx, b.dz), w = new Walker(terrain, new Obstacles(map.world, [], terrain.bores), map.world.piers), [x, z] = b.at(0.5, 0);
+      w.place(x, z, b.floor(x, z), heading);
+      let s = 0;
+      for (let i = 0; i < 4000 && s < b.len - 0.5; i++) { w.update(0.05, { ahead: 1, side: 0, run: false, turn: 0, tilt: 0 }); [s] = b.local(w.x, w.z); expect(Math.abs(w.y - b.floor(w.x, w.z))).toBeLessThan(0.3); }
+      expect(s).toBeGreaterThan(b.len - 0.6);
+      const [mx, mz] = b.at(b.len / 2, 0);
+      expect(terrain.ground(mx, mz) - b.floor(mx, mz)).toBeGreaterThan(2);
+      expect(Math.abs(terrain.ride(mx, mz, terrain.ground(mx, mz)) - terrain.ground(mx, mz))).toBeLessThan(0.2); // a lowered kerb
+    }
+    expect(map.world.edges.some((e) => e.t)).toBe(true);
+  });
+
+  it('has the real shape of Kotkavuori, and no sharp corners on its roads', () => {
+    let rough = 0;
+    for (let x = 180; x < 360; x += 4) for (let z = -720; z < -580; z += 4) if (terrain.isRough(x, z)) rough++;
+    expect(rough).toBeGreaterThan(100);
+    // Few turns of more than 50 degrees at a single point within a street.
+    let sharp = 0, all = 0;
+    for (const e of map.world.edges) for (let i = 1; i < e.p.length - 1; i++) { const [a, b, c] = [e.p[i - 1], e.p[i], e.p[i + 1]], u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]]; all++; if ((u[0] * v[0] + u[1] * v[1]) / (Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]) || 1) < 0.64) sharp++; }
+    expect(sharp / all).toBeLessThan(0.02);
+  });
+
   it('lets a walker out onto the piers', () => {
     const reached = map.world.piers.filter((ring) => {
       // From some shore point next to the pier, one step onto it must be free.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ARM, armOf, CRANK, CRANK_LEN, leg, posture, type Doing } from '../src/game/body';
+import { strideLength, walk } from '../src/game/pedestrian';
 import { ball, sculpt } from '../src/game/sculpt';
 
 describe('sculpt', () => {
@@ -45,8 +46,36 @@ describe('the rest of the body', () => {
       }
     });
   });
+  it('lets the head nod with the pedals and look about, without jumps', () => {
+    const at = (time: number, angle: number) => { const e = posture({ angle, effort: 1, hard: 0.2, stand: 0, steer: 0, lean: 0, time, breaths: time * 0.3 }).head.elements; return { turn: Math.atan2(e[8], e[10]), nod: Math.asin(-e[9]) }; };
+    const nods = Array.from({ length: 40 }, (_, k) => at(3, k * 0.157).nod), looks = Array.from({ length: 1200 }, (_, k) => at(k / 20, 0));
+    expect(Math.max(...nods) - Math.min(...nods)).toBeGreaterThan(0.03);
+    expect(Math.max(...looks.map((l) => l.turn))).toBeGreaterThan(0.2); expect(Math.min(...looks.map((l) => l.turn))).toBeLessThan(-0.2);
+    for (let k = 1; k < looks.length; k++) expect(Math.abs(looks[k].turn - looks[k - 1].turn)).toBeLessThan(0.14);
+  });
   it('moves hips, chest and head with the pedals, the head least of all', () => {
     const turn = (part: 'hips' | 'chest' | 'head') => { let lo = 9, hi = -9; for (let k = 0; k < 40; k++) { const e = posture({ angle: k * 0.157, effort: 1, hard: 0.5, stand: 0, steer: 0, lean: 0, time: 0, breaths: 0 })[part].elements, z = Math.atan2(e[1], e[0]); lo = Math.min(lo, z); hi = Math.max(hi, z); } return hi - lo; };
     expect(turn('hips')).toBeGreaterThan(0.06); expect(turn('chest')).toBeGreaterThan(0.03); expect(turn('head')).toBeLessThan(turn('chest'));
+  });
+});
+
+describe('someone on foot', () => {
+  const at = (strides: number, run: number, going = 1, slope = 0) => walk({ strides, going, run, dir: { x: 0, z: 1 }, time: strides, down: 0 }, (_, z) => z * slope);
+  it('keeps every limb its own length, on the flat and on a slope', () => {
+    for (const slope of [-0.5, 0, 0.5]) for (const run of [0, 0.5, 1]) for (let s = 0; s < 1; s += 0.04) {
+      const p = at(s, run, 1, slope);
+      for (const l of p.legs) { expect(l.hip.distanceTo(l.ankle)).toBeLessThan(0.88); expect(l.hip.distanceTo(l.knee)).toBeCloseTo(0.45, 2); }
+      for (const a of p.arms) expect(a.shoulder.distanceTo(a.hand)).toBeLessThan(0.55);
+    }
+  });
+  it('has a foot on the ground at every moment of a walk, and none sinks into it', () => {
+    for (let s = 0; s < 1; s += 0.02) { const low = at(s, 0).legs.map((l) => l.shoe.y); expect(Math.min(...low)).toBeLessThan(0.09); expect(Math.min(...low)).toBeGreaterThan(0.03); }
+  });
+  it('does not slide: a planted foot goes back as fast as the body goes on', () => {
+    const v = 1.7, dt = 0.02, step = (v * dt) / strideLength(v), a = at(0.2, 0).legs[0].shoe.z, b = at(0.2 + step, 0).legs[0].shoe.z;
+    expect((a - b) / dt).toBeGreaterThan(v * 0.75); expect((a - b) / dt).toBeLessThan(v * 1.25);
+  });
+  it('stands still when not going anywhere', () => {
+    const a = at(0.1, 0, 0), b = at(0.6, 0, 0); a.legs.forEach((l, i) => expect(l.shoe.distanceTo(b.legs[i].shoe)).toBeLessThan(0.001));
   });
 });

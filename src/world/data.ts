@@ -13,15 +13,22 @@ export interface Edge {
   a: number; b: number; p: [number, number][];
   /** OSM road kind, width, street name, bridge index, one-way for cars. */
   k: string; w: number; n?: string; d?: number; o?: 1;
+  /** Runs through an underpass. */
+  t?: 1;
 }
 export interface Bridge {
   o: [number, number][]; p: [number, number, number][]; m: Record<string, number[]>; big: 0 | 1;
 }
 /** Outdoor stairs: middle of the foot and of the top as [x, z, height], width, number of steps. */
 export interface Stairs { a: [number, number, number]; b: [number, number, number]; w: number; n: number }
+/**
+ * A straight passage below an embankment: middle of the floor at both mouths as [x, z, height], clear width, height of the ceiling,
+ * floor surfaces as [class, from, to] across it, and heights of the ground above by node of the 1 m grid.
+ */
+export interface Underpass { a: [number, number, number]; b: [number, number, number]; w: number; c: number; s: [number, number, number][]; h: [number, number][] }
 export interface World {
   half: number; grid: number; tile: number;
-  tiles: [number, number, [number, number, number, number, 0 | 1, 0 | 1][]][];
+  tiles: [number, number, [number, number, number, number, 0 | 1, Level][]][];
   buildings: Building[]; bridges: Bridge[]; nodes: [number, number][]; edges: Edge[];
   trees: [number, number, 'pine' | 'spruce' | 'birch' | 'leaf' | 'bush', number][];
   piers: [number, number][][]; lamps: [number, number, number][]; benches: [number, number, number][];
@@ -33,13 +40,20 @@ export interface World {
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };
   stairs?: Stairs[];
+  under?: Underpass[];
   /** Low walls and drops that stop people, as lines. */
   block?: [number, number][][];
 }
+/** Which ground, where there are two: the usual one, the upper side of a drop, or what covers an underpass. */
+export type Level = 0 | 1 | 2;
 export interface MapData {
   world: World;
   /** Terrain heights in metres on the grid, row by row from north-west. */
   heights: Float32Array; size: number;
+  /** What to add to those, in centimetres, on a grid of one metre. 0 wherever the coarse grid will do. */
+  fine?: Int16Array;
+  /** Per cell of the coarse grid: does the fine one matter in it? */
+  rough?: Uint8Array;
   /** Surface class per square metre; WATER, or with SOLID set under buildings. */
   surface: Uint8Array;
   /** Mesh data that `world.tiles` points into. */
@@ -64,7 +78,7 @@ async function load(url: string, onBytes: (n: number) => void): Promise<ArrayBuf
   return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
-const TOTAL_BYTES = 17_000_000; // about; only for the progress bar
+const TOTAL_BYTES = 23_500_000; // about; only for the progress bar
 
 export async function loadMap(onProgress: (fraction: number) => void): Promise<MapData> {
   let got = 0;
@@ -82,5 +96,15 @@ export function parseMap(json: ArrayBuffer, bin: ArrayBuffer): MapData {
   let at = 8 + raw.byteLength;
   at += (4 - (at % 4)) % 4;
   const cells = (2 * world.half) ** 2;
-  return { world, heights, size, surface: new Uint8Array(bin, at, cells), mesh: bin.slice(at + cells) };
+  const surface = new Uint8Array(bin, at, cells);
+  at += cells;
+  // Cells with fine heights: their numbers, then sixteen heights for each.
+  const [many] = new Uint32Array(bin, at, 1), which = new Uint32Array(bin, at + 4, many), grid = world.grid, wide = size - 1, n = wide * grid + 1;
+  const parts = new Int16Array(bin, at + 4 + many * 4, many * grid * grid), fine = new Int16Array(n * n), rough = new Uint8Array(wide * wide);
+  for (let k = 0; k < many; k++) {
+    const x = (which[k] % wide) * grid, z = Math.floor(which[k] / wide) * grid;
+    rough[which[k]] = 1;
+    for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) fine[(z + j) * n + x + i] = parts[(k * grid + j) * grid + i];
+  }
+  return { world, heights, size, fine, rough, surface, mesh: bin.slice(at + 4 + many * 4 + parts.byteLength) };
 }

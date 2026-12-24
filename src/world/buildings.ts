@@ -5,6 +5,7 @@ import type { Building, World } from './data';
 import type { SurfaceUniforms } from './surfaces';
 import { LAYER, SHADED, SURFACE_GLSL } from './textures';
 import { landmark, stackLook } from './landmarks';
+import { underpass } from './underpass';
 import { STYLE, TEXTURE } from './styles';
 import { inRing, type Terrain } from './terrain';
 
@@ -242,6 +243,35 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           vec2 w = fwidth(vWall.xy) * 0.6 + 0.0008, e = smoothstep(h + w, h - w, abs(p - c));
           return e.x * e.y;
         }
+        /** Water marks hanging from an edge: x along it, down metres below it. Each runs as far as it happens to. */
+        float drips(float x, float down, float seed, float reach) {
+          vec4 a = texture2D(uNoise, vec2(x * 0.31, seed)), b = texture2D(uNoise, vec2(x * 1.9, seed + 0.37)); float len = reach * (0.10 + 1.5 * smoothstep(0.32, 0.72, a.g * 0.55 + b.g * 0.45) * (0.4 + b.b));
+          return smoothstep(0.0, 0.04, down) * smoothstep(len, len * 0.15, down) * (0.35 + 0.65 * smoothstep(0.35, 0.65, texture2D(uNoise, vec2(x * 4.1, down * 0.06 + seed)).g));
+        }
+        /** Years of weather on a wall. soft is 1 for painted render, less for brick and boards. */
+        void weather(inout vec3 c, inout vec3 n, inout float rough, vec2 p, vec3 N, float seed, float away, float soft) {
+          vec2 o = p + seed * vec2(37.0, 11.0); vec4 a = texture2D(uNoise, o * 0.031), b = texture2D(uNoise, o * 0.17 + 0.3), d = texture2D(uNoise, o * 1.13 + 0.6);
+          float old = 0.22 + 0.58 * pow(fract(seed * 61.0), 1.6), near = 1.0 - smoothstep(5.0, 16.0, away), close = 1.0 - smoothstep(18.0, 60.0, away);
+          // Faded and darkened in clouds, from whole storeys down to a hand's width.
+          float cloud = a.r * 0.45 + b.r * 0.35 + d.g * 0.20; c *= 1.0 + (cloud - 0.5) * 0.95 * old;
+          c = mix(c, c * vec3(0.80, 0.78, 0.72), smoothstep(0.50, 0.68, a.g * 0.5 + b.g * 0.5) * 0.65 * old);
+          // Sand in the paint, down to a millimetre.
+          vec4 s1 = texture2D(uNoise, o * 3.7), s2 = texture2D(uNoise, o * 11.0); c *= 1.0 + near * ((s1.b - 0.5) * 0.30 + (s2.g - 0.5) * 0.24); n.xy += near * soft * (vec2(s1.b, texture2D(uNoise, o * 3.7 + 0.5).b) - 0.5) * 0.45;
+          // Mended places: filled and painted over in nearly the same colour.
+          vec2 q = o / vec2(5.3, 3.7), i = floor(q), r = (q - i - 0.25 - 0.5 * vec2(rnd(i + 1.0), rnd(i + 2.0))) * vec2(5.3, 3.7); float edge = max(abs(r.x) - 0.25 - 1.1 * rnd(i + 3.0), abs(r.y) - 0.2 - 0.7 * rnd(i + 4.0)) + 0.16 * (b.g - 0.5) + 0.05 * (d.g - 0.5);
+          float mend = smoothstep(0.03, -0.03, edge) * step(0.66, rnd(i + 5.0)) * soft; c *= mix(vec3(1.0), rnd(i + 6.0) > 0.5 ? vec3(1.10, 1.09, 1.07) : vec3(0.86, 0.87, 0.88), mend * 0.8);
+          // Hair cracks wander where two noises cross.
+          float path = abs(texture2D(uNoise, o * 0.052 + 0.13 + 0.010 * d.rg).r - 0.5) + 0.004 * d.b, crack = smoothstep(0.0060, 0.0030, path) * smoothstep(0.50, 0.60, b.r) * close * soft * old; c *= 1.0 - 0.45 * crack;
+          // Paint has come off in flakes and shows the grey render below.
+          float flake = smoothstep(0.715, 0.73, b.g * 0.45 + d.g * 0.30 + a.b * 0.25 + 0.10 * smoothstep(1.6, 0.0, p.y) + 0.09 * (old - 0.8)) * soft * close;
+          c = mix(c, vec3(0.34, 0.325, 0.30) * (0.75 + 0.5 * s1.b), flake * 0.85); rough = mix(rough, 0.97, flake);
+          // Streaks of soot and lichen from above, worst on the weather side; green on walls that never dry.
+          float runs = texture2D(uNoise, vec2(o.x * 0.23, o.y * 0.011)).g * 0.6 + texture2D(uNoise, vec2(o.x * 0.9, o.y * 0.022)).b * 0.4;
+          c *= 1.0 - 0.42 * old * smoothstep(0.50, 0.70, runs) * (0.5 + 0.8 * a.g) * (0.45 + 0.55 * soft);
+          float north = smoothstep(0.1, -0.8, N.z); c = mix(c, vec3(0.10, 0.115, 0.055) * (0.6 + 0.8 * d.b), (0.10 + 0.35 * old) * smoothstep(0.48, 0.66, b.r * 0.5 + d.g * 0.2 + 0.34 * exp(-max(p.y + 0.4, 0.0) * 0.55) + 0.10 * north));
+          // Rain throws earth at the foot of the wall.
+          c = mix(c, vec3(0.155, 0.130, 0.098) * (0.6 + 0.8 * d.b), 0.45 * smoothstep(0.75 + 0.5 * b.g, -0.45, p.y + 0.35 * d.g) * smoothstep(0.25, 0.6, d.g * 0.6 + b.r * 0.4 + 0.12));
+        }
         /** Does the sun reach a point this deep behind an opening? */
         float sunIn(vec2 g, vec2 mid, vec2 h, vec3 sun, float deep) {
           if (sun.z < 0.01) return 0.0;
@@ -293,10 +323,14 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           }
           gRough = s.rough; gLit = s.lit; gOpen = mix(1.0, s.open, 0.85); vec3 n = s.normal;
           if (kind == 4) c *= mix(1.0, 0.70, smoothstep(0.56, 0.68, big.g)) * (0.8 + 0.4 * big.r);
-          else if (kind == 6) { gRough = tex == 4 ? 0.45 : 0.85; if (tex < 8) c *= 0.92 + 0.14 * big.r - 0.16 * smoothstep(0.55, 0.8, texture2D(uNoise, vec2(p.x * 1.3, vStyle.z)).b); if (tex == 8) {
+          else if (kind == 6) { gRough = tex == 4 ? 0.45 : 0.85; if (tex < 8) {
+              // Balconies and other parts: water marks from the top edge, rust and grime along the bottom.
+              weather(c, n, gRough, p + vec2(0.0, 3.0), N, fract(vStyle.z * 3.0) * 0.8, away, 0.35); vec4 m = texture2D(uNoise, vW.xz * 0.9 + vStyle.z);
+              c *= 1.0 - 0.17 * smoothstep(0.46, 0.70, texture2D(uNoise, vec2(p.x * 0.34 + vStyle.z * 9.0, p.y * 0.05)).g) * smoothstep(0.3, 0.7, m.r + 0.1); if (N.y < -0.5) c = mix(c * 0.8, vec3(0.13, 0.12, 0.10), 0.5 * smoothstep(0.4, 0.65, m.g));
+              c = mix(c, vec3(0.20, 0.095, 0.045), 0.28 * smoothstep(0.68, 0.76, texture2D(uNoise, vec2(p.x * 0.6, p.y * 0.05) + vStyle.z).g)); } if (tex == 8) {
               // Glazing in panes, with the pale balcony behind it.
               float joint = smoothstep(0.012 + fw, 0.006, abs(fract(p.x / 0.8) - 0.5) * 0.8) * clamp(1.0 - fw * 8.0, 0.0, 1.0), depth = 0.35 + 0.65 * fract(sin(floor(p.x / 0.8) * 7.1 + vStyle.z * 60.0) * 43.0);
-              gGlass = 0.9 * (1.0 - joint); gGlow = c * (1.0 - joint) * mix(0.10, 0.34, depth) * (0.6 + 0.4 * p.y) * vec3(0.95, 1.0, 1.02); c *= 0.10; gRough = 0.05;
+              gGlass = 0.9 * (1.0 - joint); gGlow = c * (1.0 - joint) * mix(0.10, 0.34, depth) * (0.6 + 0.4 * clamp(p.y, 0.0, 1.5)) * vec3(0.95, 1.0, 1.02); c *= 0.10; gRough = 0.05;
             } }
           else if (kind == 7) { c *= 0.88 + 0.16 * fine.r; gRough = 0.42; }
           else if (kind == 8) {
@@ -315,9 +349,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               float bevel = clamp(1.0 - fw * 40.0, 0.0, 1.0); n.xy += bevel * vec2(d.x < 0.022 ? (f.x < d.x + 0.001 ? -0.5 : 0.5) : 0.0, d.y < 0.022 ? (f.y < d.y + 0.001 ? -0.5 : 0.5) : 0.0);
             }
             // Rain streaks from above, splashed dirt from below, soot under the eaves.
-            float streak = texture2D(uNoise, vec2(p.x * 0.55, p.y * 0.012) + vStyle.z).b, thin = texture2D(uNoise, vec2(p.x * 2.3, p.y * 0.03) + vStyle.z).b;
-            c *= 1.0 - 0.15 * smoothstep(0.50, 0.85, streak * 0.75 + 0.25 * fine.g) - 0.06 * smoothstep(0.55, 0.9, thin);
-            c *= mix(vec3(1.0), vec3(0.70, 0.68, 0.62), smoothstep(1.4, 0.0, p.y + 0.6 + 0.7 * fine.r) * step(p.y, 1.6));
+            weather(c, n, gRough, p, N, vStyle.z, away, tex == 1 || tex == 7 ? 0.0 : tex == 3 || tex == 4 ? 0.45 : 1.0);
             if (plinth) c *= mix(vec3(1.0), vec3(0.62, 0.66, 0.50), smoothstep(0.45, 0.7, fine.r) * 0.6);
           }
 
@@ -377,7 +409,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             // Sheet metal sill sticking out below, with its shadow and the marks of run-off under it.
             float sills = float(kind == 1 && !door), sill = sills * rect(q, vec2(mid.x, mid.y - h.y - 0.025), vec2(h.x + 0.06, 0.028));
             if (sd.z > 0.0) gLit *= 1.0 - sills * rect(q, vec2(mid.x - sd.x / sd.z * 0.05, mid.y - h.y - 0.05 - sd.y / sd.z * 0.03), vec2(h.x + 0.06, sd.y / sd.z * 0.03 + 0.012));
-            c *= 1.0 - 0.30 * sills * rect(q, vec2(mid.x, mid.y - h.y - 0.36), vec2(h.x + 0.03, 0.32)) * smoothstep(0.45, 0.75, texture2D(uNoise, vec2(p.x * 1.7, 0.3 + vStyle.z)).b);
+            // Water runs off the ends of the sill most of all, and off the head of the opening.
+            float below = mid.y - h.y - 0.05 - q.y, beside = abs(q.x - mid.x) - h.x; if (sills > 0.5 && below > 0.0) c *= mix(vec3(1.0), vec3(0.50, 0.48, 0.44), smoothstep(0.10, 0.02, beside) * min(1.0, drips(p.x, below, vStyle.z + cell.y * 0.13, 0.55) * 0.75 + 0.7 * exp(-abs(beside - 0.02) / 0.035) * drips(p.x * 0.4, below, id, 1.5)));
             // Painted surround on old render, white boards round the windows of wooden houses.
             float round_ = tex == 3 ? rect(q, mid, h + 0.12) : 0.0; c = mix(c, vec3(0.68, 0.67, 0.64), round_); n = mix(n, vec3(0.0, 0.0, 1.0), max(round_, max(sill, open)));
             c = mix(c, vec3(0.40, 0.41, 0.42), sill); gRough = mix(gRough, 0.45, sill);
@@ -410,6 +443,7 @@ export function buildBuildings(world: World, terrain: Terrain, material: THREE.M
   }
   // Chimneys, tanks and towers.
   const m = new Mesher();
+  for (const b of terrain.bores) underpass(m, b, terrain);
   for (const [x, z, r, h, kind] of world.stacks) {
     const y = terrain.ground(x, z), sides = 20, taper = kind === 'chimney' && h > 30 ? 0.7 : 1;
     const c = new THREE.Color(kind === 'chimney' ? stackLook(x, z) : '#c9ccca');

@@ -1,7 +1,7 @@
 // Terrain mesh, shoreline walls and bridges.
 import * as THREE from 'three';
-import type { Bridge, MapData } from './data';
-import { refine } from './rock';
+import type { Bridge, Level, MapData } from './data';
+import { cutFine, refine } from './rock';
 import { deckHeight, type Terrain } from './terrain';
 
 const ROAD = 1, ROCK = 9, PAVER = 4, LAWN = 6, KERB = 12, PAINT = 16;
@@ -13,17 +13,15 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
   const n = { x: 0, y: 0, z: 0 };
   for (const [x0, z0, parts] of data.world.tiles) {
     for (const r of rocks(data, x0, z0, parts, terrain, material)) group.add(r);
-    const vertices = parts.reduce((s, p) => s + (p[0] === ROCK ? 0 : p[1]), 0);
+    const pieces = parts.filter((p) => p[0] !== ROCK).map((p) => ({ c: p[0], level: p[5], ...finer(data, x0, z0, p, terrain) })); // rock: see rocks()
+    const vertices = pieces.reduce((s, p) => s + p.xz.length / 2, 0);
     const pos = new Float32Array(vertices * 3), nor = new Int8Array(vertices * 3), cls = new Uint8Array(vertices), side = new Uint8Array(vertices);
-    const idx = new Uint32Array(parts.reduce((s, p) => s + (p[0] === ROCK ? 0 : p[2]), 0));
+    const idx = new Uint32Array(pieces.reduce((s, p) => s + p.idx.length, 0));
     let v = 0, k = 0;
-    for (const [c, nv, ni, at, big, level] of parts) {
-      if (c === ROCK) continue; // see rocks()
-      const xz = new Uint16Array(data.mesh, at, nv * 2);
-      const src = big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni);
-      for (let i = 0; i < ni; i++) idx[k++] = src[i] + v;
-      for (let i = 0; i < nv; i++, v++) {
-        const x = x0 + (xz[i * 2] / 65535) * tile, z = z0 + (xz[i * 2 + 1] / 65535) * tile;
+    for (const { c, level, xz, idx: src } of pieces) {
+      for (let i = 0; i < src.length; i++) idx[k++] = src[i] + v;
+      for (let i = 0; i < xz.length; i += 2, v++) {
+        const x = xz[i], z = xz[i + 1];
         terrain.normal(x, z, n, level);
         pos.set([x, terrain.side(x, z, level) - (c === ROAD || c === PAINT ? terrain.sunk(x, z) : 0), z], v * 3);
         nor.set([n.x * 127, n.y * 127, n.z * 127], v * 3);
@@ -44,19 +42,45 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
   // Where the upper level ends without a wall, earth closes the small gap down to the lower one.
   const cut = new Builder();
   for (const rim of data.world.upper?.o ?? []) rim.forEach(([ax, az], i) => {
-    const [bx, bz] = rim[(i + 1) % rim.length], len = Math.hypot(bx - ax, bz - az), k = Math.ceil(len / 1.5), at = (s: number, level: 0 | 1) => { const x = ax + ((bx - ax) * s) / k, z = az + ((bz - az) * s) / k; return [x, terrain.side(x, z, level), z]; };
+    const [bx, bz] = rim[(i + 1) % rim.length], len = Math.hypot(bx - ax, bz - az), k = Math.ceil(len / 1.5), at = (s: number, level: Level) => { const x = ax + ((bx - ax) * s) / k, z = az + ((bz - az) * s) / k; return [x, terrain.side(x, z, level), z]; };
     for (let s = 0; s < k; s++) if (at(s + 0.5, 1)[1] - at(s + 0.5, 0)[1] < 1.2) cut.quad(at(s, 1), at(s + 1, 1), at(s + 1, 0), at(s, 0), [(bz - az) / len, 0.2, -(bx - ax) / len], LAWN);
   });
   if (!cut.empty) group.add(cut.mesh(material));
+  group.add(bores(terrain, material));
   return group;
+}
+
+/** Floors of the underpasses: a strip per way, side by side. */
+function bores(terrain: Terrain, material: THREE.Material): THREE.Mesh {
+  const b = new Builder(), HARD = 2;
+  for (const bore of terrain.bores) {
+    const { w, s: strips, a, b: end } = bore.u, h = w / 2, cuts = [...new Set([-h, h, ...strips.flatMap(([, lo, hi]) => [lo, hi])])].sort((p, q) => p - q);
+    for (let i = 1; i < cuts.length; i++) {
+      const mid = (cuts[i - 1] + cuts[i]) / 2, c = strips.find(([, lo, hi]) => mid > lo && mid < hi)?.[0] ?? HARD, n = Math.ceil(bore.len / 2);
+      const at = (k: number, t: number) => { const s = (bore.len * k) / n, [x, z] = bore.at(s, t); return [x, a[2] + ((end[2] - a[2]) * k) / n, z]; };
+      for (let k = 0; k < n; k++) b.quad(at(k, cuts[i - 1]), at(k, cuts[i]), at(k + 1, cuts[i]), at(k + 1, cuts[i - 1]), [0, 1, 0], c);
+    }
+  }
+  const m = b.mesh(material);
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Points and triangles of one surface in a tile, cut along the fine grid where that matters. */
+function finer(data: MapData, x0: number, z0: number, [, nv, ni, at, big]: MapData['world']['tiles'][number][2][number], terrain: Terrain) {
+  const { tile, half, grid } = data.world;
+  // Corners on the grid come back exactly on it.
+  const snap = (v: number) => (Math.abs(v - Math.round(v)) < 0.003 ? Math.round(v) : v);
+  const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => snap((i % 2 ? z0 : x0) + (v / 65535) * tile));
+  const idx = Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni));
+  return cutFine(xz, idx, (x, z) => terrain.isRough(x, z), half, grid);
 }
 
 /** Bare rock as a finer mesh, bent to its real shape. */
 function rocks(data: MapData, x0: number, z0: number, parts: MapData['world']['tiles'][number][2], terrain: Terrain, material: THREE.Material): THREE.Mesh[] {
-  const { tile } = data.world, n = { x: 0, y: 0, z: 0 };
-  return parts.filter((p) => p[0] === ROCK).map(([, nv, ni, at, big, level]) => {
-    const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => (i % 2 ? z0 : x0) + (v / 65535) * tile);
-    const idx = refine(xz, Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni)), 0.85), count = xz.length / 2;
+  const n = { x: 0, y: 0, z: 0 };
+  return parts.filter((p) => p[0] === ROCK).map((part) => {
+    const level = part[5], { xz, idx: whole } = finer(data, x0, z0, part, terrain), idx = refine(xz, whole, 0.38), count = xz.length / 2;
     const pos = new Float32Array(count * 3), nor = new Int8Array(count * 3);
     for (let i = 0; i < count; i++) {
       const x = xz[i * 2], z = xz[i * 2 + 1];
@@ -105,7 +129,7 @@ function kerbFaces(pos: Float32Array, cls: Uint8Array, side: Uint8Array, idx: Ui
     let nx = (b[2] - a[2]) / len, nz = -(b[0] - a[0]) / len;
     if (nx * (c[0] - a[0]) + nz * (c[2] - a[2]) < 0) { nx = -nx; nz = -nz; } // towards the road
     if (onRoad((a[0] + b[0]) / 2 - nx * 0.03, (a[2] + b[2]) / 2 - nz * 0.03)) continue;
-    const level = side[e[0]] ? 1 : 0, ha = terrain.side(a[0], a[2], level), hb = terrain.side(b[0], b[2], level);
+    const level = side[e[0]] as Level, ha = terrain.side(a[0], a[2], level), hb = terrain.side(b[0], b[2], level);
     if (ha - a[1] < 0.004 && hb - b[1] < 0.004) continue;
     // A worn, rounded top edge, then the face.
     const at = (p: number[], y: number, o: number) => [p[0] + nx * o, y, p[2] + nz * o], up = 0.018;

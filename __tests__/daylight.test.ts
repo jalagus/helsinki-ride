@@ -27,7 +27,12 @@ describe('the clock', () => {
 
 describe('rock', () => {
   it('meets its neighbours at the survey height and never sinks far below it', () => {
-    for (let i = 0; i < 400; i++) { const x = i * 1.37, z = i * -0.71; expect(rockRise(x, z, 0)).toBe(0); const h = rockRise(x, z, 6); expect(h).toBeGreaterThan(-0.2); expect(h).toBeLessThan(1.3); }
+    for (let i = 0; i < 400; i++) { const x = i * 1.37, z = i * -0.71; expect(rockRise(x, z, 0)).toBe(0); const h = rockRise(x, z, 6); expect(h).toBeGreaterThan(-0.2); expect(h).toBeLessThan(2.4); }
+  });
+  it('has smooth backs, and walls where it broke', () => {
+    let gentle = 0, steep = 0, n = 0;
+    for (let i = 0; i < 4000; i++) { const x = (i % 63) * 1.31, z = Math.floor(i / 63) * 1.31, s = Math.hypot(rockRise(x + 0.2, z, 8) - rockRise(x - 0.2, z, 8), rockRise(x, z + 0.2, 8) - rockRise(x, z - 0.2, 8)) / 0.4; n++; if (s < 0.4) gentle++; if (s > 1.2) steep++; }
+    expect(gentle / n).toBeGreaterThan(0.4); expect(steep / n).toBeGreaterThan(0.01); expect(steep / n).toBeLessThan(0.25);
   });
   it('measures the way to the edge', () => {
     const n = 21, s = new Uint8Array(n * n); for (let j = 5; j < 16; j++) for (let i = 5; i < 16; i++) s[j * n + i] = 9;

@@ -8,6 +8,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 const LAYERS = {
   asphalt: [2, 2, 0.011], cobble: [1.44, 1.44, 0.028], paver: [1.68, 1.68, 0.012], gravel: [1.6, 1.6, 0.018], turf: [1.8, 1.8, 0.035], litter: [2, 2, 0.03],
   rock: [5, 5, 0.17], sand: [2.4, 2.4, 0.03], planks: [2.24, 2.24, 0.016], granite: [1.2, 1.2, 0.004], brick: [2.16, 2.04, 0.012], render: [1.6, 1.6, 0.011],
+  barkPine: [0.9, 1.8, 0.034], barkFlake: [0.7, 1.4, 0.0035], barkScale: [0.6, 0.9, 0.012], barkRidge: [0.8, 1.6, 0.026], barkBirch: [0.8, 1.2, 0.0045],
   smooth: [3, 3, 0.003], boards: [1.6, 3.2, 0.024], tiles: [2.4, 2.72, 0.055], felt: [3, 3, 0.006], seam: [2.4, 2.4, 0.03], pebble: [1.2, 1.2, 0.012],
 } as const;
 export type Layer = keyof typeof LAYERS;
@@ -25,6 +26,8 @@ const PATTERNS = `
     return mix(mix(h21(mod(i, n) + s), h21(mod(i + vec2(1, 0), n) + s), f.x), mix(h21(mod(i + vec2(0, 1), n) + s), h21(mod(i + 1.0, n) + s), f.x), f.y);
   }
   float fbm(vec2 uv, float n, float s) { return fbm2(uv, vec2(n), s); }
+  /** The same with its own number of cells each way, for streaks. */
+  float fba(vec2 uv, vec2 n, float s) { float a = 0.5, t = 0.0; for (int i = 0; i < 5; i++) { t += a * vn(uv, n, s + float(i) * 17.0); n *= 2.0; a *= 0.5; } return t / 0.96875; }
   /** Cells: distance to the centre, distance to the edge, random number. */
   vec3 cells(vec2 uv, vec2 n, float s, float loose) {
     vec2 p = uv * n, i = floor(p), f = fract(p), mr, mg; float md = 9.0;
@@ -104,7 +107,7 @@ const PATTERNS = `
     } else if (uLayer == ${LAYER.rock}) {
       // Ice-smoothed granite with cracks, lichen and coarse crystals.
       vec2 w = uv + 0.05 * vec2(vn(uv, vec2(4.0), 2.0), vn(uv, vec2(4.0), 6.0)); float swell = fbm(w, 3.0, 1.0), ridge = 1.0 - abs(2.0 * fbm(w, 5.0, 8.0) - 1.0);
-      vec3 cr = cells(w + 0.13 * vec2(fbm(uv, 6.0, 2.0), fbm(uv, 6.0, 41.0)), vec2(2.0, 3.0), 3.0, 1.0); float crack = smoothstep(0.012, 0.0, cr.y) * smoothstep(0.58, 0.72, vn(uv, vec2(5.0), 12.0));
+      vec3 cr = cells(w + 0.13 * vec2(fbm(uv, 6.0, 2.0), fbm(uv, 6.0, 41.0)), vec2(2.0, 3.0), 3.0, 1.0); float crack = smoothstep(0.010, 0.0, cr.y) * smoothstep(0.66, 0.80, vn(uv, vec2(5.0), 12.0));
       h = 0.55 * swell + 0.22 * ridge + 0.09 * fbm(uv, 40.0, 5.0) + 0.05 * cr.z + 0.02 * fine + 0.1; h -= 0.32 * crack;
       vec3 k = cells(uv, vec2(330.0), 2.0, 1.0);
       c = mix(vec3(0.235, 0.225, 0.215), vec3(0.40, 0.36, 0.335), fbm(uv, 7.0, 6.0)); c = mix(c, vec3(0.40, 0.29, 0.255), smoothstep(0.45, 0.75, fbm(uv, 4.0, 22.0)) * 0.6);
@@ -112,6 +115,43 @@ const PATTERNS = `
       float lichen = smoothstep(0.60, 0.66, fbm(uv, 13.0, 14.0)) , l2 = smoothstep(0.62, 0.70, fbm(uv, 17.0, 31.0));
       c = mix(c, vec3(0.42, 0.43, 0.36) * (0.8 + 0.3 * grain), lichen * 0.65); c = mix(c, vec3(0.10, 0.10, 0.095), l2 * 0.6);
       c *= (1.0 - 0.7 * crack) * (0.72 + 0.45 * swell); rough = 0.80;
+    } else if (uLayer == ${LAYER.barkPine}) {
+      // Old pine: long thick plates between furrows that part and meet again, each plate built of thin layers that have come off in part.
+      vec2 w = uv + vec2(0.030, 0.014) * (vec2(fba(uv, vec2(9.0, 7.0), 2.0), fba(uv, vec2(7.0, 9.0), 6.0)) - 0.5) * 2.0;
+      float a = abs(fba(w, vec2(11.0, 4.0), 3.0) - 0.5), b = abs(vn(w, vec2(16.0, 6.0), 12.0) - 0.5), across = abs(fba(w, vec2(8.0, 13.0), 21.0) - 0.5);
+      float deep = min(a * 1.5, min(b * 0.62 + 0.012, across * 1.7 + 0.03 + 0.10 * vn(uv, vec2(9.0, 7.0), 30.0))), plate = smoothstep(0.004, 0.060, deep);
+      float pile = fba(w, vec2(15.0, 17.0), 8.0) * 5.0 + plate * 1.4, step_ = floor(pile), rim = fract(pile), sheet = (step_ + smoothstep(0.0, 0.16, rim)) / 6.4;
+      h = 0.04 + plate * (0.34 + 0.62 * sheet) + 0.05 * (vn(uv, vec2(220.0, 40.0), 4.0) - 0.5) + 0.03 * (grain - 0.5);
+      vec3 inner = mix(vec3(0.070, 0.045, 0.032), vec3(0.15, 0.088, 0.058), vn(uv, vec2(40.0, 24.0), 5.0)), fresh = vec3(0.34, 0.205, 0.135), old = mix(vec3(0.20, 0.165, 0.14), vec3(0.31, 0.27, 0.24), h21(vec2(mod(step_, 7.0), 3.0)));
+      c = mix(old, fresh, smoothstep(0.42, 0.05, rim) * 0.55 + 0.45 * smoothstep(0.52, 0.70, fbm(uv, 7.0, 15.0))); c = mix(inner, c, smoothstep(0.10, 0.62, plate));
+      c *= 0.70 + 0.30 * fine + 0.26 * vn(uv, vec2(300.0, 60.0), 9.0); c = mix(c, vec3(0.40, 0.42, 0.36), 0.40 * plate * smoothstep(0.58, 0.70, fbm(uv, 15.0, 40.0))); rough = 0.95;
+    } else if (uLayer == ${LAYER.barkFlake}) {
+      // Upper pine: orange skin as thin as paper, peeling in sheets.
+      vec2 w = uv + 0.035 * (vec2(fbm(uv, 9.0, 2.0), fbm(uv, 9.0, 6.0)) - 0.5); float pile = fba(w, vec2(9.0, 13.0), 4.0) * 7.0, rim = fract(pile), k = h21(vec2(mod(floor(pile), 9.0), 2.0)), curl = smoothstep(0.0, 0.10, rim) * smoothstep(1.0, 0.72, rim);
+      h = 0.35 + 0.12 * k + 0.22 * curl + 0.30 * (fbm(uv, 24.0, 7.0) - 0.5);
+      c = mix(vec3(0.42, 0.205, 0.095), vec3(0.50, 0.285, 0.155), 0.30 + 0.25 * k + 0.35 * fine); c = mix(c, vec3(0.30, 0.235, 0.19), 0.6 * smoothstep(0.52, 0.72, fbm(uv, 8.0, 19.0))); c *= (0.80 + 0.22 * mottle + 0.16 * grain) * 1.0; rough = 0.80;
+    } else if (uLayer == ${LAYER.barkScale}) {
+      // Spruce: small thin scales, loose at their edges.
+      vec2 w = uv + 0.022 * (vec2(fbm(uv, 14.0, 2.0), fbm(uv, 14.0, 6.0)) - 0.5); vec3 a = cells(w, vec2(17.0, 21.0), 3.0, 1.0), b = cells(w, vec2(41.0, 49.0), 9.0, 1.0);
+      float sheet = smoothstep(0.0, 0.16, a.y + 0.05 * (fine - 0.5)), small = smoothstep(0.0, 0.2, b.y) * step(0.35, b.z);
+      h = 0.10 + sheet * (0.30 + 0.38 * a.z) + 0.16 * small * b.z + 0.22 * (fbm(uv, 22.0, 5.0) - 0.5);
+      c = mix(vec3(0.16, 0.120, 0.095), vec3(0.28, 0.235, 0.20), a.z * 0.7 + 0.3 * b.z); c = mix(vec3(0.17, 0.095, 0.065), c, smoothstep(0.1, 0.55, h)); c = mix(c, vec3(0.42, 0.45, 0.39), 0.55 * smoothstep(0.56, 0.68, fbm(uv, 12.0, 33.0))); c *= 0.76 + 0.30 * grain + 0.18 * mottle; rough = 0.95;
+    } else if (uLayer == ${LAYER.barkRidge}) {
+      // Maple and lime: narrow ridges that run up the trunk, part and join.
+      vec2 w = uv + vec2(0.024, 0.0) * (fba(uv, vec2(7.0, 8.0), 2.0) - 0.5) * 2.0; float a = abs(fba(w, vec2(13.0, 3.0), 3.0) - 0.5), b = abs(vn(w, vec2(22.0, 5.0), 11.0) - 0.5);
+      float ridge = smoothstep(0.0, 0.095, min(a * 1.35, b * 0.55 + 0.02)), split = smoothstep(0.10, 0.0, abs(vn(w, vec2(26.0, 19.0), 17.0) - 0.5)) * smoothstep(0.5, 0.7, vn(uv, vec2(20.0, 15.0), 27.0)) * ridge;
+      h = 0.06 + 0.72 * sqrt(ridge) - 0.16 * split + 0.20 * (fba(uv, vec2(60.0, 14.0), 5.0) - 0.5) + 0.04 * grain;
+      c = mix(vec3(0.060, 0.050, 0.042), mix(vec3(0.165, 0.145, 0.12), vec3(0.27, 0.245, 0.215), vn(w, vec2(26.0, 8.0), 7.0)), smoothstep(0.08, 0.75, ridge)); c = mix(c, vec3(0.42, 0.44, 0.36), 0.5 * ridge * smoothstep(0.57, 0.68, fbm(uv, 13.0, 44.0)));
+      c *= (0.78 + 0.26 * vn(uv, vec2(260.0, 50.0), 9.0) + 0.16 * mottle) * (1.0 - 0.3 * split); rough = 0.95;
+    } else if (uLayer == ${LAYER.barkBirch}) {
+      // Birch: white skin in bands round the trunk, short dark slits, curls where it peels, and black scars.
+      vec2 w = uv + vec2(0.0, 0.010) * (fba(uv, vec2(6.0, 9.0), 2.0) - 0.5); float band = fba(w, vec2(3.0, 38.0), 4.0), peel = fba(w, vec2(4.0, 13.0), 9.0) * 5.0, rim = fract(peel);
+      vec2 q = w * vec2(9.0, 46.0); float row = floor(q.y); q.x += h21(vec2(row, 4.0)) * 9.0; vec2 id = mod(vec2(floor(q.x), row), vec2(9.0, 46.0)); vec2 r2 = h22(id + 6.0); float len_ = 0.10 + 0.34 * r2.x, slit = smoothstep(1.0, 0.55, length((fract(q) - vec2(0.5)) / vec2(len_, 0.10 + 0.16 * r2.y))) * step(0.55, h21(id + 2.0));
+      vec3 k = cells(w + 0.05 * (vec2(fbm(uv, 12.0, 3.0), fbm(uv, 12.0, 8.0)) - 0.5), vec2(3.0, 5.0), 3.0, 0.9); float scar = smoothstep(0.17, 0.10, k.x * (1.0 + 0.5 * fine)) * step(0.62, k.z), torn = smoothstep(0.62, 0.70, fbm(uv, 24.0, 12.0)) * smoothstep(0.24, 0.12, k.x) * step(0.45, k.z);
+      float black = max(scar, torn), curl = smoothstep(0.93, 1.0, rim);
+      h = 0.55 + 0.22 * (band - 0.5) + 0.26 * curl - 0.18 * slit + black * (0.35 * (fbm(uv, 30.0, 6.0) - 0.5) - 0.12);
+      c = mix(vec3(0.60, 0.57, 0.52), vec3(0.76, 0.735, 0.69), band); c = mix(c, vec3(0.70, 0.56, 0.44), 0.40 * smoothstep(0.0, 0.10, rim) * smoothstep(0.24, 0.10, rim)); c = mix(c, vec3(0.50, 0.50, 0.46), 0.45 * smoothstep(0.5, 0.75, fba(uv, vec2(5.0, 9.0), 25.0)));
+      c = mix(c, vec3(0.15, 0.125, 0.11), slit * 0.85); c = mix(c, vec3(0.075, 0.066, 0.060) * (0.7 + 0.9 * fine), black); c *= 0.90 + 0.14 * grain; rough = 0.72;
     } else if (uLayer == ${LAYER.sand}) {
       float wave = sin(uv.y * 6.2832 * 14.0 + 5.0 * vn(uv, vec2(5.0), 1.0) * 3.0), dent = fbm(uv, 7.0, 3.0);
       h = 0.45 + 0.16 * wave * smoothstep(0.35, 0.7, vn(uv, vec2(3.0), 8.0)) + 0.5 * (dent - 0.5) + 0.03 * grain;
@@ -254,8 +294,8 @@ function lumpTextures(renderer: THREE.WebGLRenderer, size = 1024): THREE.Texture
         h = (fbm(uv, 9.0, 1.0) - 0.5) * 0.15 + (fbm(uv, 44.0, 2.0) - 0.5) * 0.040 + stones * 0.030; low = smoothstep(0.50, 0.30, fbm(uv, 9.0, 1.0)) * 0.7;
       } else {
         // Split and weathered rock: tilted faces, steps between them, and pits.
-        vec2 w = uv + 0.05 * vec2(fbm(uv, 5.0, 1.0), fbm(uv, 5.0, 9.0)); vec3 a = cells(w * vec2(1.0, 1.0), vec2(7.0, 11.0), 2.0, 1.0), b = cells(w, vec2(23.0, 31.0), 6.0, 1.0);
-        float joint = smoothstep(0.022, 0.0, a.y) * smoothstep(0.50, 0.62, vn(uv, vec2(4.0), 21.0)), rough = fbm(uv, 12.0, 3.0), ridge = 1.0 - abs(2.0 * fbm(w, 8.0, 14.0) - 1.0);
+        vec2 w = uv + 0.09 * vec2(fbm(uv, 5.0, 1.0), fbm(uv, 5.0, 9.0)) + 0.010 * vec2(fbm(uv, 40.0, 2.0), fbm(uv, 40.0, 5.0)); vec3 a = cells(w, vec2(4.0, 7.0), 2.0, 1.0), b = cells(w, vec2(23.0, 31.0), 6.0, 1.0);
+        float joint = smoothstep(0.012, 0.0, a.y) * smoothstep(0.60, 0.72, vn(uv, vec2(7.0), 21.0)), rough = fbm(uv, 12.0, 3.0), ridge = 1.0 - abs(2.0 * fbm(w, 8.0, 14.0) - 1.0);
         h = 0.055 * a.z * smoothstep(0.0, 0.30, a.y) + 0.016 * b.z * smoothstep(0.0, 0.4, b.y) + (rough - 0.5) * 0.24 + 0.09 * ridge + (fbm(uv, 48.0, 5.0) - 0.5) * 0.060 - 0.03 * joint;
         low = max(0.8 * joint, 0.6 * smoothstep(0.46, 0.30, rough));
       }

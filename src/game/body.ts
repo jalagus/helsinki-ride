@@ -32,17 +32,28 @@ export function leg(angle: number, side: number, hips?: THREE.Matrix4) {
 }
 
 const REST = 0;
-const rest = leg(REST, 1), HIP = arr(rest.hip), KNEE = arr(rest.knee), ANKLE = arr(rest.ankle);
+const rest = leg(REST, 1), HIP = arr(rest.hip);
+// Limbs as sculpted: on the bike to begin with; `limbs` lets them down for someone standing.
+let KNEE = arr(rest.knee), ANKLE = arr(rest.ankle), AFOOT = false;
 const along = (a: Vec, b: Vec, t: number, o: Vec = [0, 0, 0]): Vec => [a[0] + (b[0] - a[0]) * t + o[0], a[1] + (b[1] - a[1]) * t + o[1], a[2] + (b[2] - a[2]) * t + o[2]];
 /** Directions square to a limb: forwards of it. */
 const front = (a: Vec, b: Vec): THREE.Vector3 => { const d = V(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize(); return V(1, 0, 0).cross(d).normalize(); };
-const TF = front(HIP, KNEE), SF = front(KNEE, ANKLE);
+let TF = front(HIP, KNEE), SF = front(KNEE, ANKLE);
 if (TF.y < 0) TF.negate();
 if (SF.z < 0) SF.negate();
 const off = (f: THREE.Vector3, d: number, x = 0): Vec => [x + f.x * d, f.y * d, f.z * d];
 
-const SHOULDER: Vec = [0.172, 1.362, 0.098], HAND: Vec = [0.212, 0.985, 0.478];
-const ELBOW = arr(joint(V(...SHOULDER), V(...HAND), 0.285, 0.265, V(0.75, -0.45, -0.45)));
+const SHOULDER: Vec = [0.172, 1.362, 0.098], GRIP: Vec = [0.212, 0.985, 0.478];
+let HAND = GRIP, ELBOW = arr(joint(V(...SHOULDER), V(...HAND), 0.285, 0.265, V(0.75, -0.45, -0.45)));
+const RIDING = { KNEE, ANKLE, TF, SF, HAND, ELBOW };
+/** Straight legs and hanging arms, seen from a back that still leans as it does on the bike. */
+const STANDING = (() => {
+  const go = (a: Vec, l: number, x: number, y: number, z: number): Vec => arr(V(x, y, z).normalize().multiplyScalar(l).add(V(...a)));
+  const knee = go(HIP, THIGH, 0.03, -0.90, -0.40), ankle = go(knee, SHIN, 0.015, -0.86, -0.50), elbow = go(SHOULDER, 0.285, 0.46, -0.80, -0.50);
+  const ahead = (f: THREE.Vector3) => (f.z < 0 ? f.negate() : f);
+  return { KNEE: knee, ANKLE: ankle, TF: ahead(front(HIP, knee)), SF: ahead(front(knee, ankle)), ELBOW: elbow, HAND: go(elbow, 0.265, 0.36, -0.84, -0.34) };
+})();
+function limbs(standing: boolean) { AFOOT = standing; ({ KNEE, ANKLE, TF, SF, HAND, ELBOW } = standing ? STANDING : RIDING); }
 
 // Muscles, on the left side; the right is its mirror image.
 const upperLeg: Field = (x, y, z) => {
@@ -207,12 +218,12 @@ function weigh(g: THREE.BufferGeometry) {
     const far = Math.hypot(x - HIP[0] - tx * t, y - HIP[1] - ty * t, z - HIP[2] - tz * t);
     let thigh = S(-0.14, 0.34, t) * (1 - S(0.105, 0.165, far)) * S(-0.004, 0.045, x), shin = 0, foot = 0;
     // The arm fades into the chest around the shoulder; everything out by the bars is arm.
-    const [up, upFar] = limb(x, y, z, SHOULDER, ELBOW), [low] = limb(x, y, z, ELBOW, HAND), bars = z > 0.36 && y > 0.88 && y < 1.2;
-    const reach = bars || low > 0.12 && y > 0.9 && x > 0.17 ? 1 : y > 1.0 ? S(-0.25, 0.42, up) * (1 - S(0.066, 0.115, upFar)) : 0;
+    const [up, upFar] = limb(x, y, z, SHOULDER, ELBOW), [low, lowFar] = limb(x, y, z, ELBOW, HAND), bars = !AFOOT && z > 0.36 && y > 0.88 && y < 1.2;
+    const reach = bars || (AFOOT ? low > 0.05 && lowFar < 0.075 : low > 0.12 && y > 0.9 && x > 0.17) ? 1 : y > 1.0 ? S(-0.25, 0.42, up) * (1 - S(0.066, 0.115, upFar)) : 0;
     if (reach > 0) thigh = 0;
     const s = shinT(x, y, z);
-    if (!reach && y < 0.93 && t > 0.6) { const bend = S(-0.10, 0.115, s * (t > 1.12 ? 1.4 : 1)); shin = bend; thigh = 1 - shin; }
-    if (y < 0.55) { foot = S(0.93, 1.04, s); shin = 1 - foot; thigh = 0; }
+    if (!reach && (AFOOT || y < 0.93) && t > 0.6) { const bend = S(-0.10, 0.115, s * (t > 1.12 ? 1.4 : 1)); shin = bend; thigh = 1 - shin; }
+    if (AFOOT ? s > 0.5 && !reach : y < 0.55) { foot = S(0.93, 1.04, s); shin = 1 - foot; thigh = 0; }
     const fore = bars ? 1 : S(-0.13, 0.13, low), hand_ = S(0.86, 1.0, low);
     const rest = 1 - thigh - shin - foot - reach, head = S(1.43, 1.525, y + 0.25 * (z - 0.17)) * (1 - S(0.10, 0.14, x)), chest = S(1.0, 1.27, y + 0.3 * (z + 0.1));
     const list = [[HIPS, rest * (1 - chest) * (1 - head)], [CHEST, rest * chest * (1 - head)], [HEAD, rest * head], [LEGS + right, thigh], [LEGS + 1 + right, shin], [LEGS + 2 + right, foot],
@@ -241,6 +252,22 @@ export interface Doing {
 export interface Posture { hips: THREE.Matrix4; chest: THREE.Matrix4; head: THREE.Matrix4; /** Turn of the hands with the bars. */ steer: number; /** Tilt of the bike under the rider. */ rock: number }
 
 /** Where hips, chest and head go: each matrix moves the body as sculpted to where it is now. */
+/**
+ * Where a rider looks from one moment to the next: mostly ahead, now and then to a side, down at the bars or up the road.
+ * Turn to the left and tilt downwards, in radians.
+ */
+export function glance(time: number): { turn: number; down: number } {
+  const span = 4.6, at = (k: number) => {
+    const r = (s: number) => { const v = Math.sin(k * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); }, what = r(1);
+    if (what < 0.36) return [(r(2) < 0.5 ? -1 : 1) * (0.26 + 0.30 * r(3)), 0.03];
+    if (what < 0.54) return [0.05 * (r(2) - 0.5), 0.24 + 0.10 * r(3)];
+    return [0.16 * (r(2) - 0.5), -0.05 + 0.09 * r(3)];
+  };
+  // A look lasts a while and the head gets there in about half a second, easing at both ends.
+  const k = Math.floor(time / span), start = 0.9 * Math.abs(Math.sin(k * 5.3)), t = Math.min(1, Math.max(0, (time - k * span - start) / 0.65)), e = t * t * t * (t * (t * 6 - 15) + 10), a = at(k - 1), b = at(k);
+  return { turn: a[0] + (b[0] - a[0]) * e, down: a[1] + (b[1] - a[1]) * e };
+}
+
 export function posture(d: Doing): Posture {
   const { effort: e, hard: h, stand: st } = d, s = Math.sin(d.angle), c = Math.cos(d.angle), twice = (lag: number) => Math.cos(2 * d.angle - lag);
   // Pushing down on one side tips the bike to the other; the rider stays over the wheels.
@@ -256,8 +283,11 @@ export function posture(d: Doing): Posture {
   const pitch = 0.035 + 0.045 * h * (1 - st) + (0.010 + 0.012 * h) * e * twice(0.5) + 0.007 * breath + 0.35 * Math.abs(d.steer);
   const chest = move(WAIST, WAIST.clone().applyMatrix4(hips), pitch, 0.8 * d.steer - (0.026 + 0.02 * h) * e * c + 0.010 * drift,
     (0.020 + 0.016 * h) * e * Math.sin(d.angle - 0.4) - 0.022 * e * (1 - st) * Math.cos(d.angle - 0.3) - rock * 0.7 + 0.006 * drift, 1 + 0.008 * breath);
-  // The eyes stay on the road: the head undoes most of what the body does, and looks into the turn.
-  const head = move(NAPE, NAPE.clone().applyMatrix4(chest), 0.35 * pitch - 0.012 + 0.010 * (1 + h) * e * twice(1.3) + 0.014 * Math.sin(d.time * 0.37 + 1), 0.9 * d.steer + 0.35 * d.lean + 0.030 * Math.sin(d.time * 0.23), 0.55 * d.lean - rock * 0.9 + 0.010 * e * s);
+  // The head rides on the shoulders: it nods with each push and tips from side to side, undoing only part of what the body does.
+  // It looks into the turn, and looks about when the road is straight and the effort allows.
+  const look = glance(d.time), free = (1 - 0.55 * h) * (1 - Math.min(1, Math.abs(d.lean) * 5)) * (1 - 0.6 * st);
+  const head = move(NAPE, NAPE.clone().applyMatrix4(chest), 0.35 * pitch - 0.012 + (0.020 + 0.024 * h) * e * twice(1.3) + 0.05 * h + 0.012 * breath + look.down * (0.4 + 0.6 * free) + 0.014 * Math.sin(d.time * 0.37 + 1),
+    0.9 * d.steer + 0.45 * d.lean + look.turn * free + 0.018 * e * c + 0.030 * drift, 0.55 * d.lean - rock * 0.6 + (0.024 + 0.014 * h) * e * Math.sin(d.angle - 0.7) - 0.12 * look.turn * free + 0.012 * drift);
   return { hips, chest, head, steer: d.steer, rock };
 }
 const AS_SCULPTED: Posture = { hips: new THREE.Matrix4(), chest: new THREE.Matrix4(), head: new THREE.Matrix4(), steer: 0, rock: 0 };
@@ -276,39 +306,77 @@ function aim(bone: THREE.Bone, a: THREE.Vector3, b: THREE.Vector3) {
   bone.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
+/** One hand out of a shape that holds both, with the wrist at the origin. */
+function half(g: THREE.BufferGeometry, side: number) {
+  const p = g.attributes.position, i = g.index!, keep: number[] = [];
+  for (let t = 0; t < i.count; t += 3) if (p.getX(i.getX(t)) * side > 0) keep.push(i.getX(t), i.getX(t + 1), i.getX(t + 2));
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', p); out.setAttribute('normal', g.attributes.normal); out.setIndex(keep);
+  const whole = out.toNonIndexed();
+  return whole.translate(-GRIP[0] * side, -GRIP[1], -GRIP[2]);
+}
+
 export class Body {
   readonly group = new THREE.Group();
   private bones = Array.from({ length: 15 }, () => new THREE.Bone());
   private shoes: THREE.Group[] = [];
+  /** Head and neck. */
+  readonly face: THREE.SkinnedMesh;
+  private shapes: THREE.BufferGeometry[] = [];
 
-  constructor(material: (part: Part) => THREE.Material) {
-    this.pose(REST, AS_SCULPTED, REST);
+  /** With `like`, someone standing who has that rider's head, hands and shoes. */
+  constructor(material: (part: Part) => THREE.Material, like?: Body) {
+    limbs(!!like);
+    if (like) {
+      const side = (v: Vec, s: number) => V(v[0] * s, v[1], v[2]);
+      this.set(AS_SCULPTED, [1, -1].map((s) => ({ hip: side(HIP, s), knee: side(KNEE, s), ankle: side(ANKLE, s), shoe: side(ANKLE, s), toe: 0.5 })), [1, -1].map((s) => ({ shoulder: side(SHOULDER, s), elbow: side(ELBOW, s), hand: side(HAND, s) })));
+    } else this.pose(REST, AS_SCULPTED, REST);
     this.bones.forEach((b) => { this.group.add(b); b.updateMatrixWorld(true); });
     const skeleton = new THREE.Skeleton(this.bones);
     const add = (f: Field, lo: Vec, hi: Vec, cell: number, part: Part) => {
-      const mesh = new THREE.SkinnedMesh(weigh(sculpt(f, lo, hi, cell)), material(part));
+      const g = like && f === face ? like.shapes[2] : weigh(sculpt(f, lo, hi, cell)), mesh = new THREE.SkinnedMesh(g, material(part));
+      this.shapes.push(g);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       mesh.bind(skeleton, new THREE.Matrix4());
       this.group.add(mesh);
+      return mesh;
     };
-    add(jersey, [-0.34, 1.03, -0.36], [0.34, 1.50, 0.31], 0.0058, 'jersey');
-    add(bibs, [-0.20, KNEE[1] - 0.02, -0.38], [0.20, 1.18, KNEE[2] + 0.02], 0.0062, 'bib');
-    add(face, [-0.10, 1.42, 0.10], [0.10, 1.72, 0.37], 0.0036, 'skin');
+    add(jersey, [-0.36, 1.03, -0.36], [0.36, 1.50, 0.31], 0.0058, 'jersey');
+    add(bibs, [-0.22, KNEE[1] - 0.02, Math.min(-0.38, KNEE[2] - 0.12)], [0.22, 1.18, Math.max(-0.06, KNEE[2] + 0.02)], 0.0062, 'bib');
+    this.face = add(face, [-0.10, 1.42, 0.10], [0.10, 1.72, 0.37], 0.0036, 'skin');
     const legLow = Math.min(KNEE[1], ANKLE[1]);
-    add(skinLeg, [-0.20, legLow + 0.05, -0.16], [0.20, KNEE[1] + 0.12, KNEE[2] + 0.09], 0.0060, 'skin');
-    add(sock, [-0.17, ANKLE[1] - 0.05, ANKLE[2] - 0.07], [0.17, KNEE[1], KNEE[2]], 0.0050, 'sock');
-    const e = ELBOW[0] + 0.07;
-    add(skinArm, [-e, 0.94, 0.02], [e, 1.40, 0.50], 0.0058, 'skin');
-    add(fingers, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'skin');
-    add(glove, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'glove');
-    const up = sculpt(upper, [-0.06, -0.04, -0.12], [0.06, 0.075, 0.15], 0.0034), low = sculpt(sole, [-0.06, -0.05, -0.12], [0.06, -0.02, 0.15], 0.0034);
+    if (like) {
+      add(skinLeg, [-0.20, legLow + 0.05, ANKLE[2] - 0.09], [0.20, KNEE[1] + 0.16, KNEE[2] + 0.16], 0.0060, 'skin');
+      add(sock, [-0.19, ANKLE[1] - 0.05, ANKLE[2] - 0.07], [0.19, KNEE[1], KNEE[2] + 0.06], 0.0050, 'sock');
+    } else {
+      add(skinLeg, [-0.20, legLow + 0.05, -0.16], [0.20, KNEE[1] + 0.12, KNEE[2] + 0.09], 0.0060, 'skin');
+      add(sock, [-0.17, ANKLE[1] - 0.05, ANKLE[2] - 0.07], [0.17, KNEE[1], KNEE[2]], 0.0050, 'sock');
+    }
+    const e = Math.max(ELBOW[0], HAND[0]) + 0.07;
+    if (like) {
+      add(skinArm, [-e, HAND[1] - 0.05, HAND[2] - 0.08], [e, 1.42, 0.18], 0.0058, 'skin');
+      // The hands are those that held the bars, now at the end of each forearm.
+      for (const [g, part] of [[like.shapes[6], 'skin'], [like.shapes[7], 'glove']] as const) for (const i of [0, 1]) {
+        const m = new THREE.Mesh(half(g, i ? -1 : 1), material(part));
+        m.castShadow = m.receiveShadow = true;
+        this.bones[ARMS + i * 3 + 2].add(m);
+      }
+      this.shapes.push(like.shapes[6], like.shapes[7]);
+    } else {
+      add(skinArm, [-e, 0.94, 0.02], [e, 1.40, 0.50], 0.0058, 'skin');
+      add(fingers, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'skin');
+      add(glove, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'glove');
+    }
+    const up = like?.shapes[this.shapes.length] ?? sculpt(upper, [-0.06, -0.04, -0.12], [0.06, 0.075, 0.15], 0.0034), low = like?.shapes[this.shapes.length + 1] ?? sculpt(sole, [-0.06, -0.05, -0.12], [0.06, -0.02, 0.15], 0.0034);
+    this.shapes.push(up, low);
     for (let i = 0; i < 2; i++) {
       const shoe = new THREE.Group();
       for (const [g, part] of [[up, 'upper'], [low, 'sole']] as const) { const m = new THREE.Mesh(g, material(part)); m.castShadow = m.receiveShadow = true; shoe.add(m); }
       this.shoes.push(shoe);
       this.group.add(shoe);
     }
+    limbs(false);
   }
 
   /** Hang something on the head, placed in the body's own coordinates. */
@@ -316,14 +384,29 @@ export class Body {
 
   /** `other` sets the right leg's angle; opposite the left one unless given. */
   pose(angle: number, p: Posture, other = angle + Math.PI) {
+    this.set(p, [1, -1].map((side, i) => leg(i ? other : angle, side, p === AS_SCULPTED ? undefined : p.hips)), [1, -1].map((side) => armOf(p, side)));
+    for (const i of [0, 1]) this.bones[ARMS + i * 3 + 2].quaternion.setFromAxisAngle(V(0, 1, 0), p.steer);
+  }
+
+  /** Put every bone in its place: left side first. Hands follow their forearms. */
+  set(p: Pick<Posture, 'hips' | 'chest' | 'head'>, legs: ReturnType<typeof leg>[], arms: ReturnType<typeof armOf>[]) {
     ([[HIPS, p.hips], [CHEST, p.chest], [HEAD, p.head]] as const).forEach(([i, m]) => m.decompose(this.bones[i].position, this.bones[i].quaternion, this.bones[i].scale));
-    [1, -1].forEach((side, i) => {
-      const l = leg(i ? other : angle, side, p === AS_SCULPTED ? undefined : p.hips), o = LEGS + i * 3, a = armOf(p, side), q = ARMS + i * 3;
+    [0, 1].forEach((i) => {
+      const l = legs[i], o = LEGS + i * 3, a = arms[i], q = ARMS + i * 3;
       aim(this.bones[o], l.hip, l.knee); aim(this.bones[o + 1], l.knee, l.ankle);
       this.bones[o + 2].position.copy(l.ankle); this.bones[o + 2].rotation.x = l.toe;
       if (this.shoes[i]) { this.shoes[i].position.copy(l.shoe); this.shoes[i].rotation.x = l.toe; }
       aim(this.bones[q], a.shoulder, a.elbow); aim(this.bones[q + 1], a.elbow, a.hand);
-      this.bones[q + 2].position.copy(a.hand); this.bones[q + 2].rotation.y = p.steer;
+      this.bones[q + 2].position.copy(a.hand);
+      this.bones[q + 2].quaternion.setFromUnitVectors(V(i ? -FOREARM.x : FOREARM.x, FOREARM.y, FOREARM.z), a.hand.clone().sub(a.elbow).normalize());
     });
   }
 }
+/** Which way the left forearm points in the riding position. */
+const FOREARM = V(...RIDING.HAND).sub(V(...RIDING.ELBOW)).normalize();
+/** Joints of a leg whose hip and shoe are where they are, with the toes pointing down by `toe`. */
+export function stepLeg(hip: THREE.Vector3, shoe: THREE.Vector3, toe: number, side: number) {
+  const ankle = shoe.clone().add(V(0, 0.052 * Math.cos(toe) + 0.045 * Math.sin(toe), -0.045 * Math.cos(toe) + 0.052 * Math.sin(toe)));
+  return { hip, knee: joint(hip, ankle, THIGH, SHIN, V(side * 0.06, 0.1, 1)), ankle, shoe, toe };
+}
+export const JOINTS = { saddle: SADDLE, waist: WAIST, nape: NAPE, hip: V(...HIP), shoulder: V(...SHOULDER) };

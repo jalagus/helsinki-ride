@@ -250,12 +250,12 @@ function square(m: Mesher, t: Terrain) {
 
   // Down into the parking hall.
   const s = side([53.2, -314.2], [54.2, -308], [58, -311]), u0 = 0.45, u1 = s.len - 0.5, y0 = t.side(52.6, -311, 0), roof = 8.2, deep = 13, dark = C('#2a2a2c');
-  beam(m, s, 0, u0, -0.5, 0.05, 4, 9.8, BRICK, LAID); beam(m, s, u1, s.len, -0.5, 0.05, 4, 9.8, BRICK, LAID); beam(m, s, 0, s.len, -0.5, 0.08, roof, 9.9, BLACK, grey);
+  beam(m, s, 0, u0, -0.5, 0.05, 4, 9.8, BRICK, LAID); beam(m, s, u1, s.len, -0.5, 0.05, 4, 9.8, BRICK, LAID); beam(m, s, -0.02, s.len + 0.02, -0.52, 0.08, roof, 9.9, BLACK, grey);
   const y9 = y0 - 1.3;
   m.face([s.at(u0, 0.4, y0 + 0.02), s.at(u1, 0.4, y0 + 0.02), s.at(u1, -deep, y9), s.at(u0, -deep, y9)], C('#4a4a4b'), FLAT);
   m.face([s.at(u0, 0, roof), s.at(u0, -deep, roof - 0.4), s.at(u1, -deep, roof - 0.4), s.at(u1, 0, roof)], C('#55534f'), FLAT, false);
   for (const u of [u0, u1]) {
-    m.face([s.at(u, 0, y9), s.at(u, 0, roof), s.at(u, -deep, roof), s.at(u, -deep, y9)], C('#6b6965'), grey, false, [[0, 0], [0, 4], [deep, 4], [deep, 0]]);
+    m.face([s.at(u, -0.5, y9), s.at(u, -0.5, roof), s.at(u, -deep, roof), s.at(u, -deep, y9)], C('#6b6965'), grey, false, [[0, 0], [0, 4], [deep, 4], [deep, 0]]);
     const d = u === u0 ? 0.03 : -0.03; m.face([s.at(u + d, 0, y0), s.at(u + d, 0, y0 + 0.5), s.at(u + d, -deep, y9 + 0.5), s.at(u + d, -deep, y9)], C('#c9a520'), FLAT, false);
   }
   pane(m, s, u0, u1, y9, roof, -deep, dark, FLAT);
@@ -268,7 +268,7 @@ function square(m: Mesher, t: Terrain) {
   beam(m, s, 0.6, 5.4, -4.6, -0.8, 11.6, 11.85, BLACK, METAL);
 
   // Planting in two steps beside the wide stairs, and round the sign.
-  const plant = (ring: P2[], y0_: number, y: number) => { const r = clockwise(ring); lump(m, r, y0_, y, CONCRETE); lump(m, grow(r, -0.28), y - 0.1, y + 0.42, GREEN, TEXTURE.render); };
+  const plant = (ring: P2[], y0_: number, y: number) => { const r = grow(clockwise(ring), 0.04); lump(m, r, y0_, y, CONCRETE); lump(m, grow(r, -0.32), y - 0.1, y + 0.42, GREEN, TEXTURE.render); };
   plant([[59.2, -324.3], [54.9, -323.9], [53.2, -314.2], [57.2, -314.9], [58.2, -319.2]], 4.8, 7.35); plant([[59.25, -324.3], [57, -324.1], [55.2, -314.6], [57.25, -314.95], [58.25, -319.2]], 6, 8.15);
   plant([[58.5, -338.4], [57.5, -332.2], [61.9, -331.3], [63.1, -336.6]], 6.2, 8.75);
 

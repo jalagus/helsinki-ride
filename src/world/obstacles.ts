@@ -1,14 +1,18 @@
 // What stands in the way of anyone moving freely: house walls, tree trunks, lamp posts, chimneys.
 import type { World } from './data';
-import { inRing } from './terrain';
+import { type Bore, inRing } from './terrain';
 
 const CELL = 16; // metres
 /** Trunk radius at hand height, per metre of tree height; as drawn in treeModels.ts. */
 const TRUNK = { pine: 0.021, spruce: 0.015, birch: 0.0135, leaf: 0.024 };
+/** Length of the walls that hold back the banks in front of an underpass. */
+export const WING = 2.6;
 const HEADROOM = 2.4; // building parts that start higher than this can be passed under
 
 interface House { rings: [number, number][][]; x0: number; z0: number; x1: number; z1: number }
-interface Cell { walls: [number, number, number, number][]; posts: [number, number, number][]; houses: House[] }
+/** Ends, and for some the heights of the feet between which they count. */
+type Wall = [number, number, number, number, number?, number?];
+interface Cell { walls: Wall[]; posts: [number, number, number, number?][]; houses: House[] }
 
 /** From the nearest point of a wall to x, z. */
 function fromWall([ax, az, bx, bz]: Cell['walls'][number], x: number, z: number): [number, number] {
@@ -19,7 +23,7 @@ function fromWall([ax, az, bx, bz]: Cell['walls'][number], x: number, z: number)
 export class Obstacles {
   private cells = new Map<number, Cell>();
 
-  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block'>>, boulders: { x: number; z: number; r: number }[] = []) {
+  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = []) {
     for (const b of world.buildings) {
       if ((b.lo ?? 0) > HEADROOM) continue;
       const xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), rings = [b.p, ...(b.i ?? [])];
@@ -34,7 +38,16 @@ export class Obstacles {
       const [ax, az] = line[i - 1], [bx, bz] = line[i];
       this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     }
-    const post = (x: number, z: number, r: number) => this.cover(x - r, z - r, x + r, z + r, (c) => c.posts.push([x, z, r]));
+    // The sides of an underpass hold those inside it; its parapets hold those on top.
+    for (const b of bores) {
+      const h = b.u.w / 2, wall = (s0: number, t0: number, s1: number, t1: number, lo: number, hi: number) => {
+        const [ax, az] = b.at(s0, t0), [bx, bz] = b.at(s1, t1);
+        this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz, lo, hi]));
+      };
+      for (const t of [-h, h]) wall(-WING, t, b.len + WING, t, -9, b.u.c - 0.6);
+      for (const s of [0.2, b.len - 0.2]) wall(s, -h - 1.5, s, h + 1.5, b.u.c - 0.6, 99);
+    }
+    const post = (x: number, z: number, r: number) => { const over = bores.find((b) => b.covers(x, z)); this.cover(x - r, z - r, x + r, z + r, (c) => c.posts.push([x, z, r, over && over.u.c - 0.6])); };
     // Bushes give way.
     for (const [x, z, kind, h] of world.trees) if (kind !== 'bush') post(x, z, Math.max(0.08, TRUNK[kind] * h));
     for (const [x, z] of world.lamps) post(x, z, 0.08);
@@ -59,8 +72,8 @@ export class Obstacles {
     return !!c && c.houses.some((h) => x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1);
   }
 
-  /** Does a circle touch anything? If so, `out` is the move that frees it from the worst of it; out through the nearest wall if it is indoors. */
-  push(x: number, z: number, r: number, out: { x: number; z: number }): boolean {
+  /** Does a circle, with feet at height `y`, touch anything? If so, `out` is the move that frees it from the worst of it; out through the nearest wall if it is indoors. */
+  push(x: number, z: number, r: number, out: { x: number; z: number }, y = 50): boolean {
     let worst = 1e-4;
     out.x = out.z = 0;
     if (this.indoors(x, z)) {
@@ -75,8 +88,8 @@ export class Obstacles {
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) {
       const c = this.cells.get(i * 4096 + j);
       if (!c) continue;
-      for (const [px, pz, pr] of c.posts) { const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz); away(dx, dz, d, r + pr - d); }
-      for (const w of c.walls) { const [dx, dz] = fromWall(w, x, z), d = Math.hypot(dx, dz); away(dx, dz, d, r - d); }
+      for (const [px, pz, pr, lo = -99] of c.posts) if (y >= lo) { const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz); away(dx, dz, d, r + pr - d); }
+      for (const w of c.walls) { if (y < (w[4] ?? -99) || y > (w[5] ?? 99)) continue; const [dx, dz] = fromWall(w, x, z), d = Math.hypot(dx, dz); away(dx, dz, d, r - d); }
     }
     return worst > 1e-4;
   }
@@ -94,6 +107,6 @@ export class Obstacles {
 
   private nearWall(x: number, z: number, r: number) {
     const c = this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
-    return !!c && c.walls.some((w) => Math.hypot(...fromWall(w, x, z)) < r);
+    return !!c && c.walls.some((w) => w[4] == null && Math.hypot(...fromWall(w, x, z)) < r);
   }
 }
