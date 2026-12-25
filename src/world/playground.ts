@@ -4,8 +4,6 @@ import { BOLT, CHROME, disc, join, painted, rod, RUBBER, soft, turned, wood, ZIN
 import type { Terrain } from './terrain';
 
 const RUBBER_GROUND = 17;
-/** A point on each patch large enough for something to play on. */
-const PATCHES = [[-260, -53], [-163, -351], [-176, -251], [-170, -274], [395, 492], [1470, -603], [-532, -102], [425, 543], [1405, -597], [1387, -8], [557, 558], [419, 487], [278, -113], [512, -149], [-1240, -1219], [269, -84], [-1251, -1220], [-173, 225], [-140, 231], [-162, -297], [314, 1299], [-728, -87], [-729, -76], [413, 523]];
 const POST = wood('#97805f', 2), BLUE = painted('#2a5f97'), RED = painted('#b23a2c'), YELLOW = painted('#d9a52b'), GREEN = painted('#3f7d4a');
 
 function swing() {
@@ -62,12 +60,13 @@ export const KINDS = [
 
 const SETS = [[0, 1, 2], [4, 3, 2], [6, 0, 5], [1, 5, 3], [4, 6, 2], [0, 6, 3]];
 
-export function playthings(t: Terrain): { geometry: THREE.BufferGeometry; spots: number[][]; solid: number[][] }[] {
+/** `patches` has a point on each patch of rubber large enough for something to play on. */
+export function playthings(t: Terrain, patches: [number, number][] = []): { geometry: THREE.BufferGeometry; spots: number[][]; solid: number[][] }[] {
   const out = KINDS.map((k) => ({ geometry: k.make(), spots: [] as number[][], solid: [] as number[][] })), on = (x: number, z: number) => t.surface(x, z) === RUBBER_GROUND;
   const taken: number[][] = [];
-  for (const [cx, cz] of PATCHES) {
+  for (const [cx, cz] of patches) {
     // Not the same things everywhere: each place has a set of its own, the largest first.
-    SETS[PATCHES.findIndex(([x, z]) => x === cx && z === cz) % SETS.length].forEach((i) => {
+    SETS[patches.findIndex(([x, z]) => x === cx && z === cz) % SETS.length].forEach((i) => {
       const k = KINDS[i];
       for (let r = 0; r < 11; r += 1) for (let n = 0; n < Math.max(1, r * 4); n++) {
         const b = (n / Math.max(1, r * 4)) * Math.PI * 2, x = cx + Math.cos(b) * r, z = cz + Math.sin(b) * r, big = Math.hypot(k.l, k.w); if (taken.some(([u, v, q]) => Math.hypot(u - x, v - z) < (big + q) * 0.85 + 0.5)) continue;

@@ -9,32 +9,8 @@ import { WIND, type Waves } from './waves';
 type Kind = 'yacht' | 'dinghy' | 'motor' | 'skiff' | 'rib' | 'cruiser' | 'grand' | 'ferry';
 /** `k` is its size against the usual one of its kind; a `wooden` yacht is varnished. */
 interface Boat { kind: Kind; hull: string; sail?: string; night?: true; k?: number; wooden?: true }
-/** Corners of a loop, metres per second in a fair wind, and who sails it. With this wind, legs under sail can go anywhere but between south and west. */
+/** Corners of a loop, metres per second in a fair wind, and who sails it. With this wind, legs under sail can go anywhere but between south and west. The loops of each area are in src/areas/. */
 export interface Loop { p: [number, number][]; pace: number; boats: Boat[] }
-export const LOOPS: Loop[] = [
-  // Off the beach, and further out.
-  { p: [[-690, 640], [-690, 410], [-380, 410], [-385, 545], [-520, 560], [-514, 628]], pace: 1.7, boats: [{ kind: 'dinghy', hull: '#e9ebe8', sail: '#f3f2ec' }, { kind: 'dinghy', hull: '#c8402f', sail: '#f0eee6' }] },
-  { p: [[-1160, 1400], [-1130, 760], [-680, 770], [-660, 1120], [-860, 1140], [-855, 1390]], pace: 3.1, boats: [{ kind: 'yacht', hull: '#e9ebe9', night: true, k: 1.2 }, { kind: 'yacht', hull: '#6e3b1f', wooden: true, sail: '#e8dcc0', k: 0.85 }] },
-  // South of Särkiniemi.
-  { p: [[-420, 2050], [-380, 1590], [330, 1600], [340, 1820], [60, 1840], [68, 2060]], pace: 3.3, boats: [{ kind: 'yacht', hull: '#eceeec', k: 0.8 }, { kind: 'yacht', hull: '#7a1f22', night: true, sail: '#a8583c', k: 0.95 }, { kind: 'yacht', hull: '#1c2024', sail: '#5d646b', k: 1.25 }] },
-  // East of Vattuniemi, and the fairway to the city.
-  { p: [[790, 1430], [800, 960], [1185, 970], [1200, 1200], [1020, 1210], [1030, 1440]], pace: 3.0, boats: [{ kind: 'yacht', hull: '#eceeec', night: true }, { kind: 'yacht', hull: '#23455c', k: 0.78 }] },
-  { p: [[935, 850], [935, 330], [925, -190], [1130, -210], [1190, 180], [1195, 850]], pace: 4.6, boats: [{ kind: 'ferry', hull: '#eef0ee', night: true }] },
-  { p: [[1000, 760], [1000, -60], [1080, -80], [1115, 250], [1120, 770]], pace: 7.2, boats: [{ kind: 'cruiser', hull: '#e9ebe9', night: true }, { kind: 'motor', hull: '#7d2a2a' }] },
-  // Seurasaarenselkä in the north, and the basin between the bridges.
-  { p: [[-790, -990], [-770, -1270], [-160, -1280], [-150, -1140], [-420, -1130], [-414, -985]], pace: 2.7, boats: [{ kind: 'yacht', hull: '#e9ebe9' }, { kind: 'yacht', hull: '#2b4a3a' }] },
-  { p: [[150, -1180], [150, -1400], [900, -1400], [900, -1210]], pace: 7.5, boats: [{ kind: 'rib', hull: '#3a3f43' }, { kind: 'cruiser', hull: '#26384a' }] },
-  { p: [[850, -665], [825, -865], [960, -880], [975, -660]], pace: 4.2, boats: [{ kind: 'skiff', hull: '#ece8dc' }] },
-  // The open sea in the west and the south.
-  { p: [[-1895, 1000], [-1880, 262], [-1650, 270], [-1635, 760], [-1775, 765], [-1767, 1000]], pace: 3.2, boats: [{ kind: 'yacht', hull: '#e4d9b8', sail: '#efe6cf', k: 0.82 }, { kind: 'yacht', hull: '#31363a', night: true, k: 1.15 }] },
-  { p: [[-1500, 2680], [-1500, 2370], [180, 2370], [180, 2680]], pace: 9, boats: [{ kind: 'grand', hull: '#eef0ee', night: true }, { kind: 'motor', hull: '#1f2d3a' }] },
-  { p: [[-1700, 3680], [-1650, 2860], [0, 2880], [20, 3270], [-720, 3290], [-700, 3690]], pace: 3.4, boats: [{ kind: 'yacht', hull: '#eceeec', night: true }, { kind: 'yacht', hull: '#b9c4c8', k: 0.8 }, { kind: 'yacht', hull: '#1d3350', k: 1.2 }, { kind: 'yacht', hull: '#5d2f1a', wooden: true, sail: '#e8dcc0' }] },
-  // Big yachts passing the beach and east of the island; people out fishing in small boats.
-  { p: [[-1530, 640], [-1250, 760], [-1230, 1450], [-1400, 1450], [-1400, 1000], [-1550, 860]], pace: 5.5, boats: [{ kind: 'grand', hull: '#23303d', night: true }] },
-  { p: [[1330, 1080], [1560, 1120], [1650, 1500], [1640, 1950], [1330, 1950]], pace: 7, boats: [{ kind: 'cruiser', hull: '#eceeec' }, { kind: 'grand', hull: '#eef0ee', night: true }] },
-  { p: [[-1000, 610], [-800, 610], [-790, 700], [-1010, 700]], pace: 3.2, boats: [{ kind: 'skiff', hull: '#5f7f5a' }] },
-  { p: [[980, -400], [1160, -420], [1170, -290], [1000, -290]], pace: 3.4, boats: [{ kind: 'skiff', hull: '#e8e6de' }] },
-];
 /** Half length, half width and height of the mast above the water, in metres. */
 export const SIZES: Record<Kind, { long: number; wide: number; mast: number }> = { yacht: { long: 5.1, wide: 1.65, mast: 14.2 }, dinghy: { long: 2.2, wide: 0.78, mast: 6.1 }, motor: { long: 3.5, wide: 1.22, mast: 2.4 }, skiff: { long: 2.35, wide: 0.9, mast: 1.6 }, rib: { long: 2.95, wide: 1.2, mast: 1.9 }, cruiser: { long: 4.4, wide: 1.5, mast: 3.6 }, grand: { long: 10.4, wide: 2.75, mast: 8.6 }, ferry: { long: 10.5, wide: 2.9, mast: 8.2 } };
 
@@ -143,7 +119,7 @@ export class Sailing {
   night = 0;
   private boats: Afloat[] = []; private lamps: THREE.InstancedMesh; private glow = { uGlow: { value: 0 }, uSunAt: { value: new THREE.Vector3() }, uSunIs: { value: new THREE.Color() } };
 
-  constructor(private waves: Pick<Waves, 'lift'>, private sky: { dir: THREE.Vector3; sun: { color: THREE.Color }; look: { power: number } }) {
+  constructor(private waves: Pick<Waves, 'lift'>, private sky: { dir: THREE.Vector3; sun: { color: THREE.Color }; look: { power: number } }, loops: Loop[]) {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide });
     m.customProgramCacheKey = () => 'boats under way';
     m.onBeforeCompile = (s) => {
@@ -154,7 +130,7 @@ export class Sailing {
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.95, 0.84) * uSunIs * (0.13 * vMore.x * max(-dot(normal, normalize(mat3(viewMatrix) * uSunAt)), 0.0)) + vec3(1.0, 0.72, 0.42) * vMore.y * uGlow;');
     };
     const made = new Map<string, Shape>(), people = crew();
-    for (const loop of LOOPS) {
+    for (const loop of loops) {
       const course = new Course(loop);
       loop.boats.forEach((boat, i) => {
         const key = `${boat.kind} ${boat.hull} ${boat.sail} ${boat.wooden}`, s = made.get(key) ?? (boat.kind === 'yacht' ? yacht(boat.hull, boat.sail, boat.wooden) : boat.kind === 'dinghy' ? dinghy(boat.hull, boat.sail!) : boat.kind === 'ferry' ? ferry(boat.hull) : { body: { motor, skiff, rib, cruiser, grand }[boat.kind](boat.hull) }); made.set(key, s);
@@ -163,11 +139,11 @@ export class Sailing {
         this.boats.push({ boat, course, late: (i / loop.boats.length) * course.turn, group, main: s.main && add(s.main.shape, ...s.main.at), jib: s.jib && add(s.jib.shape, ...s.jib.at), crew: boat.kind === 'dinghy' ? add(people) : undefined, out: true }); this.group.add(group);
       });
     }
-    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), this.boats.length * LAMPS); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color()); this.group.add(this.lamps);
+    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), Math.max(1, this.boats.length) * LAMPS); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color()); this.group.add(this.lamps);
   }
 
   /** Where everyone is `time` seconds after the start. */
-  static fleet(time: number, courses = LOOPS.map((l) => new Course(l))) { return LOOPS.flatMap((l, k) => l.boats.map((b, i) => ({ kind: b.kind, ...courses[k].fix(time + (i / l.boats.length) * courses[k].turn) }))); }
+  static fleet(time: number, loops: Loop[], courses = loops.map((l) => new Course(l))) { return loops.flatMap((l, k) => l.boats.map((b, i) => ({ kind: b.kind, ...courses[k].fix(time + (i / l.boats.length) * courses[k].turn) }))); }
 
   /** Move everyone to where they are now. Returns the wakes near the viewer, nearest first. */
   update(time: number, eye: THREE.Vector3, facing: THREE.Vector3): Wake[] {

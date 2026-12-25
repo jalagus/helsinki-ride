@@ -1,5 +1,6 @@
 // Lamps that hang on wires over the middle of the street, as along Isokaari. The city says where the lamps are; what holds
 // the wires is not surveyed: a house wall where one stands near, or else a post behind the kerb.
+import { barrierLines } from './barriers';
 import type { World } from './data';
 import { SOLID, WATER } from './surfaces';
 import { inRing, type Terrain } from './terrain';
@@ -15,8 +16,8 @@ type Sided = Pick<World, 'barriers'>;
 /** Tells whether a fence, hedge or wall is within `r` metres of a point, and if so the way out from it. Hedges are thick. */
 export function fences(world: Sided) {
   const cells = new Map<string, [number, number, number, number, number][]>(), out = { d: 0, x: 0, z: 0, need: 0 };
-  for (const b of world.barriers) for (let i = 1; i < b.p.length; i++) {
-    const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], thick = b.k === 'hedge' ? 0.45 : 0.08;
+  for (const b of world.barriers) for (const [ax, az, bx, bz] of barrierLines(b)) {
+    const thick = b.k === 'hedge' ? 0.45 : 0.08;
     for (let j = Math.floor((Math.min(az, bz) - 2) / 10); j <= Math.floor((Math.max(az, bz) + 2) / 10); j++) for (let k = Math.floor((Math.min(ax, bx) - 2) / 10); k <= Math.floor((Math.max(ax, bx) + 2) / 10); k++) {
       const key = `${k},${j}`, l = cells.get(key); if (l) l.push([ax, az, bx, bz, thick]); else cells.set(key, [[ax, az, bx, bz, thick]]);
     }

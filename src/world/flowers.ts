@@ -183,7 +183,7 @@ export function planting(t: Terrain): Planted[] {
 
 /** The planting and the hand-laid stones, drawn only when someone is near. */
 export class Garden {
-  readonly group = new THREE.Group();
+  readonly group = new THREE.Group(); readonly small = true;
   private flowers = new THREE.Group();
   reach = 150;
 

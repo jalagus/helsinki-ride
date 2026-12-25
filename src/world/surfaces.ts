@@ -12,6 +12,8 @@ export const surfaceUniforms = (t: SurfaceTextures, sun: THREE.Vector3): Surface
 export const SURFACES = [
   'yard', 'road', 'path', 'cobble', 'paver', 'gravel', 'lawn', 'meadow', 'forest', 'rock', 'sand', 'plants',
   'kerb', 'yardAsphalt', 'reed', 'wood', 'paint', 'rubber',
+  // Only on walls, never on the map: natural stone, render and brick.
+  'fieldstone', 'rendered', 'brickwork',
 ] as const;
 export const WATER = 255;
 export const SOLID = 128;
@@ -20,12 +22,13 @@ export const SOLID = 128;
 export const SURFACE_COLOURS = [
   '#8b9767', '#7b7b7c', '#949392', '#8f877f', '#b0a99f', '#b5a488', '#78994f', '#939e5c', '#657a49', '#9a948e', '#d6c8a3', '#5f7f47',
   '#a5a29c', '#858585', '#a0a067', '#a08262', '#e4e4df', '#a0604e',
+  '#8f8a82', '#d3cdc0', '#8a5140',
 ];
 export const WATER_COLOUR = '#4d7ea3';
 export const SOLID_COLOUR = '#c9a98c';
 
 /** Rolling resistance compared with asphalt. */
-export const DRAG = [2.6, 1, 1.05, 1.5, 1.15, 1.5, 2.6, 3.2, 3.6, 2.2, 5, 4, 1.1, 1.05, 5, 1.2, 1, 1.4];
+export const DRAG = [2.6, 1, 1.05, 1.5, 1.15, 1.5, 2.6, 3.2, 3.6, 2.2, 5, 4, 1.1, 1.05, 5, 1.2, 1, 1.4, 1, 1, 1];
 
 /** Four octave-separated tiling noises in one texture. */
 export function noiseTexture(size = 256): THREE.DataTexture {
@@ -89,7 +92,7 @@ export const GREEN_GLSL = `
   }`;
 
 /** Which texture each surface class shows. */
-const LOOKS_LIKE: Layer[] = ['turf', 'asphalt', 'asphalt', 'cobble', 'paver', 'gravel', 'turf', 'turf', 'litter', 'rock', 'sand', 'litter', 'granite', 'asphalt', 'turf', 'planks', 'asphalt', 'asphalt'];
+const LOOKS_LIKE: Layer[] = ['turf', 'asphalt', 'asphalt', 'cobble', 'paver', 'gravel', 'turf', 'turf', 'litter', 'rock', 'sand', 'litter', 'granite', 'asphalt', 'turf', 'planks', 'asphalt', 'asphalt', 'granite', 'render', 'brick'];
 
 export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map: GroundMap['uniforms'], tracks: Tracks['uniforms']): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
@@ -124,15 +127,16 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
         /** Everything about surface 'k' at 'p' metres across it. */
         Skin skin(int k, vec3 N, vec2 p, vec2 px, vec2 py, vec3 e, vec3 sun, float away) {
           bool wall = k == 4 && N.y < 0.5; int layer = wall ? ${LAYER.granite} : LOOK[k]; bool laid = k == 3 || (k == 4 && !wall) || k == 15;
+          if (k == 18) p += vBed.xy * vec2(61.0, 47.0); // no stain or crack runs on from one stone into the next
           vec4 roam = texture2D(uNoise, p * 0.017 + 0.63);
           Surf s = readSurface(layer, p, px, py, e, sun, away, vec2(laid ? -1.0 : roam.r));
           p += s.shift;
           vec4 big = texture2D(uNoise, p * 0.006), mid = texture2D(uNoise, p * 0.045 + 0.37), fine = texture2D(uNoise, p * 0.31), grain = texture2D(uNoise, p * 1.7);
           vec3 c = s.colour; float rough = s.rough, press = 0.0;
           // Relief larger than single stones: dents and wear, clods, split rock.
-          int kind = layer == ${LAYER.asphalt} ? 0 : k == 9 ? 3 : 2;
-          float much = kind == 0 ? 0.42 : kind == 3 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : k == 10 ? 0.22 : k == 5 ? 0.45 : 0.85;
-          vec4 bumps = lump(kind, p, px, py) * much;
+          int kind = layer == ${LAYER.asphalt} ? 0 : k == 9 || k == 18 ? 3 : 2;
+          float much = kind == 0 ? 0.42 : kind == 3 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 18 ? 0.22 : k > 17 ? 0.0 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : k == 10 ? 0.22 : k == 5 ? 0.45 : 0.85;
+          vec4 bumps = lump(kind, p, px, py) * much; if (k == 18) bumps.w = 0.0;
           if (layer == ${LAYER.asphalt} && k != 17) {
             c *= k == 1 ? vec3(1.62, 1.62, 1.60) : k == 2 ? vec3(2.35, 2.30, 2.22) : vec3(1.75, 1.75, 1.72);
             c *= 0.84 + 0.18 * mid.r + 0.26 * (big.r - 0.5) + 0.12 * (fine.g - 0.5);
@@ -189,6 +193,22 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             vec2 lean = sign(fract(q) - 0.5) * smoothstep(0.045, 0.012, gap) * 0.35; s.normal.xy += sea * (lean + 0.10 * vec2(one - 0.5, lot(id + 8.0) - 0.5));
             c *= 1.0 - 0.32 * smoothstep(0.42, 0.78, run.g * 0.6 + run.b * 0.4);
           }
+          else if (k == 18) {
+            // Walls of natural stone, laid stone by stone (north/stonework.ts): 'vBed' tells the kind of stone and its shade, or that this is mortar or the dark behind a dry wall.
+            float lum = dot(c, vec3(0.3, 0.6, 0.1)); vec3 mean = vec3(0.205, 0.198, 0.185);
+            if (vBed.z > 0.3) {
+              vec3 fill = vBed.z > 0.4 ? vec3(0.026, 0.024, 0.020) * (0.6 + grain.b) : vec3(0.178, 0.172, 0.158) * (0.72 + 0.35 * fine.g + 0.25 * grain.b);
+              c = mix(fill, mean, vBed.z > 0.29 ? smoothstep(90.0, 230.0, away) : 0.0);
+            } else {
+              int q = int(vBed.x * 255.0 / 40.0); vec3 tone = q == 0 ? vec3(0.94, 0.95, 0.94) : q == 1 ? vec3(1.04, 0.97, 0.86) : q == 2 ? vec3(1.08, 0.92, 0.81) : q == 3 ? vec3(0.70, 0.71, 0.73) : q == 4 ? vec3(1.20, 1.16, 1.07) : vec3(1.02, 0.76, 0.64);
+              c = mix(vec3(0.33), vec3(lum), 0.85) * tone * (vBed.y * 2.0) * (0.50 + 0.22 * mid.r) * (0.84 + 0.32 * fine.r);
+              // Lichen in pale spots, dirt that rain has left, and moss low down where the stone is dark with damp.
+              float pale = smoothstep(0.60, 0.66, fine.r * 0.5 + grain.r * 0.3 + mid.g * 0.2), moss = smoothstep(0.54, 0.68, mid.g * 0.5 + fine.g * 0.35 + 0.35 * (0.46 - vBed.y));
+              c = mix(c, vec3(0.30, 0.295, 0.265) * (0.8 + 0.4 * grain.b), 0.35 * pale); c = mix(c, vec3(0.062, 0.076, 0.028) * (0.6 + 0.8 * grain.b), 0.50 * moss);
+            }
+            rough = 0.93;
+          }
+          else if (k > 18) { vec4 run = texture2D(uNoise, vec2(p.x * 0.13, p.y * 0.025) + 0.4); c *= uColours[k] * (k == 19 ? 1.75 : 1.9) * (0.86 + 0.24 * mid.r) * (1.0 - 0.20 * smoothstep(0.45, 0.78, run.g * 0.6 + run.b * 0.4)); }
           else if (k == 3) { c *= (1.18 + 0.44 * mid.r + 0.2 * (big.r - 0.5)); rough -= 0.10 * smoothstep(0.4, 0.8, s.height); }
           else if (k == 5) { c *= vec3(1.38, 1.32, 1.23) * (0.72 + 0.44 * mid.r + 0.25 * (big.r - 0.5));
             // On the shore the waves have washed the sand out and left pebbles as large as fists.
@@ -226,7 +246,7 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           vec3 N = normalize(vWn), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0), smooth_ = N, look_ = N;
           // Rock shows its broken faces. Laid walls are straight, so their courses follow them; on uneven ground that would swing the pattern about.
           if (vClass == 9) { vec3 flat_ = normalize(cross(dFdx(vW), dFdy(vW))); flat_ *= sign(dot(flat_, N)); look_ = normalize(mix(N, flat_, smoothstep(0.88, 0.62, dot(N, flat_)))); N = normalize(mix(N, flat_, 0.28)); }
-          vec3 wx = dFdx(vW), wy = dFdy(vW), eye = normalize(vW - cameraPosition); float away = length(vW - cameraPosition), second = 0.0; bool laid = vClass == 4 || vClass == 12 || vClass == 3 || vClass == 15;
+          vec3 wx = dFdx(vW), wy = dFdy(vW), eye = normalize(vW - cameraPosition); float away = length(vW - cameraPosition), second = 0.0; bool laid = vClass == 4 || vClass == 12 || vClass == 3 || vClass == 15 || vClass > 18;
           vec3 T2 = T, B2 = B;
           if (laid) { if (abs(N.y) < 0.6) { T = normalize(vec3(N.z, 0.0, -N.x)); B = vec3(0.0, 1.0, 0.0); } }
           else {
@@ -255,7 +275,7 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             s.colour = mix(s.colour * (0.7 + 0.6 * r.b), vec3(0.155, 0.130, 0.088) * (0.75 + 0.5 * r.r), mud); s.normal = normalize(vec3(s.normal.xy * (1.0 - 0.8 * mud), s.normal.z)); s.open = mix(s.open, 1.0, 0.8 * mud); s.lit = mix(s.lit, 1.0, 0.8 * mud);
           }
           // Loose stones lie on the ground: what grows there stops at them. (Three defines USE_INSTANCING in vertex shaders only.)
-          if (vLoose < 0.5 && vBed.z < 0.5 && (vWn.y > 0.5 || (vClass != 4 && vClass != 12))) { // nor does it climb the face of a quay
+          if (vLoose < 0.5 && vBed.z < 0.5 && (vWn.y > 0.5 || (vClass != 4 && vClass != 12 && vClass < 18))) { // nor does it climb the face of a quay
           if (SOFT[vClass] > 0.0) {
             vec4 m = around(vW.xz); if (int(m.x) != vClass && int(m.y) == vClass) m = vec4(m.y, m.x, 0.0, m.w); // right on the edge, the map may be a pixel off
             int other = int(m.y);

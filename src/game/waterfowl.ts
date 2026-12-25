@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { partsMaterial } from '../world/cars';
 import type { World } from '../world/data';
 import type { Obstacles } from '../world/obstacles';
-import { LOOPS } from '../world/sailing';
+import type { Loop } from '../world/sailing';
 import { WATER } from '../world/surfaces';
 import type { Terrain } from '../world/terrain';
 import { sea } from '../world/waves';
@@ -151,18 +151,18 @@ function material(b: Build, look: Look) {
 }
 
 // ---- where they live ----------------------------------------------------------------
-/** Mute swans: a pair at some, a family at others. Bays round the island that are out of the wind. */
-export const SWAN_HOMES: [number, number, number][] = [[-1020, 325, 2], [-255, -770, 5], [-480, 265, 2], [435, -860, 4], [60, 1270, 2]];
 /** Is there open water all round a place? */
 const open = (t: Pick<Terrain, 'surface'>, x: number, z: number, r: number) => { for (let k = 0; k < 8; k++) if (t.surface(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r) !== WATER) return false; return t.surface(x, z) === WATER; };
 /** Metres of open water around a place, on average over all directions and at most 260 each. */
 const reach = (t: Pick<Terrain, 'surface'>, x: number, z: number) => { let s = 0; for (let k = 0; k < 16; k++) { const c = Math.cos(k * 0.3927), n = Math.sin(k * 0.3927); let d = 6; while (d < 260 && t.surface(x + c * d, z + n * d) === WATER) d += 7; s += d / 16; } return s; };
-const besideLoop = (x: number, z: number) => Math.min(...LOOPS.flatMap(({ p }) => p.map(([ax, az], i) => { const [bx, bz] = p[(i + 1) % p.length], dx = bx - ax, dz = bz - az, q = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * q - x, az + dz * q - z); })));
+const besideLoop = (loops: Loop[], x: number, z: number) => Math.min(...loops.flatMap(({ p }) => p.map(([ax, az], i) => { const [bx, bz] = p[(i + 1) % p.length], dx = bx - ax, dz = bz - az, q = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * q - x, az + dz * q - z); })));
 
+/** What an area says about them: bays where mute swans live and how many, and the ways of its boats. */
+export interface Bays { swans?: [number, number, number][]; loops?: Loop[] }
 /** Places for all of them, the same every time. */
-export function homes(world: Pick<World, 'shore' | 'half'>, t: Pick<Terrain, 'surface'>): Home[] {
+export function homes(world: Pick<World, 'shore' | 'half'>, t: Pick<Terrain, 'surface' | 'deck'>, { swans = [], loops = [] }: Bays = {}): Home[] {
   const out: Home[] = [], rand = chance(4711), apart = (x: number, z: number, kinds: Fowl[], d: number) => !out.some((h) => kinds.includes(h.kind) && Math.hypot(h.x - x, h.z - z) < d), inside = world.half - 70;
-  SWAN_HOMES.forEach(([x, z, count], k) => out.push({ kind: 'swan', x, z, count, seed: 90 + k }));
+  swans.forEach(([x, z, count], k) => out.push({ kind: 'swan', x, z, count, seed: 90 + k }));
   const spots: { x: number; z: number; far: number; key: number }[] = [];
   for (const line of world.shore) for (let i = 1, s = 0; i < line.length; i++) {
     const [ax, az] = line[i - 1], [bx, bz] = line[i], l = Math.hypot(bx - ax, bz - az); if (l < 0.01) continue;
@@ -171,11 +171,11 @@ export function homes(world: Pick<World, 'shore' | 'half'>, t: Pick<Terrain, 'su
   }
   spots.sort((a, b) => a.key - b.key);
   for (const p of spots) {
-    if (!apart(p.x, p.z, ['mallard'], 140) || !apart(p.x, p.z, ['swan'], 45) || !open(t, p.x, p.z, 4)) continue; p.far = reach(t, p.x, p.z); if (p.far > 120 || p.far < 14) continue;
+    if (!apart(p.x, p.z, ['mallard'], 140) || !apart(p.x, p.z, ['swan'], 45) || !open(t, p.x, p.z, 4) || t.deck(p.x, p.z) != null) continue; p.far = reach(t, p.x, p.z); if (p.far > 120 || p.far < 14) continue;
     out.push({ kind: 'mallard', x: p.x, z: p.z, count: 2 + Math.floor(rand() ** 1.4 * 7), seed: Math.floor(rand() * 1e9) });
   }
   // Goldeneyes keep further out, and geese graze where a lawn is wide and the water near.
-  for (const p of spots) { const a = rand() * 6.28, x = p.x + Math.cos(a) * 45, z = p.z + Math.sin(a) * 45; if (apart(x, z, ['goldeneye'], 520) && open(t, x, z, 20) && open(t, x, z, 11) && besideLoop(x, z) > 45 && Math.max(Math.abs(x), Math.abs(z)) < inside) out.push({ kind: 'goldeneye', x, z, count: 2 + Math.floor(rand() * 2), seed: Math.floor(rand() * 1e9) }); }
+  for (const p of spots) { const a = rand() * 6.28, x = p.x + Math.cos(a) * 45, z = p.z + Math.sin(a) * 45; if (apart(x, z, ['goldeneye'], 520) && open(t, x, z, 20) && open(t, x, z, 11) && besideLoop(loops, x, z) > 45 && Math.max(Math.abs(x), Math.abs(z)) < inside) out.push({ kind: 'goldeneye', x, z, count: 2 + Math.floor(rand() * 2), seed: Math.floor(rand() * 1e9) }); }
   for (const p of spots) { const a = rand() * 6.28, d = 20 + rand() * 40, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d; let lawn = 0; for (let k = 0; k < 24; k++) lawn += t.surface(x + Math.cos(k * 0.785) * (4 + 4 * (k % 3)), z + Math.sin(k * 0.785) * (4 + 4 * (k % 3))) === LAWN ? 1 : 0; if (lawn > 20 && apart(x, z, ['goose'], 520)) out.push({ kind: 'goose', x, z, count: 6 + Math.floor(rand() * 7), seed: Math.floor(rand() * 1e9) }); }
   return out;
 }
@@ -209,8 +209,8 @@ export class Waterfowl {
   private clock = 0;
   private out = { x: 0, z: 0 };
 
-  constructor(world: World, private t: Terrain, private walls: Pick<Obstacles, 'push'>) {
-    this.homes = homes(world, t); this.piers = world.piers.map((p) => ({ p, x0: Math.min(...p.map((q) => q[0])), x1: Math.max(...p.map((q) => q[0])), z0: Math.min(...p.map((q) => q[1])), z1: Math.max(...p.map((q) => q[1])) }));
+  constructor(world: World, private t: Terrain, private walls: Pick<Obstacles, 'push'>, bays?: Bays) {
+    this.homes = homes(world, t, bays); this.piers = world.piers.map((p) => ({ p, x0: Math.min(...p.map((q) => q[0])), x1: Math.max(...p.map((q) => q[0])), z0: Math.min(...p.map((q) => q[1])), z1: Math.max(...p.map((q) => q[1])) }));
     const add = (b: Build, looks: Look[]) => { const bodies = b.cell.map((c) => sculpt(b.f, b.lo, b.hi, c)); for (const look of looks) {
       const mat = material(b, look), set = { meshes: [] as THREE.InstancedMesh[], pose: [] as THREE.InstancedBufferAttribute[], move: [] as THREE.InstancedBufferAttribute[], n: [0, 0] };
       bodies.forEach((g, k) => {

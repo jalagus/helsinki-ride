@@ -1,12 +1,15 @@
 // Buildings from real outlines and floor counts. Facades (windows, bricks,
 // panels, boards) are computed in the shader, in metres, so they stay sharp.
 import * as THREE from 'three';
+import { isGate } from './barriers';
 import type { Building, World } from './data';
 import type { SurfaceUniforms } from './surfaces';
 import { LAYER, SHADED, SURFACE_GLSL } from './textures';
-import { byHand, landmark, stackLook } from './landmarks';
+import { byHand, landmark } from './landmarks';
 import { underpass } from './underpass';
 import { doorway, reveal, stairWindow, type Way } from './doors';
+import { gates } from './gates';
+import { isVilla, villa } from './north/villa';
 import { STYLE, TEXTURE } from './styles';
 import { SOLID } from './surfaces';
 import { inRing, type Terrain } from './terrain';
@@ -553,6 +556,30 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             if (o.x >= 0.0) { c = o; h.z = z; break; }
           }
           return vec4(c * (0.22 + 0.78 * exp(-h.z * 0.42)), lamp);
+        }
+        /** Rooms of a museum behind a front of glass (kind glazed, texture 2): white walls hung with pictures, a dark boarded ceiling with small lamps, heads on plinths, and pale curtains drawn aside here and there. */
+        vec4 gallery(vec2 q, vec3 d, vec2 size, float id) {
+          const float DEPTH = 5.4; vec3 inv = 1.0 / (abs(d) + 1e-4);
+          float tx = (d.x > 0.0 ? size.x - q.x : q.x) * inv.x, ty = (d.y > 0.0 ? size.y - q.y : q.y) * inv.y, tz = DEPTH * inv.z, t = min(tx, min(ty, tz)), lamp = 0.0; vec3 h = vec3(q, 0.0) + d * t, c;
+          if (t == ty) {
+            if (d.y > 0.0) { c = vec3(0.155, 0.085, 0.050) * (0.8 + 0.4 * rnd(vec2(floor(h.x / 0.12), 5.0))); if (length(vec2(fract(h.x / 1.5) - 0.5, fract(h.z / 1.5) - 0.5)) < 0.05) { c = vec3(0.75); lamp = 0.5; } }
+            else c = vec3(0.21, 0.195, 0.18);
+          } else {
+            c = vec3(0.70, 0.69, 0.66); float w = t == tx ? h.z + 3.0 : h.x, n = floor(w / 2.3 + id), x = (fract(w / 2.3 + id) - 0.5) * 2.3; vec2 r = vec2(0.34 + 0.42 * rnd(vec2(n, 2.0 + id)), 0.32 + 0.26 * rnd(vec2(n, 3.0 + id))), a = abs(vec2(x, h.y - 1.55)) - r;
+            if (h.y < 0.12) c = vec3(0.20, 0.13, 0.08);
+            else if (rnd(vec2(n, 9.0 + id)) > 0.18 && max(a.x, a.y) < 0.045) {
+              // A picture: broad patches of a few colours in a narrow frame.
+              vec2 k = floor(vec2(x, h.y) * (3.0 + 4.0 * rnd(vec2(n, 4.0))) + 3.0 * sin(vec2(h.y, x) * 4.0 + n)); float g = rnd(k + n);
+              c = max(a.x, a.y) > 0.0 ? mix(vec3(0.42, 0.30, 0.13), vec3(0.05), step(0.5, rnd(vec2(n, 6.0)))) : mix(mix(vec3(0.16, 0.27, 0.34), vec3(0.52, 0.40, 0.20), step(0.45, g)), mix(vec3(0.44, 0.15, 0.10), vec3(0.62, 0.60, 0.50), step(0.86, g)), step(0.70, g));
+            }
+          }
+          for (int i = 0; i < 2; i++) {
+            float z = 1.5 + 1.7 * float(i), l = z * inv.z; if (l > t) break; vec2 g = q + d.xy * l; float n = floor(g.x / 3.7 + 0.37 * float(i) + id), x = (fract(g.x / 3.7 + 0.37 * float(i) + id) - 0.5) * 3.7 + 0.9 * (rnd(vec2(n, 8.0)) - 0.5); if (rnd(vec2(n, float(i) + id)) < 0.35) continue;
+            if (abs(x) < 0.19 && g.y < 1.02) { c = vec3(0.34, 0.345, 0.35); h.z = z; break; }
+            if (length(vec2(x * 1.25, g.y - 1.24)) < 0.155 || (abs(x) < 0.06 && g.y > 1.0 && g.y < 1.15)) { c = vec3(0.075, 0.060, 0.045); h.z = z; break; }
+          }
+          { float l = 0.14 * inv.z; vec2 g = q + d.xy * l; float n = floor(g.x / 4.9 + id * 3.0), x = fract(g.x / 4.9 + id * 3.0) * 4.9; if (l < t && x < 0.55 + 0.75 * rnd(vec2(n, 1.0 + id))) { c = vec3(0.44, 0.47, 0.42) * (0.72 + 0.28 * sin(g.x * 47.0 + 2.0 * sin(g.x * 9.0))); h.z = 0.14; lamp = 0.0; } }
+          return vec4(c * (0.40 + 0.75 * exp(-h.z * 0.30)), lamp);
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
@@ -611,9 +638,9 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             c *= 0.62 + 0.46 * g1 + 0.30 * g2; c = mix(c, c * vec3(1.03, 0.97, 0.89), smoothstep(0.45, 0.62, slow)); c *= 1.0 - 0.42 * split * some * mix(0.5, 1.0, near); c = mix(c, vec3(0.085, 0.062, 0.045), 0.7 * knot);
             c = mix(c, c * vec3(0.66, 0.56, 0.44), smoothstep(-0.2, -0.8, N.y)); n.x += near * ((g1 - 0.5) * 0.9 + (g2 - 0.5) * 0.7); gRough = 0.92; gOpen *= 1.0 - 0.4 * split * some;
           }
-          else if (kind == 8 && tex == 1) {
-            vec4 inside = hall(p, e, vWall.zw);
-            gGlow = inside.rgb * (vec3(0.075, 0.082, 0.086) * clamp(1.18 - emissive.r, 0.05, 1.0) + vec3(1.0, 0.70, 0.42) * emissive.r * 0.42) + inside.w * vec3(1.0, 0.42, 0.14) * (0.16 + 0.9 * emissive.r);
+          else if (kind == 8 && (tex == 1 || tex == 2)) {
+            vec4 inside = tex == 1 ? hall(p, e, vWall.zw) : gallery(p, e, vWall.zw, vStyle.z);
+            gGlow = inside.rgb * (vec3(0.075, 0.082, 0.086) * (tex == 2 ? 2.0 : 1.0) * clamp(1.18 - emissive.r, 0.05, 1.0) + vec3(1.0, 0.70, 0.42) * emissive.r * (tex == 2 ? 0.30 : 0.42)) + inside.w * vec3(1.0, 0.42, 0.14) * (0.16 + 0.9 * emissive.r);
             c = vec3(0.010); gGlass = 1.0; gRough = 0.6; gTilt = (vec2(rnd(floor(p.xx / 1.1) + 1.7), rnd(floor(p.xx / 1.1) + 9.2)) - 0.5) * 0.012;
           }
           else if (kind == 8) {
@@ -742,23 +769,30 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
 /** Metres across a square of small parts. */
 const NEAR = 90;
 
-export function buildBuildings(world: World, terrain: Terrain, material: THREE.Material): THREE.Group {
+/** `own` is what an area adds by hand where the map has no building, and the chimneys of another colour. */
+export function buildBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][] } = {}): THREE.Group {
   const group = new THREE.Group();
   const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), town = new Town(world.buildings, terrain);
-  for (const b of world.buildings) {
-    const key = `${Math.floor(b.p[0][0] / world.tile)},${Math.floor(b.p[0][1] / world.tile)}`;
+  const mesher = ([x, z]: [number, number]) => {
+    const key = `${Math.floor(x / world.tile)},${Math.floor(z / world.tile)}`;
     let m = tiles.get(key);
     if (!m) tiles.set(key, (m = new Mesher()));
-    const at = `${Math.floor(b.p[0][0] / NEAR)},${Math.floor(b.p[0][1] / NEAR)}`; if (!near.has(at)) near.set(at, new Mesher()); m.fine = near.get(at);
-    if (!landmark(m, b, terrain)) addBuilding(m, b, terrain, true, town);
+    const at = `${Math.floor(x / NEAR)},${Math.floor(z / NEAR)}`; if (!near.has(at)) near.set(at, new Mesher()); m.fine = near.get(at); return m;
+  };
+  for (const { at, make } of own.build ?? []) make(mesher(at), terrain);
+  for (const b of world.buildings) {
+    const m = mesher(b.p[0]);
+    if (landmark(m, b, terrain)) continue;
+    if (isVilla(b)) villa(m, b, terrain, town); else addBuilding(m, b, terrain, true, town);
   }
+  for (const b of world.barriers) if (isGate(b)) gates(mesher(b.p[0]), [b], terrain);
   // Chimneys, tanks and towers.
   const m = new Mesher();
   for (const b of terrain.bores) underpass(m, b, terrain);
   for (const [x, z, r, h, kind] of world.stacks) {
     const y = terrain.ground(x, z), sides = 20, taper = kind === 'chimney' && h > 30 ? 0.7 : 1;
-    const c = new THREE.Color(kind === 'chimney' ? stackLook(x, z) : '#c9ccca');
-    if (kind === 'tower' && (h > 40 || Math.hypot(x + 805, z + 203) < 6)) continue; // the church's bell tower and the bird tower are modelled by hand
+    const c = new THREE.Color(kind === 'chimney' ? own.chimneys?.find(([u, v]) => Math.hypot(u - x, v - z) < 20)?.[2] ?? '#b3a994' : '#c9ccca');
+    if (kind === 'tower' && (own.build?.some(({ at }) => Math.hypot(at[0] - x, at[1] - z) < 10) || terrain.perch?.covers(x, z))) continue; // modelled by hand
     const ring = (k: number, t: number) => { const a = (k / sides) * Math.PI * 2; return [x + Math.cos(a) * r * t, z + Math.sin(a) * r * t, Math.cos(a), Math.sin(a)]; };
     for (let k = 0; k < sides; k++) {
       const [x0, z0, n0, l0] = ring(k, 1), [x1, z1, n1, l1] = ring(k + 1, 1), [x2, z2] = ring(k + 1, taper), [x3, z3] = ring(k, taper);

@@ -1,7 +1,7 @@
 // What is seen while the world is built. Everything that moves here is opacity or scale, which the browser keeps going while the page is busy.
 import { useEffect, useRef, useState } from 'react';
 import type { Step } from '../game/Game';
-import { SIGHTS } from '../game/sights';
+import { type Area } from '../areas';
 import type { World } from '../world/data';
 import { LAYERS, paint, type Layer } from './islandArt';
 import { Wordmark } from './Wordmark';
@@ -25,9 +25,10 @@ export function explain(e: unknown): string {
   return `Something went wrong: ${text}`;
 }
 
-export function Loading({ world, stage, done, error, leaving }: { world: World | null; stage: Stage; done: number; error: string | null; leaving: boolean }) {
+/** `area` is the one being loaded. Without it, as when the page itself broke, there is nothing to tell about. */
+export function Loading({ area, world, stage, done, error, leaving }: { area?: Area; world: World | null; stage: Stage; done: number; error: string | null; leaving: boolean }) {
   const canvases = useRef<Partial<Record<Layer, HTMLCanvasElement | null>>>({}), [drawn, setDrawn] = useState(0);
-  const [first] = useState(() => Math.floor(Math.random() * SIGHTS.length)), [n, next] = useState(0), sight = SIGHTS[(first + n * 7) % SIGHTS.length];
+  const [first] = useState(() => Math.floor(Math.random() * 97)), [n, next] = useState(0), sights = area?.sights ?? [], sight = sights.length ? sights[(first + n * (sights.length % 7 ? 7 : 1)) % sights.length] : null;
   useEffect(() => { const id = setInterval(() => next((v) => v + 1), 6000); return () => clearInterval(id); }, []);
 
   // One layer at a time, so that the page can breathe in between.
@@ -54,7 +55,7 @@ export function Loading({ world, stage, done, error, leaving }: { world: World |
         <div className="loading-foot"><p role="alert">{error}</p><button autoFocus onClick={() => location.reload()}>Try again</button></div>
       ) : (
         <div className="loading-foot">
-          <p className="fact" key={n}><strong>{sight.name}</strong>{sight.fact}</p>
+          {sight ? <p className="fact" key={n}><strong>{sight.name}</strong>{sight.fact}</p> : area && <p className="fact"><strong>{area.name}</strong></p>}
           <p className="stage"><span role="status">{TEXT[stage](world)}</span><output>{Math.round(done * 100)}%</output></p>
           <div className="bar" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(done * 100)}><i style={{ transform: `scaleX(${done})` }} /></div>
         </div>

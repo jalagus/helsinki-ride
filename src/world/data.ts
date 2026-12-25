@@ -1,4 +1,5 @@
 // Loads the map files made by tools/map/build.py.
+import { type AreaId, bridged } from './crossings';
 import type { Far } from './farShore';
 
 export interface Building {
@@ -11,6 +12,12 @@ export interface Building {
   lo?: number; k?: [string, string | null]; b?: [string, string | null];
   /** Number shared by the parts of one building. Edge of a pitched roof, where it is not the smallest rectangle round the walls. */
   g?: number; e?: [number, number][];
+  /** Heading from a house in a garden to its street: such houses are drawn by `villa.ts` if their roof is flat. */
+  v?: number;
+  /** Places on its walls where the front doors are, each with a path that leads to it. */
+  w?: [number, number][];
+  /** Number shared by neighbouring houses built alike. */
+  s?: number;
 }
 export interface Edge {
   a: number; b: number; p: [number, number][];
@@ -35,6 +42,8 @@ export interface Floor { o: [number, number][]; y: number; holes: [number, numbe
  */
 export interface Underpass { a: [number, number, number]; b: [number, number, number]; w: number; c: number; s: [number, number, number][]; h: [number, number][] }
 export interface World {
+  /** Which area this is; none means Lauttasaari. */
+  area?: string;
   half: number; grid: number; tile: number;
   tiles: [number, number, [number, number, number, number, 0 | 1, Level][]][];
   buildings: Building[]; bridges: Bridge[]; nodes: [number, number][]; edges: Edge[];
@@ -42,7 +51,10 @@ export interface World {
   trees: [number, number, 'pine' | 'spruce' | 'birch' | 'alder' | 'leaf' | 'apple' | 'bush' | 'log' | 'snag', number, number?][];
   piers: [number, number][][]; lamps: [number, number, number][]; /** Lamps on wires over the street. */ hung?: [number, number][]; benches: [number, number, number][];
   bins: [number, number][]; shelters: [number, number, number][];
-  barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail'; p: [number, number][]; h?: number }[];
+  /** `m` is what a wall or the posts of a gate are made of, none for concrete; `o` the side on which an open gate's leaves stand (1 or -1, seen along `p`), 0 when shut, ±2 or ±3 when it is slid aside past its second or first post, ±4 when half to each; `y` the year of the house a gate belongs to. */
+  barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail' | 'gate'; p: [number, number][]; h?: number; m?: 'stone' | 'render' | 'brick'; o?: number; y?: number }[];
+  /** Outlines within which streets have no kerbs. */
+  flush?: [number, number][][];
   /** Playgrounds, courts and gyms: kind, middle, turn that points +z along the longer side, both sides in metres, and the outline. */
   yards?: { k: string; x: number; z: number; a: number; l: number; w: number; o: [number, number][] }[];
   stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
@@ -92,9 +104,10 @@ export interface MapData {
   mesh: ArrayBuffer;
 }
 
-async function load(url: string, onBytes: (n: number) => void): Promise<ArrayBuffer> {
+async function load(url: string, onSize: (n: number) => void, onBytes: (n: number) => void): Promise<ArrayBuffer> {
   const res = await fetch(url);
   if (!res.ok || !res.body) throw new Error(`Could not load ${url} (${res.status})`);
+  onSize(Number(res.headers.get('content-length')));
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   const reader = res.body.getReader();
   for (;;) {
@@ -110,14 +123,24 @@ async function load(url: string, onBytes: (n: number) => void): Promise<ArrayBuf
   return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
-const TOTAL_BYTES = 25_000_000; // about; only for the progress bar
+const TOTAL_BYTES = 25_000_000; // where the server does not tell; only for the progress bar
+
+/** Files on their way or already here, by address. Only the ones asked for last are kept, until they are used. */
+let ahead: { path: string; got: number; sizes: number[]; heard: () => void; files: Promise<[ArrayBuffer, ArrayBuffer]>; world: Promise<ArrayBuffer> } | null = null;
+/** Start fetching a map before it is needed. `path` is its folder under `map/`. */
+export function fetchAhead(path: string) {
+  if (ahead?.path === path) return ahead;
+  const base = `${import.meta.env.BASE_URL}map/${path}`, a: NonNullable<typeof ahead> = { path, got: 0, sizes: [], heard: () => {}, files: null!, world: null! }, size = (n: number) => { a.sizes.push(n); }, bytes = (n: number) => { a.got += n; a.heard(); };
+  a.world = load(`${base}world.json.gz`, size, bytes); a.files = Promise.all([a.world, load(`${base}ground.bin.gz`, size, bytes)]);
+  a.files.catch(() => { if (ahead === a) ahead = null; }); // so that the next one to ask tries again
+  return (ahead = a);
+}
 
 /** `onWorld` gets the drawing of the place first; the ground is a much longer download. */
-export async function loadMap(onProgress: (fraction: number) => void, onWorld: (w: World) => void = () => {}): Promise<MapData> {
-  let got = 0;
-  const bytes = (n: number) => { got += n; onProgress(Math.min(1, got / TOTAL_BYTES)); };
-  const base = import.meta.env.BASE_URL;
-  const [world, bin] = await Promise.all([load(`${base}map/world.json.gz`, bytes).then((json) => { const w = JSON.parse(new TextDecoder().decode(json)) as World; onWorld(w); return w; }), load(`${base}map/ground.bin.gz`, bytes)]);
+export async function loadMap({ id, path }: { id: AreaId; path: string }, onProgress: (fraction: number) => void, onWorld: (w: World) => void = () => {}): Promise<MapData> {
+  const a = fetchAhead(path), tell = () => { if (a.sizes.length < 2) return; onProgress(Math.min(1, a.got / (a.sizes.every((n) => n > 0) ? a.sizes.reduce((n, m) => n + m) : TOTAL_BYTES))); }; a.heard = tell; tell();
+  const world = JSON.parse(new TextDecoder().decode(await a.world)) as World; world.area = id; onWorld(world);
+  const [, bin] = await a.files; a.heard = () => {}; if (ahead === a) ahead = null;
   return parseGround(world, bin);
 }
 
@@ -126,6 +149,7 @@ export function parseMap(json: ArrayBuffer, bin: ArrayBuffer): MapData {
 }
 
 function parseGround(world: World, bin: ArrayBuffer): MapData {
+  bridged(world);
   const [size] = new Uint32Array(bin, 0, 1);
   const raw = new Uint16Array(bin, 8, size * size);
   const heights = Float32Array.from(raw, (v) => v / 500 - 5);

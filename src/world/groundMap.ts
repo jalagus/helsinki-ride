@@ -3,13 +3,14 @@
 // shader mixes neighbours with it and the grass finds its place by it.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { SURFACES } from './surfaces';
 
 /** Metres and pixels across: a sharp map close by and a coarse one around it. `step`: metres moved before it is drawn again. */
 const MAPS = [{ span: 128, pixels: 2048, step: 10, jumps: [16, 8, 4, 2, 1, 1] }, { span: 640, pixels: 2048, step: 60, jumps: [4, 2, 1, 1] }] as const;
 const FAR = 2; // metres; borders further away do not matter
 
 /** How far each surface reaches into its neighbours, in metres. 0 keeps a sharp edge. Same order as SURFACES. */
-const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 0, 0.2, 0.9, 0, 0, 0.12];
+const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 0, 0.2, 0.9, 0, 0, 0.12, 0, 0, 0];
 
 /** Needs `uNoise`. */
 export const EDGE_GLSL = `
@@ -66,6 +67,9 @@ const DONE = `uniform sampler2D uMap, uSeeds; uniform float uSize;
 
 const flat = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false };
 
+/** Something that lies on the ground or close above it, as triangles (x, z), and its surface; without one it counts as slabs. */
+export interface Cover { k?: number; p: number[] }
+
 export class GroundMap {
   readonly uniforms = { uGroundMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) } };
   private scene = new THREE.Scene();
@@ -84,7 +88,14 @@ export class GroundMap {
   private out = new THREE.WebGLArrayRenderTarget(MAPS[0].pixels, MAPS[0].pixels, MAPS.length, flat);
   private at = [this.uniforms.uNearAt.value, this.uniforms.uFarAt.value];
 
-  constructor(private ground: THREE.Group) {
+  /** Nothing grows under `covers`. */
+  constructor(private ground: THREE.Group, covers: Cover[] = []) {
+    if (covers.length) {
+      const g = new THREE.BufferGeometry(), n = covers.reduce((s, c) => s + c.p.length / 2, 0), at = new Float32Array(n * 3), kind = new Float32Array(n), bare = SURFACES.indexOf('paver'); let v = 0;
+      for (const c of covers) for (let i = 0; i < c.p.length; i += 2, v++) { at.set([c.p[i], 250, c.p[i + 1]], v * 3); kind[v] = c.k ?? bare; }
+      g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('aClass', new THREE.BufferAttribute(kind, 1));
+      const m = new THREE.Mesh(g); m.frustumCulled = false; this.scene.add(m);
+    }
     this.camera.up.set(0, 0, -1);
     this.uniforms.uGroundMap.value = this.out.texture;
   }

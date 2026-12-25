@@ -26,7 +26,7 @@ body = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":
 image = Image.open(io.BytesIO(body)).convert("RGB")
 image = image.resize((1600, 1600)) if px < 1600 else image
 draw, k = ImageDraw.Draw(image), image.width / size
-step = next(s for s in (1, 2, 5, 10, 20, 50) if size / s <= 12)
+step = next(s for s in (1, 2, 5, 10, 20, 50, 100, 200) if size / s <= 12)
 for a0, across in ((x - r, True), (z - r, False)):
     a = (a0 // step + 1) * step
     while a < a0 + size:

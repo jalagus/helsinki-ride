@@ -44,7 +44,7 @@ export function poles(world: World, t: Terrain): Pole[] {
     }
     if (big.length >= 2) for (const l of small) for (const s of [7, 9, 11]) { const n = out.length; coming(l, s, 'yield', 16); if (out.length > n) break; }
     for (const l of small) if (l.e.o && !l.start && cars.length > 1 && l.len > 20) { const [px, pz, dx, dz] = l.at(7); add(beside(px, pz, -dz, dx), 'closed', Math.atan2(-dx, -dz), 20); }
-    if (cars.length) for (const l of walk) if (l.e.k === 'cycleway' && l.e.w >= 2 && l.len > 25) { const [px, pz, dx, dz] = l.at(4.5), o = l.e.w / 2 + 0.45, q = [px - dz * o, pz + dx * o]; if (free(q[0], q[1])) add(q, 'shared', Math.atan2(-dx, -dz), 130); }
+    if (cars.length) for (const l of walk) if (l.e.k === 'cycleway' && l.e.w >= 2 && l.len > 25) { const [px, pz, dx, dz] = l.at(4.5); for (let o = l.e.w / 2 + 0.45; o < l.e.w / 2 + 2.6; o += 0.3) { const q = [px - dz * o, pz + dx * o], c = t.surface(q[0], q[1]); if (c > 0 && c < 6 || !free(q[0], q[1])) continue; add(q, 'shared', Math.atan2(-dx, -dz), 130); break; } }
     // Names of two streets that meet, on one pole at a corner, each along its street.
     const named = cars.filter((l) => l.e.n && l.len > 8);
     find: for (const a of named) for (const b of named) if (a.e.n! < b.e.n! && !out.some((p) => Math.hypot(p.x - x, p.z - z) < 60 && [a, b].every((l) => p.plates.some((q) => q.name === l.e.n)))) {

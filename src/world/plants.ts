@@ -93,7 +93,7 @@ export class Plants {
     const { colour: texture, facing } = foliageTexture();
     const models = MODELS.map((m) => treeModel(m.kind, m.variant)), fine = MODELS.map((m) => treeModel(m.kind, m.variant, true));
     const pictures = this.photograph(renderer, models, texture);
-    const near = this.nearMaterials(texture, facing, surfaces), far = this.farMaterials(pictures);
+    const near = this.nearMaterials(texture, facing, surfaces), far = this.farMaterials(pictures, surfaces.uSun);
     this.looks = [near.look, near.close, far.look];
     for (const m of this.looks) m.defines = { ...m.defines, GRAIN: '' };
 
@@ -257,7 +257,7 @@ export class Plants {
     return { look: make(false), close: make(true), shadow };
   }
 
-  private farMaterials([colour, direction]: THREE.Texture[]) {
+  private farMaterials([colour, direction]: THREE.Texture[], sun: { value: THREE.Vector3 }) {
     // Turned to face whoever is looking, which is the sun when shadows are drawn, and shown from the side it is seen from.
     const begin = `vec3 at = instanceMatrix[3].xyz;
       vec3 toward = projectionMatrix[2][3] == 0.0 ? vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]) : vec3(uEye.x - at.x, 0.0, uEye.z - at.z); toward = normalize(toward + vec3(0.0, 0.0, 1e-4)); vec3 side = vec3(toward.z, 0.0, -toward.x);
@@ -273,9 +273,12 @@ export class Plants {
     const project = `vec4 mvPosition = viewMatrix * vec4(at + transformed, 1.0); gl_Position = projectionMatrix * mvPosition;`;
     const look = new THREE.MeshStandardMaterial({ map: colour, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.75 });
     this.hook(look, begin.replace('SHARE', 'asPicture(at)'), MELT(true), (s) => {
-      s.uniforms.uDirection = { value: direction };
-      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vSide; ${pars}`).replace('#include <project_vertex>', `${project} vSide = side;`)
-        .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(at + transformed, 1.0);');
+      s.uniforms.uDirection = { value: direction }; s.uniforms.uSunward = sun;
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform vec3 uSunward; varying vec3 vSide; ${pars}`).replace('#include <project_vertex>', `${project} vSide = side;`)
+        .replace('#include <worldpos_vertex>', `vec4 worldPosition = vec4(at + transformed, 1.0);
+          // The picture that casts the shadow faces the sun and cuts through this one: half the crown would lie in its own shade, with a straight edge down the middle.
+          // So shade is asked for just before that picture, further up the same ray.
+          { float level = max(length(uSunward.xz), 0.2); worldPosition.xyz += uSunward * max(0.0, 0.6 - dot(transformed.xz, uSunward.xz) / level) / level; }`);
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vSide; uniform sampler2D uDirection; ${spot}`)
         .replace('#include <map_fragment>', `float view = dots(gl_FragCoord.xy + 23.0) < vPick.z ? vPick.y : vPick.x; bool back = view > ${VIEWS}.0 - 0.5; vec2 at = spot(back, view), px = dFdx(vSpot) * vec2(${(0.57 / MODELS.length).toFixed(5)}, ${(0.57 / VIEWS).toFixed(5)}), py = dFdy(vSpot) * vec2(${(0.57 / MODELS.length).toFixed(5)}, ${(0.57 / VIEWS).toFixed(5)});
           { vec4 t = textureGrad(map, at, px, py); t.rgb *= t.rgb; diffuseColor *= vec4(t.rgb * mix(vec3(1.0), vec3(0.94, 1.04, 0.66), smoothstep(1.0, 1.25, t.g / max(t.r, 1e-3))), t.a); } // light sent on from leaf to leaf grows greener

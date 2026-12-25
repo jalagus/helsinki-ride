@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Rider } from '../src/game/rider';
 import { RoadGraph } from '../src/game/roads';
-import { ball, record, sculpt, stock } from '../src/game/sculpt';
-import { STARTS } from '../src/game/starts';
+import { ball, record, restock, sculpt, stock } from '../src/game/sculpt';
+import { AREAS } from '../src/areas';
 import type { Edge } from '../src/world/data';
 import type { Terrain } from '../src/world/terrain';
 import { HOURS, sunAt, weatherAt } from '../src/world/daylight';
@@ -53,12 +53,14 @@ describe('weather', () => {
 });
 
 describe('shapes made ahead', () => {
-  it('are used once, in the order they were made, and are the same as those made on the spot', () => {
+  it('are used once in each game, in the order they were made, and are the same as those made on the spot', () => {
     const make = (r: number) => sculpt((x, y, z) => ball(x, y, z, [0, 0, 0], [r, r, r]), [-0.12, -0.12, -0.12], [0.12, 0.12, 0.12], 0.01), size = (g: ReturnType<typeof make>) => g.attributes.position.count;
     const big = size(make(0.1)), small = size(make(0.05)); expect(big).toBeGreaterThan(small);
     stock(record(() => { make(0.1); make(0.05); }));
     expect([size(make(0.07)), size(make(0.07))]).toEqual([big, small]); expect(size(make(0.05))).toBe(small);
+    // The next game gets the same ones again, and copies: the first may have thrown its own away.
+    restock(); const again = make(0.09); expect(size(again)).toBe(big); again.attributes.position.array.fill(0); restock(); expect(make(0.09).attributes.position.array.some((v) => v !== 0)).toBe(true);
   });
 });
 
-it('describes every starting place', () => { for (const s of STARTS) expect(s.about.length).toBeGreaterThan(3); });
+it('describes every starting place', () => { for (const s of AREAS.flatMap((a) => a.starts)) expect(s.about.length).toBeGreaterThan(3); });

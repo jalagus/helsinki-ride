@@ -134,13 +134,42 @@ def unstep(p, most=0.8, long=1.6):
     return np.array(p)
 
 
-def ease_outline(g, radius, keep_out):
-    """Pieces to add to and to take from the measured area `g` so that its outline bends instead of breaking."""
+def unbump(p, most=1.6, long=14.0):
+    """Take shallow notches and bulges out of a ring: where the outline leaves a straight side and comes back to the same line within `long` metres, it goes straight on."""
+    p = np.asarray(p, float)
+    p = np.roll(p, -int(np.argmax(np.hypot(*(np.roll(p, -1, axis=0) - p).T))) - 1, axis=0)  # so that the longest side joins the end to the start
+    out = [p[-1]]
+    i = 0
+    while i < len(p):
+        a, b = out[-1], p[i]
+        u = b - a
+        l = np.linalg.norm(u)
+        out.append(b)
+        if l > 2.0:
+            u, run = u / l, 0.0
+            for j in range(i + 1, min(i + 14, len(p) - 1)):
+                run += np.linalg.norm(p[j] - p[j - 1])
+                if run > long:
+                    break
+                v = p[j + 1] - p[j]
+                lv, off = np.linalg.norm(v), p[i + 1:j + 1] - b
+                side = off @ np.array([-u[1], u[0]])
+                if j > i + 1 and lv > 2.0 and v @ u / lv > 0.985 and abs(side[-1]) < 0.4 and 0.12 < np.abs(side).max() < most and off[-1] @ u > 0.5:
+                    i = j - 1
+                    break
+        i += 1
+    return np.array(out[1:])
+
+
+def ease_outline(g, radius, keep_out, level=False, stay=None):
+    """Pieces to add to and to take from the measured area `g` so that its outline bends instead of breaking. With `level`, shallow notches and bulges go as well.
+    Nothing is taken from `stay`."""
     def ring(r):
         p = np.array(shapely.simplify(r, 0.03).coords)[:-1]
         if len(p) < 4:
             return np.array(r.coords)
         p = unstep(p)
+        p = unbump(p) if level and len(p) > 6 else p
         out = []
         for i in range(len(p)):
             c = bend(p[i - 1], p[i], p[(i + 1) % len(p)], radius, 0.48, 0.48)
@@ -150,9 +179,17 @@ def ease_outline(g, radius, keep_out):
     eased = [shapely.make_valid(Polygon(ring(p.exterior), [ring(h) for h in p.interiors])) for p in shapely.get_parts(g) if p.geom_type == "Polygon"]
     eased = shapely.union_all(eased)
     def pieces(a, b):
-        q = np.array([p for p in shapely.get_parts(a.difference(b)) if p.geom_type == "Polygon" and 0.015 < p.area < 40])
+        q = np.array([p for p in shapely.get_parts(a.difference(b)) if p.geom_type == "Polygon" and 0.015 < p.area < 40 and not p.buffer(-0.015).is_empty])
         return list(q[~shapely.intersects(keep_out, q)]) if len(q) else []
-    return pieces(eased, g), pieces(g, eased)
+    less = pieces(g, eased)
+    return pieces(eased, g), less if stay is None else [p for p in less if not p.intersects(stay)]
+
+
+def slits(g, keep_out, wide=0.4):
+    """Gaps up to `wide` between strips of paving that were drawn one by one: no grass grows there."""
+    closed = g.buffer(wide / 2, join_style="mitre").buffer(-wide / 2 - 0.005, join_style="mitre")
+    shapely.prepare(keep_out)
+    return [p.buffer(0.03, join_style="mitre") for p in shapely.get_parts(closed.difference(g)) if p.geom_type == "Polygon" and p.area > 0.03 and not shapely.intersects(keep_out, p)]
 
 
 def soft_shore(sea, sand, sigma=6.0):

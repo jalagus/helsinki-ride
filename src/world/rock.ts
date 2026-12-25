@@ -1,5 +1,6 @@
 // The shape of bare rock: swells, ledges and rubble-sized bumps on top of the
 // surveyed ground, which only has a height every metre.
+import type { AreaId } from './crossings';
 
 const hash = (i: number, j: number, s: number) => { let h = Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -43,16 +44,16 @@ export function rockRise(x: number, z: number, room: number): number {
   return 0.9 * Math.max(0.02, y) * shoulder(room / 1.5) - 0.6 * ease(clamp((room - 1.2) / 3));
 }
 
-/** Rock that the ice left quite smooth, round the giant's kettle: x, z, radius. */
-const SMOOTH = [[-1319.2, 517.9, 3.4]];
+/** Rock that the ice left quite smooth, by area: x, z, radius. In Lauttasaari it is round the giant's kettle. Here and not in src/areas/, because the workers that make the ground need it. */
+const SMOOTH: Record<AreaId, number[][]> = { lauttasaari: [[-1319.2, 517.9, 3.4]], kuusisaari: [] };
 
 /** Metres from every rock cell of the surface grid to the nearest other surface, in steps of 0.05 m. */
-export function rockRoom(surface: Uint8Array, n: number, rock: number): Uint8Array {
+export function rockRoom(surface: Uint8Array, n: number, rock: number, area: AreaId = 'lauttasaari'): Uint8Array {
   const d = new Uint8Array(surface.length), far = 160; // 8 m
   let any = false;
   for (let k = 0; k < surface.length; k++) if (surface[k] === rock) { d[k] = far; any = true; }
   if (!any) return d;
-  for (const [x, z, r] of SMOOTH) for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const u = Math.floor(x) + i + n / 2, v = Math.floor(z) + j + n / 2; if (Math.hypot(i, j) < r && u >= 0 && v >= 0 && u < n && v < n) d[v * n + u] = 0; }
+  for (const [x, z, r] of SMOOTH[area]) for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const u = Math.floor(x) + i + n / 2, v = Math.floor(z) + j + n / 2; if (Math.hypot(i, j) < r && u >= 0 && v >= 0 && u < n && v < n) d[v * n + u] = 0; }
   const near = (k: number, o: number, c: number) => { const v = d[o] + c; if (v < d[k]) d[k] = v; };
   for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i; if (d[k]) { near(k, k - 1, 20); near(k, k - n, 20); near(k, k - n - 1, 28); near(k, k - n + 1, 28); } }
   for (let j = n - 2; j > 0; j--) for (let i = n - 2; i > 0; i--) { const k = j * n + i; if (d[k]) { near(k, k + 1, 20); near(k, k + n, 20); near(k, k + n + 1, 28); near(k, k + n - 1, 28); } }

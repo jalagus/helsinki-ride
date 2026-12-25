@@ -12,7 +12,7 @@ import { cyclist, passer, townie } from './passers';
 import { TownBike } from './townBike';
 import { Pedestrian } from './pedestrian';
 import { ball, melt, sculpt } from './sculpt';
-import { Waterfowl } from './waterfowl';
+import { type Bays, Waterfowl } from './waterfowl';
 import { EARSHOT } from './sound';
 import { Beams } from '../world/beams';
 import { type At, Drive, footSide, type Kind, Trip, Ways } from './ways';
@@ -73,11 +73,11 @@ export class Life {
   private last = { x: 1e9, z: 1e9 };
   private out = { x: 0, z: 0 };
 
-  constructor(world: World, private terrain: Terrain, private walls: Pick<Obstacles, 'push'>) {
+  constructor(world: World, private terrain: Terrain, private walls: Pick<Obstacles, 'push'>, bays?: Bays) {
     // Some paths on the map run through houses and fences; nobody is sent there.
     const shut = (e: Edge) => { if (e.d != null) return false; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8); for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n; if (walls.push(x, z, 0.3, this.out, terrain.ground(x, z))) return true; } } return false; };
     this.ways = { car: new Ways(world.edges, 'car'), bike: new Ways(world.edges, 'bike', shut), foot: new Ways(world.edges, 'foot', shut) };
-    this.cars = new CarSet(terrain, COUNT.car, COUNT.car); this.birds = new Birds(terrain); this.fowl = new Waterfowl(world, terrain, walls);
+    this.cars = new CarSet(terrain, COUNT.car, COUNT.car); this.birds = new Birds(terrain); this.fowl = new Waterfowl(world, terrain, walls, bays);
     this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), COUNT.car * 4); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color());
     this.group.add(this.cars.group, this.birds.group, this.fowl.group, this.lamps, this.beams.mesh, this.beams.halos);
     const add = (kind: Kind, k: number, extra: Partial<Mover> = {}) => this.movers.push({ kind, trip: null, x: 0, y: 0, z: 0, heading: 0, v: 0, want: 0, aside: 0, number: k * 97 + 13, still: 0, stuck: 0, lean: 0, line: [], ...extra });

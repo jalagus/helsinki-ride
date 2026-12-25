@@ -11,8 +11,8 @@ import math
 from shapely import STRtree
 from shapely.geometry import Point, Polygon, box
 
-import sights
 from area import HALF
+from hand import sights
 
 KINDS = ["beachvolleyball", "volleyball", "basketball", "tennis", "padel", "panna", "fitness", "skateboard", "parkour", "soccer", "multi"]  # the first one named wins
 

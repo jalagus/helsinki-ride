@@ -5,7 +5,7 @@ import { brookStones } from './brook';
 import type { World } from './data';
 import { SURFACES, WATER } from './surfaces';
 import { SeaBed } from './seabed';
-import type { Terrain } from './terrain';
+import { inRing, type Terrain } from './terrain';
 
 /** Where the middle stands, half its size across, a turn, and which shape. */
 export interface Boulder { x: number; z: number; r: number; turn: number; shape: number }
@@ -72,7 +72,29 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
     const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 1.5);
     for (let k = 0; k <= n; k++) for (const [u, w] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) taken.add(key(ax + ((bx - ax) * k) / n + u, az + ((bz - az) * k) / n + w));
   }
-  return [...brookStones(world), ...out.filter((b) => !taken.has(key(b.x, b.z)) && lowest(terrain, b).drop < 0.7 * b.r + 0.12)];
+  return [...brookStones(world), ...laneStones(world, terrain), ...out.filter((b) => !taken.has(key(b.x, b.z)) && lowest(terrain, b).drop < 0.7 * b.r + 0.12)];
+}
+
+/** Where lanes have no kerbs, people set boulders along the edge to keep cars off the grass. */
+function laneStones(world: World, terrain: Terrain): Boulder[] {
+  const out: Boulder[] = [], soft = new Set(['yard', 'lawn', 'meadow', 'forest', 'plants'].map((n) => SURFACES.indexOf(n as (typeof SURFACES)[number]))), lot = (x: number, z: number, k: number) => { const v = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453; return v - Math.floor(v); };
+  const wide = (world.flush ?? []).filter((o) => Math.max(...o.map((p) => p[0])) - Math.min(...o.map((p) => p[0])) > 150); // whole neighbourhoods, not single drives
+  const lanes = wide.length ? world.edges.filter((e) => ['residential', 'unclassified', 'living_street', 'service'].includes(e.k) && wide.some((o) => inRing(e.p[0][0], e.p[0][1], o))) : [];
+  for (const e of lanes) for (const side of [-1, 1]) {
+    let next = 4 + 6 * lot(...e.p[0], side), gone = 0;
+    for (let i = 1; i < e.p.length; i++) {
+      const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], l = Math.hypot(bx - ax, bz - az) || 1;
+      for (; next < gone + l; next += 5 + 11 * lot(ax, next, 1)) {
+        const s = next - gone, r = 0.27 + 0.30 * lot(bx, next, 2), nx = (-(bz - az) / l) * side, nz = ((bx - ax) / l) * side, at = (o: number): [number, number] => [ax + ((bx - ax) * s) / l + nx * o, az + ((bz - az) * s) / l + nz * o];
+        // The first soft ground beside the asphalt.
+        let o = e.w / 2 - 0.4; while (o < e.w / 2 + 3 && !soft.has(terrain.surface(...at(o)))) o += 0.2;
+        const [x, z] = at(o + r + 0.1); if (o >= e.w / 2 + 3 || lot(x, z, 3) < 0.25 || ![0, 1, 2, 3, 4, 5].every((k) => soft.has(terrain.surface(x + Math.cos(k * 1.047) * (r + 0.05), z + Math.sin(k * 1.047) * (r + 0.05)))) || out.some((b) => Math.hypot(b.x - x, b.z - z) < 2.5)) continue;
+        out.push({ x, z, r, turn: lot(x, z, 4) * 6.283, shape: Math.floor(lot(x, z, 5) * SHAPES) });
+      }
+      gone += l;
+    }
+  }
+  return out;
 }
 
 /** The lowest ground under a stone, and how far that is below its middle. On a slope it sinks in until its lower side touches. */

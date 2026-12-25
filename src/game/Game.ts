@@ -1,7 +1,7 @@
 // Owns the 3D scene and the ride. The interface talks to it through methods and `snapshot()`.
 import * as THREE from 'three';
 import { buildBuildings, facadeMaterial } from '../world/buildings';
-import type { MapData } from '../world/data';
+import { fetchAhead, type MapData } from '../world/data';
 import { GroundAhead } from '../world/groundAhead';
 import { Brook } from '../world/brook';
 import { buildBridges, buildGround, buildShore } from '../world/ground';
@@ -16,10 +16,9 @@ import { SkyView } from '../world/skyView';
 import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
 import { FarShore } from '../world/farShore';
 import { Reeds } from '../world/reeds';
-import { Garden } from '../world/flowers';
 import { Boulders, scatterBoulders } from '../world/boulders';
-import { carLines, ParkedCars } from '../world/cars';
-import { LINES, Monuments, SOLID as MONUMENTS } from '../world/monuments';
+import { carLines, dropLines, ParkedCars } from '../world/cars';
+import { type AreaId, crossed, nearing } from '../world/crossings';
 import { Lamplight } from '../world/lamplight';
 import { groundMaterial, noiseTexture, surfaceUniforms, WATER, type SurfaceUniforms } from '../world/surfaces';
 import { Obstacles } from '../world/obstacles';
@@ -32,17 +31,17 @@ import { BikeModel } from './bikeModel';
 import { shapesAhead } from './shapesAhead';
 import { Life, STEP } from './life';
 import { Sound } from './sound';
-import { SIGHTS, type Sight } from './sights';
+import { type Area, areaBy, areaHere, type Scene, type Sight, startIn } from '../areas';
+import { restock } from './sculpt';
 import { mapImage } from './mapImage';
 import { Cinema, FADE, LASTS } from './cinema';
 import type { Pedestrian } from './pedestrian';
-import { HEAD } from './person';
+import { HEAD, undress } from './person';
 import { ASIDE, FOOT_DOWN, MOUNT_TIME } from './mount';
 import { PACE, Stroll } from './stroll';
 import { Rider } from './rider';
 import { RoadGraph, Route, type Offer, type Turn } from './roads';
 import { EYE, Walker, type Pace } from './walker';
-import { STARTS } from './starts';
 import { CAMERAS, type Camera, type Settings } from './settings';
 
 /** What the game needs from the real bike. */
@@ -52,6 +51,13 @@ export interface Snapshot {
   x: number; z: number; heading: number; speedKmh: number; powerW: number; cadence: number; grade: number; altitude: number;
   sight: Sight | null; distance: number; climb: number; seconds: number; joules: number; street?: string; follow: boolean; hour: string; dark: boolean; walking: boolean; bike: { x: number; z: number; near: boolean }; turn: Turn; turnIn: number | null; turnTo: Omit<Offer, 'distance'> | null; left: Offer | null; right: Offer | null; camera: Camera; fps: number;
 }
+
+/** Someone on their way over a bridge into another area: all that goes on there as if nothing had happened. Places are in the metres of the area that is left. */
+export interface Carry {
+  from: AreaId; to: AreaId; x: number; y: number; z: number; heading: number; speed: number; walking: boolean; tilt: number; bike: { x: number; z: number; heading: number };
+  trip: { distance: number; climb: number; seconds: number; joules: number }; hour: number; lamp: boolean; cruise: boolean; power: number; cadence: number; pixels: number;
+}
+const LEAVING = 0.4, NEAR = 400; // seconds of fading out at a crossing, and metres from it at which the other map is fetched
 
 const ROADS_ONLY = (e: { k: string }) => e.k !== 'service' && e.k !== 'path' && e.k !== 'footway' && e.k !== 'track';
 const bearing = (deg: number) => Math.PI - (deg * Math.PI) / 180; // compass to game heading
@@ -73,8 +79,8 @@ export class Game {
   private graph!: RoadGraph;
   private obstacles!: Obstacles;
   private boulders!: Boulders;
-  private garden!: Garden;
-  private monuments!: Monuments;
+  /** What this area has by hand and moves by itself. */
+  private scenes: Scene[] = [];
   private parked!: ParkedCars;
   private life!: Life;
   private sound!: Sound;
@@ -122,7 +128,8 @@ export class Game {
   /** The same, for walking. */
   readonly pace: Pace = { ahead: 0, side: 0, run: false, turn: 0, tilt: 0 };
 
-  private constructor(private canvas: HTMLCanvasElement, readonly data: MapData) {}
+  readonly area: Area;
+  private constructor(private canvas: HTMLCanvasElement, readonly data: MapData) { this.area = areaHere(data.world); this.wanted = this.area.starts[0].id; }
 
   /** Build the world step by step, so that the page can draw in between. `onStep` hears what is being made and how much of everything is done, 0 to 1. */
   static async create(canvas: HTMLCanvasElement, data: MapData, settings: Settings, onStep: (step: Step, done: number) => void, wanted = () => true): Promise<Game | null> {
@@ -140,7 +147,8 @@ export class Game {
 
   /** Stops before each of STEPS, and in the middle of long ones. */
   private *build(settings: Settings): Generator<[Exclude<Step, 'ready'>, number] | Promise<unknown>, void> {
-    const { canvas, data } = this, bodies = shapesAhead(), tiles = this.tiles = new GroundAhead(data, () => this.terrain);
+    const { canvas, data } = this, { hand } = this.area; restock(); undress();
+    const bodies = shapesAhead(), tiles = this.tiles = new GroundAhead(data, () => this.terrain);
     yield ['land', 0];
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.canvas.addEventListener('webglcontextlost', this.lost);
@@ -149,13 +157,13 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.terrain = new Terrain(data);
     const stones = scatterBoulders(data.world, this.terrain);
-    this.obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...LINES, ...carLines(data.world)] }, [...stones, ...MONUMENTS], this.terrain.bores, this.terrain.perch, this.terrain.rails());
+    this.obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...(hand.lines ?? []), ...carLines(data.world)] }, [...stones, ...(hand.solid ?? [])], this.terrain.bores, this.terrain.perch, this.terrain.rails());
     yield ['sky', 0];
     this.sky = new Sky(this.scene, this.renderer);
     const noise = noiseTexture();
     this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), this.sky.dir);
     const land = new THREE.Group();
-    this.around = new GroundMap(land); this.tracks = new Tracks(this.terrain);
+    this.around = new GroundMap(land, [...this.terrain.deckCovers(), ...(hand.covers?.(data.world, this.terrain) ?? [])]); this.tracks = new Tracks(this.terrain);
     const ground = groundMaterial(noise, this.surfaces, this.around.uniforms, this.tracks.uniforms);
     this.facade = facadeMaterial(noise, this.surfaces);
     this.waves = new Waves(shelter(data.surface, data.world.half, WATER));
@@ -165,16 +173,15 @@ export class Game {
     this.rider = new Rider(this.terrain, this.graph, this.obstacles);
     this.cinema = new Cinema(this.terrain, this.obstacles);
     this.walker = new Walker(this.terrain, this.obstacles, data.world.piers);
-    this.props = new Props(data.world, this.terrain, noise, ground);
+    this.props = new Props(data.world, this.terrain, noise, ground, hand);
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
     const shore = buildShore(data, this.terrain, ground), bridges = buildBridges(data, this.terrain, ground, rail);
     yield ['houses', 0];
-    const houses = buildBuildings(data.world, this.terrain, this.facade);
-    this.monuments = new Monuments(this.terrain, this.facade, ground);
+    const houses = buildBuildings(data.world, this.terrain, this.facade, hand);
     yield ['trees', 0];
     this.plants = new Plants(data.world, this.terrain, this.renderer, this.surfaces);
     this.boulders = new Boulders(stones, this.terrain, ground);
-    this.garden = new Garden(this.terrain, ground, this.plants.time);
+    this.scenes = (hand.scenes ?? []).map((make) => make({ world: data.world, terrain: this.terrain, facade: this.facade, ground, time: this.plants.time }));
     this.grass = new Grass(data, this.terrain, this.around.uniforms, noise);
     for (let from = performance.now(); ; ) {
       const done = tiles.done(); yield ['ground', done]; if (done === 1) break;
@@ -186,22 +193,22 @@ export class Game {
     this.bike = new BikeModel(); this.player = this.bike.afoot(); this.stroller = this.bike.stroller();
     yield ['people', 0];
     this.parked = new ParkedCars(data.world, this.terrain);
-    this.life = new Life(data.world, this.terrain, this.obstacles); this.life.marks = this.tracks; this.player.onStep = this.stroller.onStep = (x, z, h, side, v) => this.tracks.foot(x, z, h, side, v);
-    this.sound = new Sound(data.world, this.terrain);
-    this.sailing = new Sailing(this.waves, this.sky);
+    this.life = new Life(data.world, this.terrain, this.obstacles, hand); this.life.marks = this.tracks; this.player.onStep = this.stroller.onStep = (x, z, h, side, v) => this.tracks.foot(x, z, h, side, v);
+    this.sound = new Sound(data.world, this.terrain, hand.bells);
+    this.sailing = new Sailing(this.waves, this.sky, hand.loops ?? []);
     this.scene.add(
-      land, this.boulders.group, this.garden.group, this.monuments.group, this.parked.set.group, this.life.group, this.sailing.group, this.grass.group, shore, bridges,
+      land, this.boulders.group, ...this.scenes.map((s) => s.group), this.parked.set.group, this.life.group, this.sailing.group, this.grass.group, shore, bridges,
       houses, this.plants.group, this.props.group, this.bike.group, this.player.group, this.stroller.group,
     );
-    for (const o of [this.bike.group, this.player.group, this.stroller.group, this.garden.group, this.life.group, this.sailing.group]) o.traverse((q) => { q.userData.small = true; });
+    for (const o of [this.bike.group, this.player.group, this.stroller.group, ...this.scenes.filter((s) => s.small).map((s) => s.group), this.life.group, this.sailing.group]) o.traverse((q) => { q.userData.small = true; });
     this.life.group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.userData.small = false; }); // cars
     // These never move, so their thousands of parts need no care from frame to frame.
     this.scene.updateMatrixWorld(true);
-    for (const o of [land, this.boulders.group, this.garden.group, this.monuments.group, this.parked.set.group, this.plants.group, this.props.group]) o.updateMatrixWorld = () => {};
+    for (const o of [land, this.boulders.group, ...this.scenes.map((s) => s.group), this.parked.set.group, this.plants.group, this.props.group]) o.updateMatrixWorld = () => {};
     this.farShore = new FarShore(data.world, this.terrain, this.facade, this.plants, noise); this.reeds = new Reeds(data.world, this.terrain); this.scene.add(this.farShore.group, this.reeds.group, new Brook(data.world, this.terrain, this.props.time).group);
     yield ['light', 0];
     const open = new SkyView(this.renderer, data, houses, (x, z) => this.terrain.ground(x, z));
-    this.lamplight = new Lamplight(data.world, this.terrain, open); this.bounce = new Bounce(this.renderer, data, this.sky, open); this.post.mirror = open.uniforms; this.bounce.lamps = this.post.lamps.map = this.lamplight.map;
+    this.lamplight = new Lamplight(data.world, this.terrain, open, hand.glow?.(this.terrain)); this.bounce = new Bounce(this.renderer, data, this.sky, open); this.post.mirror = open.uniforms; this.bounce.lamps = this.post.lamps.map = this.lamplight.map;
     this.scene.add(this.headlight, this.headlight.target);
     this.map = mapImage(data);
     this.preview(settings.start);
@@ -259,7 +266,7 @@ export class Game {
     this.surfaces.uFine.value = q.post.steady ? 0.6 : 1;
     this.sky.shadows(q.shadow, q.reach);
     this.post.setQuality(q.post); this.plants.grain = q.post.samples === 0;
-    this.plants.nearDistance = q.near; this.plants.farDistance = q.far; this.boulders.reach = Math.min(420, q.far * 0.18); this.garden.reach = Math.min(150, q.near * 1.6);
+    this.plants.nearDistance = q.near; this.plants.farDistance = q.far; this.boulders.reach = Math.min(420, q.far * 0.18); for (const s of this.scenes) if (s.reach !== undefined) s.reach = Math.min(150, q.near * 1.6);
     if (s.quality !== this.quality) { this.quality = s.quality; this.grass.setRings(q.grass); }
     this.bike.setJersey(s.jersey);
     this.rider.riderKg = s.riderKg;
@@ -277,9 +284,9 @@ export class Game {
     this.rider.setFollow(this.roads);
     this.rider.resetTrip();
   }
-  private goto(id: string) { const s = STARTS.find((q) => q.id === id) ?? STARTS[0]; this.moveTo(s.x, s.z, bearing(s.heading), 'path' in s ? () => true : ROADS_ONLY); }
+  private goto(id: string) { const s = startIn(this.area, id); this.moveTo(s.x, s.z, bearing(s.heading), s.path ? () => true : ROADS_ONLY); }
 
-  private shown = ''; private next: string | null = null; private wanted: string = STARTS[0].id;
+  private shown = ''; private next: string | null = null; private wanted: string;
   /** Show a starting place behind the menu. If another one is on, that fades out first. */
   preview(id: string) {
     this.wanted = id;
@@ -289,8 +296,8 @@ export class Game {
   private stroll: Stroll | null = null;
   private film(id: string, first: boolean) {
     const same = this.shown === id && !first; this.shown = id; this.next = null;
-    const s = STARTS.find((q) => q.id === id);
-    if (s && 'walk' in s) {
+    const s = startIn(this.area, id);
+    if (s.walk) {
       // On along the same way, or from its beginning when little of it is left.
       if (!same || !this.stroll || this.stroll.left < PACE * LASTS + 6) this.stroll = new Stroll(s.walk, (x, z, y) => this.terrain.stand(x, z, y));
       const [x, z, h] = s.walk.bike, r = this.rider; this.onBike(false); r.setFollow(false); r.x = x; r.z = z; r.y = this.terrain.ground(x, z); r.heading = h; r.lean = 0; this.cutTo();
@@ -305,7 +312,7 @@ export class Game {
 
   /** Start afresh a little way from a sight, riding towards it with nothing in between. */
   visit(id: string) {
-    const s = SIGHTS.find((q) => q.id === id)!, ways = (e: { k: string }) => e.k !== 'service';
+    const s = this.area.sights.find((q) => q.id === id)!, ways = (e: { k: string }) => e.k !== 'service';
     const trees = this.data.world.trees.filter((t) => t[2] !== 'bush' && Math.hypot(t[0] - s.x, t[1] - s.z) < 90);
     let best = { x: s.x, z: s.z, heading: 0, score: -9 };
     this.graph.edges.forEach((e, i) => {
@@ -323,7 +330,7 @@ export class Game {
 
   /** The sight someone is at, if any: the closest one within its own distance. */
   private sightHere(x: number, z: number): Sight | null {
-    let best: Sight | null = null, near = 1; for (const s of SIGHTS) { const d = Math.hypot(s.x - x, s.z - z) / s.near; if (d < near) { near = d; best = s; } } return best;
+    let best: Sight | null = null, near = 1; for (const s of this.area.sights) { const d = Math.hypot(s.x - x, s.z - z) / s.near; if (d < near) { near = d; best = s; } } return best;
   }
 
   /** Sound may start only after a key or a click. */
@@ -335,6 +342,37 @@ export class Game {
     this.power = this.cadence = 0; this.bike.settle(!this.walking && this.mode !== 'menu');
     this.cutTo();
     if (this.walking) this.beside();
+  }
+
+  /** Called when the player rides or walks over a crossing, once the picture is dark. */
+  onCross?: (c: Carry) => void;
+  private leaving: { to: AreaId; t: number } | null = null; private asking = 0;
+  /** Is the player at a crossing? The other map is on its way long before that, so that there is less to wait for. */
+  private border(dt: number) {
+    const at = this.walking ? this.walker : this.rider;
+    if (this.leaving) {
+      const q = this.leaving, was = q.t; q.t += dt; if (was >= LEAVING || q.t < LEAVING) return;
+      const r = this.rider, { distance, climb, seconds, joules } = r;
+      this.onCross?.({ from: this.area.id, to: q.to, x: at.x, y: at.y, z: at.z, heading: at.heading, speed: r.speed, walking: this.walking, tilt: this.walker.tilt, bike: { x: r.x, z: r.z, heading: r.heading }, trip: { distance, climb, seconds, joules }, hour: this.hour, lamp: this.lampOn, cruise: this.keys.cruise, power: this.power, cadence: this.cadence, pixels: this.pixels }); return;
+    }
+    const over = this.mounting ? undefined : crossed(this.area.id, at.x, at.z); if (over) { this.leaving = { to: over.to, t: 0 }; return; }
+    if ((this.asking -= dt) > 0) return; this.asking = 1;
+    const near = nearing(this.area.id, at.x, at.z, NEAR); if (near) fetchAhead(areaBy(near.to).path);
+  }
+  /** Go on where someone came over a crossing; the places are in this area's metres by now. */
+  arrive(c: Carry) {
+    const r = this.rider, w = this.walker, y = this.terrain.deck(c.x, c.z) ?? c.y;
+    this.setMode('ride'); this.setHour(c.hour); this.lampOn = c.lamp; this.lit = c.lamp ? 1 : 0; this.pixels = Math.min(this.maxPixels, c.pixels); this.resize();
+    this.onBike(!c.walking);
+    if (c.walking) {
+      // The bike stays where it was left. If that is not on this map, it waits out of sight until it is called for.
+      if (!r.put(c.bike.x, c.bike.z, this.terrain.deck(c.bike.x, c.bike.z) ?? this.terrain.ground(c.bike.x, c.bike.z), c.bike.heading)) { r.setFollow(false); Object.assign(r, { x: c.bike.x, y: -60, z: c.bike.z, heading: c.bike.heading }); }
+      w.place(c.x, c.z, y, c.heading); w.tilt = c.tilt;
+    } else {
+      if (this.roads || !r.put(c.x, c.z, y, c.heading)) r.place(c.x, c.z, c.heading); else r.heading = c.heading;
+      r.setFollow(this.roads); r.speed = c.speed; this.power = c.power; this.cadence = c.cadence; this.keys.cruise = c.cruise; this.bike.settle(c.speed < 0.3);
+    }
+    Object.assign(r, c.trip); this.cutTo();
   }
 
   /** Back onto the nearest road or path, from anywhere. */
@@ -451,7 +489,10 @@ export class Game {
       if (!(o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.LineSegments)) return;
       o.geometry.dispose(); for (const m of [o.material].flat() as THREE.Material[]) { for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose(); m.dispose(); }
     });
-    this.canvas.removeEventListener('webglcontextlost', this.lost); this.renderer?.dispose();
+    // Dropping the whole context frees what nobody keeps a list of: painted textures, shadow maps, programs. The canvas cannot be used again.
+    dropLines(); this.canvas.removeEventListener('webglcontextlost', this.lost); this.renderer?.dispose(); this.renderer?.forceContextLoss();
+    // The page's own functions may remember a game for a while after it is over. A map is a gigabyte, so nothing of it may hang on that.
+    for (const k of Object.keys(this)) delete (this as Record<string, unknown>)[k];
   }
 
   /** Called when the graphics card has dropped everything, as after a crash of its driver. Much is painted only once at start, so the page has to be loaded again. */
@@ -477,7 +518,7 @@ export class Game {
     this.draw();
   };
 
-  private draw() { this.post.dark = this.mode === 'menu' ? this.cinema.dark : Math.min(1, this.veil / 0.4); this.post.render(this.scene, this.camera, this.clock, this.walking || this.mounting ? this.afoot.group : this.bike.tilt); }
+  private draw() { this.post.dark = this.mode === 'menu' ? this.cinema.dark : Math.min(1, Math.max(this.veil, this.leaving?.t ?? 0) / 0.4); this.post.render(this.scene, this.camera, this.clock, this.walking || this.mounting ? this.afoot.group : this.bike.tilt); }
 
   /** Advance the ride and the view. Public so a test can run it without waiting for frames. */
   step(dt: number) {
@@ -489,6 +530,7 @@ export class Game {
       const m = this.mounting; if (this.mode === 'ride') m.t += (m.way * dt) / MOUNT_TIME; this.bike.park(m.t > 0.6);
       if (m.t >= 1 || (m.way < 0 && m.t <= FOOT_DOWN) || (m.way > 0 && m.t > 0.85 && (this.pace.ahead || this.pace.side))) this.mounted();
     } else if (moving) this.pedal(dt); else if (this.mode === 'ride') this.walker.update(dt, this.pace);
+    if (this.mode === 'ride') this.border(dt);
     this.bike.group.position.set(r.x, r.y, r.z);
     this.bike.group.rotation.y = r.heading;
     if (this.mode !== 'paused') {
@@ -508,8 +550,7 @@ export class Game {
     this.grass.update(this.camera.position);
     this.props.update(this.camera.position.x, this.camera.position.z);
     this.boulders.update(this.camera.position.x, this.camera.position.z); this.reeds.update(this.camera.position.x, this.camera.position.z);
-    this.garden.update(this.camera.position.x, this.camera.position.z);
-    this.monuments.update(this.camera.position.x, this.camera.position.z);
+    for (const s of this.scenes) s.update?.(this.camera.position.x, this.camera.position.z);
     this.parked.update(this.camera.position.x, this.camera.position.z);
     const me = this.walking ? this.walker : r;
     if (this.life.amount) this.life.update(this.mode === 'paused' ? 0 : dt, { x: me.x, z: me.z, speed: me.speed, heading: me.heading, walking: this.walking, path: this.walking ? undefined : Array.from({ length: 11 }, (_, k) => this.rider.foresee(k * STEP)) });

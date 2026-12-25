@@ -12,10 +12,18 @@ npm test            # Vitest
 npm run typecheck
 npm run lint
 npm run build
-uv run tools/map/build.py   # rebuild public/map after changing tools/map
+uv run tools/map/build.py   # rebuild public/map after changing tools/map; AREA=kuusisaari for the northern islands
 ```
 
 Run lint, typecheck and tests before declaring any task done.
+
+## Areas
+
+- The world is several maps, each with its own origin: `lauttasaari` and `kuusisaari` (Kuusisaari, Lehtisaari, Kaskisaari). `tools/map/area.py` has their places; every tool reads `AREA`. `hand.py` turns Lauttasaari's
+  hand-made modules into nothing elsewhere; an area's own corrections are in the module with its name.
+- `src/areas/` lists what belongs to one area: starts, sights, boat routes (`loops`), swans, rubber patches, bells and models at fixed places. Modules in `src/world/` never import it: `Game` hands them what they need, so nothing of one area
+  shows in another. Never write a position of one area into a shared module.
+- `crossings.ts` joins maps at bridges. Each load has its own canvas and `Game`; `Game.dispose()` must leave nothing behind, so timers and module-level caches may not hold on to a game. Sculpted shapes stay in stock for the next one (`restock()`, `undress()`).
 
 ## Layout
 
@@ -98,7 +106,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `Terrain.foot()` is where a foot lands (stair treads); body and wheels use the slope. `Pedestrian` keeps planted feet still in the world and lifts one at a time.
 - `mount.ts` is the movement on and off the bike; its end, `ASIDE`, must match `beside()` in `Game.ts`. `townBike.ts` has the upright bikes, ridden by `Person`s from `TOWN` in `passers.ts`;
   they are made after the walkers and listed in `TOWNIES`: keep that order, or sculpted shapes get mixed up. `face` in `passers.ts` gives each walker's features in millimetres.
-- `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). `src/game/sights.ts` lists the sights with a
+- `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). The sights are in `src/areas/`, with a
   sourced fact each: do not add facts without a source.
 - `passing()` in `sound.ts` sets how loud a car is by distance and speed; `Life.heard()` gives the nearest three. A hidden page gets no frames, so silence there comes from `onSeen`, not `update`. Keep the loudest moment below -2 dBFS (`spare`).
 - `Rescue.tsx` catches a screen that breaks; `explain()` in `Loading.tsx` words the errors. In `useMenuNav` the button with `data-first` gets the focus.
@@ -106,7 +114,7 @@ Run lint, typecheck and tests before declaring any task done.
 - Start-up: `Game.create` runs `build()` step by step (`STEPS`; add new work to a step and keep the page free by yielding in long ones). Workers sculpt the bodies (`shapes.worker.ts`, which must make
   the same shapes in the same order as `Game`) and make the ground tiles (`ground.worker.ts`); without workers both are made on the page. `Loading.tsx` shows it over a picture drawn from the map (`islandArt.ts`).
 - `cinema.ts` films the rider behind the main menu: slow shots chosen by what is clear, a fade between them (`Post.dark`), blur of what is out of focus (`LENS` in `post.ts`, menu only).
-  Where a start has a `walk` (`starts.ts`), the menu shows someone strolling there (`stroll.ts`) instead of riding; keep menu motion slow, `smooth.test.ts` limits turning and leaning.
+  Where a start has a `walk` (`src/areas/`), the menu shows someone strolling there (`stroll.ts`) instead of riding; keep menu motion slow, `smooth.test.ts` limits turning and leaning.
 - `settings.mode` is `free` (default) or `road`. In the menu the rider always follows the road, so ask `Game.roads` for the choice, not `rider.follow`.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
@@ -125,7 +133,7 @@ Run lint, typecheck and tests before declaring any task done.
   one more and the ground vanishes. Put new maps into an array texture, as `uGroundMap` in `groundMap.ts` does.
 - `seabed.ts` gives the depth of the sea near low shores and blends sand, rock and gravel there; `buildShore` makes it, so it must run before `Boulders`. Natural ground blends two texture directions.
 - `waves.ts` makes the waves and `shelter()` (distance to land, open water upwind). `WIND` there drives waves, gusts and sails. `swell` exists in TypeScript and GLSL: change both. What floats asks `sea.lift(x, z)`.
-  `sailing.ts` holds the boats' loops (`LOOPS`), checked against the map by `sailing.test.ts`; legs under sail cannot head between south and west. Moored boats bob in the shader of `propKit.ts` (`afloat`).
+  `sailing.ts` moves the boats along the loops in `src/areas/`, checked against the map by `sailing.test.ts`; legs under sail cannot head between south and west. Moored boats bob in the shader of `propKit.ts` (`afloat`).
 - `doors.ts` draws the ways into ordinary buildings and `waysIn()` in `buildings.ts` places them: pass `doors = true` to `addBuilding`; landmarks leave it out. Small parts go to `Mesher.fine`, drawn within 260 m only.
   The second number of `aStyle` is texture + 16 × era + 64 × part (1 a bay behind a balcony, 2 a bare wall whose paint may flake).
 - `treeModels.ts` grows each tree twice (`close`): use `fine()`/`jog()`, never `r()`/`wob()`, for what only the close one has, or the two stop matching. Far trees are pictures from 8 sides (`VIEWS` in `plants.ts`).
@@ -133,7 +141,7 @@ Run lint, typecheck and tests before declaring any task done.
   after `Obstacles` is made, so do not call `Obstacles.push()` before `Props` exists.
 - `tools/map/lanes.py` measures where each street's lanes lie: `x` on an edge means closed to cars, `l` is the lane offset in cm for car and bike each way; `ways.ts` turns them into driving lines, and `lanes.test.ts` fails if cars leave the
   carriageway. Streets drawn beside their road go in `MOVED` in `build.py`.
-- `waterfowl.ts` has the birds on the water. Swans are rare and live only at `SWAN_HOMES`; the other homes are found from the shoreline and are the same every time. Ripples are `paddled()` in `post.ts`.
+- `waterfowl.ts` has the birds on the water. Swans are rare and live only at the `swans` of `src/areas/`; the other homes are found from the shoreline and are the same every time. Ripples are `paddled()` in `post.ts`.
 - `tools/map/woods.py` plants trees from HSY's measured canopy. The fifth number of a tree is its crown radius, and `shapeOf()` in `treeModels.ts` turns it into model, width and trunk for drawing and collisions alike. After changing a model, update `BUILD` there.
   `Batch` in `plants.ts` hands over only plants in range, again every 2 m; distances are set in `nearDistance`.
 - `Life.bump` keeps the player out of moving cars, on foot and riding freely. In `sound.ts` every loop is made to the same loudness and nothing hisses above 4 kHz: compare spectra of recordings after changes.
@@ -155,6 +163,28 @@ Run lint, typecheck and tests before declaring any task done.
 - Hips and shoulders turn against each other in `walk()`, each shoulder slides with its arm (`slide`) and the head bobs 3-5 cm; `Pedestrian.bob` passes part of that to the player's eyes in `Game.place`.
 - `islandArt.ts` works out the lamplight of the loading picture (`lamplight()`): pools cut by walls, lit walls, and whatever stands nearer hides what is behind. The layer is a gain (`color-dodge` in `styles.css`), never paint over the picture; no glows round shores or streets.
 - The walk in `pedestrian.ts` swings the leg by measured angles (`SWING`: thigh, knee, sole); the run keeps its own curves and `run` blends them. The jersey is drawn twice, in `bikeModel.ts` and as `kit` in `person.ts`: change both.
+- `north/didrichsen.ts`, `north/gyllenberg.ts` and `north/sculptures.ts` hold the two museums on Kuusisaari; `tools/map/museums.py` has their outlines, ground, stairs and trees, and positions must match (`north-museums.test.ts`).
+  `rooms()` in `didrichsen.ts` makes glass with a gallery of pictures behind it (`STYLE.glazed`, texture 2; texture 1 is the café). `BASE` in an area's Python module is ground that lies under paths.
+- `north/spans.ts` lists bridges with a model of their own (`north/bridges.ts`); `whole` leaves everything but the ends on land to the model. Riding and rails still come from the map's deck. The Laukkaluoto bridge is on two maps: one model, and its heights in `GIVEN` in `build.py`.
+- `deck_profile()` in `build.py` takes decks from the survey, `ramps()` restores the banks up to them, `OPEN` clears the ground beneath. `BANKS`, `STRAITS`, `WIDTHS` and `SHORTEST` in `kuusisaari.py` correct roads beyond the survey, water under bridges, widths of ways and the shortest bridge.
+- `north/jetties.ts` draws the islands' jetties; their top (0.75 m) must match `walker.ts`.
+- `tools/map/plots.py` reads the city's photo for villa areas: roofs, which way a house faces (`v`), houses built alike (`s`), hedges, low walls and gates along plots, and drives without kerbs. Lauttasaari does not use it.
+- `barriers.ts` has the outlines of barriers and gates without Three (for workers and collisions); `gates.ts` draws the gates. `north/villa.ts` draws every house for which `isVilla()` is true; `addBuilding` draws the rest.
+- `world.flush` lists outlines where asphalt and grass are level. The high bit of the second number in `cuts.line` marks a natural stone wall, drawn as class 18; classes 19 and 20 are render and brick.
+- In `kuusisaari.py`: `FACTS` corrects a building by a point in it, `OWN_PLOTS` keeps the plot rules away, `NO_CUTS` ignores steps in the survey, `SHUT` leaves ways out of the road graph.
+- `Terrain.deckCovers()` puts whole decks into `GroundMap`, so that nothing grows through them and no false edge runs across them.
+- `north/lehtisaari.ts` (chapel, bell tower, day centre, new centre, L-block), `slabs.ts` (slabs and atrium houses), `kentta.ts` (field, gym, playgrounds), `cairn.ts` (grave) and `masses.ts` (shared pieces) go with `tools/map/lehtisaari.py`: positions must match.
+- `STAIRS` in the map tools only makes steps walkable; draw each with `flight()`. `FLOORS` also serves for slabs, not only boards. `cafe.ts` reads `terrain.floors[0]`, so Lauttasaari's café must stay first there.
+- Artificial turf and coloured rubber are thin meshes over the map's rubber, which is always red.
+- `north/shores.ts` holds the south cape's fence and seat and the boats on land; `shoreLines()` makes them solid. An area's module may give `RUBBLE`, `MADE`, `ROCKS`, `WOODS` and `BORES`, read by `given()` in `hand.py`.
+- `far.py` adds the streets beyond the map's edge outside Lauttasaari; `farShore.ts` keeps trees off everything in `far.spans`.
+- `riding_room()` in `build.py` is the space a rider needs along every way: `out_of_road()` keeps barriers out of it and `behind_kerb()` trees (not on Lauttasaari). `frontage()` in `plots.py` places gates; `o` beyond ±1 means a sliding gate (`leaves()` in `barriers.ts`).
+- Paint is level with what it borders: `offRoad()` in `ground.ts` decides per line, and `build.py` marks its cells as path off the carriageway. `kerbFaces` must skip triangles without area, or faces go missing.
+- `covers` in `src/areas/` gives triangles painted into the ground map with their own class (hulls, stone strips); nothing grows there. `stoneStrips()` in `north/villa.ts` lays crushed stone along the foot of villas and Lehtisaari's flats.
+- `north/atrium.ts` has the atrium houses; its places must match `FRONTS` and `YARDS` in `tools/map/lehtisaari.py`. `north/lot.ts` is the cleared site, `north/drystone.ts` the dry-stone walls. The boats on land in `north/shores.ts` must match the last `CLEAR` in `lehtisaari.py`.
+- The turf in `north/kentta.ts` has its own floodlight, which is added to `notSun`. `buildShore` lays no coping under a low deck or where a main road ends at the water.
+- `north/stonework.ts` lays all walls with `m: 'stone'`, their gate posts, and retaining walls marked `stone` in `cuts`; `props.ts`, `gates.ts` and `ground.ts` leave those to it. `LOOK` and `SIZES` set the kinds; `aBed` tells the shader (class 18) stone, mortar or gap. Relief is made when the viewer comes near and dropped again.
+- `front_paths()` in `plots.py` chooses front doors (`w` of a building) and lays paths to them. It repeats the floor height and the choice of front walls from `villa.ts`: change both together (`stonework.test.ts`).
 - The logo is `public/favicon.svg`, used for the tab, the main menu and the README.
 - `src/ui/`: menus, HUD, map and bike screens. `App.tsx` maps keys and pad.
 - Axes: x east, y up, z south, metres. Heading 0 is +z and grows to the left.

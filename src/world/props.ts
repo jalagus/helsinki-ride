@@ -1,13 +1,13 @@
 // Street furniture, fences, piers and moored boats.
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { areaOf } from './crossings';
 import type { World } from './data';
 import { bar, post } from './ground';
 import { fences, hang } from './hung';
 import { cruiser, grand, rib, skiff } from './motorboats';
 import { plant } from './obstacles';
-import { cafeThings } from './cafe';
-import { beachThings } from './kasinonranta';
+import type { Thing } from './kasinonranta';
 import { playthings } from './playground';
 import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wood, ZINC } from './propKit';
 import { plates, poles } from './signs';
@@ -90,7 +90,7 @@ const marks = () => join([1.05, 1.55].flatMap((y) => [...Array.from({ length: 34
 const pole = () => join([rod([[0, -0.1, 0], [0, 3.06, 0]], 0.030, ZINC, 12), turned([[0.001, 3.075], [0.028, 3.07], [0.032, 3.05]], RUBBER, 0, 0, 12), turned([[0.075, 0.0], [0.07, 0.018], [0.033, 0.03]], ZINC, 0, 0, 12), ...[2.30, 2.60].map((y) => soft(0.075, 0.03, 0.075, 0, y, 0, ZINC, 0.01))]);
 
 /** Gives a boat from `motorboats.ts` the material of what stands at the piers. */
-function moor(g: THREE.BufferGeometry): THREE.BufferGeometry {
+export function moor(g: THREE.BufferGeometry): THREE.BufferGeometry {
   const n = g.attributes.position.count, stuff = new Float32Array(n * 3); for (let i = 0; i < n; i++) stuff.set([0.24, 0, 6], i * 3);
   g.deleteAttribute('aMore'); return g.setAttribute('aStuff', new THREE.BufferAttribute(stuff, 3));
 }
@@ -176,7 +176,8 @@ export class Props {
 
   private bulbs = new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 });
 
-  constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material) {
+  /** `own` is what the area has by hand, and its patches of rubber ground. */
+  constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material, own: { things?: () => Thing[]; patches?: [number, number][] } = {}) {
     settle(world, terrain);
     const mat = propMaterial(), glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
@@ -198,14 +199,14 @@ export class Props {
     scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
     for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
     const solid = [...signs.map((p) => [p.x, p.z, 0.05]), ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
-    const patches = playthings(terrain); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
-    const beach = [...beachThings(), ...cafeThings(), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
+    const patches = playthings(terrain, own.patches); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
+    const beach = [...(own.things?.() ?? []), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
     // Bins, benches and shelters stop people too.
     const line = ([x, z, a]: number[], u0: number, v0: number, u1: number, v1: number) => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u0 + s * v0, z - s * u0 + c * v0, x + c * u1 + s * v1, z - s * u1 + c * v1]; };
     for (const [x, z] of world.bins) solid.push([x, z, 0.2]);
     plant(world, solid, [...beach.flatMap((k) => k.lines), ...world.benches.map((b) => line(b, -0.9, -0.1, 0.9, -0.1)), ...world.shelters.flatMap((b) => [line(b, -1.95, -0.72, 1.95, -0.72), line(b, -1.95, -0.72, -1.95, 0.55), line(b, 1.95, -0.72, 1.95, 0.55)])]);
     this.barriers(world, terrain, noise);
-    this.piers(world, terrain, mat);
+    if (areaOf(world) === 'lauttasaari') this.piers(world, terrain, mat); // those of the islands are in north/jetties.ts
     this.boats(world, terrain, propMaterial(false, this.time));
   }
 
@@ -217,14 +218,18 @@ export class Props {
   }
 
   private barriers(world: World, terrain: Terrain, noise: THREE.Texture) {
-    const solid = { hedge: [] as number[], wall: [] as number[] }, SIZE = 100, steel = propMaterial(true), wire = wireMaterial();
+    const solid = { hedge: [] as number[], wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, SIZE = 100, steel = propMaterial(true), wire = wireMaterial();
     // Every square keeps its own middle as origin, so that the finest wear has numbers fine enough.
     interface Square { x: number; z: number; y: number; stuff: Map<Stuff, number[]>; mesh: number[]; along: number[] }
     const squares = new Map<string, Square>(), squareAt = (x: number, z: number) => { const i = Math.floor(x / SIZE), j = Math.floor(z / SIZE), k = `${i},${j}`; let l = squares.get(k); if (!l) squares.set(k, (l = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, y: 0, stuff: new Map(), mesh: [], along: [] })); return l; };
     const of = (q: Square, m: Stuff) => { let l = q.stuff.get(m); if (!l) q.stuff.set(m, (l = [])); return l; };
-    const GREY = painted('#4a5054', 0.5), BLACK = painted('#1d2123', 0.45), GREEN = painted('#2c4436', 0.5), BOARD = ['#d9d5c8', '#7b5b41', '#8f8a80', '#a2372b'].map((c) => wood(c, 2)), homes = world.buildings.filter((b) => b.u === 'house').map((b) => b.p[0]);
-    world.barriers.forEach((b, index) => {
-      if (b.k === 'wall') return masonry(solid.wall, b.p, Math.min(2.5, b.h ?? 0.7), terrain);
+    const GREY = painted('#4a5054', 0.5), BLACK = painted('#1d2123', 0.45), GREEN = painted('#2c4436', 0.5), BOARD = ['#d9d5c8', '#7b5b41', '#8f8a80', areaOf(world) === 'lauttasaari' ? '#a2372b' : '#4a3a30'].map((c) => wood(c, 2)), homes = world.buildings.filter((b) => b.u === 'house').map((b) => b.p[0]);
+    const first = areaOf(world) === 'lauttasaari';
+    world.barriers.forEach((b, nth) => {
+      if (b.k === 'gate') return; // see gates.ts
+      // What a fence looks like hangs on where it stands, so that one more wall elsewhere does not repaint them all. Lauttasaari keeps its old order.
+      const index = first ? nth : Math.abs(Math.round(b.p[0][0] * 7) * 31 + Math.round(b.p[0][1] * 7) * 17);
+      if (b.k === 'wall') { if (b.m !== 'stone') masonry(solid[b.m ?? 'wall'], b.p, Math.min(2.5, b.h ?? 0.7), terrain, 0.16, b.m ? solid.cope : undefined); return; } // those of stone: see north/stonework.ts
       const home = b.k === 'fence' && (b.h ?? 1.2) < 1.8 && homes.some(([x, z]) => b.p.some(([u, v]) => Math.hypot(u - x, v - z) < 22)), kind = b.k === 'fence' ? ((b.h ?? 1.2) >= 1.8 ? 'mesh' : home ? (index % 5 < 3 ? 'boards' : 'bars') : index % 4 === 0 ? 'mesh' : 'bars') : b.k, coat = [GREY, BLACK, GREEN, ZINC][index % 4], board = BOARD[Math.floor(index / 5) % 4]; let gone = 0;
       for (let i = 1; i < b.p.length; i++) {
         const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az), step = kind === 'hedge' ? 3 : 2.4, n = Math.max(1, Math.round(len / step));
@@ -232,7 +237,8 @@ export class Props {
           const mid = squareAt(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n), at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return kind === 'hedge' ? [x, terrain.ground(x, z), z] : [x - mid.x, terrain.ground(x, z), z - mid.z]; };
           const p = at(s / n), q = at((s + 1) / n), far = Math.hypot(q[0] - p[0], q[2] - p[2]), u = [(q[0] - p[0]) / (far || 1), (q[2] - p[2]) / (far || 1)], between = (t: number) => p.map((v, d) => v + (q[d] - v) * t), last = i === b.p.length - 1 && s === n - 1;
           const stand = (o: Stuff, h: number, r: number) => { for (const e of last ? [p, q] : [p]) { post(of(mid, o), [e[0], e[1] - 0.2, e[2]], h + 0.2, r); block(of(mid, o), [e[0], e[1] + h, e[2]], u, r * 1.25, r * 1.25, 0, 0.012); } };
-          if (kind === 'hedge') slab(solid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.60, 0.24);
+          // The dark inside ends short of the leaves, or its bare end shows.
+          if (kind === 'hedge') { const cut = Math.min(0.45, far * 0.4) / (far || 1); slab(solid.hedge, i === 1 && s === 0 ? between(cut) : p, last ? between(1 - cut) : q, Math.min(2, b.h ?? 1.1) * 0.60, 0.24); }
           else if (kind === 'rail') { stand(ZINC, 1, 0.03); bar(of(mid, ZINC), p, q, 0.98, 0.024); bar(of(mid, ZINC), p, q, 0.5, 0.016); }
           else if (kind === 'bars') {
             const h = Math.min(2, b.h ?? 1.2), m = of(mid, coat), many = Math.max(2, Math.round(far / 0.13)); stand(coat, h + 0.04, 0.03); bar(m, p, q, h - 0.03, 0.02); bar(m, p, q, h * 0.13, 0.016);
@@ -256,7 +262,7 @@ export class Props {
       if (q.mesh.length) { const g = flat(q.mesh); g.setAttribute('uv', new THREE.Float32BufferAttribute(q.along, 2)); const o = add(g, wire, q); o.castShadow = false; list(o, 260); }
     }
     add(flat(solid.hedge), speckled('#1d2c12', noise, 1.3));
-    add(flat(solid.wall, 12), this.stone);
+    for (const [list, kind] of [[solid.wall, 12], [solid.render, 19], [solid.brick, 20], [solid.cope, 12]] as const) if (list.length) add(flat(list, kind), this.stone);
   }
 
   private piers(world: World, terrain: Terrain, mat: THREE.Material) {
@@ -331,11 +337,11 @@ export class Props {
 }
 
 /** Puts right what the map has in impossible places: lamps and bins in the roadway, in houses or in the sea, and shelters with their back to the street. */
-function settle(world: World, t: Terrain) {
+export function settle(world: World, t: Terrain) {
   const bad = (x: number, z: number) => { const c = t.surface(x, z); return t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
-  const ways = world.edges.filter((e) => e.k !== 'service' && e.d == null && !e.t).map((e) => ({ p: e.p, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
+  const north = areaOf(world) !== 'lauttasaari', ways = world.edges.filter((e) => (north || e.k !== 'service') && e.d == null && !e.t).map((e) => ({ p: e.p, k: e.k, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
   /** Is a lamp here in the way of someone who follows the middle of a street or path? */
-  const blocks = (x: number, z: number) => ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? Math.min(0.9, e.w * 0.32) : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
+  const blocks = (x: number, z: number) => ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? (north ? Math.min(2, e.w * 0.28) + 0.55 : Math.min(0.9, e.w * 0.32)) : e.k === 'service' ? 1.7 : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
   for (const s of world.lamps) if (t.deck(s[0], s[1]) == null && blocks(s[0], s[1])) find: for (let r = 0.4; r < 9; r += 0.4) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = s[0] + Math.cos(a) * r, v = s[1] + Math.sin(a) * r; if (!bad(u, v) && t.surface(u, v) !== 12 && !blocks(u, v)) { s[0] = u; s[1] = v; break find; } }
   // Bins and benches stand beside the way, not on it: a step to the nearest free place, or gone.
   for (const list of [world.bins, world.benches] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
@@ -382,7 +388,7 @@ function wireMaterial() {
 }
 
 /** A wall with a straight top: it clears the higher ground beside it, runs evenly along a slope, and reaches down to the lower side. */
-function masonry(out: number[], line: [number, number][], height: number, terrain: Terrain) {
+function masonry(out: number[], line: [number, number][], height: number, terrain: Terrain, half = 0.16, cope?: number[]) {
   const at: { x: number; z: number; low: number; high: number }[] = [];
   for (let i = 1; i < line.length; i++) {
     const [ax, az] = line[i - 1], [bx, bz] = line[i], len = Math.hypot(bx - ax, bz - az); if (len < 0.05) continue;
@@ -395,9 +401,11 @@ function masonry(out: number[], line: [number, number][], height: number, terrai
   const near = (v: number[], f: (w: number[]) => number) => v.map((_, i) => f(v.slice(Math.max(0, i - 3), i + 4))), mean = (w: number[]) => w.reduce((s, y) => s + y, 0) / w.length;
   const top = near(near(at.map((p) => p.high), (w) => Math.max(...w)), mean);
   for (let i = 1; i < at.length; i++) {
-    const a = at[i - 1], b = at[i], over = Math.min(height, 0.35 + 0.35 * height), ya = Math.max(a.low + height, top[i - 1] + over), yb = Math.max(b.low + height, top[i] + over), dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * 0.16, nz = (dx / l) * 0.16;
+    const a = at[i - 1], b = at[i], over = Math.min(height, 0.35 + 0.35 * height), ya = Math.max(a.low + height, top[i - 1] + over), yb = Math.max(b.low + height, top[i] + over), dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * half, nz = (dx / l) * half;
     const c = (p: typeof a, s: number, y: number) => [p.x + nx * s, y, p.z + nz * s], quad = (p: number[], q: number[], u: number[], v: number[]) => out.push(...p, ...q, ...u, ...p, ...u, ...v), da = a.low - 0.3, db = b.low - 0.3;
     quad(c(a, 1, da), c(b, 1, db), c(b, 1, yb), c(a, 1, ya)); quad(c(b, -1, db), c(a, -1, da), c(a, -1, ya), c(b, -1, yb)); quad(c(a, 1, ya), c(b, 1, yb), c(b, -1, yb), c(a, -1, ya));
+    // Slabs on top, a little wider than the wall.
+    if (cope) for (const [p, q, y0, y1, s0, s1] of [[a, b, 0.06, 0.06, 1.22, -1.22], [a, b, -0.01, 0.06, 1.22, 1.22], [b, a, -0.01, 0.06, -1.22, -1.22]] as const) { const h = (v: typeof a) => (v === a ? ya : yb); cope.push(...c(p, s0, h(p) + y0), ...c(q, s0, h(q) + y0), ...c(q, s1, h(q) + y1), ...c(p, s0, h(p) + y0), ...c(q, s1, h(q) + y1), ...c(p, s1, h(p) + y1)); }
     if (i === 1) quad(c(a, -1, da), c(a, 1, da), c(a, 1, ya), c(a, -1, ya)); if (i === at.length - 1) quad(c(b, 1, db), c(b, -1, db), c(b, -1, yb), c(b, 1, yb));
   }
 }

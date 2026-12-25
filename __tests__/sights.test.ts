@@ -2,19 +2,19 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { Drive, Trip, Ways } from '../src/game/ways';
-import { SIGHTS } from '../src/game/sights';
+import { LAUTTASAARI } from '../src/areas/lauttasaari';
 import { clicks, groundSound, strokes } from '../src/game/sound';
 import { addBuilding, Mesher } from '../src/world/buildings';
 import { carLines } from '../src/world/cars';
 import { parseMap } from '../src/world/data';
 import { landmark } from '../src/world/landmarks';
-import { LINES, SOLID } from '../src/world/monuments';
 import { Obstacles } from '../src/world/obstacles';
 import { SOLID as BUILT, WATER } from '../src/world/surfaces';
 import { Terrain } from '../src/world/terrain';
 
 const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const map = parseMap(read('world.json.gz'), read('ground.bin.gz')), terrain = new Terrain(map);
+const { sights: SIGHTS, hand: { build, lines: LINES = [], solid: SOLID } } = LAUTTASAARI;
 const HAND_MADE = [
   'Mutteri', 'Villa Salin', 'Poliisien kesäkoti', 'Suomen Saunaseura', 'Tiirala', 'Kahvila Kasinonranta', 'Myllykallion lintutorni', 'Särkiniemen kota', 'vanha puhelinkeskus', 'Pohjoiskaari 15',
   'Pajalahden koulu', 'VPK:n paloasema', 'Lauttasaaren kirjasto', 'Lauttasaaren yhteiskoulu', 'Merivoimien talo', 'Radiaattoritalo', 'Partiotalo', 'Marian sairaalan talo', 'Blue Peter', 'Kaapelitehdas', 'Oikeustalo',
@@ -29,6 +29,13 @@ describe('landmarks', () => {
       expect(landmark(m, b, terrain)).toBe(true);
       for (let i = 0; i < m.pos.length; i += 3) if (!(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 0.01) || !Number.isFinite(m.pos[i] + m.pos[i + 1] + m.pos[i + 2])) bad++;
       expect(bad).toBe(0);
+    }
+  });
+
+  it('has the bell tower of the church where the map has a tower and no more', () => {
+    for (const { at, make } of build!) {
+      const m = new Mesher(); make(m, terrain); expect(m.pos.length).toBeGreaterThan(300); expect(map.world.buildings.some((b) => b.h > 55 && Math.hypot(b.p[0][0] - at[0], b.p[0][1] - at[1]) < 8)).toBe(true);
+      for (let i = 0; i < m.pos.length; i += 3) if (Math.hypot(m.pos[i] - at[0], m.pos[i + 2] - at[1]) > 25) throw new Error(`stands at ${m.pos[i]}, ${m.pos[i + 2]}`);
     }
   });
 

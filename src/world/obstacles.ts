@@ -1,4 +1,5 @@
 // What stands in the way of anyone moving freely: house walls, tree trunks, lamp posts, chimneys.
+import { barrierLines } from './barriers';
 import type { World } from './data';
 import { TOWER } from './perch';
 import { type Bore, inRing, type Terrain } from './terrain';
@@ -48,7 +49,7 @@ export class Obstacles {
     }
     // Fences, hedges and low walls stop people but not a look, which the heights say.
     const low = (w: Wall) => this.cover(Math.min(w[0], w[2]), Math.min(w[1], w[3]), Math.max(w[0], w[2]), Math.max(w[1], w[3]), (c) => c.walls.push(w));
-    for (const b of world.barriers ?? []) for (let i = 1; i < b.p.length; i++) low([...b.p[i - 1], ...b.p[i], -99, 99]);
+    for (const b of world.barriers ?? []) for (const l of barrierLines(b)) low([...l, -99, 99]);
     for (const p of world.drops ?? []) for (let i = 1; i < p.length; i++) low([...p[i - 1], ...p[i], -99, 99]);
     for (const w of [...(perch?.walls() ?? []), ...rails]) low(w);
     // The sides of an underpass hold those inside it; its parapets hold those on top.

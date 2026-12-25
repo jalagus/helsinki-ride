@@ -21,6 +21,9 @@ function linesTexture() {
   lines.format = THREE.RGBAFormat; lines.minFilter = lines.magFilter = THREE.LinearFilter; lines.needsUpdate = true; return lines;
 }
 
+/** All cars share it, so it outlives a game; the graphics card's copy must not. */
+export function dropLines() { lines?.dispose(); }
+
 /** Metal under clear varnish, with the gaps between panels, hollows behind the handles and dust from the road. */
 function paintMaterial(kind: CarKind) {
   const m = new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.03 }), k = STYLES[kind], s = new Skin(k.form), grip = (d: number) => [d + 0.13, k.handle + s.fold(d + 0.13) - s.fold(0)];

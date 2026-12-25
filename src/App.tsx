@@ -2,19 +2,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBike } from './bike/BikeContext';
 import type { PadButton } from './ble/zwiftController';
-import { Game, type Snapshot } from './game/Game';
+import { areaBy, AREAS } from './areas';
+import { type Carry, Game, type Snapshot } from './game/Game';
 import type { Settings } from './game/settings';
 import { Hud } from './ui/Hud';
 import { MapScreen } from './ui/MapScreen';
 import { BikeScreen, ControlsScreen, MainMenu, Panel, PauseMenu, SettingsScreen, Summary } from './ui/Menus';
 import { explain, Loading, type Stage } from './ui/Loading';
+import { type AreaId, carried } from './world/crossings';
 import { loadMap, type World } from './world/data';
 
 const FETCH = 0.2; // share of the loading bar for the download
+/** What to do once an area is loaded: ride from a start, or go on with a ride from the other side of a bridge. Without either there is the menu. */
+type Then = { start: string; hour: number } | { carry: Carry };
 type Screen = 'main' | 'ride' | 'pause' | 'settings' | 'bike' | 'controls' | 'map' | 'summary';
 
 export function App({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  // The map that is loaded or on its way. Each load has a canvas and a game of its own.
+  const [place, setPlace] = useState<{ n: number; area: AreaId; then?: Then }>(() => ({ n: 0, area: settings.area }));
   const [game, setGame] = useState<Game | null>(null);
   const [load, setLoad] = useState<{ stage: Stage; done: number }>({ stage: 'fetch', done: 0 }), [world, setWorld] = useState<World | null>(null), [covered, setCovered] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -24,19 +30,27 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const [walking, setWalking] = useState(false);
   const [last, setLast] = useState<Screen | null>(null); // the screen opened from a menu, to come back to its button
   const bike = useBike();
-  const first = useRef(settings);
+  const latest = useRef(settings);
+  useEffect(() => { latest.current = settings; }, [settings]);
+  const go = useCallback((area: AreaId, then: Then) => { setGame(null); setWorld(null); setCovered(true); setLoad({ stage: 'fetch', done: 0 }); setPlace((p) => ({ n: p.n + 1, area, then })); }, []);
 
   useEffect(() => {
-    let live = true, made: Game | null = null;
-    loadMap((p) => { if (live) setLoad({ stage: 'fetch', done: p * FETCH }); }, (w) => { if (live) setWorld(w); }).then(async (data) => {
+    let live = true, made: Game | null = null; const { area, then } = place;
+    loadMap(areaBy(area), (p) => { if (live) setLoad({ stage: 'fetch', done: p * FETCH }); }, (w) => { if (live) setWorld(w); }).then(async (data) => {
       if (!live || !canvas.current) return;
-      made = await Game.create(canvas.current, data, first.current, (stage, done) => { if (live) setLoad({ stage, done: FETCH + done * (1 - FETCH) }); }, () => live);
+      made = await Game.create(canvas.current, data, { ...latest.current, ...(then && 'start' in then && { start: then.start }) }, (stage, done) => { if (live) setLoad({ stage, done: FETCH + done * (1 - FETCH) }); }, () => live);
       if (!made) return;
+      if (then) {
+        if ('carry' in then) { const c = then.carry, at = (x: number, z: number) => { const [u, v] = carried(c.from, c.to, x, z); return { x: u, z: v }; }; made.arrive({ ...c, ...at(c.x, c.z), bike: { ...c.bike, ...at(c.bike.x, c.bike.z) } }); setWalking(c.walking); }
+        else { made.start(then.start); made.setHour(then.hour); setWalking(false); }
+        made.wake(); setLast(null); setParent('pause'); setScreen(document.hidden ? 'pause' : 'ride');
+      }
+      update({ area }); made.onCross = (c) => go(c.to, { carry: c });
       setGame(made); made.onLost = () => { if (live) setError('The graphics card stopped answering. Load the game again to go on.'); };
       if (import.meta.env.DEV) Object.assign(window, { game: made }); // for poking at from the console
     }).catch((e) => { console.error(e); if (live) setError(explain(e)); });
     return () => { live = false; made?.dispose(); };
-  }, []);
+  }, [place, go, update]);
 
   useEffect(() => { game?.apply(settings); }, [game, settings]);
   // The loading screen fades away over the first moments of the finished picture.
@@ -176,15 +190,15 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
 
   return (
     <>
-      <canvas ref={canvas} className="scene" />
-      {(covered || !game || error) && <Loading world={world} stage={load.stage} done={load.done} error={error} leaving={!!game && !error} />}
-      {game && !error && screen === 'main' && <MainMenu game={game} last={last} settings={settings} update={update} onRide={(id) => { update({ start: id }); game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
+      <canvas key={`scene ${place.n}`} ref={canvas} className="scene" />
+      {(covered || !game || error) && <Loading key={`loading ${place.n}`} area={areaBy(place.area)} world={world} stage={load.stage} done={load.done} error={error} leaving={!!game && !error} />}
+      {game && !error && screen === 'main' && <MainMenu game={game} last={last} settings={settings} update={update} onRide={(id) => { update({ start: id }); const area = AREAS.find((a) => a.starts.some((q) => q.id === id))!; if (area !== game.area) { go(area.id, { start: id, hour: game.hour }); return; } game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
       {game && screen === 'ride' && <Hud game={game} />}
       {game && screen === 'pause' && (
         <PauseMenu game={game} last={last} onResume={resume} onOpen={(s) => open('pause', s)} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
       )}
       {game && screen === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setLast(null); setWalking(false); setParent('main'); setScreen('main'); }} />}
-      {game && screen === 'map' && <Panel title="Map" full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.start('metro'); setWalking(false); } game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
+      {game && screen === 'map' && <Panel title="Map" full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.start(game.area.starts[0].id); setWalking(false); } game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
       {screen === 'settings' && <SettingsScreen settings={settings} update={update} onBack={back} />}
       {screen === 'bike' && <BikeScreen onBack={back} />}
       {screen === 'controls' && <ControlsScreen onBack={back} />}

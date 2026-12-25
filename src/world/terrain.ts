@@ -1,7 +1,10 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
+import { areaOf } from './crossings';
 import { Perch, TOWER } from './perch';
 import { UNIT, type Bridge, type Floor, type Level, type MapData, type Stairs, type Underpass } from './data';
 import { rockRise, rockRoom } from './rock';
+import type { Cover } from './groundMap';
+import { spanOf } from './north/spans';
 import { WATER } from './surfaces';
 
 /** Is [x, z] inside the ring? */
@@ -19,7 +22,7 @@ const KERB = 0.11;
 const CELL = 2; // metres in the grid of kerb heights
 const isRoad = (s: number) => s === 1 || s === 16;
 
-const ROCK = 9;
+const ROCK = 9, BOARDS = 15;
 const FACET = 0.3; // metres
 const KNOWN = 1 << 16;
 /** Thickness of the walls of an underpass; the same as in tools/map/underpass.py. */
@@ -97,7 +100,7 @@ export class Bore {
 }
 
 /** The straight piece of a retaining wall in one square metre: its ends, the four corners' heights as seen from beyond it (clockwise from the north-west), and whether the map has a wall there. */
-export interface Cut { ax: number; az: number; bx: number; bz: number; far: [number, number, number, number]; mapped: boolean }
+export interface Cut { ax: number; az: number; bx: number; bz: number; far: [number, number, number, number]; mapped: boolean; /** Natural stone, not concrete. */ stone: boolean }
 /** On which side of the line a point is: above 0 to the left of a to b as the map is seen, which is where (bz - az, ax - bx) points away from. */
 export const besides = (c: Cut, x: number, z: number) => (c.bx - c.ax) * (z - c.az) - (c.bz - c.az) * (x - c.ax);
 const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -106,9 +109,9 @@ export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'floors' | 'under' | 'buildings'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'area' | 'edges' | 'upper' | 'stairs' | 'floors' | 'under' | 'flush' | 'buildings'>> }) {
     this.half = data.world.half;
-    this.room = rockRoom(data.surface, 2 * this.half, ROCK);
+    this.room = rockRoom(data.surface, 2 * this.half, ROCK, areaOf(data.world));
     this.boxes = data.world.bridges.map((b) => {
       const xs = b.o.map((p) => p[0]), zs = b.o.map((p) => p[1]);
       return { b, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
@@ -122,8 +125,8 @@ export class Terrain {
     const { cuts, size } = data, wide = (size - 1) * data.world.grid + 1;
     cuts?.cell.forEach((k, i) => {
       const x = (k % wide) - this.half, z = Math.floor(k / wide) - this.half, at = (v: number) => { const s = v / UNIT, e = Math.floor(s) % 4, f = s - Math.floor(s), [p, q] = CORNERS[e], [r, t] = CORNERS[(e + 1) % 4]; return [x + p + (r - p) * f, z + q + (t - q) * f]; };
-      const [ax, az] = at(cuts.line[i * 2] & 32767), [bx, bz] = at(cuts.line[i * 2 + 1]), f = i * 4;
-      this.cuts.set(k, { ax, az, bx, bz, far: [cuts.far[f], cuts.far[f + 1], cuts.far[f + 2], cuts.far[f + 3]], mapped: cuts.line[i * 2] > 32767 });
+      const [ax, az] = at(cuts.line[i * 2] & 32767), [bx, bz] = at(cuts.line[i * 2 + 1] & 32767), f = i * 4;
+      this.cuts.set(k, { ax, az, bx, bz, far: [cuts.far[f], cuts.far[f + 1], cuts.far[f + 2], cuts.far[f + 3]], mapped: cuts.line[i * 2] > 32767, stone: cuts.line[i * 2 + 1] > 32767 });
     });
     this.kerbs = this.lowerKerbs();
     const tower = data.world.buildings?.find((b) => b.n === TOWER);
@@ -192,6 +195,11 @@ export class Terrain {
       walk(e.p, 0.5, (x, z) => { const now = isRoad(this.surface(x, z)) ? 1 : 0; if (was >= 0 && now !== was) drop(x, z, e.w * 0.4); was = now; });
     }
     for (const b of bridges) walk([...b.o, b.o[0]], 2, (x, z) => drop(x, z, 2));
+    // Where streets have no kerbs, asphalt and grass are level.
+    for (const o of this.data.world.flush ?? []) {
+      const at = (v: number) => Math.max(0, Math.min(n - 1, Math.floor((v + this.half) / CELL))), xs = o.map((p) => p[0]), zs = o.map((p) => p[1]);
+      for (let j = at(Math.min(...zs)); j <= at(Math.max(...zs)); j++) for (let i = at(Math.min(...xs)); i <= at(Math.max(...xs)); i++) if (inRing((i + 0.5) * CELL - this.half, (j + 0.5) * CELL - this.half, o)) near[j * n + i] = 0;
+    }
     return near.map((d) => { const t = Math.max(0, Math.min(1, (d - 0.5) / 6.5)); return KERB * t * t * (3 - 2 * t); });
   }
 
@@ -321,6 +329,8 @@ export class Terrain {
     return null;
   }
   private beside = (x: number, z: number) => this.street(x, z);
+  /** What a railing keeps people from falling to: over water that is the sea, where the survey may have taken the bridge itself for ground. */
+  drop(x: number, z: number): number { return this.surface(x, z) === WATER ? Math.min(0, this.ground(x, z)) : this.ground(x, z); }
 
   /** How high ground is drawn: where it would come up through a bridge it is kept a little below the deck. */
   below(x: number, z: number, y: number): number {
@@ -334,7 +344,16 @@ export class Terrain {
 
   /** The railings of the bridges, as walls: ends, and the heights of the feet between which they count. The same rule draws them. */
   rails(): [number, number, number, number, number, number][] {
-    return this.boxes.flatMap(({ b }) => railings(b, (x, z) => deckHeight(b, x, z, this.beside), b.own ? () => -Infinity : this.beside).map(([p, r]) => [p[0], p[2], r[0], r[2], Math.min(p[1], r[1]) - 0.6, Math.max(p[1], r[1]) + 3] as [number, number, number, number, number, number]));
+    return this.boxes.flatMap(({ b }) => railings(b, (x, z) => deckHeight(b, x, z, this.beside), b.own ? () => -Infinity : (x, z) => (this.surface(x, z) === WATER ? 0 : this.beside(x, z))).map(([p, r]) => [p[0], p[2], r[0], r[2], Math.min(p[1], r[1]) - 0.6, Math.max(p[1], r[1]) + 3] as [number, number, number, number, number, number]));
+  }
+
+  /** The decks as they lie in the ground map: whole ones, or a false edge would run across them where they rise from the ground. Nothing grows below. */
+  deckCovers(): Cover[] {
+    return this.boxes.flatMap(({ b }) => {
+      // A bridge made by hand has boards only over the span: its ends on land are a path.
+      const land = !!spanOf(b, this.data.world)?.whole;
+      return Object.entries(b.m ?? {}).map(([k, p]) => ({ k: Number(k) !== BOARDS ? Number(k) : land ? 2 : undefined, p }));
+    });
   }
 
   /** What a rider at height `y` stands on: the deck if they are on it, or the ground below it. */

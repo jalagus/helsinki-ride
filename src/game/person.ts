@@ -235,6 +235,8 @@ interface Piece { pos: ArrayLike<number>; nor: ArrayLike<number>; idx: ArrayLike
 const LR = (x: number) => (x > 0 ? 0 : 1);
 /** Shapes are kept, so that people who wear the same share the work. */
 const kept = new Map<string, Piece[]>();
+/** Forget them: the next game takes its shapes from stock in the same order as the first. */
+export function undress() { kept.clear(); }
 
 type Shares = [bone: number, share: number][];
 /** What moves with what: `of` picks the bones for a point of one kind of piece, and `t` goes to the shader. */

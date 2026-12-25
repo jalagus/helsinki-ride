@@ -29,7 +29,7 @@ export class Ways {
     this.list = edges.flatMap((e, i) => ((WAYS[kind].has(e.k) || (kind === 'foot' && e.x)) && !(kind === 'car' && e.x) && !e.t && !closed(e) ? [i] : []));
     for (const i of this.list) for (const [n, dir] of [[edges[i].a, 1], [edges[i].b, -1]] as const) if (!(kind === 'car' && edges[i].o && dir < 0)) this.near.set(n, [...(this.near.get(n) ?? []), { e: i, dir }]);
     if (kind !== 'car') return;
-    const rim = Math.max(...edges.flatMap((e) => e.p.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z))))) - RIM, legs = [...this.near.values()].flat(), open = (this.open = new Set(legs.map((l) => this.key(l))));
+    const rim = Math.max(...this.list.flatMap((i) => edges[i].p.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z))))) - RIM, legs = [...this.near.values()].flat(), open = (this.open = new Set(legs.map((l) => this.key(l))));
     for (let gone = 1; gone;) { gone = 0; for (const l of legs) if (open.has(this.key(l)) && !this.onwards(l).length) { const p = this.pose(l, 1e9); if (Math.max(Math.abs(p.x), Math.abs(p.z)) < rim) { open.delete(this.key(l)); gone++; } } }
     this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1));
   }

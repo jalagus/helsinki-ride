@@ -13,6 +13,8 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import LineString
 
+from area import HOME
+
 LEAST = 1.0  # metres a wall found in the survey is high
 STEP = 0.5  # metres between the places where a line is examined
 
@@ -150,6 +152,20 @@ def cornered(p, short=2.2):
     return np.array(p)
 
 
+def joined(lines, first):
+    """Walls found in pieces that end beside each other, a little out of line, meet: otherwise a step is left between them. The `first` lines are known and stay."""
+    for i in range(first, len(lines)):
+        for j in range(len(lines)):
+            for a in (0, -1):
+                for b in (0, -1):
+                    if i == j or not 0.02 < np.linalg.norm(lines[i][a] - lines[j][b]) < 1.6:
+                        continue
+                    u, v = (q[k] - q[1 if k == 0 else -2] for q, k in ((lines[i], a), (lines[j], b)))
+                    if u @ v < -0.94 * np.linalg.norm(u) * np.linalg.norm(v):
+                        lines[i][a] = lines[j][b] = lines[j][b] if j < first else (lines[i][a] + lines[j][b]) / 2
+    return lines
+
+
 def seams(raw, mapped, may, solid, half):
     """Lines of walls, best known first: those on the map where the survey steps across them, then sharp steps between calm ground.
 
@@ -190,7 +206,7 @@ def seams(raw, mapped, may, solid, half):
             found.append((float(np.median(step[i:j])) * (j - i), q[i:j]))
     for _, q in sorted(found, key=lambda f: -f[0]):
         out.append(cornered(grown(straighten(q), raw, solid, half)))
-    return out, len(out) - len(found)
+    return out if HOME else joined(out, len(out) - len(found)), len(out) - len(found)
 
 
 def trace(p, half):

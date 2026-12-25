@@ -19,24 +19,41 @@ import urllib.parse
 
 import numpy as np
 
-from area import CACHE, E0, HALF, N0
+from area import CACHE, E0, HALF, HOME, KNOWN, N0, OUT
 
 DIR = CACHE / "far"
 STEP = 20                                    # metres between the points of the grid
-X0, Z0, X1, Z1 = -7000, -6000, 5600, 7000    # game coordinates
+X0, Z0, X1, Z1 = (-7000, -6000, 5600, 7000) if HOME else (-5700, -5600, 5700, 7000)    # game coordinates
 NX, NZ = (X1 - X0) // STEP, (Z1 - Z0) // STEP
-OSM = """[out:json][timeout:200][bbox:60.094,24.750,60.213,24.982];
+OSM = """[out:json][timeout:200][bbox:%s];
 (way["natural"="coastline"];way["building"](if:length()>90);way["building"](if:length()>40)(60.14,24.78,60.20,24.90);relation["building"];
 way["man_made"~"^(tower|chimney|lighthouse|storage_tank|water_tower|gasometer)$"];node["man_made"~"^(tower|chimney|lighthouse|water_tower|mast)$"]["height"];node["man_made"="lighthouse"];
 way["bridge"]["highway"~"^(motorway|trunk|primary|secondary|tertiary|cycleway|footway)$"];way["highway"="motorway"];);
-out geom;"""
+out geom;""" % ("60.094,24.750,60.213,24.982" if HOME else "60.118,24.750,60.238,24.982")
 _box = f"{E0 + X0},{N0 - Z1},{E0 + X1},{N0 - Z0}"
 CANOPY = {"2_10m": 7, "10_15m": 12.5, "15_20m": 17.5, "yli20m": 22}
 JOBS = [(DIR / "osm.json", "https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": OSM}).encode())]
 JOBS += [(DIR / f"canopy_{c}.png", "https://kartta.hsy.fi/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&styles=&format=image/png&transparent=true&srs=EPSG:3879"
           f"&bbox={_box}&width={NX * 2}&height={NZ * 2}&layers=asuminen_ja_maankaytto:latvuspeitto_puusto_{c}_2024", None) for c in CANOPY]
 JOBS += [(DIR / "dem.tif", "https://kartta.hel.fi/ws/geoserver/avoindata/wcs?service=WCS&version=2.0.1&request=GetCoverage&coverageId=avoindata__Korkeusmalli_2021_1m"
-          f"&format=image/tiff&subset=E(25487000,{E0 + X1})&subset=N({N0 - Z1},{N0 - Z0})&scalefactor=0.05", None)]
+          f"&format=image/tiff&subset=E({max(25487000, E0 + X0)},{E0 + X1})&subset=N({N0 - Z1},{N0 - Z0})&scalefactor=0.05", None)]
+
+
+# Towers known by sight whose height the map lacks: id in OpenStreetMap -> metres. Heights from https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Finland
+TALL = {24474639: 84}  # Finago Tower, once the head office of Neste and Fortum
+
+
+def slices(p, low, high, bearing, n=9):
+    """A building whose roof is one long slope down towards a compass bearing, as steps: (piece, height) from the low end up."""
+    from shapely import affinity
+    from shapely.geometry import box
+    q = affinity.rotate(p, 180 - bearing, origin=(0, 0))  # down the slope is now +z
+    x0, z0, x1, z1 = q.bounds
+    for k in range(n):
+        strip = q.intersection(box(x0, z1 - (z1 - z0) * (k + 1) / n, x1, z1 - (z1 - z0) * k / n))
+        for g in getattr(strip, "geoms", [strip]):
+            if g.geom_type == "Polygon" and g.area > 20:
+                yield affinity.rotate(g, bearing - 180, origin=(0, 0)), low + (high - low) * (k + 0.5) / n
 
 
 def number(v):
@@ -48,6 +65,27 @@ def text(t):
     """Whole numbers from -20 to 70 as one character each, without the ones JSON would escape."""
     c = np.asarray(t, int) + 55
     return np.where(c >= 92, c + 1, c).astype(np.uint8).tobytes().decode("ascii")
+
+
+def dry_land(things, local, frame):
+    """The land within `frame` by OpenStreetMap's coastlines."""
+    import shapely
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize, unary_union
+    # Land lies to the left of a coastline as it is drawn. z points south here, so left of (dx, dz) is (dz, -dx).
+    coast = [LineString(local(e["geometry"])) for e in things if e.get("tags", {}).get("natural") == "coastline"]
+    votes = []
+    for l in coast:
+        for (ax, az), (bx, bz) in zip(l.coords[:-1], l.coords[1:]):
+            d = math.hypot(bx - ax, bz - az)
+            if d > 2:
+                votes += [((ax + bx) / 2 + s * (bz - az) / d, (az + bz) / 2 - s * (bx - ax) / d, s) for s in (0.5, -0.5)]
+    faces = list(polygonize(unary_union([*coast, frame.exterior])))
+    tree = shapely.STRtree(faces)
+    score = np.zeros(len(faces))
+    for v, f in tree.query(shapely.points([v[:2] for v in votes]), predicate="within").T:
+        score[f] += votes[v][2]
+    return unary_union([f for f, s in zip(faces, score) if s > 0])
 
 
 def build(say=print):
@@ -67,22 +105,9 @@ def build(say=print):
 
     things = json.loads((DIR / "osm.json").read_text())["elements"]
     tags = lambda e: e.get("tags", {})
-    frame, home = box(X0, Z0, X1, Z1), box(-HALF, -HALF, HALF, HALF)
+    frame, home = box(X0, Z0, X1, Z1), Polygon(KNOWN) if KNOWN else box(-HALF, -HALF, HALF, HALF)
 
-    # Land lies to the left of a coastline as it is drawn. z points south here, so left of (dx, dz) is (dz, -dx).
-    coast = [LineString(local(e["geometry"])) for e in things if tags(e).get("natural") == "coastline"]
-    votes = []
-    for l in coast:
-        for (ax, az), (bx, bz) in zip(l.coords[:-1], l.coords[1:]):
-            d = math.hypot(bx - ax, bz - az)
-            if d > 2:
-                votes += [((ax + bx) / 2 + s * (bz - az) / d, (az + bz) / 2 - s * (bx - ax) / d, s) for s in (0.5, -0.5)]
-    faces = list(polygonize(unary_union([*coast, frame.exterior])))
-    tree = shapely.STRtree(faces)
-    score = np.zeros(len(faces))
-    for v, f in tree.query(shapely.points([v[:2] for v in votes]), predicate="within").T:
-        score[f] += votes[v][2]
-    land = unary_union([f for f, s in zip(faces, score) if s > 0])
+    land = dry_land(things, local, frame)
     shapely.prepare(land)
     x, z = np.meshgrid(X0 + STEP * np.arange(NX + 1), Z0 + STEP * np.arange(NZ + 1))
     points = shapely.points(x, z)
@@ -114,6 +139,10 @@ def build(say=print):
     middle = shapely.points(x[:-1, :-1] + STEP / 2, z[:-1, :-1] + STEP / 2)
 
     houses, towers = [], []
+    # Near the map some large buildings are mapped in parts of their own heights: those say more than the whole. Lauttasaari's far land was made without them.
+    parts = [] if HOME else [(Polygon(local(e["geometry"])).buffer(0), e["tags"]) for e in json.loads((CACHE / "osm.json").read_text())["elements"]
+                             if e["type"] == "way" and "building:part" in e.get("tags", {}) and len(e.get("geometry", [])) > 3]
+    parts = [(p, t) for p, t in parts if p.geom_type == "Polygon" and p.area > 30 and (number(t.get("height")) or number(t.get("building:levels")))]
     for e in things:
         t = tags(e)
         kind = t.get("man_made")
@@ -136,10 +165,21 @@ def build(say=print):
                 continue
             if "building" not in t or t["building"] in ("roof", "carport", "ruins", "bridge", "no"):
                 continue
+            work = t["building"] in ("office", "commercial", "retail", "industrial", "warehouse", "university", "school", "public", "civic", "hospital", "service", "train_station")
+            if not HOME:
+                if t["building"] == "construction":
+                    continue
+                tall = TALL.get(e["id"], tall)
+                if t.get("roof:shape") == "skillion" and number(t.get("roof:height")) > 20:
+                    houses += [(q, high, 1, t.get("name", "")) for q, high in slices(p, number(t.get("roof:min_height")), tall, number(t.get("roof:direction")))]
+                    continue
+                own = [(q, u) for q, u in parts if q.intersection(p).area > 0.8 * q.area]
+                if sum(q.area for q, _ in own) > 0.6 * p.area:
+                    houses += [(q, number(u.get("height")) or number(u["building:levels"]) * 3.6 + 1, int(work), "") for q, u in own]
+                    continue
             floors = number(t.get("building:levels"))
             villa = p.area < 420 and floors < 4
             tall = tall or (floors * (2.9 if villa else 3.2) + 1 if floors else 6 if villa else 8 if p.area < 900 else 13)
-            work = t["building"] in ("office", "commercial", "retail", "industrial", "warehouse", "university", "school", "public", "civic", "hospital", "service", "train_station")
             houses.append((p, tall, 2 if villa else 1 if work else 0, t.get("name", "")))
 
     top = np.zeros_like(canopy)
@@ -151,10 +191,10 @@ def build(say=print):
 
     # How high something has to be in each square to be seen from somewhere on the island: from the shore, and from a few heights.
     solid = np.where(top > 0, ground + top, ground + canopy * 0.85)
-    inside = np.maximum(abs(x[:-1, :-1] + 10), abs(z[:-1, :-1] + 10)) < HALF
+    inside = shapely.contains_xy(home, x[:-1, :-1] + 10, z[:-1, :-1] + 10)
     solid[inside] = 0
     rim = np.argwhere(inside & (ground > 0.2) & (ground < 2.5))[::23]
-    eyes = [(X0 + STEP * i + 10, Z0 + STEP * j + 10, 5.0) for j, i in rim] + [(a, b, 26.0) for a in (-1100, -300, 500) for b in (-900, 0, 900)] + [(-1590, 60, 9.0), (1200, -500, 14.0)]
+    eyes = [(X0 + STEP * i + 10, Z0 + STEP * j + 10, 5.0) for j, i in rim] + [(a, b, 26.0) for a in (-1100, -300, 500) for b in (-900, 0, 900)] + ([(-1590, 60, 9.0), (1200, -500, 14.0)] if HOME else [])
     need = np.full(canopy.size, 1e3)
     turn, r = np.linspace(0, 2 * math.pi, 2600, endpoint=False)[:, None], np.arange(30, 9000, 14.0)[None]
     for ex, ez, ey in eyes:
@@ -200,10 +240,20 @@ def build(say=print):
         l = LineString(local(e["geometry"])).intersection(frame).difference(home)
         for q in getattr(l, "geoms", [l]):
             wet = "bridge" in t and q.intersection(sea).length > 12
-            if q.is_empty or not wet and not (t["highway"] == "motorway" and q.distance(Point(-1600, 60)) < 1500):
+            if q.is_empty or not wet and not (t["highway"] == "motorway" and q.distance(Point(-1600, 60) if HOME else Point(-300, 2710)) < 1500):
                 continue
             w = {"motorway": 13, "trunk": 13, "primary": 11, "secondary": 10, "tertiary": 9}.get(t["highway"], 3.5)
             spans.append([w, int(wet), *[round(v, 1) for c in q.simplify(1).coords for v in c]])
+    if not HOME:  # A bridge that leads off the map must not end in a meadow: the streets beyond it, as far as the area's own extract of the map goes.
+        for e in json.loads((CACHE / "osm.json").read_text())["elements"]:
+            t = tags(e)
+            if e["type"] != "way" or t.get("tunnel") or t.get("bridge") or t.get("highway") not in ("primary", "secondary", "tertiary", "residential", "unclassified", "cycleway"):
+                continue
+            l = LineString(local(e["geometry"])).intersection(frame).difference(home)
+            for q in getattr(l, "geoms", [l]):
+                if not q.is_empty and q.length > 8 and q.intersection(sea).length < 1:
+                    w = {"primary": 11, "secondary": 9, "tertiary": 8, "cycleway": 3.5}.get(t["highway"], 6)
+                    spans.append([w, 0, *[round(v, 1) for c in q.simplify(0.6).coords for v in c]])
     say(f"far shore: {len(out)} of {len(houses)} houses, {int(wooded.sum())} wooded squares, {len(stacks)} towers, {len(spans)} bridges and roads")
     return {"x": X0, "z": Z0, "step": STEP, "w": NX, "h": NZ, "ground": text(code.ravel()), "cover": text(cover.ravel()), "houses": out, "towers": stacks, "spans": spans}
 
@@ -212,7 +262,7 @@ if __name__ == "__main__":
     far = build()
     for k, v in far.items():
         print(k, len(gzip.compress(json.dumps(v, separators=(",", ":")).encode(), 9)) // 1024, "kB")
-    OUT_ = CACHE.parents[2] / "public" / "map" / "world.json.gz"
+    OUT_ = OUT / "world.json.gz"
     world = json.loads(gzip.decompress(OUT_.read_bytes()))
     world["far"] = far
     OUT_.write_bytes(gzip.compress(json.dumps(world, separators=(",", ":"), ensure_ascii=False).encode(), 9))

@@ -28,15 +28,18 @@ export function rod(x: number, y: number, z: number, a: Vec, b: Vec, ra: number,
 /** The numbers of a finished mesh. */
 export interface Shape { pos: Float32Array; nor: Float32Array; idx: Uint32Array }
 /** Shapes made ahead by the worker, by box and size of cells; the same box twice comes in the order it was made. */
-const ahead = new Map<string, Shape[]>();
+const ahead = new Map<string, Shape[]>(), used = new Map<string, number>();
 let log: [string, Shape][] | null = null;
 /** Keep every shape made while `work` runs. */
 export function record(work: () => void): [string, Shape][] { const l = (log = []); try { work(); } finally { log = null; } return l; }
 export function stock(shapes: [string, Shape][]) { for (const [k, s] of shapes) ahead.set(k, [...(ahead.get(k) ?? []), s]); }
 
-/** A shape from stock, or else made now. */
+/** Start again from the first of each: every game makes the same people in the same order. */
+export function restock() { used.clear(); }
+
+/** A shape from stock, or else made now. The stock keeps its own, for the game after this one. */
 export function ready(key: string, make: () => Shape): Shape {
-  const s = ahead.get(key)?.shift() ?? make();
+  const n = used.get(key) ?? 0, had = ahead.get(key)?.[n], s = had ? { pos: had.pos.slice(), nor: had.nor.slice(), idx: had.idx.slice() } : make(); if (had) used.set(key, n + 1);
   log?.push([key, { pos: s.pos.slice(), nor: s.nor.slice(), idx: s.idx.slice() }]);
   return s;
 }

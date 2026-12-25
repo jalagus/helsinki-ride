@@ -4,7 +4,7 @@ import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { MAP_SCALE } from '../game/mapImage';
 import type { Offer } from '../game/roads';
-import { SIGHTS, type Sight } from '../game/sights';
+import type { Sight } from '../areas';
 
 export const clock = (s: number) => {
   const t = Math.floor(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, p = (v: number) => String(v).padStart(2, '0');
@@ -56,7 +56,7 @@ export function Hud({ game }: { game: Game }) {
         <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Off the road')} <span className="clock">{s.hour}</span></div>
       </div>
 
-      <SightCard sight={s.sight} />
+      <SightCard sight={s.sight} all={game.area.sights} />
       {!s.walking && <p className="mode" key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
 
       {s.walking && (
@@ -87,17 +87,17 @@ const FOUND = 'sights.v1', SHOW_MS = 11_000;
 export const foundSights = (): string[] => { try { const found: unknown = JSON.parse(localStorage.getItem(FOUND) ?? '[]'); return Array.isArray(found) ? found.filter((q) => typeof q === 'string') : []; } catch { return []; } };
 
 /** What is here, for a while after arriving. */
-function SightCard({ sight }: { sight: Sight | null }) {
+function SightCard({ sight, all }: { sight: Sight | null; all: Sight[] }) {
   const [shown, show] = useState<{ sight: Sight; count: number } | null>(null), id = sight?.id;
   useEffect(() => {
     if (!id) return;
     const found = new Set([...foundSights(), id]);
     try { localStorage.setItem(FOUND, JSON.stringify([...found])); } catch { /* private mode */ }
-    const on = setTimeout(() => show({ sight: SIGHTS.find((q) => q.id === id)!, count: found.size }), 0), off = setTimeout(() => show(null), SHOW_MS);
+    const on = setTimeout(() => show({ sight: all.find((q) => q.id === id)!, count: all.filter((q) => found.has(q.id)).length }), 0), off = setTimeout(() => show(null), SHOW_MS);
     return () => { clearTimeout(on); clearTimeout(off); show(null); };
-  }, [id]);
+  }, [id, all]);
   if (!shown) return null;
-  return <div className="sight" role="status" key={shown.sight.id}><strong>{shown.sight.name}</strong><p>{shown.sight.fact}</p><small>{shown.count} of {SIGHTS.length} sights seen</small></div>;
+  return <div className="sight" role="status" key={shown.sight.id}><strong>{shown.sight.name}</strong><p>{shown.sight.fact}</p><small>{shown.count} of {all.length} sights seen</small></div>;
 }
 
 function Cell({ value, unit, big }: { value: string; unit: string; big?: boolean }) {

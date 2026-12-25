@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { Walker } from '../src/game/walker';
 import { parseMap } from '../src/world/data';
+import { LAUTTASAARI } from '../src/areas/lauttasaari';
 import { beachThings } from '../src/world/kasinonranta';
 import { Obstacles, plant } from '../src/world/obstacles';
 import { playthings } from '../src/world/playground';
@@ -11,7 +12,7 @@ import { furnish } from '../src/world/yards';
 
 const read = (f: string) => { const b = gunzipSync(readFileSync(`public/map/${f}`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const map = parseMap(read('world.json.gz'), read('ground.bin.gz')), { world } = map, terrain = new Terrain(map);
-const patches = playthings(terrain), old = patches.flatMap((k) => k.spots), beach = beachThings(), rest = furnish(world, terrain, old), all = [...patches, ...beach, ...rest];
+const patches = playthings(terrain, LAUTTASAARI.hand.patches), old = patches.flatMap((k) => k.spots), beach = beachThings(), rest = furnish(world, terrain, old), all = [...patches, ...beach, ...rest];
 /** How near someone gets who walks towards each point in turn. */
 function walk(points: [number, number][], seconds = 12) {
   plant(world, all.flatMap((k) => k.solid), [...beach, ...rest].flatMap((k) => k.lines)); const w = new Walker(terrain, new Obstacles(world, [], terrain.bores, terrain.perch), world.piers), [x0, z0] = points[0];

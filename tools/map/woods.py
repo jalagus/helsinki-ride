@@ -5,6 +5,7 @@ planted trees; the city's survey of habitats and the national forest inventory s
 Trunks are guesses that fill the measured crowns: tallest first, closer together in closed stands than in the open.
 """
 import json
+import math
 
 import numpy as np
 import shapely
@@ -13,7 +14,8 @@ from pyproj import Transformer
 from scipy import ndimage
 from shapely.geometry import shape
 
-from area import CACHE, E0, HALF, N0
+from area import CACHE, E0, FOREST_GRID, HALF, N0
+from hand import given
 
 ROAD, PATH, COBBLE, PAVER, GRAVEL, LAWN, MEADOW, FOREST, ROCK, SAND, PLANTS, KERB, YARD_ASPHALT, REED, WOOD, PAINT, RUBBER = range(1, 18)
 WATER, SOLID = 255, 128
@@ -61,6 +63,14 @@ def canopy():
                     # Laser points fall on all of a crown, so the tree tops are a little higher than their mean.
                     at, mask = hit
                     tall[at][mask] = min(high, max(low, (f["properties"]["korkeus_ka_m"] or low) * 1.1))
+    # Woods beyond the city's border, where nothing was measured: outlines from the photo, as groups of uneven height with gaps between them.
+    rng = np.random.default_rng(23)
+    for outline, height in given("WOODS"):
+        hit = cells(shapely.Polygon(outline))
+        if hit:
+            at, mask = hit
+            lump, hole = (ndimage.gaussian_filter(rng.standard_normal(mask.shape), s * FINE, mode="wrap") * 2 * s * FINE * math.sqrt(math.pi) for s in (4, 1.6))
+            tall[at] = np.where(mask & (hole > -1.0) & (tall[at] == 0), np.clip(height * (1 + 0.22 * lump), 3, 24), tall[at])
     return tall
 
 
@@ -70,7 +80,7 @@ def inventory(x, z):
     grid = np.stack([tifffile.imread(CACHE / "woods" / f"{k}.tif").astype(float) for k in ("manty", "kuusi", "koivu", "muulp")])
     known = (grid[0] < 255) & (grid.sum(0) > 20)
     far, near = ndimage.distance_transform_edt(~known, return_indices=True)
-    i, j = np.clip(((e - 380592) / 16).astype(int), 0, grid.shape[2] - 1), np.clip(((6672512 - n) / 16).astype(int), 0, grid.shape[1] - 1)
+    i, j = np.clip(((e - FOREST_GRID[0]) / 16).astype(int), 0, grid.shape[2] - 1), np.clip(((FOREST_GRID[3] - n) / 16).astype(int), 0, grid.shape[1] - 1)
     v = grid[:, near[0][j, i], near[1][j, i]].T
     return v / v.sum(1, keepdims=True), np.clip(1.5 - far[j, i] / 3, 0, 1)
 

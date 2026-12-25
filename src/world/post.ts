@@ -102,7 +102,7 @@ const AIR = `${DEPTH} ${CLOUD_SHADE}
       float a = (float(i) + jitter) / 14.0, t = far * a * a, next = far * pow((float(i) + 1.0) / 14.0, 2.0), wide = (next - was) * len; was = next;
       vec3 p = uEye + ray * t; float thin = exp(-max(p.y, 0.0) / 45.0 - t / 55.0) * wide;
       if (uSunOn > 0.0) sum += uSunColour * phase * uSunOn * 0.0025 * thin * sunAt(p, t) * cloudShade(p.xz);
-      if (uLampOn > 0.001) { vec4 m = textureLod(uLampMap, p.xz / (2.0 * uHalf) + 0.5, 0.0); float up = m.a * 64.0 - p.y; sum += vec3(1.0, 0.66, 0.36) * m.b * m.b * smoothstep(-0.6, 0.4, up) * uLampOn * 0.0004 * wide * (1.0 + 7.0 * exp(-max(up, 0.0) * 0.8)); }
+      if (uLampOn > 0.001) { vec4 m = textureLod(uLampMap, p.xz / (2.0 * uHalf) + 0.5, 0.0); float up = m.a * 64.0 - p.y; sum += vec3(1.0, 0.66, 0.36) * m.b * m.b * smoothstep(-0.6, 0.4, up) * uLampOn * 0.0004 * wide * (1.0 + 7.0 * m.b * m.b * exp(-max(up, 0.0) * 0.8)); } // the bright part hangs round each lamp, not as a sheet between them
     }
     gl_FragColor = vec4(sum, z);
   }`;

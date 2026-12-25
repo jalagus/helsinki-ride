@@ -10,7 +10,8 @@ acting with the Zwift Ride controllers.
 A web app for Chrome or Edge on a laptop, using Web Bluetooth. Safari and
 Firefox do not support it.
 
-The first area is Lauttasaari, 3.2 by 3.2 km, built from open map data:
+The game has Lauttasaari and, over a bridge to the north, Kaskisaari, Lehtisaari
+and Kuusisaari. Both areas are built from open map data:
 streets, paths, buildings, trees, lamps, piers, shoreline and hills are where
 they are in reality. Facades, trees, cars, people, the sky and everything else you
 see are generated in code, and so is every sound; there are no asset files.

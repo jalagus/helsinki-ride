@@ -4,14 +4,15 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { Rider } from '../src/game/rider';
 import { RoadGraph, Route } from '../src/game/roads';
-import { STARTS } from '../src/game/starts';
 import { Walker } from '../src/game/walker';
+import { LAUTTASAARI } from '../src/areas/lauttasaari';
 import { parseMap } from '../src/world/data';
 import { Obstacles } from '../src/world/obstacles';
 import { Terrain } from '../src/world/terrain';
 
 const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const map = parseMap(read('world.json.gz'), read('ground.bin.gz'));
+const STARTS = LAUTTASAARI.starts;
 const terrain = new Terrain(map), graph = new RoadGraph(map.world), obstacles = new Obstacles(map.world, [], terrain.bores, terrain.perch, terrain.rails());
 const bearing = (d: number) => Math.PI - (d * Math.PI) / 180, pedal = { powerW: 170, steer: 0, brake: 0 };
 
@@ -19,7 +20,7 @@ describe('bridges', () => {
   it('meet the road at both ends without a dip', () => {
     for (const b of map.world.bridges) for (const [e, i] of [[b.p[0], b.p[1]], [b.p[b.p.length - 1], b.p[b.p.length - 2]]]) {
       const l = Math.hypot(i[0] - e[0], i[1] - e[1]), ux = (i[0] - e[0]) / l, uz = (i[1] - e[1]) / l; if (Math.max(Math.abs(e[0]), Math.abs(e[1])) > 1585) continue;
-      const road = terrain.ground(e[0] - ux * 0.6, e[1] - uz * 0.6), low = Math.min(road, e[2]);
+      const road = terrain.ground(e[0] - ux * 0.6, e[1] - uz * 0.6), low = Math.min(road, e[2], terrain.deck(e[0] + ux * 8, e[1] + uz * 8) ?? Infinity); // boardwalks may go downhill
       for (let s = 0.2; s < 5; s += 0.4) { const deck = terrain.deck(e[0] + ux * s, e[1] + uz * s); if (deck != null) expect(deck, `${e[0]}, ${e[1]} at ${s}`).toBeGreaterThan(low - 0.35); }
     }
   });
@@ -39,7 +40,7 @@ describe('bridges', () => {
 
 it.each(STARTS.map((s) => [s.name, s] as const))('shows the island to someone who only pedals from %s', (_, s) => {
   const roads = (e: { k: string }) => !['service', 'path', 'footway', 'track'].includes(e.k);
-  const r = new Route(graph, s.x, s.z, bearing(s.heading), 'path' in s ? () => true : roads), seen = new Set<number>(); let turns = 0, was = r.edge, fold = false;
+  const r = new Route(graph, s.x, s.z, bearing(s.heading), s.path ? () => true : roads), seen = new Set<number>(); let turns = 0, was = r.edge, fold = false;
   for (let d = 0; d < 40000; d += 4) { r.advance(4); seen.add(graph.edges.indexOf(was)); if (r.fold != null && r.fold < 4) { if (!fold) turns++; fold = true; } else fold = false; was = r.edge; }
   let km = 0; for (const i of seen) km += graph.length[i] / 1000;
   expect(km).toBeGreaterThan(26); expect(turns).toBeLessThan(4);

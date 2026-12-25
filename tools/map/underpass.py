@@ -11,6 +11,9 @@ import numpy as np
 from scipy import ndimage
 from shapely.geometry import Polygon
 
+from area import HOME
+from hand import given
+
 # OSM ways through each bore, the first one leading; clear width in metres.
 BORES = [
     ([86957352], 3.8),  # shore path at the island end of Lauttasaaren silta
@@ -20,6 +23,8 @@ BORES = [
     ([120288409, 120288410], 8.4),  # Tammasaarenlaituri
     ([494030891], 4.0),  # shore path at the east end of the motorway bridge
 ]
+if not HOME:
+    BORES = given("BORES")
 SHELL = 0.35  # thickness of the side walls
 REACH = 7.0  # metres in front of a mouth that are cut to the floor
 
@@ -102,6 +107,8 @@ def carve(b, H, half):
     # The top, carried on level from just inside each mouth.
     top = look(np.clip(s, 2.5, b.len - 2.5), t)
     roof = float(np.percentile(top[(np.abs(t) < b.w / 2) & (s > 0) & (s < b.len)], 5))
+    if not HOME:  # A low bank: the path goes deeper, or the headroom would lift the road above it.
+        ya, yb = min(ya, roof - 2.8), min(yb, roof - 2.8)
     ceiling = max(ya, yb) + max(2.35, min(3.4, roof - 0.5 - max(ya, yb)))
     top = np.where(np.abs(t) < b.w / 2 + 1.1, np.maximum(top, ceiling + 0.42), top)
     keep = (np.abs(t) < b.w / 2 + 2.2) & (s > -1.6) & (s < b.len + 1.6)

@@ -50,7 +50,7 @@ export class FarShore {
   constructor(world: World, private terrain: Terrain, facade: THREE.Material, plants: Plants, noise: THREE.Texture) {
     if (!world.far) return;
     const g = new FarGround(world.far);
-    this.land(g, world.half, noise); this.trees(g, plants); this.houses(g, facade); this.spans(g, facade, world.half);
+    this.land(g, world.half, noise); this.trees(g, plants); this.houses(g, facade); this.spans(world, g, facade);
     this.group.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
   }
 
@@ -105,11 +105,17 @@ export class FarShore {
 
   private trees(g: FarGround, plants: Plants) {
     const { far } = g, blocks = new Map<string, Parameters<Plants['beyond']>[0]>();
+    // Squares of 4 m that a road or a bridge takes up: no tree stands there.
+    const taken = new Set<string>(), square = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+    for (const [w, , ...q] of far.spans) for (let k = 2; k < q.length; k += 2) {
+      const dx = q[k] - q[k - 2], dz = q[k + 1] - q[k - 1], l = Math.hypot(dx, dz) || 1, e = w / 2 + 2;
+      for (let s = 0; s <= l; s += 3) for (let o = -e; o <= e; o += 2) taken.add(square(q[k - 2] + (dx * s - dz * o) / l, q[k - 1] + (dz * s + dx * o) / l));
+    }
     for (let j = 0; j < far.h; j++) for (let i = 0; i < far.w; i++) {
       const kind = g.cover(i, j), x0 = far.x + i * far.step, z0 = far.z + j * far.step; if (kind < 1 && !(kind === 0 && hash(x0, z0, 9) < 0.16) && !(kind === 5 && hash(x0, z0, 9) < 0.3)) continue;
       const key = `${Math.floor(x0 / BLOCK)},${Math.floor(z0 / BLOCK)}`, wood = kind > 0 && kind < 5, rim = wood && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const k = g.cover(i + a, j + b); return k < 1 || k > 4; });
       let list = blocks.get(key); if (!list) blocks.set(key, (list = []));
-      const add = (k: number, h: number, sort: World['trees'][number][2]) => { const x = x0 + hash(x0, z0, k) * far.step, z = z0 + hash(z0, x0, k + 0.5) * far.step, y = g.at(x, z); if (y > 0.45) list.push([x, z, sort, h, y]); };
+      const add = (k: number, h: number, sort: World['trees'][number][2]) => { const x = x0 + hash(x0, z0, k) * far.step, z = z0 + hash(z0, x0, k + 0.5) * far.step, y = g.at(x, z); if (y > 0.45 && !taken.has(square(x, z))) list.push([x, z, sort, h, y]); };
       const n = !wood ? 1 : kind === 1 ? 6 : 5;
       for (let k = 0; k < n; k++) {
         // Pines on the dry and rocky ground, birches and other leafy trees elsewhere, changing slowly from wood to wood.
@@ -166,10 +172,11 @@ export class FarShore {
   }
 
   /** Bridges between the islands, and the motorway on its way west. */
-  private spans(g: FarGround, facade: THREE.Material, half: number) {
-    const m = new Mesher(), top = new THREE.Color('#55565a'), side = new THREE.Color('#a9a7a0');
+  private spans(world: World, g: FarGround, facade: THREE.Material) {
+    const { half } = world, m = new Mesher(), top = new THREE.Color('#55565a'), side = new THREE.Color('#a9a7a0');
     const level = (x: number, z: number) => { const e = half - 1.5; return Math.max(Math.abs(x), Math.abs(z)) < half + 4 ? (this.terrain.deck(Math.max(-e, Math.min(e, x)), Math.max(-e, Math.min(e, z))) ?? this.terrain.ground(Math.max(-e, Math.min(e, x)), Math.max(-e, Math.min(e, z)))) : Math.max(1.4, g.at(x, z) || 1.4); };
     for (const [w, wet, ...q] of g.far.spans) {
+      if (world.area === 'kuusisaari' && wet && Math.hypot((q[0] + q[2]) / 2 + 835, (q[1] + q[3]) / 2 - 52) < 6) continue; // Otaniemensilta: north/bridges.ts
       const p: [number, number, number][] = []; let long = 0;
       for (let k = 0; k < q.length; k += 2) { if (k) long += Math.hypot(q[k] - q[k - 2], q[k + 1] - q[k - 1]); p.push([q[k], q[k + 1], long]); }
       const a = level(p[0][0], p[0][1]), b = level(p[p.length - 1][0], p[p.length - 1][1]), rise = wet ? Math.min(4.5, long * 0.022) : 0, h = (s: number) => { const t = s / long; return a + (b - a) * t + 4 * rise * t * (1 - t) + 0.3; }, thick = w > 5 ? 1.5 : 0.6;

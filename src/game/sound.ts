@@ -19,7 +19,6 @@ export type Ground = 'hard' | 'sand' | 'gravel' | 'setts' | 'grass' | 'wood' | '
 export const groundSound = (cls: number): Ground => ({ 3: 'setts', 5: 'gravel', 6: 'grass', 7: 'grass', 8: 'grass', 9: 'rock', 10: 'sand', 11: 'grass', 14: 'grass', 15: 'wood' } as Record<number, Ground>)[cls & ~SOLID] ?? 'hard';
 /** Freewheel clicks a second at a speed: 36 teeth in a wheel 2.1 m round. */
 export const clicks = (speed: number) => (speed / 2.1) * 36;
-const BELLS = { x: -544, z: -170.5 }; // the church's tower
 /** Strokes of the church bell between two moments on the clock, in hours: as many as the hour, from eight to nine. */
 export function strokes(before: number, now: number): number {
   const h = Math.floor(now); if (Math.floor(before) === h || now < before || now - before > 0.5 || h < 8 || h > 21) return 0;
@@ -64,29 +63,33 @@ export class Sound {
   private trees = new Map<number, number>();
   private roads: [number, number, number][] = [];
 
-  constructor(world: World, private terrain: Terrain) {
+  /** `bells` is where a church strikes the hours, if one does. */
+  constructor(world: World, private terrain: Terrain, private bells?: [number, number]) {
     for (const [x, z, kind] of world.trees) if (kind !== 'bush') { const k = Math.floor(x / 40) * 1000 + Math.floor(z / 40); this.trees.set(k, (this.trees.get(k) ?? 0) + 1); }
     const loud: Record<string, number> = { secondary: 0.8, secondary_link: 0.6, tertiary: 0.5, tertiary_link: 0.4, residential: 0.12 };
     for (const e of world.edges) if (loud[e.k]) for (const [x, z] of e.p) this.roads.push([x, z, loud[e.k]]);
     for (const b of world.bridges) if (b.big) for (const [x, z] of b.p) this.roads.push([x, z, 1]);
   }
 
+  /** Asking for a pause or for more just before the sound is closed for good is no error. */
+  private turn(on: boolean, c: AudioContext) { (on ? c.resume() : c.suspend()).catch(() => {}); }
+
   /** Browsers allow sound only after a key or a click. */
   start() {
-    this.prepare(); this.awake = true; if (this.ctx?.state === 'suspended' && !document.hidden) void this.ctx.resume();
+    this.prepare(); this.awake = true; if (this.ctx?.state === 'suspended' && !document.hidden) this.turn(true, this.ctx);
   }
   private awake = false;
   /** A hidden page gets no frames, so `update` cannot silence it: fade out here, and stop until it is seen again. */
   private onSeen = () => {
     const c = this.ctx; if (!c || !this.awake) return;
-    if (!document.hidden) { void c.resume(); return; }
+    if (!document.hidden) { this.turn(true, c); return; }
     this.master.gain.cancelScheduledValues(c.currentTime); this.master.gain.setTargetAtTime(0, c.currentTime, 0.06);
-    setTimeout(() => { if (document.hidden && this.ctx === c) void c.suspend(); }, 400);
+    setTimeout(() => { if (document.hidden && this.ctx === c) this.turn(false, c); }, 400);
   };
   /** Opening the sound card and making the sounds takes a moment, so it is done while loading; nothing is heard before `start`. */
   prepare() {
     if (this.ctx || typeof AudioContext === 'undefined') return;
-    const c = (this.ctx = new AudioContext()); void c.suspend(); const out = c.createDynamicsCompressor();
+    const c = (this.ctx = new AudioContext()); this.turn(false, c); const out = c.createDynamicsCompressor();
     out.threshold.value = -14; out.ratio.value = 5;
     // Room to spare at the top, so that nothing ever clips.
     const spare = c.createGain(); spare.gain.value = 0.8; out.connect(spare); spare.connect(c.destination); document.addEventListener('visibilitychange', this.onSeen);
@@ -254,8 +257,8 @@ export class Sound {
     }
   }
   private bell(h: Heard, count: number) {
-    const d = Math.hypot(h.x - BELLS.x, h.z - BELLS.z), loud = 0.42 * near(d, 30, 1500) ** 2.2; if (loud < 0.004) return;
-    const to = this.from(h, BELLS.x, BELLS.z, loud), t = this.ctx!.currentTime + 0.1 + d / 340;
+    if (!this.bells) return; const [x, z] = this.bells, d = Math.hypot(h.x - x, h.z - z), loud = 0.42 * near(d, 30, 1500) ** 2.2; if (loud < 0.004) return;
+    const to = this.from(h, x, z, loud), t = this.ctx!.currentTime + 0.1 + d / 340;
     // Partials of a bell: hum, prime, minor third, fifth, octave and above, the high ones dying first.
     for (let k = 0; k < count; k++) for (const [f, a, s] of [[0.5, 0.5, 5.5], [1, 0.42, 3.8], [1.19, 0.4, 3], [1.5, 0.18, 2.4], [2, 0.5, 2.2], [2.52, 0.16, 1.2], [3.01, 0.14, 0.9], [4.1, 0.09, 0.5]]) {
       const o = this.ctx!.createOscillator(), g = this.ctx!.createGain(), at = t + k * 2.3; o.frequency.value = 294 * f; g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(a, at + 0.006); g.gain.setTargetAtTime(0, at + 0.006, s * 0.42); o.connect(g); g.connect(to); o.start(at); o.stop(at + s * 2.6);

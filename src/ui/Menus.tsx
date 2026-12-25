@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { JERSEYS, type Settings } from '../game/settings';
-import { STARTS } from '../game/starts';
+import { AREAS, startIn } from '../areas';
 import { BikeCheck } from './BikeCheck';
 import { clock } from './Hud';
 import { useMenuNav } from './useMenuNav';
@@ -42,7 +42,7 @@ type Sub = 'settings' | 'bike' | 'controls' | 'map';
 
 /** `last` is the screen just come back from, whose button is chosen again. */
 export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
-  const nav = useMenuNav(), chosen = STARTS.find((q) => q.id === s.start) ?? STARTS[0], mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
+  const nav = useMenuNav(), here = game.area, chosen = startIn(here, s.start), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
   // The view follows the place that is pointed at, once the pointer rests on it.
   useEffect(() => { game.preview(chosen.id); }, [game, chosen.id]);
   useEffect(() => () => clearTimeout(wait.current), []);
@@ -70,9 +70,15 @@ export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { 
             {TIMES.map(([id, name]) => <button key={id} aria-pressed={id === s.daylight} onClick={() => update({ daylight: id })}>{name}</button>)}
           </div>
         </div>
-        <div className="places" role="group" aria-label="Start from" onMouseLeave={() => clearTimeout(wait.current)}>
-          {STARTS.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
-        </div>
+        {/* A start in another area cannot be shown before its map is loaded: choosing it does that and rides from there. */}
+        {AREAS.map((a) => (
+          <div key={a.id} role="group" aria-label={`Start from ${a.name}`} onMouseLeave={() => clearTimeout(wait.current)}>
+            <h2 className="area">{a.name}</h2>
+            <div className="places">
+              {a.starts.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => (a === here ? point(q.id) : clearTimeout(wait.current))} onFocus={() => (a === here ? point(q.id) : clearTimeout(wait.current))} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
+            </div>
+          </div>
+        ))}
         <p className="credit">
           Map data: City of Helsinki, HSY and Luke (CC BY 4.0) and © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL)
         </p>

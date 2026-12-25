@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { Rider } from '../src/game/rider';
 import { RoadGraph } from '../src/game/roads';
-import { STARTS } from '../src/game/starts';
 import { Walker } from '../src/game/walker';
+import { LAUTTASAARI } from '../src/areas/lauttasaari';
 import { parseMap } from '../src/world/data';
 import { Obstacles } from '../src/world/obstacles';
 import { WATER } from '../src/world/surfaces';
@@ -12,6 +12,7 @@ import { inRing, Terrain } from '../src/world/terrain';
 
 const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const map = parseMap(read('world.json.gz'), read('ground.bin.gz'));
+const STARTS = LAUTTASAARI.starts;
 const terrain = new Terrain(map), graph = new RoadGraph(map.world), obstacles = new Obstacles(map.world);
 
 let seed = 5;

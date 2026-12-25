@@ -1,7 +1,7 @@
 # Modelling an area of Helsinki
 
 How to take a part of the city from open data to something that looks right, in an order that avoids doing work twice.
-Every rule here comes from something that was wrong in Lauttasaari and had to be fixed. When you fix something new, add its rule (see the last section).
+Every rule here comes from something that was wrong and had to be fixed, first in Lauttasaari, then on the islands north of it. When you fix something new, add its rule (see the last section).
 
 ## The idea
 
@@ -13,18 +13,34 @@ Every rule here comes from something that was wrong in Lauttasaari and had to be
 
 ### 1. Choose the area and get the data
 
-Set `E0`, `N0`, `HALF` and `OSM_BBOX` in `tools/map/area.py`, then:
+Give the area a line in `AREAS` in `tools/map/area.py` (middle, half the width in multiples of 400 m, the box for OpenStreetMap), and the piece of the forest
+inventory that covers it (`FOREST_GRID`). Copy the empty lists of `tools/map/kuusisaari.py` to a module with the area's name. Then:
 
 ```bash
-uv run tools/map/fetch.py    # keeps files that exist: empty tools/map/cache first when the area changes
-uv run tools/map/build.py    # about 6 min
+AREA=kuusisaari uv run tools/map/fetch.py    # each area has its own folder in tools/map/cache
+AREA=kuusisaari uv run tools/map/build.py    # 80 s for 1.2 km2 of land, about 5 min for Lauttasaari
 ```
 
-**What does not move with the area.** Places modelled by hand are written in metres from Lauttasaari's origin, both in `tools/map/`
-(`lauttis`, `manor`, `bjerges`, `church`, `brook`, `cafe`, `underpass`, `sights`, and `REDRAWN` and `MOVED` in `build.py`) and in `src/`
-(`landmarks.ts` and what it calls, `monuments.ts`, `kasinonranta.ts`, `cafe.ts`, `PATCHES` in `playground.ts`, `LOOPS` in `sailing.ts`, `SWAN_HOMES` in `waterfowl.ts`,
-`starts.ts`, `sights.ts`). The game holds one area at a time. Before a second one is built, these must be gathered per area and the build told which to use. That has not been done.
+Without `AREA` every tool works on Lauttasaari. `MAP_OUT=<folder>` builds somewhere else, to compare: after changing a shared rule, Lauttasaari should come out as it was, or better on purpose.
+
+Look at the finished map from above before looking at it in the game: one connected road network, no land cut off in a straight line, no slivers.
+
+**Where each thing goes.** A map is a world of its own, with its middle at 0, 0. Neighbouring maps are joined where a bridge or road leaves one and enters the other (`src/world/crossings.ts`):
+they must overlap there, by 40 m or more.
+
+| What | Where |
+|---|---|
+| Corrections to the data, names, outlines, ground, terraces, trees set by hand | `tools/map/<area>.py` (Lauttasaari's are in `sights.py`, `lauttis.py` and others) |
+| Starts, sights, boat routes, swans, furniture and models at fixed places | `src/areas/<area>.ts`; register it in `src/areas/index.ts` |
+| Models of buildings the map has | A file in `src/world/`, chosen by name in `BY_NAME` in `landmarks.ts` |
+
 `facades.py` reads a survey that covers Lauttasaari only, so elsewhere walls get their colour from the register and OpenStreetMap.
+
+**At a city border** the survey, the sea and the city's drawing all end. Set `SURVEYED` to where they end and `KNOWN` to how far the area is still drawn: between them the shore comes
+from OpenStreetMap and the ground carries on from the nearest known heights. Put `KNOWN` in the water, not across an island.
+
+**Research before modelling.** List what people know the place for, with position, looks, size and a source for each fact, and check in the newest aerial photo that it still stands:
+a shopping centre that every web page describes had been pulled down.
 
 ### 2. Find what is missing
 
@@ -40,7 +56,7 @@ The list knows only what OpenStreetMap knows: also look at the aerial photo of e
 
 ```bash
 uv run tools/map/aerial.py -474 220 40   # the city's 5 cm photo with a grid in the game's metres
-node tools/look.mjs name '[[-484,234,3.4,-473,219,1,13.6,60]]'   # the game from the same place; needs npm run dev
+AREA=lauttasaari node tools/look.mjs name '[[-484,234,3.4,-473,219,1,13.6,60]]'   # the game from the same place; needs npm run dev
 ```
 
 Take each place at eye height (1.7 m) from where people pass, once from above, and at 9, 13.6, 20.7 and 23 h. In the aerial photo shadows give heights:
@@ -83,6 +99,56 @@ Then walk and ride through the place in the game, by day and by night, and on Lo
 | A building in the map covered only half of the real one, and its wing stood beside it as a shed | Compare the outline with the roof in the aerial photo. One roof is one building | Check buildings modelled by hand; `cafe.py` shows how to join them |
 | A path ran across a terrace built later | Paths go round it | In the build: `round_decks()`, for the terraces in `cafe.FLOORS` |
 | A stream under a bridge was missing | Small water is often not mapped. Look where paths have bridges on land | Check |
+| A garden was drawn as asphalt | The open map gives the whole plot one use (`commercial`). Give such a plot its real ground in `BASE`, which paths and `GROUND` still cover | In the area's Python module; compare the plots of museums, embassies and schools with the aerial photo |
+| A stray shed stood inside a house | The register splits one roof into two buildings. Join them in `OUTLINES` and remove the other by a point in `PITS` | Check buildings modelled by hand |
+| Painted boards looked like dirty bare wood | The wood texture is for bare wood. Painted boards are plain paint with thin joint lines among the fine parts | Models made by hand |
+| Bridge decks too low in the middle | Take the deck from the survey where it was flown over it, and carry its slope across the water: do not guess from the two ends | In the build: `deck_profile()`; heights known better go in `GIVEN` |
+| A dip or a steep kink before a bridge | Evening out took the bank up to the bridge for a heap. Put it back where the survey is as high as the deck begins | In the build: `ramps()` |
+| Humps and asphalt under the end of a bridge | Survey and city drawing count the deck as ground | List bridges that start on an open shore in `OPEN` |
+| A strait was closed under a road | The city's sea ends at the bridge. Look under every bridge from the water | Add it to `STRAITS` |
+| Boards ran askew on a bridge | The ground's texture has fixed axes. Lay boards as geometry along the bridge | `north/bridges.ts` |
+| Leaves grew through a boardwalk | Nothing grows under a deck | In the game: `Terrain.deckCovers()` |
+| All garden walls were grey concrete | The survey gives a wall's height, not its material. Take the material from the neighbourhood: natural stone, render or brick | In the build: `Villas.stuff` in `plots.py` |
+| Villas looked like small blocks of flats | One facade rule for every side. Give each house its street side: narrow windows and the door there, large panes to the garden | In the build: `v`; drawn by `north/villa.ts` |
+| Neighbouring row houses in random colours | Houses of the same year, size and material nearby share their looks | In the build: `s` |
+| A front door high above the street | Floor level came from the highest ground round the house. Take it from the ground on the door's side | `north/villa.ts` |
+| A garden wall across a road | It met the road exactly where two edges join: open walls with `intersects`, not `crosses`. Leaves of open gates need room as well | In the build: `gates()` |
+| One new wall repainted every fence | Never choose looks by the number in a list. Choose by position | Everywhere |
+| Kerbs along private drives | No kerb outside the street register's area, but keep it along streets | In the build: `world.flush` |
+| Steps could be walked but looked like a paved slope | `STAIRS` only makes them walkable. Draw each flight with `flight()` as well, and test that | Check every entry of `STAIRS` |
+| Feet sank into a floor near its edge | Dug ground blends over 1.5 m inside its outline. Give a hard floor above a drop an outline in `FLOORS`, at the height it is drawn | In the area's Python module |
+| A white house was taken for dark grey, and yellow brick came out orange | Judge a wall's colour from a photo in sun, start paler than the photo, and compare in the game at 13.6 h | Models made by hand |
+| Floodlights drew a bank of fog | Lamp glow in the air reaches as high as the lamp. Light a pitch with several weak, low lamps | The area's `glow` |
+| A beach stopped short of the water, or an odd strip ran along the shore | Outlines in the data end too early. Carry the sand to the shoreline; ground without a name takes its neighbour's | In the build |
+| A causeway looked like smooth rock, an islet like a meadow | Blasted stone and small islets cannot be told from the survey | List them in `RUBBLE`, `MADE` and `ROCKS` in the area's module |
+| No trees past the city's border | The canopy data ends there. Outline the woods in `WOODS` | In the area's module |
+| A ledge in a road above an underpass | Headroom lifted the cover on a low bank. Dig the floor deeper, then ride both over and through it | `BORES` in the area's module |
+| A bridge ended in a meadow with a tree in the lane | Draw the streets beyond the map's edge and keep trees off them | In the build: `far.py`; outside Lauttasaari only |
+| Things on a shore ended up in the water | The shoreline moves in later builds. Check hand-placed things against water, trunks and stones after each build | Tests of the area |
+| Faults that only show when riding | Ride every street by script along the usual line, and list steps, water, cars, trees and gates in the way | Do this after every build that moves roads |
+| Wavy kerbs | The drawing has shallow notches. Even out those under 1.6 m deep and 14 m long | In the build: `unbump()` |
+| Kerbs across drives or round scraps of road | No kerb between carriageway and adjoining asphalt, nor round small isolated patches | In the build |
+| Sky or sea seen through the ground at a kerb | Crumbs without area counted as road. Skip them when asking what is road | In the game: `kerbFaces` in `ground.ts` |
+| A dark slot along a white line | Paint takes the level of what it lies on, not always that of the road | In the game: `offRoad()` |
+| Hedges, walls, trees or lamps in the riding line | Register and road lines disagree by a metre. Move barriers that lie along the street, cut the rest, and keep trunks and lamps out | In the build: `riding_room()`; not used for Lauttasaari |
+| A gate leaf stood in the drive | Fit gates between the real ends of the wall, and let them slide where a leaf would reach the way | In the build: `frontage()` in `plots.py` |
+| Crooked ends of walls | Walls are found piece by piece. Join ends under 1.6 m apart that go the same way | In the build |
+| Hairlines of bare ground between lawn and paving | Let green beds reach 6 cm under their neighbours | In the build |
+| A pale bar or a lip across a bridge or where the map stops | Shore coping was drawn through a deck lying on the shore, and the cut edge of a road was taken for a quay. No coping under a low deck, and a road that ends at the water is no quay | In the game: `buildShore` |
+| A quay too high beside a deck | The survey took the deck for ground. List it in `DUG` | In the area's module |
+| Houses buried at the street | Take the floor from the street side, with two tiers to the garden | Models by hand; `north/villa.ts` |
+| Long blank walls | Fill the widest gap with a window until none is over about 4-5 m | `north/villa.ts` |
+| Grass right up to the wall | Houses have crushed stone at their foot, laid through `covers` | `stoneStrips()` |
+| Plants through boats and props, or a coloured edge round mats | Cover the ground through `covers`, add the place to `CLEAR`, and let mats reach 0.16 m past the surface below | The area's module |
+| A dry-stone wall like crazy paving | Build it of separate stones with leaning faces | `north/drystone.ts` |
+| Stones missing in pictures though they are in the game | The picture tool must update everything the camera culls | Done in `tools/look.mjs` |
+| Stone walls like crazy paving, with wavy tops and arched ends | A pattern was painted on a face that follows the ground. Lay separate stones in courses, step the top by whole courses, end upright | In the game: `north/stonework.ts` |
+| Stains and cracks ran across several stones | Shift the texture for each stone | `north/stonework.ts` |
+| A gate in front of a wall | The register has a drive where the map has a wall. Keep 3 m free on both sides, else move the gate to the wall's opening, cut a straight wall, or leave it out | In the build: `plots.py` |
+| Kerb ends curled up beside a pavement | Scraps of carriageway without a street lie a kerb lower. Turn them into level asphalt or what lies beneath, and never even out the mouths of drives | In the build: `no_scraps()`; not used for Lauttasaari |
+| A kerb went up and down | The 1 m survey takes in the bank behind it. Smooth heights along the kerb | In the build: `even_kerbs()`; not used for Lauttasaari |
+| Front doors opened onto grass | Nobody maps garden paths. The build picks the door and lays the path | In the build: `front_paths()` |
+| Pictures from a frozen copy showed old code | Its server keeps what it has loaded: restart it after each refresh | Every picture round |
 
 ### What makes it look real
 

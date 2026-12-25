@@ -1,15 +1,18 @@
 // The picture on the loading screen: the island at first light, drawn from the map itself. Each layer appears as that part of the world is built.
+import { areaHere } from '../areas';
 import type { World } from '../world/data';
 
 export const LAYERS = ['land', 'streets', 'trees', 'houses', 'lights'] as const;
 export type Layer = (typeof LAYERS)[number];
 type P2 = [number, number];
 
-const EYE = { x: -560, y: 1010, z: 2060 }, AIM = { x: 250, y: 0, z: -330 }, FOV = 40;
+const FOV = 40;
 const SUN = [0.80, 0.42, -0.42]; // towards the sunrise, up on the right
 
+interface Point { x: number; y: number; z: number }
+
 /** From metres to the picture: across, down, and distance. */
-function lens(w: number, h: number) {
+function lens(w: number, h: number, EYE: Point, AIM: Point) {
   const f = [AIM.x - EYE.x, AIM.y - EYE.y, AIM.z - EYE.z], fl = Math.hypot(...f); f.forEach((v, i) => (f[i] = v / fl));
   const rl = Math.hypot(f[0], f[2]), r = [-f[2] / rl, 0, f[0] / rl], u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]], k = Math.max(h, w * 0.62) / 2 / Math.tan((FOV * Math.PI) / 360);
   return (x: number, y: number, z: number): [number, number, number] => { const a = x - EYE.x, b = y - EYE.y, c = z - EYE.z, d = a * f[0] + b * f[1] + c * f[2]; return [w * 0.56 + (k * (a * r[0] + c * r[2])) / d, h * 0.47 - (k * (a * u[0] + b * u[1] + c * u[2])) / d, d]; };
@@ -17,22 +20,24 @@ function lens(w: number, h: number) {
 
 /** Ground on the island is a few metres up; the exact height does not show from here. */
 export function paint(layer: Layer, canvas: HTMLCanvasElement, world: World) {
-  const w = canvas.width, h = canvas.height, g = canvas.getContext('2d')!, to = lens(w, h), scale = h / 1000; if (!w || !h) return;
+  const w = canvas.width, h = canvas.height, g = canvas.getContext('2d')!, { eye: EYE, aim: AIM } = areaHere(world).picture, to = lens(w, h, EYE, AIM), scale = h / 1000; if (!w || !h) return;
+  // Lengths that were found by eye on Lauttasaari, seen from 2.3 km away; elsewhere they go by how far off the picture is taken.
+  const span = Math.hypot(AIM.x - EYE.x, AIM.y - EYE.y, AIM.z - EYE.z) / 2719;
   const ring = (p: P2[], y = 0) => { p.forEach(([x, z], i) => { const [a, b] = to(x, y, z); if (i) g.lineTo(a, b); else g.moveTo(a, b); }); };
-  const haze = (d: number) => Math.max(0, Math.min(1, (d - 1900) / 2300)); // far things sink into the morning air
+  const haze = (d: number) => Math.max(0, Math.min(1, (d - 1900 * span) / (2300 * span))); // far things sink into the morning air
   g.lineJoin = g.lineCap = 'round';
   if (layer === 'land') {
     // Shallows glow round the shores, then the land itself with light along its edge.
     for (let wide = 64; wide > 2; wide *= 0.86) { const alpha = 0.007; g.beginPath(); for (const r of world.shore) { ring(r); g.closePath(); } g.lineWidth = wide * scale; g.strokeStyle = `rgba(120, 170, 190, ${alpha})`; g.stroke(); }
     g.beginPath(); for (const r of world.shore) { ring(r, 1); g.closePath(); }
-    const [, far] = to(200, 0, -1500), [, near] = to(0, 0, 1300), land = g.createLinearGradient(0, far, 0, near);
+    const [, top] = to(200 * span, 0, -1500 * span), [, foot] = to(0, 0, 1300 * span), land = g.createLinearGradient(0, top, 0, foot);
     land.addColorStop(0, '#49506a'); land.addColorStop(0.35, '#26354c'); land.addColorStop(1, '#14233a'); g.fillStyle = land; g.fill('evenodd');
     g.lineWidth = 1.3 * scale; g.strokeStyle = 'rgba(214, 190, 172, .28)'; g.stroke();
   }
   if (layer === 'streets') {
     const wide: Record<string, number> = { secondary: 3.2, secondary_link: 2.4, tertiary: 2.4, tertiary_link: 2, residential: 1.6, unclassified: 1.6, living_street: 1.4 };
     for (const e of world.edges) {
-      const k = wide[e.k] ?? 0.7, [, , d] = to(e.p[0][0], 2, e.p[0][1]); g.beginPath(); ring(e.p, 2); g.lineWidth = (k * 1.5 * scale * 2300) / d;
+      const k = wide[e.k] ?? 0.7, [, , d] = to(e.p[0][0], 2, e.p[0][1]); g.beginPath(); ring(e.p, 2); g.lineWidth = (k * 1.5 * scale * 2300 * span) / d;
       g.strokeStyle = `rgba(136, 140, 158, ${(k > 1 ? 0.30 : 0.16) * (1 - haze(d) * 0.4)})`; g.stroke();
     }
   }
@@ -110,7 +115,7 @@ export function paint(layer: Layer, canvas: HTMLCanvasElement, world: World) {
     const things = [...houses().map(({ b, d }) => ({ d, b, t: null, l: null })), ...trees().map((t) => ({ d: t.d, b: null, t, l: null })), ...all.map((l) => ({ d: l.d, b: null, t: null, l }))].sort((a, b) => b.d - a.d);
     for (const { b, t, l, d } of things) {
       if (t) { g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0, 0, 0, .72)'; g.beginPath(); g.ellipse(t.a, t.b, t.r, t.r * 1.15, 0, 0, 7); g.fill(); continue; }
-      if (l) { g.globalCompositeOperation = 'source-over'; const [x, y] = to(l.x, 6, l.z), r = Math.max(0.7, (0.75 * scale * 1900) / d); g.fillStyle = `rgba(${GLOW}, .28)`; g.beginPath(); g.arc(x, y, r * 2.2, 0, 7); g.fill(); g.fillStyle = 'rgba(255, 232, 190, .95)'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); continue; }
+      if (l) { g.globalCompositeOperation = 'source-over'; const [x, y] = to(l.x, 6, l.z), r = Math.max(0.7, (0.75 * scale * 1900 * span) / d); g.fillStyle = `rgba(${GLOW}, .28)`; g.beginPath(); g.arc(x, y, r * 2.2, 0, 7); g.fill(); g.fillStyle = 'rgba(255, 232, 190, .95)'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); continue; }
       if (!b) continue;
       g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; outline(b); g.globalCompositeOperation = 'source-over';
       const n = b.p.length, lo = 2 + (b.lo ?? 0), hi = 2 + b.h; let area = 0; for (let i = 0; i < n; i++) { const p = b.p[i], q = b.p[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
