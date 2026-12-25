@@ -5,57 +5,14 @@ import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
 import { lauttis, lauttisSign } from './lauttis';
 import { bjerges } from './bjerges';
-import { churchyard } from './church';
+import { bellTower, church } from './church';
 import { airShaft, manor, redVilla, workshop } from './manor';
 import { birdTower, hut, kasino, mutteri, police, salin, sauna, tiirala } from './villas';
 import { bluePeter, exchange, fireStation, library, navy, pajalahti, radiator, scouts, ward, yellowBlock, yhteiskoulu } from './civic';
 import { cableFactory, courthouse } from './ruoholahti';
-import { baseOf, C, cap, grow, ledge, outward, type P2, sign, walls } from './shapes';
+import { baseOf, C, cap, ledge, outward, type P2, type Side, sidesOf, sign, walls } from './shapes';
+import { portal } from './kit';
 import type { Terrain } from './terrain';
-
-const COPPER = C('#7f9c8c'), OLD_COPPER = C('#4a675c');
-
-/** Church of 1958 by Keijo Petäjä: white walls, a hall of glass under a copper edge. */
-function church(m: Mesher, b: Building, t: Terrain) {
-  const ring = outward(b), base = baseOf(ring, t), low = Math.min(...ring.map(([x, z]) => t.ground(x, z))) - 1.5, white = C('#d9d4c6');
-  if (b.h > 12) {
-    walls(m, ring, low, base + 4.6, white, STYLE.plain, TEXTURE.concrete, 2.4, 1.2);
-    walls(m, ring, base + 4.6, base + 13.6, OLD_COPPER, STYLE.glazed, 0, 1.25, 3.0, 0.42);
-    ledge(m, ring, 0.35, base + 4.45, base + 4.65, COPPER, STYLE.metal);
-    ledge(m, ring, 0.45, base + 13.6, base + 15.1, COPPER, STYLE.sheet);
-    cap(m, grow(ring, 0.45), base + 15.1, COPPER, STYLE.sheet);
-    churchyard(m, t);
-    // Slim copper posts in front of the glass.
-    ring.forEach(([ax, az], i) => {
-      const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az), n = Math.round(len / 2.5);
-      if (len > 5) for (let k = 1; k < n; k++) { const u = k / n, dx = (bx - ax) / len, dz = (bz - az) / len; box(m, ax + (bx - ax) * u + dz * 0.12, az + (bz - az) * u - dx * 0.12, dx, dz, 0.07, 0.12, base + 4.6, base + 13.6, COPPER, 0.2, STYLE.metal); }
-    });
-    return;
-  }
-  const h = Math.min(b.h, 5.4);
-  walls(m, ring, low, base + 0.9, white, STYLE.plain, TEXTURE.concrete, 2.4, 1.2);
-  walls(m, ring, base + 0.9, base + h - 0.7, C('#cfc9ba'), STYLE.work, TEXTURE.pebble, 3, h - 1.6, 0.42);
-  ledge(m, ring, 0.5, base + h - 0.7, base + h, COPPER, STYLE.sheet);
-  cap(m, grow(ring, 0.5), base + h, COPPER, STYLE.sheet);
-}
-
-function bellTower(m: Mesher, b: Building, t: Terrain) {
-  const [cx, cz] = [-543.95, -170.55], ux = 0.978, uz = 0.21, base = t.ground(cx, cz), white = C('#d9d4c6'), H = 40;
-  void b;
-  for (const s of [-1, 1]) {
-    const x = cx - uz * s * 1.9, z = cz + ux * s * 1.9;
-    // Concrete below, copper above; joints every 2.4 m.
-    for (let y = -2; y < H - 8; y += 2.4) box(m, x, z, ux, uz, 2.55, 0.48, base + y + 0.03, base + Math.min(H - 8, y + 2.4), white, 0.31, STYLE.plain);
-    box(m, x, z, ux, uz, 2.5, 0.42, base - 2, base + H - 8, C('#8d897d'), 0.31, STYLE.plain);
-    box(m, x, z, ux, uz, 2.3, 0.40, base + H - 8, base + H, COPPER, 0.2, STYLE.sheet);
-  }
-  for (let y = 1.4; y < H - 0.6; y += 0.62) box(m, cx + ux * 1.9, cz + uz * 1.9, uz, -ux, 1.45, 0.05, base + y, base + y + (Math.round(y / 0.62) % 4 ? 0.07 : 0.24), y % 3 < 1 ? COPPER : OLD_COPPER, 0.2, STYLE.metal);
-  for (const o of [-0.7, 0, 0.7]) box(m, cx + ux * 2 - uz * o, cz + uz * 2 + ux * o, ux, uz, 0.07, 0.06, base, base + H + (o ? 0.4 : 9), COPPER, 0.2, STYLE.metal);
-  for (let y = 4; y < H; y += 5.2) box(m, cx, cz, ux, uz, 2.1, 1.45, base + y, base + y + 0.18, C('#a7a295'), 0.2);
-  // Bells behind the bars, and the double cross on its mast.
-  for (const y of [H - 7, H - 4.2]) box(m, cx, cz, ux, uz, 0.6, 0.6, base + y, base + y + 1.3, C('#6b5a35'), 0.2, STYLE.metal);
-  for (const [y, w] of [[H + 6.6, 1.7], [H + 7.7, 1.1]]) box(m, cx + ux * 2, cz + uz * 2, -uz, ux, w, 0.09, base + y, base + y + 0.24, COPPER, 0.2, STYLE.metal);
-}
 
 /** Koivusaari metro station: glass hall under a roof like an upturned boat. */
 function koivusaari(m: Mesher, b: Building, t: Terrain) {
@@ -80,6 +37,9 @@ function koivusaari(m: Mesher, b: Building, t: Terrain) {
     m.face([a, c, [c[0], c[1] - 0.3, c[2]], [a[0], a[1] - 0.3, a[2]]], C('#6d7577'), [STYLE.metal, 0, 0.2], false);
   }
   for (const k of [-1, 1]) for (let i = 0; i < 6; i++) { const p = at(-hl * 0.8 + (hl * 1.6 * i) / 5, k * (hw - 0.6)); box(m, p[0], p[2], q.ux, q.uz, 0.09, 0.09, base - 2, p[1] - 0.2, C('#5b6366'), 0.2, STYLE.metal); }
+  // Glass doors at the end by the sign.
+  const ex = q.cx + q.ux * hl, ez = q.cz + q.uz * hl, far = (s: Side) => { const p = s.at(s.len / 2, 0, 0); return Math.hypot(p[0] - ex, p[2] - ez) - (s.len > 5 ? 6 : 0); };
+  const s = sidesOf(ring).sort((a, c) => far(a) - far(c))[0], p = s.at(s.len / 2, 1, 0); portal(m, s, s.len / 2, 4, t.ground(p[0], p[2]));
   metroSign(m, q.cx + q.ux * (hl + 1), base, q.cz + q.uz * (hl + 1), -q.uz, q.ux);
 }
 
@@ -92,7 +52,7 @@ function metroSign(m: Mesher, x: number, y: number, z: number, dx: number, dz: n
 /** Bay windows up the corners, as on the first blocks of flats by the bridge. */
 function bays(m: Mesher, b: Building, t: Terrain, c: string) {
   const f = Math.max(b.f, 6), h = f * 3 + 1;
-  addBuilding(m, { ...b, h, f, c, m: 'render', y: 1939 }, t);
+  addBuilding(m, { ...b, h, f, c, m: 'render', y: 1939 }, t, true);
   const ring = outward(b), base = baseOf(ring, t), floor = (h - 1) / f;
   ring.forEach(([ax, az], i) => {
     const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
@@ -108,7 +68,7 @@ function bays(m: Mesher, b: Building, t: Terrain, c: string) {
 
 /** The Accordion House: every flat steps back from the next, each with a green balcony. */
 function accordion(m: Mesher, b: Building, t: Terrain) {
-  addBuilding(m, { ...b, m: 'plaster', c: '#d9d1bd', y: 1940, b: ['metal', '#43604c'] }, t);
+  addBuilding(m, { ...b, m: 'plaster', c: '#d9d1bd', y: 1940, b: ['metal', '#43604c'] }, t, true);
   const ring = outward(b), base = baseOf(ring, t), green = C('#43604c'), floor = (b.h - 1) / b.f;
   ring.forEach(([ax, az], i) => {
     const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
@@ -153,9 +113,12 @@ const BY_NAME: Record<string, (m: Mesher, b: Building, t: Terrain) => void> = {
 /** Chimneys: the older one is brown brick, the tall one bare concrete. */
 export const stackLook = (x: number, z: number) => (Math.hypot(x - 1320, z + 785) < 20 ? '#8a5d4b' : Math.hypot(x - 212, z - 364) < 20 ? '#9c6a52' : '#b3a994');
 
+/** Is this building modelled by hand? */
+export const byHand = (b: Building) => b.n != null && b.n in BY_NAME;
+
 /** Build it by hand if it is a landmark. Chimneys mapped as buildings are drawn with the other stacks. */
 export function landmark(m: Mesher, b: Building, t: Terrain): boolean {
-  if (b.h > 55) { if (Math.hypot(b.p[0][0] + 545, b.p[0][1] + 170) < 8) bellTower(m, b, t); return true; }
+  if (b.h > 55) { if (Math.hypot(b.p[0][0] + 545, b.p[0][1] + 170) < 8) bellTower(m, t); return true; }
   const make = b.n ? BY_NAME[b.n] : undefined;
   make?.(m, b, t);
   return !!make;

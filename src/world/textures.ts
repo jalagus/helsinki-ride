@@ -6,8 +6,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 /** Width and height covered in metres, and depth from the highest to the lowest point. */
 const LAYERS = {
-  asphalt: [2, 2, 0.011], cobble: [1.44, 1.44, 0.028], paver: [1.68, 1.68, 0.012], gravel: [1.6, 1.6, 0.018], turf: [1.8, 1.8, 0.035], litter: [2, 2, 0.03],
-  rock: [5, 5, 0.17], sand: [2.4, 2.4, 0.03], planks: [2.24, 2.24, 0.016], granite: [1.2, 1.2, 0.004], brick: [2.16, 2.04, 0.012], render: [1.6, 1.6, 0.011],
+  asphalt: [2, 2, 0.0065], cobble: [1.44, 1.44, 0.028], paver: [1.68, 1.68, 0.012], gravel: [1.6, 1.6, 0.018], turf: [1.8, 1.8, 0.022], litter: [2, 2, 0.03],
+  rock: [5, 5, 0.17], sand: [4.2, 4.2, 0.052], planks: [2.24, 2.24, 0.016], granite: [1.2, 1.2, 0.004], brick: [2.16, 2.04, 0.012], render: [1.6, 1.6, 0.011],
   barkPine: [0.9, 1.8, 0.034], barkFlake: [0.7, 1.4, 0.0035], barkScale: [0.6, 0.9, 0.012], barkRidge: [0.8, 1.6, 0.026], barkBirch: [0.8, 1.2, 0.0045],
   smooth: [3, 3, 0.003], boards: [1.6, 3.2, 0.024], tiles: [2.4, 2.72, 0.055], felt: [3, 3, 0.006], seam: [2.4, 2.4, 0.03], pebble: [1.2, 1.2, 0.012],
 } as const;
@@ -47,6 +47,16 @@ const PATTERNS = `
     }
     return best;
   }
+  /** Old footprints: oval hollows lying every way, each with a low rim. Below 0 in the hollows. */
+  float trodden(vec2 uv, float n, float s, float keep, float size) {
+    vec2 p = uv * n, i = floor(p), f = fract(p); float t = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(x, y), id = mod(i + g, n) + s, r = h22(id); if (h21(id + 4.4) > keep) continue;
+      float a = h21(id + 2.2) * 6.2832, wide = size * (0.7 + 0.5 * h21(id + 6.1)), deep = 0.45 + 0.55 * h21(id + 8.3); vec2 q = f - g - 0.5 - 0.7 * (r - 0.5); q = vec2(q.x * cos(a) + q.y * sin(a), q.y * cos(a) - q.x * sin(a));
+      float d = length(q * vec2(1.0, 1.35 + 0.6 * r.y)) / wide; t += deep * (-smoothstep(1.25, 0.05, d) + 0.24 * exp(-(d - 1.3) * (d - 1.3) / 0.1296));
+    }
+    return max(t, -1.3);
+  }
   float smoothBox(vec2 q, vec2 h, float r) { vec2 d = abs(q) - h + r; return r - length(max(d, 0.0)) - min(max(d.x, d.y), 0.0); }
 
   /** Colour, and height from 0 to 1. Roughness goes out separately. */
@@ -72,7 +82,7 @@ const PATTERNS = `
       h = stone * (0.20 + top * (0.62 + 0.14 * r) + 0.06 * (vn(uv, vec2(90.0), 9.0) - 0.5) + dot(q, vec2(r2 - 0.5, r - 0.5)) * 1.6) + (1.0 - stone) * (0.13 * fine);
       vec3 g = mix(vec3(0.27, 0.265, 0.26), vec3(0.40, 0.37, 0.345), r); g = mix(g, vec3(0.37, 0.265, 0.23), step(0.72, r2)); g = mix(g, vec3(0.17, 0.175, 0.18), step(0.88, r));
       g *= 0.78 + 0.5 * step(0.55, vn(uv, vec2(330.0), 4.0)) * grain + 0.25 * fine;
-      c = mix(vec3(0.105, 0.095, 0.078) * (0.6 + 0.9 * grain), g * (0.72 + 0.28 * top), stone); rough = mix(0.98, 0.62 + 0.2 * fine, stone);
+      c = mix(vec3(0.150, 0.135, 0.110) * (0.6 + 0.9 * grain), g * (0.72 + 0.28 * top), stone); rough = mix(0.98, 0.62 + 0.2 * fine, stone);
     } else if (uLayer == ${LAYER.paver}) {
       vec2 n = vec2(4.0, 6.0), p = uv * n; p.x += 0.5 * mod(floor(p.y), 2.0); vec2 id = mod(floor(p), n), q = (fract(p) - 0.5) / n * uSpan; float r = h21(id + 1.0);
       float e = smoothBox(q, uSpan / n * 0.5 - 0.003, 0.006), stone = smoothstep(-0.0005, 0.001, e), pit = smoothstep(0.10, 0.02, cells(uv, vec2(120.0), 2.0, 1.0).x) * step(0.4, vn(uv, vec2(60.0), 7.0));
@@ -86,7 +96,7 @@ const PATTERNS = `
       s1 = mix(s1, vec3(0.42, 0.31, 0.26), step(0.8, fract(a.z * 31.0)));
       c = mix(mix(vec3(0.27, 0.235, 0.18), s2, small), s1, smoothstep(0.1, 0.4, big)) * (0.75 + 0.3 * mottle + 0.2 * fine);
     } else if (uLayer == ${LAYER.turf}) {
-      vec3 a = straws(uv, 26.0, 1.0, 1.3, 0.13), b = straws(uv, 38.0, 5.0, 1.2, 0.14), d = straws(uv, 20.0, 9.0, 1.4, 0.09);
+      vec3 a = straws(uv, 58.0, 1.0, 1.3, 0.11), b = straws(uv, 80.0, 5.0, 1.2, 0.13), d = straws(uv, 44.0, 9.0, 1.4, 0.08);
       float clump = fbm(uv, 9.0, 3.0);
       vec3 soil = vec3(0.075, 0.058, 0.038) * (0.6 + 0.8 * grain);
       c = soil; h = 0.10 * fine;
@@ -129,13 +139,13 @@ const PATTERNS = `
       // Upper pine: orange skin as thin as paper, peeling in sheets.
       vec2 w = uv + 0.035 * (vec2(fbm(uv, 9.0, 2.0), fbm(uv, 9.0, 6.0)) - 0.5); float pile = fba(w, vec2(9.0, 13.0), 4.0) * 7.0, rim = fract(pile), k = h21(vec2(mod(floor(pile), 9.0), 2.0)), curl = smoothstep(0.0, 0.10, rim) * smoothstep(1.0, 0.72, rim);
       h = 0.35 + 0.12 * k + 0.22 * curl + 0.30 * (fbm(uv, 24.0, 7.0) - 0.5);
-      c = mix(vec3(0.42, 0.205, 0.095), vec3(0.50, 0.285, 0.155), 0.30 + 0.25 * k + 0.35 * fine); c = mix(c, vec3(0.30, 0.235, 0.19), 0.6 * smoothstep(0.52, 0.72, fbm(uv, 8.0, 19.0))); c *= (0.80 + 0.22 * mottle + 0.16 * grain) * 1.0; rough = 0.80;
+      c = mix(vec3(0.34, 0.180, 0.095), vec3(0.42, 0.255, 0.155), 0.30 + 0.25 * k + 0.35 * fine); c = mix(c, vec3(0.255, 0.205, 0.165), 0.75 * smoothstep(0.52, 0.72, fbm(uv, 8.0, 19.0))); c *= (0.80 + 0.22 * mottle + 0.16 * grain) * 1.0; rough = 0.80;
     } else if (uLayer == ${LAYER.barkScale}) {
-      // Spruce: small thin scales, loose at their edges.
-      vec2 w = uv + 0.022 * (vec2(fbm(uv, 14.0, 2.0), fbm(uv, 14.0, 6.0)) - 0.5); vec3 a = cells(w, vec2(17.0, 21.0), 3.0, 1.0), b = cells(w, vec2(41.0, 49.0), 9.0, 1.0);
-      float sheet = smoothstep(0.0, 0.16, a.y + 0.05 * (fine - 0.5)), small = smoothstep(0.0, 0.2, b.y) * step(0.35, b.z);
-      h = 0.10 + sheet * (0.30 + 0.38 * a.z) + 0.16 * small * b.z + 0.22 * (fbm(uv, 22.0, 5.0) - 0.5);
-      c = mix(vec3(0.16, 0.120, 0.095), vec3(0.28, 0.235, 0.20), a.z * 0.7 + 0.3 * b.z); c = mix(vec3(0.17, 0.095, 0.065), c, smoothstep(0.1, 0.55, h)); c = mix(c, vec3(0.42, 0.45, 0.39), 0.55 * smoothstep(0.56, 0.68, fbm(uv, 12.0, 33.0))); c *= 0.76 + 0.30 * grain + 0.18 * mottle; rough = 0.95;
+      // Spruce: small thin scales, loose at some of their edges and grown together at others.
+      vec2 w = uv + 0.040 * (vec2(fbm(uv, 14.0, 2.0), fbm(uv, 14.0, 6.0)) - 0.5) + 0.012 * (vec2(fbm(uv, 50.0, 3.0), fbm(uv, 50.0, 8.0)) - 0.5); vec3 a = cells(w, vec2(15.0, 17.0), 3.0, 1.0), b = cells(w, vec2(37.0, 41.0), 9.0, 1.0);
+      float loose = smoothstep(0.30, 0.62, vn(uv, vec2(31.0, 37.0), 14.0)), sheet = mix(1.0, smoothstep(0.0, 0.20, a.y + 0.08 * (fine - 0.5)), loose), small = smoothstep(0.0, 0.25, b.y) * step(0.35, b.z);
+      h = 0.10 + sheet * (0.30 + 0.30 * a.z) + 0.16 * small * b.z + 0.40 * (fbm(uv, 22.0, 5.0) - 0.5);
+      c = mix(vec3(0.115, 0.088, 0.070), vec3(0.205, 0.168, 0.138), a.z * 0.4 + 0.3 * b.z + 0.3 * fine); c = mix(vec3(0.110, 0.066, 0.046), c, smoothstep(0.1, 0.5, h)); c = mix(c, vec3(0.22, 0.235, 0.19), 0.45 * smoothstep(0.50, 0.72, fbm(uv, 26.0, 33.0))); c *= 0.72 + 0.34 * grain + 0.22 * mottle; rough = 0.95;
     } else if (uLayer == ${LAYER.barkRidge}) {
       // Maple and lime: narrow ridges that run up the trunk, part and join.
       vec2 w = uv + vec2(0.024, 0.0) * (fba(uv, vec2(7.0, 8.0), 2.0) - 0.5) * 2.0; float a = abs(fba(w, vec2(13.0, 3.0), 3.0) - 0.5), b = abs(vn(w, vec2(22.0, 5.0), 11.0) - 0.5);
@@ -153,10 +163,12 @@ const PATTERNS = `
       c = mix(vec3(0.60, 0.57, 0.52), vec3(0.76, 0.735, 0.69), band); c = mix(c, vec3(0.70, 0.56, 0.44), 0.40 * smoothstep(0.0, 0.10, rim) * smoothstep(0.24, 0.10, rim)); c = mix(c, vec3(0.50, 0.50, 0.46), 0.45 * smoothstep(0.5, 0.75, fba(uv, vec2(5.0, 9.0), 25.0)));
       c = mix(c, vec3(0.15, 0.125, 0.11), slit * 0.85); c = mix(c, vec3(0.075, 0.066, 0.060) * (0.7 + 0.9 * fine), black); c *= 0.90 + 0.14 * grain; rough = 0.72;
     } else if (uLayer == ${LAYER.sand}) {
-      float wave = sin(uv.y * 6.2832 * 14.0 + 5.0 * vn(uv, vec2(5.0), 1.0) * 3.0), dent = fbm(uv, 7.0, 3.0);
-      h = 0.45 + 0.16 * wave * smoothstep(0.35, 0.7, vn(uv, vec2(3.0), 8.0)) + 0.5 * (dent - 0.5) + 0.03 * grain;
-      c = mix(vec3(0.50, 0.42, 0.30), vec3(0.64, 0.55, 0.42), 0.6 * fine + 0.4 * dent) * (0.82 + 0.35 * grain); float shell = smoothstep(0.12, 0.08, cells(uv, vec2(40.0), 5.0, 1.0).x) * step(0.94, cells(uv, vec2(40.0), 5.0, 1.0).z);
-      c = mix(c, vec3(0.70, 0.68, 0.62), shell); h += 0.12 * shell;
+      // Loose dry sand that many feet have been through: old prints run together into hollows with soft rims, clods where it was damp, a few pebbles.
+      float dent = fbm(uv, 6.0, 3.0), low = trodden(uv + 0.030 * (vec2(fbm(uv, 13.0, 31.0), fbm(uv, 13.0, 32.0)) - 0.5), 9.0, 2.0, 0.62, 0.42) + 0.6 * trodden(uv + 0.37 + 0.024 * (vec2(fbm(uv, 19.0, 33.0), fbm(uv, 19.0, 34.0)) - 0.5), 14.0, 9.0, 0.5, 0.42), clod = cells(uv + 0.02 * vec2(fine, grain), vec2(64.0), 6.0, 1.0).x, lumps = fbm(uv, 26.0, 11.0);
+      h = 0.58 + 0.62 * (dent - 0.5) + 0.40 * low + 0.34 * (lumps - 0.5) + 0.055 * smoothstep(0.5, 0.1, clod) * smoothstep(0.45, 0.7, vn(uv, vec2(9.0), 4.0)) + 0.025 * grain;
+      c = mix(vec3(0.59, 0.51, 0.39), vec3(0.73, 0.655, 0.53), 0.5 * fine + 0.5 * dent) * (0.84 + 0.30 * grain) * (1.0 + 0.09 * clamp(low, -1.0, 0.5));
+      vec3 st = cells(uv, vec2(58.0), 5.0, 1.0); float shell = smoothstep(0.20, 0.12, st.x * (1.0 + 0.8 * fine)) * step(0.955, st.z);
+      c = mix(c, mix(vec3(0.36, 0.33, 0.30), vec3(0.76, 0.73, 0.68), fract(st.z * 91.0)), shell); h += 0.13 * shell;
     } else if (uLayer == ${LAYER.planks} || uLayer == ${LAYER.boards}) {
       bool deck = uLayer == ${LAYER.planks}; vec2 q = deck ? uv.yx : uv; float n = deck ? 16.0 : 8.0, wide = (deck ? uSpan.y : uSpan.x) / n;
       float k = q.x * n, id = floor(k), f = (fract(k) - 0.5) * wide; float r = h21(vec2(id, 4.0));
@@ -180,7 +192,7 @@ const PATTERNS = `
       float chip = vn(uv, vec2(130.0), 3.0), e = smoothBox(q + 0.0016 * (vec2(r, r2) - 0.5), uSpan / n * 0.5 - 0.0062, 0.003) + 0.0022 * (chip - 0.62), face = smoothstep(-0.0006, 0.0010, e);
       float pit = smoothstep(0.70, 0.92, vn(uv, vec2(260.0), 8.0)), fold = vn(uv, vec2(26.0, 240.0), 9.0);
       h = mix(0.16 + 0.10 * fine + 0.05 * grain, 0.74 + 0.10 * r + 0.10 * smoothstep(0.0, 0.004, e) + 0.05 * fold - 0.10 * pit + dot(q, vec2(r2 - 0.5, 0.0)) * 0.5, face);
-      vec3 t = vec3(0.5) * (0.74 + 0.46 * r) * (0.80 + 0.26 * fine + 0.18 * fold); t = mix(t, t * vec3(0.72, 0.68, 0.71), step(0.88, r2)); t = mix(t, t * vec3(1.12, 1.02, 0.92), step(0.7, fract(r * 9.0))); t *= 1.0 - 0.22 * pit; t = mix(t, vec3(0.46, 0.45, 0.43), smoothstep(0.66, 0.85, fbm(uv, 11.0, 15.0)) * 0.22);
+      vec3 t = vec3(0.5) * (0.84 + 0.28 * r) * (0.80 + 0.26 * fine + 0.18 * fold); t = mix(t, t * vec3(0.84, 0.81, 0.83), step(0.90, r2)); t = mix(t, t * vec3(1.07, 1.01, 0.95), step(0.7, fract(r * 9.0))); t *= 1.0 - 0.22 * pit; t = mix(t, vec3(0.46, 0.45, 0.43), smoothstep(0.66, 0.85, fbm(uv, 11.0, 15.0)) * 0.22);
       c = mix(vec3(0.42, 0.405, 0.38) * (0.72 + 0.4 * grain), t, face); rough = mix(0.97, 0.84, face);
     } else if (uLayer == ${LAYER.render}) {
       // Spatter-dash render: blobs of mortar thrown at the wall.
@@ -189,7 +201,7 @@ const PATTERNS = `
     } else if (uLayer == ${LAYER.smooth}) {
       float trowel = vn(uv + 0.03 * vn(uv, vec2(5.0), 2.0), vec2(9.0, 34.0), 3.0), pore = smoothstep(0.17, 0.06, cells(uv, vec2(190.0), 2.0, 1.0).x) * step(0.86, cells(uv, vec2(190.0), 2.0, 1.0).z);
       vec3 cr = cells(uv + 0.03 * fbm(uv, 8.0, 4.0), vec2(5.0, 4.0), 7.0, 1.0); float hair = smoothstep(0.004, 0.0, cr.y) * smoothstep(0.60, 0.72, vn(uv, vec2(5.0), 3.0));
-      h = 0.55 + 0.35 * (trowel - 0.5) + 0.35 * (fbm(uv, 30.0, 2.0) - 0.5) + 0.12 * (fine - 0.5) - 0.40 * pore - 0.35 * hair; c = vec3(0.5) * (0.88 + 0.10 * trowel + 0.10 * mottle + 0.05 * grain) * (1.0 - 0.25 * pore) * (1.0 - 0.18 * hair); rough = 0.88;
+      h = 0.55 + 0.20 * (trowel - 0.5) + 0.35 * (fbm(uv, 30.0, 2.0) - 0.5) + 0.12 * (fine - 0.5) - 0.40 * pore - 0.35 * hair; c = vec3(0.5) * (0.905 + 0.05 * trowel + 0.10 * mottle + 0.05 * grain) * (1.0 - 0.25 * pore) * (1.0 - 0.18 * hair); rough = 0.88;
     } else if (uLayer == ${LAYER.tiles}) {
       // Double-wave concrete tiles, each row lying on the one below.
       vec2 n = vec2(8.0), p = uv * n; float row = floor(p.y); vec2 id = mod(floor(p), n), f = fract(p); float r = h21(id + 1.0), x = fract(f.x * 2.0);
@@ -202,7 +214,7 @@ const PATTERNS = `
     } else if (uLayer == ${LAYER.seam}) {
       float f = abs(fract(uv.x * 4.0) - 0.5) * uSpan.x / 4.0, up = smoothstep(0.012, 0.007, f), pan = vn(uv, vec2(8.0, 5.0), 2.0);
       float cross_ = smoothstep(0.006, 0.002, abs(fract(uv.y * 1.0 + 0.37 * floor(uv.x * 4.0)) - 0.5) * uSpan.y);
-      h = 0.12 + 0.80 * up + 0.05 * pan + 0.06 * cross_; c = vec3(0.5) * (0.86 + 0.16 * pan + 0.12 * mottle) * (1.0 - 0.25 * cross_); c = mix(c, c * vec3(0.92, 0.78, 0.64), smoothstep(0.60, 0.75, fbm(uv, 14.0, 9.0)) * 0.5); rough = 0.48 + 0.15 * mottle;
+      h = 0.12 + 0.80 * up + 0.05 * pan + 0.06 * cross_; c = vec3(0.5) * (0.86 + 0.16 * pan + 0.12 * mottle) * (1.0 - 0.14 * cross_); c = mix(c, c * vec3(0.93, 0.84, 0.74), smoothstep(0.62, 0.78, fbm(uv, 14.0, 9.0)) * 0.3); rough = 0.48 + 0.15 * mottle;
     } else {
       // Washed concrete: river stones showing at the face.
       vec3 a = cells(uv, vec2(82.0), 1.0, 1.0), b = cells(uv, vec2(170.0), 5.0, 1.0); float big = smoothstep(0.04, 0.32, a.y), small = smoothstep(0.03, 0.3, b.y) * step(0.5, b.z);
@@ -336,23 +348,24 @@ export const LUMP_GLSL = `
  */
 export const SURFACE_GLSL = `
   precision highp sampler2DArray;
-  uniform sampler2DArray uColour, uRelief; uniform vec3 uSun; uniform float uDeep;
+  uniform sampler2DArray uColour, uRelief; uniform vec3 uSun; uniform float uDeep, uFine;
   const vec3 SPAN[${COUNT}] = vec3[${COUNT}](${NAMES.map((n) => `vec3(${LAYERS[n].map((v) => v.toFixed(4)).join(', ')})`).join(', ')});
   struct Surf { vec3 colour; vec3 normal; float height, rough, open, lit; vec2 shift; };
   Surf readSurface(int layer, vec2 p, vec2 px, vec2 py, vec3 eye, vec3 sun, float away, vec2 roam) {
-    vec3 span = SPAN[layer]; float l = float(layer); vec2 uv = p / span.xy, dx = px / span.xy, dy = py / span.xy; Surf s; s.shift = vec2(0.0); s.lit = 1.0;
+    vec3 span = SPAN[layer]; float l = float(layer); vec2 uv = p / span.xy, dx = uFine * px / span.xy, dy = uFine * py / span.xy; Surf s; s.shift = vec2(0.0); s.lit = 1.0;
     // Where a pattern has no fixed grid, move it about so that it never visibly repeats.
     vec2 a = vec2(0.0), b = vec2(0.0); float mixed = 0.0;
     if (roam.x >= 0.0) { float k = roam.x * 9.0, i = floor(k); a = sin(vec2(3.0, 7.0) * i) * 5.3; b = sin(vec2(3.0, 7.0) * (i + 1.0)) * 5.3; mixed = smoothstep(0.35, 0.65, fract(k)); if (mixed > 0.5) { vec2 t = a; a = b; b = t; mixed = 1.0 - mixed; } }
     float deep = span.z < 0.01 ? 0.0 : uDeep * span.z * (1.0 - smoothstep(12.0, 32.0, away));
+    if (span.z > 0.1) deep *= 0.6 * smoothstep(0.15, 0.65, eye.z); // relief this deep would smear into threads where it is seen edgewise
     if (deep > 0.0004 && eye.z > 0.03) {
-      vec2 slope = eye.xy / max(eye.z, 0.10) * deep / span.xy; float steps = mix(22.0, 9.0, eye.z), layerH = 1.0 / steps, h = 1.0, was = 1.0, seen = textureGrad(uColour, vec3(uv + a, l), dx, dy).a, before = seen;
+      float edge = span.z > 0.1 ? 0.45 : 0.10; vec2 slope = eye.xy / max(eye.z, edge) * deep / span.xy; float steps = mix(22.0, 9.0, eye.z), layerH = 1.0 / steps, h = 1.0, was = 1.0, seen = textureGrad(uColour, vec3(uv + a, l), dx, dy).a, before = seen;
       for (int i = 0; i < 22 && seen < h; i++) { was = h; before = seen; h -= layerH; seen = textureGrad(uColour, vec3(uv + a + slope * (1.0 - h), l), dx, dy).a; }
       float k = was == h ? 0.0 : (was - before) / max((was - before) + (seen - h), 1e-4); h = mix(was, h, clamp(k, 0.0, 1.0));
       s.shift = slope * (1.0 - h) * span.xy; uv += slope * (1.0 - h);
       if (sun.z > 0.02) {
         // Walk towards the sun over the relief; anything higher on the way casts a shadow here.
-        vec2 to = sun.xy / max(sun.z, 0.08) * deep / span.xy; float block = 0.0;
+        vec2 to = sun.xy / max(sun.z, span.z > 0.1 ? 0.30 : 0.08) * deep / span.xy; float block = 0.0;
         for (int i = 1; i <= 8; i++) { float t = float(i) / 8.0; t *= t; block = max(block, (textureGrad(uColour, vec3(uv + a + to * t * (1.0 - h), l), dx, dy).a - (h + t * (1.0 - h))) * 7.0 * (1.2 - t)); }
         s.lit = 1.0 - clamp(block, 0.0, 1.0) * (1.0 - smoothstep(10.0, 28.0, away));
       }

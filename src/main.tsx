@@ -4,6 +4,7 @@ import { App } from './App';
 import { BikeProvider } from './bike/BikeContext';
 import { useSettings } from './game/settings';
 import { DEFAULT_RIDER } from './sim/physics';
+import { Rescue } from './ui/Rescue';
 import './styles.css';
 
 function Root() {
@@ -13,4 +14,4 @@ function Root() {
   return <BikeProvider rider={rider}><App settings={settings} update={update} /></BikeProvider>;
 }
 
-createRoot(document.getElementById('root')!).render(<Root />);
+createRoot(document.getElementById('root')!).render(<Rescue><Root /></Rescue>);

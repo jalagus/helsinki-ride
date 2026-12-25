@@ -1,8 +1,12 @@
 import { useCallback, useState } from 'react';
-import type { TimeOfDay } from '../world/daylight';
+import { HOURS, type TimeOfDay } from '../world/daylight';
+import { STARTS } from './starts';
 
 export interface Settings {
-  steering: 'road' | 'free';
+  /** Go anywhere, or be led along the roads and pick the turns. */
+  mode: 'free' | 'road';
+  /** Where rides begin. */
+  start: string;
   daylight: TimeOfDay;
   quality: 'low' | 'medium' | 'high' | 'ultra';
   camera: Camera;
@@ -19,14 +23,25 @@ export const CAMERAS = ['behind', 'far', 'saddle', 'side'] as const;
 export type Camera = (typeof CAMERAS)[number];
 export const JERSEYS = ['#1f6feb', '#d43f3a', '#2f9e58', '#f2b632', '#7a4fd0', '#e8e8e4'];
 
-export const DEFAULTS: Settings = { steering: 'road', daylight: 'cycle', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5, sound: 0.7, life: true };
-const KEY = 'settings.v2', OLD = 'settings.v1';
+export const DEFAULTS: Settings = { mode: 'free', start: 'bridge', daylight: 'cycle', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5, sound: 0.7, life: true };
+const KEY = 'settings.v3', OLD = 'settings.v2';
+
+const ONE_OF: Partial<Record<keyof Settings, readonly unknown[]>> = { mode: ['free', 'road'], start: STARTS.map((q) => q.id), daylight: Object.keys(HOURS), quality: ['low', 'medium', 'high', 'ultra'], camera: CAMERAS };
+const WITHIN: Partial<Record<keyof Settings, [number, number]>> = { riderKg: [30, 200], gradeFeel: [0, 1], sound: [0, 1] };
+/** What was stored, without anything this version does not know: a bad value would stop the game from starting. */
+export function checked(stored: unknown): Settings {
+  const out: Settings = { ...DEFAULTS }, from = (stored && typeof stored === 'object' ? stored : {}) as Record<string, unknown>;
+  for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+    const v = from[k], span = WITHIN[k]; if (typeof v !== typeof DEFAULTS[k] || (ONE_OF[k] && !ONE_OF[k].includes(v)) || (span && !((v as number) >= span[0] && (v as number) <= span[1])) || (k === 'jersey' && !/^#[0-9a-f]{6}$/i.test(v as string))) continue;
+    Object.assign(out, { [k]: v });
+  }
+  return out;
+}
 
 export function loadSettings(): Settings {
   try {
-    // Settings saved before the top quality level existed keep everything but the quality.
-    const saved = localStorage.getItem(KEY), old = JSON.parse(localStorage.getItem(OLD) ?? '{}');
-    return { ...DEFAULTS, ...(saved ? JSON.parse(saved) : { ...old, quality: DEFAULTS.quality }) };
+    // Settings from before there were two ways to ride keep everything else.
+    return checked(JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD) ?? '{}'));
   } catch { return DEFAULTS; }
 }
 

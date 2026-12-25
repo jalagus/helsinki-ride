@@ -25,8 +25,32 @@ export function rod(x: number, y: number, z: number, a: Vec, b: Vec, ra: number,
   return long(px - bx * t, py - by * t, pz - bz * t) - (ra + (rb - ra) * t);
 }
 
+/** The numbers of a finished mesh. */
+export interface Shape { pos: Float32Array; nor: Float32Array; idx: Uint32Array }
+/** Shapes made ahead by the worker, by box and size of cells; the same box twice comes in the order it was made. */
+const ahead = new Map<string, Shape[]>();
+let log: [string, Shape][] | null = null;
+/** Keep every shape made while `work` runs. */
+export function record(work: () => void): [string, Shape][] { const l = (log = []); try { work(); } finally { log = null; } return l; }
+export function stock(shapes: [string, Shape][]) { for (const [k, s] of shapes) ahead.set(k, [...(ahead.get(k) ?? []), s]); }
+
+/** A shape from stock, or else made now. */
+export function ready(key: string, make: () => Shape): Shape {
+  const s = ahead.get(key)?.shift() ?? make();
+  log?.push([key, { pos: s.pos.slice(), nor: s.nor.slice(), idx: s.idx.slice() }]);
+  return s;
+}
+
 /** Mesh of the surface inside a box, with cells of `cell` metres. */
 export function sculpt(f: Field, lo: Vec, hi: Vec, cell: number): THREE.BufferGeometry {
+  const s = ready(`${lo}|${hi}|${cell}`, () => shape(f, lo, hi, cell)), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(s.pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(s.nor, 3));
+  g.setIndex(new THREE.BufferAttribute(s.idx, 1));
+  return g;
+}
+
+function shape(f: Field, lo: Vec, hi: Vec, cell: number): Shape {
   const n = [0, 1, 2].map((i) => Math.ceil((hi[i] - lo[i]) / cell) + 2), [nx, ny, nz] = n, B = 6;
   const at = (i: number, j: number, k: number) => (k * ny + j) * nx + i, values = new Float32Array(nx * ny * nz).fill(1);
   const X = (i: number) => lo[0] + (i - 0.5) * cell, Y = (j: number) => lo[1] + (j - 0.5) * cell, Z = (k: number) => lo[2] + (k - 0.5) * cell;
@@ -37,7 +61,12 @@ export function sculpt(f: Field, lo: Vec, hi: Vec, cell: number): THREE.BufferGe
     if (Math.abs(d) < reach) blocks.push([i, j, k]);
     else if (inside) for (let c = k; c < Math.min(nz, k + B); c++) for (let b = j; b < Math.min(ny, j + B); b++) values.fill(-1, at(i, b, c), at(Math.min(nx - 1, i + B - 1), b, c) + 1);
   }
-  for (const [i, j, k] of blocks) for (let c = k; c < Math.min(nz, k + B); c++) for (let b = j; b < Math.min(ny, j + B); b++) for (let a = i; a < Math.min(nx, i + B); a++) values[at(a, b, c)] = f(X(a), Y(b), Z(c));
+  // And there, only in the eighths of it that the surface can reach.
+  const H = B / 2, close = cell * H * 1.7;
+  for (const [i, j, k] of blocks) for (let q = 0; q < 8; q++) {
+    const a0 = i + (q & 1) * H, b0 = j + ((q >> 1) & 1) * H, c0 = k + (q >> 2) * H, d = f(X(a0 + 1), Y(b0 + 1), Z(c0 + 1)), all = Math.abs(d) < close, rest = d < 0 ? -1 : 1;
+    for (let c = c0; c < Math.min(nz, c0 + H); c++) for (let b = b0; b < Math.min(ny, b0 + H); b++) for (let a = a0; a < Math.min(nx, a0 + H); a++) values[at(a, b, c)] = all ? f(X(a), Y(b), Z(c)) : rest;
+  }
 
   const pos: number[] = [], idx: number[] = [], ids = new Int32Array(nx * ny * nz).fill(-1), v = new Float64Array(8);
   for (const [i, j, k] of blocks) for (let c = k; c < Math.min(nz - 1, k + B); c++) for (let b = j; b < Math.min(ny - 1, j + B); b++) for (let a = i; a < Math.min(nx - 1, i + B); a++) {
@@ -67,7 +96,9 @@ export function sculpt(f: Field, lo: Vec, hi: Vec, cell: number): THREE.BufferGe
   for (let q = 0; q < pos.length; q += 3) {
     for (let pass = 0; pass < 2; pass++) {
       const [x, y, z] = [pos[q], pos[q + 1], pos[q + 2]];
-      let gx = f(x + e, y, z) - f(x - e, y, z), gy = f(x, y + e, z) - f(x, y - e, z), gz = f(x, y, z + e) - f(x, y, z - e);
+      // Four corners of a tetrahedron give the slope as well as six sides do.
+      const p = f(x + e, y - e, z - e), q_ = f(x - e, y - e, z + e), r = f(x - e, y + e, z - e), s = f(x + e, y + e, z + e);
+      let gx = (p - q_ - r + s) / 2, gy = (-p - q_ + r + s) / 2, gz = (-p + q_ - r + s) / 2;
       const l = Math.hypot(gx, gy, gz) || 1; gx /= l; gy /= l; gz /= l;
       nor[q] = gx; nor[q + 1] = gy; nor[q + 2] = gz;
       if (pass) break;
@@ -75,9 +106,5 @@ export function sculpt(f: Field, lo: Vec, hi: Vec, cell: number): THREE.BufferGe
       pos[q] -= gx * d; pos[q + 1] -= gy * d; pos[q + 2] -= gz * d;
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setIndex(idx);
-  return g;
+  return { pos: Float32Array.from(pos), nor, idx: Uint32Array.from(idx) };
 }

@@ -82,7 +82,7 @@ describe('the Lauttasaari map', () => {
       expect(s).toBeGreaterThan(b.len - 0.6);
       const [mx, mz] = b.at(b.len / 2, 0);
       expect(terrain.ground(mx, mz) - b.floor(mx, mz)).toBeGreaterThan(2);
-      expect(Math.abs(terrain.ride(mx, mz, terrain.ground(mx, mz)) - terrain.ground(mx, mz))).toBeLessThan(0.2); // a lowered kerb
+      expect(Math.abs(terrain.ride(mx, mz, terrain.ground(mx, mz)) - (terrain.deck(mx, mz) ?? terrain.ground(mx, mz)))).toBeLessThan(0.2); // a lowered kerb
     }
     expect(map.world.edges.some((e) => e.t)).toBe(true);
   });

@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 import shapely
+from scipy import ndimage
 from shapely.geometry import LineString, Point, Polygon
 
 UP, IN = (-0.978, -0.209), (-0.209, 0.978)  # along the avenue towards the church, and across it to the south
@@ -47,7 +48,7 @@ class Rise:
 FRONT = Rise((-503.5, -163.7), (-0.204, 0.979), [(0, 8.49), (3.97, 9.46), (5.26, 9.47), (9.23, 10.44)], (-7.0, 8.4),
              [(0, 3.97, -6.7, 6.15, 9), (5.26, 9.23, -6.7, 6.15, 9), (0, 3.97, 6.2, 7.3, 0), (5.26, 9.23, 6.2, 7.3, 0)])
 # From the courtyard up to the terrace before the hall, between the hall and the bell tower.
-COURT = Rise((-543.5, -162.0), (0.978, 0.209), [(0, 9.14), (2.4, 9.78), (4.79, 9.80), (7.19, 10.43)], (-6.5, 5.3),
+COURT = Rise((-543.5, -162.0), (0.978, 0.209), [(0, 9.14), (2.4, 9.78), (4.79, 9.80), (7.19, 10.43)], (-6.5, 7.5),
              [(0, 2.4, -1.8, 4.9, 6), (4.79, 7.19, -0.9, 5.2, 6), (0, 2.4, -4.1, -1.85, 0), (4.79, 7.19, -3.2, -0.95, 0), (0, 2.4, -6.4, -4.15, 6), (4.79, 7.19, -6.3, -3.25, 6)])
 # From the avenue into the courtyard, past the bell tower.
 YARD = Rise((-532.55, -174.4), UP, [(0, 8.48), (1.2, 8.84), (5.2, 8.88), (6.2, 9.12)], (-4.8, 7.4),
@@ -67,17 +68,32 @@ BED = Polygon([(-526.6, -167.2), (-514, -164.4), (-513.2, -165.2), (-515.4, -165
 # Water with a boulder in it: the outline of its stone rim.
 POOL = [(-564.9, -182.5), (-555.1, -180.7), (-557.2, -170.7), (-566.9, -172.7)]
 PAVER, PLANTS = 4, 11
-GROUND = [(PAVER, COURTYARD), (PAVER, AVENUE), (PLANTS, BED)]
+# The square before the doors of the hall.
+FORECOURT = Polygon([(-530.6, -132.6), (-519, -130.2), (-514.6, -150), (-527, -153)])
+GROUND = [(PAVER, COURTYARD), (PAVER, FORECOURT), (PAVER, AVENUE), (PLANTS, BED)]
 CLEAR = [(-527.9, -165.7, 3)]
 # Low walls of stone in the courtyard; the map calls them fences.
 WALLS = [[(-562.4, -187.9), (-529.05, -181.05)], [(-555.25, -167.0), (-552.1, -180.0)]]
-MAPPED_WALLS = LineString(WALLS[0]).buffer(0.6).union(LineString(WALLS[1]).buffer(0.6)).union(LineString([(-510.51, -164.64), (-512.28, -156.3)]).buffer(0.2))
+# Walls of red granite blocks that hold up the terrace and the lawn beside the avenue, and the low one on its north side. src/world/church.ts builds them.
+TERRACE_WALL = [(-541.34, -171.08), (-515.35, -165.2), (-510.95, -164.2), (-514.14, -150.14)]
+LAWN_WALL = [(-428.48, -122.14), (-416.27, -119.59), (-411.16, -144.37), (-411.29, -144.71), (-428.99, -148.52), (-448.03, -152.43), (-460.9, -154.56), (-495.91, -161.87), (-499.83, -141.87)]
+NORTH_WALL = [(-437.04, -166.14), (-477.94, -174.67), (-486.5, -176.61), (-497.88, -179.12), (-512.2, -182.26), (-506.88, -210.21)]
+GRANITE = [TERRACE_WALL, LAWN_WALL, NORTH_WALL]
+# The upper side of the first two, and how far behind the wall its height is taken from.
+HELD = [(LineString(TERRACE_WALL), Polygon([*TERRACE_WALL, (-520, -149), (-543, -155)]), 3.0),
+        (LineString(LAWN_WALL[3:]), Polygon([*LAWN_WALL[3:], (-499, -130), (-414, -130)]), 2.4)]
+MAPPED_WALLS = LineString(WALLS[0]).buffer(0.6).union(LineString(WALLS[1]).buffer(0.6)).union(LineString([(-510.51, -164.64), (-512.28, -156.3)]).buffer(0.2)).union(
+    shapely.union_all([LineString(g).buffer(0.8) for g in GRANITE])).union(Polygon([(-541.83, -168.98), (-541.95, -168.44), (-516.42, -162.14), (-516.3, -162.65)]).buffer(0.2))
 # The handrail between the wide stairs and their ramp.
 RAIL = [(-509.57, -164.97), (-511.45, -155.96)]
-BLOCK = [[list(p) for p in line] for line in [[*POOL, POOL[0]], *WALLS]]
-LEVEL = [(COURTYARD.buffer(2), 10.48), (Point(-544, -171.5).buffer(5), 9.12)]
+BLOCK = [[list(p) for p in line] for line in [[*POOL, POOL[0]], *WALLS, *GRANITE, [(-541.7, -168.8), (-516.36, -162.4)], [(-512.9, -164.6), (-516.1, -150.6)]]]
+# The survey has a hollow along the north wall of the hall: the paving goes on level right up to it, and a little way in under the house.
+UP_TO_HALL = [(Polygon([(-570, -186), (-540, -180), (-543, -168), (-543.6, -154), (-562, -158.4), (-577, -154)]), 9.08), (Polygon([(-536.4, -164), (-513, -163), (-516, -150), (-527, -150), (-537.8, -152.6)]), 10.43), (Polygon([(-533, -132), (-518.4, -129), (-514, -151), (-530, -154.4)]), 10.43)]
+# The avenue runs level along the foot of the terrace wall; the survey is blurred there.
+FOOT = Polygon([(-532.6, -169.1), (-510.6, -164.1), (-508.6, -164.5), (-509.4, -170.6), (-531.4, -175.4)])
+LEVEL = [(COURTYARD.buffer(2), 10.48), (FORECOURT.buffer(3), 10.48), (Point(-544, -171.5).buffer(5), 9.12)]
 # Where the ground follows the survey metre by metre instead of the coarse grid.
-AREA = COURTYARD.union(AVENUE).union(LineString([(-589, -169), (-598.4, -126)]).buffer(2)).buffer(1)
+AREA = COURTYARD.union(FORECOURT).union(AVENUE).union(LineString([(-589, -169), (-598.4, -126)]).buffer(2)).buffer(1)
 
 def shape(real, base, H, i, j, half):
     """Lay the ground of the churchyard on the survey and the profiles of its stairs."""
@@ -91,7 +107,36 @@ def shape(real, base, H, i, j, half):
     # The survey caught the foot of the hall and of the bell tower: the paving there is level.
     for area, top in LEVEL:
         h = np.where(shapely.contains_xy(area, x, z), np.minimum(h, top), h)
+    for area, low in UP_TO_HALL:
+        h = np.where(shapely.contains_xy(area, x, z), np.maximum(h, low), h)
+    h = np.where(shapely.contains_xy(FOOT, x, z), np.clip(h, 8.4, 8.47), h)
     for r in RISES:
         w, y = r.weigh(x, z)
         h += (y - h) * w
     H[cut] = h
+    for held in HELD:
+        hold(H, *held, half)
+
+
+def hold(H, wall, upper, back, half):
+    """A sheer step in the ground along a wall. All of it lies behind the wall's face, where a strip of soil drawn on the wall covers it."""
+    x0, z0, x1, z1 = (int(math.floor(v)) + half for v in wall.buffer(6).bounds)
+    cut = np.s_[z0:z1 + 1, x0:x1 + 1]
+    j, i = np.mgrid[cut]
+    p = shapely.points((i - half).astype(float), (j - half).astype(float))
+    s = shapely.line_locate_point(wall, p)
+    q = shapely.get_coordinates(shapely.line_interpolate_point(wall, s)).reshape(*s.shape, 2)
+    n = np.stack([i - half, j - half], -1) - q
+    d = np.hypot(n[..., 0], n[..., 1])
+    side = np.where(shapely.contains_xy(upper, i - half, j - half), 1.0, -1.0)
+    n = n / np.maximum(d, 1e-6)[..., None] * side[..., None]
+    d = d * side
+    old = H[cut].copy()
+
+    def at(far):
+        """The ground that far on the upper side of the nearest point of the wall."""
+        a, b = q[..., 0] + n[..., 0] * far + half - x0, q[..., 1] + n[..., 1] * far + half - z0
+        return ndimage.map_coordinates(old, [b, a], order=1, mode="nearest")
+
+    mid = (s > 0.05) & (s < wall.length - 0.05)
+    H[cut] = np.where(mid & (d > 0.95) & (d < back), at(back), np.where(mid & (d > -1.8) & (d <= 0.95), at(-1.8), old))

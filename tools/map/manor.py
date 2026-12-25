@@ -5,7 +5,7 @@ Same parts as in lauttis.py. Positions are from OpenStreetMap, the city's survey
 
 import math
 
-from shapely.geometry import LineString, MultiPoint, Polygon
+from shapely.geometry import LineString, Polygon
 
 HOUSE = [(-9.8, -213.8), (-24.2, -197.3), (-22.4, -195.7), (-24.7, -193.1), (-16.8, -186.4), (-14.6, -189.0), (-13.3, -187.8), (1.0, -204.2)]
 # Foot, top, width, number of steps: to the terrace, from the garden to the yard, the gate on Otavantie, and the red villa's gate.

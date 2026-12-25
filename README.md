@@ -19,16 +19,22 @@ see are generated in code, and so is every sound; there are no asset files.
 
 Pick a starting place, or a sight from the map, and pedal. Without a trainer the keyboard does it.
 
+There are two ways to ride. In a **free ride** you steer yourself and can go anywhere: streets, paths, parks
+and shores. With **follow roads** the bike keeps to the road and you choose the turns. Switch at any time.
+
 | Keyboard | Ride controller | |
 |---|---|---|
 | W or ↑, Shift | pedals | Pedal, sprint |
 | Q | | Keep pedalling |
-| A / D or ← / → | left / right | Choose the next turn, or steer in free steering |
-| S or ↓ | down | Brake |
+| A / D or ← / → | left / right | Steer, or choose the next turn when following roads |
+| S or ↓ | down | Brake; hold at a standstill to back up in a free ride |
 | X | B | Turn back |
-| F | Y | Follow roads or steer freely |
-| C | Z or up | Camera |
+| F | Y | Free ride or follow roads |
+| R | | Back to the nearest road |
+| Drag the mouse | | Look around |
+| C | up | Camera |
 | E | power-up | Get off the bike, or back on |
+| L | Z | Helmet lamp on or off; it also comes on by itself at dusk |
 | M | | Map and sights; click to move there |
 | Esc or P | A | Pause |
 
@@ -44,11 +50,15 @@ Sound, traffic and people can be turned down or off in Settings.
 
 ```bash
 uv run tools/map/fetch.py   # download the open data into tools/map/cache
-uv run tools/map/build.py   # write public/map (about 2 min)
+uv run tools/map/build.py   # write public/map (about 5 min)
 ```
 
 `tools/map/area.py` sets the area. Sources: City of Helsinki open data
-(building, tree and street registers, 2021 elevation model; CC BY 4.0) and
+(building, tree, street and habitat registers, 2021 elevation model; CC BY 4.0),
+[HSY](https://www.hsy.fi/) (Helsinki region canopy cover dataset 2024; CC BY 4.0),
+[Natural Resources Institute Finland, Luke](https://kartta.luke.fi/) (multi-source
+national forest inventory 2023, made with the National Land Survey's topographic
+database; CC BY 4.0) and
 © OpenStreetMap contributors (ODbL). Keep both credits if this is published.
 Facade and roof materials of older buildings come from the Helsinki City Museum's
 Lauttasaari building survey (2001–2002).
@@ -57,9 +67,11 @@ Known simplifications: building heights are estimated from floor counts and
 volume, and the ground is as it was measured in 2021, which leaves an odd mound
 by the metro station. Works of art are impressions of the originals, not copies.
 
-Facts about the sights come from the city's
+Each fact about a sight has its source beside it in `src/game/sights.ts`: mostly
+the city's
 [Lauttasaari brochure](https://www.hel.fi/static/ymk/esitteet/lauttasaari-en.pdf),
-[HAM Helsinki Art Museum](https://www.hamhelsinki.fi/en/) and Finnish Wikipedia.
+the city museum's survey of buildings,
+[HAM Helsinki Art Museum](https://www.hamhelsinki.fi/en/) and Wikipedia.
 
 ## What the game builds on
 

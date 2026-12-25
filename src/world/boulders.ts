@@ -1,8 +1,10 @@
 // Loose boulders: along the shore, on the rocks and in the woods.
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { brookStones } from './brook';
 import type { World } from './data';
 import { SURFACES, WATER } from './surfaces';
+import { SeaBed } from './seabed';
 import type { Terrain } from './terrain';
 
 /** Where the middle stands, half its size across, a turn, and which shape. */
@@ -52,7 +54,7 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
     const y = terrain.ground(x, z);
     let up = 0, a = 0;
     for (let q = 0; q < 6; q++) { const b = q * 1.047, d = terrain.surface(x + Math.cos(b) * 2.6, z + Math.sin(b) * 2.6) === ROCK ? terrain.ground(x + Math.cos(b) * 2.6, z + Math.sin(b) * 2.6) - y : 0; if (d > up) { up = d; a = b; } }
-    if (up < (hill ? 0.95 : 1.15) || rand() > (up - 0.8) * 0.8 || !wild(x, z, 2)) continue;
+    if (up < (hill ? 0.75 : 0.95) || rand() > (up - 0.6) * 0.8 || !wild(x, z, 2)) continue;
     const place = `${Math.floor(x / 6)},${Math.floor(z / 6)}`;
     if (heaps.has(place)) continue;
     heaps.add(place);
@@ -70,7 +72,14 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
     const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 1.5);
     for (let k = 0; k <= n; k++) for (const [u, w] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) taken.add(key(ax + ((bx - ax) * k) / n + u, az + ((bz - az) * k) / n + w));
   }
-  return out.filter((b) => !taken.has(key(b.x, b.z)));
+  return [...brookStones(world), ...out.filter((b) => !taken.has(key(b.x, b.z)) && lowest(terrain, b).drop < 0.7 * b.r + 0.12)];
+}
+
+/** The lowest ground under a stone, and how far that is below its middle. On a slope it sinks in until its lower side touches. */
+function lowest(terrain: Terrain, b: Pick<Boulder, 'x' | 'z' | 'r'>): { y: number; drop: number } {
+  const y = terrain.ground(b.x, b.z); let low = y;
+  if (terrain.surface(b.x, b.z) !== WATER) for (let k = 0; k < 8; k++) { const x = b.x + Math.cos(k * 0.785) * b.r * 0.6, z = b.z + Math.sin(k * 0.785) * b.r * 0.6; if (terrain.surface(x, z) !== WATER) low = Math.min(low, terrain.ground(x, z)); }
+  return { y: low, drop: y - low };
 }
 
 /** A ball cut by planes and roughened: split faces with worn edges. One metre in radius. */
@@ -118,7 +127,7 @@ export class Boulders {
     for (const [k, l] of cells) {
       const [i, j, shape] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(shapes[shape], material, l.length);
       l.forEach((b, n) => {
-        const low = terrain.surface(b.x, b.z) === WATER ? -0.15 : terrain.ground(b.x, b.z), wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1));
+        const low = terrain.surface(b.x, b.z) === WATER ? Math.max(-0.6, SeaBed.of(terrain)?.at(b.x, b.z)?.y ?? -0.15) : lowest(terrain, b).y, wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1));
         mesh.setMatrixAt(n, m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)));
       });
       const grey = new THREE.Color();

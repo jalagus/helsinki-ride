@@ -1,69 +1,93 @@
 // Street furniture, fences, piers and moored boats.
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { World } from './data';
 import { bar, post } from './ground';
-import type { Terrain } from './terrain';
+import { fences, hang } from './hung';
+import { plant } from './obstacles';
+import { playthings } from './playground';
+import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wood, ZINC } from './propKit';
+import { plates, poles } from './signs';
+import { SOLID, WATER } from './surfaces';
+import { inRing, type Terrain } from './terrain';
 
-const paint = (g: THREE.BufferGeometry, colour: string) => {
-  const c = new THREE.Color(colour), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) c.toArray(a, i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  return g;
-};
-const block = (w: number, h: number, d: number, x: number, y: number, z: number, c: string) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), c);
-
-const rod = (points: number[][], r: number, c: string, sides = 10) =>
-  paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', 0.2), Math.max(2, points.length * 4), r, sides), c);
-const turned = (profile: number[][], c: string, x = 0, z = 0, sides = 20) => paint(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), sides).translate(x, 0, z), c);
-/** A box with softened edges. */
-const soft = (w: number, h: number, d: number, x: number, y: number, z: number, c: string, r = 0.012) => paint(new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)).translate(x, y, z), c);
-const join = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts.map((g) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; }))!;
+const ring = (n: number, r: number, f: (x: number, z: number) => THREE.BufferGeometry, turn = 0) => Array.from({ length: n }, (_, k) => { const a = turn + (k / n) * Math.PI * 2; return f(Math.cos(a) * r, Math.sin(a) * r); });
 
 /** Models face +z. */
 function lamp() {
   return join([
-    turned([[0.001, 0], [0.16, 0], [0.16, 0.03], [0.092, 0.05], [0.090, 1.0], [0.072, 1.06], [0.045, 5.9], [0.045, 6.1]], '#7b8184'),
-    soft(0.085, 0.34, 0.02, 0, 0.62, 0.086, '#6a7073', 0.008),
-    rod([[0, 6.0, 0], [0, 6.28, 0.05], [0, 6.38, 0.28], [0, 6.42, 0.72]], 0.027, '#7b8184'),
-    soft(0.27, 0.055, 0.62, 0, 6.43, 0.98, '#4d5356', 0.026), ...[-2, -1, 0, 1, 2].map((k) => soft(0.012, 0.03, 0.30, k * 0.04, 6.465, 0.92, '#43484b', 0.004)),
+    // A flange bolted down, the wide foot with its door and lock, and the shaft with a weld where it narrows.
+    soft(0.34, 0.022, 0.34, 0, 0.011, 0, ZINC, 0.01), ...ring(4, 0.19, (x, z) => disc(0.017, 0.03, x, 0.034, z, 'y', BOLT, 6), Math.PI / 4), ...ring(4, 0.19, (x, z) => disc(0.008, 0.06, x, 0.05, z, 'y', BOLT, 6), Math.PI / 4),
+    turned([[0.105, 0.02], [0.092, 0.045], [0.088, 1.16], [0.092, 1.17], [0.090, 1.19], [0.062, 1.25], [0.043, 5.9], [0.043, 6.02]], ZINC),
+    soft(0.088, 0.36, 0.018, 0, 0.66, 0.082, painted('#777e81'), 0.008), disc(0.011, 0.008, 0, 0.79, 0.093, 'z', BOLT, 10), disc(0.011, 0.008, 0, 0.53, 0.093, 'z', BOLT, 10),
+    // A number plate held by two bands.
+    soft(0.07, 0.11, 0.004, 0, 2.05, 0.066, plastic('#d8c23a'), 0.002), ...[2.01, 2.09].map((y) => turned([[0.0585, y - 0.006], [0.0585, y + 0.006]], BOLT)),
+    turned([[0.043, 5.96], [0.050, 5.97], [0.050, 6.10], [0.034, 6.12]], ZINC), rod([[0, 6.05, 0], [0, 6.26, 0.04], [0, 6.36, 0.22], [0, 6.415, 0.70]], 0.026, ZINC, 10, 0.5),
+    // The head: a flat casting with fins, a glass below and a hinge.
+    soft(0.10, 0.075, 0.16, 0, 6.43, 0.70, painted('#4c5255'), 0.02), soft(0.28, 0.045, 0.56, 0, 6.445, 1.02, painted('#4c5255'), 0.022), ...[-3, -2, -1, 0, 1, 2, 3].map((k) => soft(0.010, 0.034, 0.30, k * 0.034, 6.478, 0.96, painted('#474d50'), 0.004)), disc(0.02, 0.03, 0, 6.475, 1.2, 'y', DARK, 12),
   ]);
 }
-const lens = () => join([soft(0.20, 0.014, 0.40, 0, 6.399, 1.02, '#ffffff', 0.006)]);
+/** The same from afar, with a fiftieth of the triangles. */
+const farLamp = () => join([turned([[0.09, 0], [0.088, 1.17], [0.062, 1.25], [0.043, 6.3]], ZINC, 0, 0, 5), dress(new THREE.BoxGeometry(0.05, 0.05, 0.76).translate(0, 6.38, 0.36), ZINC), dress(new THREE.BoxGeometry(0.28, 0.055, 0.56).translate(0, 6.45, 1.02), painted('#4c5255'))]);
+const lens = () => join([soft(0.21, 0.014, 0.40, 0, 6.42, 1.04, plastic('#ffffff'), 0.006)]);
+/** A lamp that hangs from a wire at height 0: a clamp, a short stem and a flat bowl; and the post that holds a wire where there is no wall. */
+const hanging = () => join([soft(0.16, 0.05, 0.05, 0, 0, 0, ZINC, 0.01), rod([[0, 0, 0], [0, -0.2, 0]], 0.016, ZINC, 8), turned([[0.001, -0.16], [0.06, -0.17], [0.15, -0.21], [0.24, -0.29], [0.262, -0.35], [0.25, -0.365], [0.20, -0.36]], painted('#4c5255'), 0, 0, 24), turned([[0.268, -0.335], [0.268, -0.36]], ZINC, 0, 0, 24)]);
+const bowl = () => join([turned([[0.225, -0.355], [0.19, -0.40], [0.10, -0.43], [0.001, -0.44]], plastic('#ffffff'), 0, 0, 20)]);
+const mast = () => join([turned([[0.19, 0], [0.19, 0.025], [0.105, 0.03], [0.10, 1.2], [0.095, 1.22], [0.085, 1.24], [0.058, 8.45], [0.03, 8.5], [0.001, 8.51]], ZINC, 0, 0, 16), soft(0.10, 0.36, 0.018, 0, 0.7, 0.096, painted('#777e81'), 0.008), turned([[0.075, 8.14], [0.075, 8.26]], BOLT, 0, 0, 16), disc(0.03, 0.05, 0, 8.2, 0.085, 'z', BOLT, 10)]);
 function bench() {
-  const wood = ['#96714c', '#8c6844', '#9d7853', '#906c48', '#997350'];
+  const tint = ['#96714c', '#8c6844', '#a07b56', '#8f6b47', '#997350'].map((c) => wood(c)), iron = painted('#25292b', 0.5), X = [-0.72, 0.72];
+  const seat = [0, 1, 2, 3].map((k) => [0.452 - 0.006 * k, 0.16 - k * 0.106]), back = [0, 1, 2].map((k) => [0.60 + k * 0.106, -0.245 - k * 0.028]);
   return join([
-    ...[0, 1, 2, 3].map((k) => soft(1.85, 0.036, 0.092, 0, 0.45 - 0.006 * k, 0.16 - k * 0.106, wood[k])),
-    ...[0, 1, 2].map((k) => soft(1.85, 0.092, 0.034, 0, 0.60 + k * 0.106, -0.245 - k * 0.028, wood[k + 1])),
-    ...[-0.72, 0.72].flatMap((x) => [rod([[x, 0, 0.17], [x, 0.40, 0.19], [x, 0.42, -0.16], [x, 0.88, -0.32]], 0.022, '#2d3133'), rod([[x, 0, -0.30], [x, 0.40, -0.18]], 0.022, '#2d3133'), rod([[x, 0.44, 0.17], [x, 0.66, 0.14], [x, 0.67, -0.24]], 0.017, '#2d3133')]),
+    ...seat.map(([y, z], k) => soft(1.85, 0.038, 0.090, 0, y, z, tint[k], 0.009)), ...back.map(([y, z], k) => soft(1.85, 0.090, 0.034, 0, y, z, tint[(k + 2) % 5], 0.009)),
+    ...X.flatMap((x) => [
+      // Flat bar bent into leg, seat and back; coach bolts through every slat.
+      rod([[x, 0.01, 0.20], [x, 0.38, 0.17], [x, 0.424, 0.12], [x, 0.405, -0.17], [x, 0.52, -0.245], [x, 0.90, -0.335]], 0.020, iron), rod([[x, 0.01, -0.36], [x, 0.24, -0.24], [x, 0.41, -0.16]], 0.020, iron), rod([[x, 0.43, 0.16], [x, 0.62, 0.175], [x, 0.665, 0.12], [x, 0.655, -0.12], [x, 0.63, -0.265]], 0.016, iron), soft(0.05, 0.022, 0.34, x, 0.672, -0.04, tint[1]),
+      ...[0.20, -0.36].map((z) => soft(0.09, 0.012, 0.12, x, 0.008, z, iron)), ...seat.map(([y, z]) => disc(0.011, 0.006, x, y + 0.021, z, 'y', BOLT)), ...back.map(([y, z]) => disc(0.011, 0.006, x, y, z + 0.02, 'z', BOLT)),
+    ]),
+    rod([[-0.72, 0.20, -0.21], [0.72, 0.20, -0.21]], 0.010, iron),
   ]);
 }
 function bin() {
-  const g = '#2f5a45';
-  return join([turned([[0.001, 0.14], [0.19, 0.14], [0.20, 0.16], [0.225, 0.86], [0.235, 0.87], [0.235, 0.90], [0.21, 0.90], [0.19, 0.62]], g, 0, 0, 28), turned([[0.001, 1.10], [0.10, 1.09], [0.20, 1.05], [0.245, 1.0], [0.24, 0.985], [0.001, 1.0]], '#27332d', 0, 0, 28),
-    ...[0, 1, 2].map((k) => rod([[Math.cos(k * 2.09) * 0.215, 0.86, Math.sin(k * 2.09) * 0.215], [Math.cos(k * 2.09) * 0.22, 1.01, Math.sin(k * 2.09) * 0.22]], 0.010, '#27332d', 6)), rod([[0, 0, -0.26], [0, 0.95, -0.26]], 0.028, '#5d6366'), turned([[0.215, 0.70], [0.224, 0.70], [0.228, 0.76], [0.219, 0.76]], '#d8d3c4', 0, 0, 28)]);
+  const g = painted('#2f5a45'), lid = painted('#27332d'), ribs = ring(12, 0.206, (x, z) => rod([[x, 0.18, z], [x * 1.115, 0.84, z * 1.115]], 0.007, g, 5));
+  return join([turned([[0.001, 0.14], [0.19, 0.14], [0.20, 0.16], [0.225, 0.86], [0.238, 0.868], [0.240, 0.886], [0.234, 0.90], [0.212, 0.90]], g, 0, 0, 28), ...ribs, turned([[0.19, 0.60], [0.206, 0.88], [0.236, 0.906], [0.244, 0.87], [0.236, 0.84]], plastic('#101214', 0.28), 0, 0, 28),
+    turned([[0.001, 1.125], [0.10, 1.115], [0.19, 1.08], [0.250, 1.02], [0.254, 1.0], [0.245, 0.995], [0.15, 1.03], [0.001, 1.045]], lid, 0, 0, 28), ...ring(3, 0.215, (x, z) => rod([[x, 0.86, z], [x * 1.03, 1.02, z * 1.03]], 0.010, lid, 6)),
+    rod([[0, 0, -0.272], [0, 1.06, -0.272]], 0.030, ZINC, 12), turned([[0.001, 1.065], [0.028, 1.06], [0.031, 1.045]], RUBBER, 0, -0.272, 12), ...[0.32, 0.74].map((y) => soft(0.075, 0.035, 0.09, 0, y, -0.245, ZINC, 0.006)), ...[0.32, 0.74].map((y) => disc(0.010, 0.09, 0, y, -0.272, 'x', BOLT, 6)),
+    turned([[0.217, 0.69], [0.226, 0.69], [0.231, 0.77], [0.222, 0.77]], plastic('#d8d3c4'), 0, 0, 28), soft(0.12, 0.10, 0.02, 0, 1.0, 0.245, ZINC, 0.006), disc(0.008, 0.024, 0, 0.55, 0.222, 'z', BOLT, 8)]);
 }
 function shelter() {
-  const steel = '#3b4144', x0 = 1.95;
-  const roof = new THREE.CylinderGeometry(6, 6, 4.3, 24, 1, true, -0.15, 0.30).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate(0, -3.46, 0);
+  const steel = painted('#363c3f'), x0 = 1.95, white = plastic('#eeede7', 0.35), ink = plastic('#2b2f33'), blue = plastic('#1d63b0', 0.35);
+  const roof = new THREE.CylinderGeometry(6, 6, 4.3, 24, 1, true, -0.15, 0.30).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate(0, -3.46, 0), tints = ['#2f6fb5', '#5b9a4b', '#d08a2a', '#8c3a62', '#2f6fb5', '#5a5f63'];
   return join([
-    paint(roof.clone(), '#565d60'), paint(roof.translate(0, -0.06, 0), '#c9cccb'),
-    ...[-0.88, 0.88].map((z) => soft(4.34, 0.10, 0.05, 0, 2.46, z, steel)), ...[-2.15, 2.15].map((x) => soft(0.05, 0.10, 1.8, x, 2.49, 0, steel)),
-    ...[-x0, 0, x0].map((x) => soft(0.07, 2.46, 0.07, x, 1.23, -0.72, steel)), ...[-x0, x0].map((x) => soft(0.07, 2.46, 0.07, x, 1.23, 0.55, steel)),
+    dress(roof.clone(), painted('#565d60')), dress(roof.translate(0, -0.06, 0), plastic('#c9cccb')),
+    ...[-0.88, 0.88].map((z) => soft(4.34, 0.10, 0.05, 0, 2.46, z, steel)), ...[-2.15, 2.15].map((x) => soft(0.05, 0.10, 1.8, x, 2.49, 0, steel)), ...[-1.95, 0, 1.95].map((x) => soft(0.05, 0.07, 1.72, x, 2.45, 0, steel)),
+    // A gutter along the back with its pipe, and a strip light under the roof.
+    rod([[-2.15, 2.44, -0.95], [2.15, 2.44, -0.95]], 0.04, ZINC, 10), rod([[2.02, 2.42, -0.95], [2.02, 2.25, -0.80], [2.02, 0.06, -0.80]], 0.028, ZINC, 10), soft(1.5, 0.04, 0.10, 0, 2.40, 0.3, plastic('#e9ebe8', 0.3)),
+    ...[-x0, 0, x0].map((x) => soft(0.07, 2.44, 0.07, x, 1.22, -0.72, steel)), ...[-x0, x0].map((x) => soft(0.07, 2.44, 0.07, x, 1.22, 0.55, steel)), ...[[-x0, -0.72], [0, -0.72], [x0, -0.72], [-x0, 0.55], [x0, 0.55]].flatMap(([x, z]) => [soft(0.17, 0.014, 0.17, x, 0.008, z, steel, 0.004), ...ring(4, 0.085, (u, v) => disc(0.011, 0.02, x + u, 0.022, z + v, 'y', BOLT, 6), 0.78)]),
     ...[0.22, 2.14].flatMap((y) => [soft(3.9, 0.04, 0.045, 0, y, -0.72, steel), soft(0.045, 0.04, 1.27, -x0, y, -0.085, steel), soft(0.045, 0.04, 1.27, x0, y, -0.085, steel)]),
-    ...[0, 1, 2].map((k) => soft(2.3, 0.035, 0.10, -0.6, 0.48, -0.36 - k * 0.115, '#93704c')), ...[-1.5, 0.3].map((x) => rod([[x, 0, -0.45], [x, 0.46, -0.45]], 0.025, steel)),
-    // Timetable, and the stop's own sign on its post.
-    soft(0.62, 0.92, 0.04, 1.25, 1.45, -0.67, '#f0efe9'), soft(0.52, 0.10, 0.045, 1.25, 1.82, -0.668, '#1d63b0'), ...[0, 1, 2, 3, 4, 5].map((k) => soft(0.50, 0.022, 0.045, 1.25, 1.66 - k * 0.09, -0.668, '#a3a7a6', 0.004)),
-    rod([[2.75, 0, 0.75], [2.75, 2.95, 0.75]], 0.03, '#8b9092'), soft(0.46, 0.52, 0.035, 2.75, 2.70, 0.79, '#1d63b0', 0.015), soft(0.38, 0.24, 0.037, 2.75, 2.76, 0.792, '#f3f2ec', 0.01), soft(0.27, 0.10, 0.039, 2.75, 2.76, 0.794, '#22282b', 0.02), soft(0.46, 0.14, 0.036, 2.75, 2.34, 0.79, '#f2c230', 0.01),
+    // Clamps that hold the panes.
+    ...[0.5, 1.85].flatMap((y) => [-x0 + 0.05, -0.05, 0.05, x0 - 0.05].map((x) => soft(0.05, 0.06, 0.035, x, y, -0.72, CHROME, 0.006))),
+    ...[0, 1, 2].map((k) => soft(2.3, 0.038, 0.098, -0.6, 0.48, -0.36 - k * 0.115, wood(['#93704c', '#8a6643', '#9b7853'][k]), 0.009)), ...[-1.5, -0.6, 0.3].flatMap((x) => [rod([[x, 0, -0.47], [x, 0.45, -0.47]], 0.025, steel), soft(0.05, 0.03, 0.34, x, 0.452, -0.47, steel), rod([[x, 0.47, -0.32], [x, 0.66, -0.32], [x, 0.67, -0.58], [x, 0.49, -0.60]], 0.012, steel, 6, 0.1)]),
+    // Timetables in a case: a heading, a map of lines and columns of times.
+    soft(0.74, 1.04, 0.05, 1.10, 1.45, -0.675, steel, 0.01), soft(0.68, 0.98, 0.052, 1.10, 1.45, -0.673, white, 0.004), soft(0.62, 0.09, 0.054, 1.10, 1.87, -0.672, blue, 0.002), ...tints.map((c, k) => soft(0.20 + 0.05 * ((k * 7) % 4), 0.012, 0.054, 0.93 + 0.02 * (k % 3), 1.77 - k * 0.032, -0.672, plastic(c), 0.002)), soft(0.16, 0.20, 0.054, 1.30, 1.69, -0.672, plastic('#b9cfa6'), 0.002),
+    ...[0, 1, 2, 3].flatMap((c) => Array.from({ length: 11 }, (_, k) => soft(0.09 + 0.02 * ((k + c) % 3), 0.007, 0.054, 0.87 + c * 0.155, 1.50 - k * 0.045, -0.672, k ? plastic('#8a8e90') : ink, 0.001))),
+    // The stop's own sign on its post: a bus on blue, the number below.
+    rod([[2.75, 0, 0.75], [2.75, 2.98, 0.75]], 0.030, ZINC, 12), turned([[0.001, 3.0], [0.031, 2.985]], RUBBER, 2.75, 0.75, 12), turned([[0.085, 0.03], [0.034, 0.05]], ZINC, 2.75, 0.75, 14), ...[0.79, 0.71].flatMap((z, i) => { const f = i ? -1 : 1; return [soft(0.46, 0.52, 0.02, 2.75, 2.70, z, blue, 0.008), soft(0.34, 0.20, 0.022, 2.75, 2.75, z + 0.001 * f, white, 0.01), soft(0.28, 0.08, 0.024, 2.75, 2.78, z + 0.001 * f, ink, 0.006), ...[-0.095, 0, 0.095].map((x) => soft(0.010, 0.08, 0.025, 2.75 + x, 2.78, z + 0.001 * f, white, 0.001)), ...[-0.10, 0.10].flatMap((x) => [disc(0.034, 0.025, 2.75 + x, 2.645, z, 'z', ink, 16), disc(0.015, 0.027, 2.75 + x, 2.645, z, 'z', white, 12)]), soft(0.46, 0.14, 0.02, 2.75, 2.34, z, plastic('#f2c230', 0.35), 0.006), ...[-0.12, -0.05, 0.05, 0.12].map((x) => soft(0.045, 0.07, 0.022, 2.75 + x, 2.34, z, ink, 0.002))]; }),
   ]);
 }
+const farShelter = () => join([[4.34, 0.1, 1.9, 0, 2.5, 0], [0.07, 2.44, 0.07, -1.95, 1.22, -0.72], [0.07, 2.44, 0.07, 1.95, 1.22, -0.72], [0.07, 2.44, 0.07, 0, 1.22, -0.72], [0.07, 2.44, 0.07, -1.95, 1.22, 0.55], [0.07, 2.44, 0.07, 1.95, 1.22, 0.55], [3.9, 0.04, 0.045, 0, 0.22, -0.72], [3.9, 0.04, 0.045, 0, 2.14, -0.72]].map(([w, h, d, x, y, z]) => dress(new THREE.BoxGeometry(w, h, d).translate(x, y, z), painted('#363c3f')))
+  .concat([dress(new THREE.BoxGeometry(2.3, 0.04, 0.33).translate(-0.6, 0.48, -0.47), wood('#93704c')), dress(new THREE.BoxGeometry(0.68, 0.98, 0.05).translate(1.1, 1.45, -0.67), plastic('#dcdcd6')), dress(new THREE.BoxGeometry(0.46, 0.52, 0.1).translate(2.75, 2.7, 0.75), plastic('#1d63b0')), dress(new THREE.BoxGeometry(0.05, 2.9, 0.05).translate(2.75, 1.45, 0.75), ZINC)]));
 function panes() {
-  return join([[-0.975, -0.72], [0.975, -0.72]].map(([x, z]) => block(1.86, 1.88, 0.010, x, 1.18, z, '#ffffff')).concat([-1.95, 1.95].map((x) => block(0.010, 1.88, 1.2, x, 1.18, -0.085, '#ffffff'))));
+  const pane = (w: number, h: number, d: number, x: number, y: number, z: number) => dress(new THREE.BoxGeometry(w, h, d).translate(x, y, z), plastic('#ffffff'));
+  return join([[-0.975, -0.72], [0.975, -0.72]].map(([x, z]) => pane(1.86, 1.88, 0.010, x, 1.18, z)).concat([-1.95, 1.95].map((x) => pane(0.010, 1.88, 1.2, x, 1.18, -0.085))));
 }
-/** A sailing or motor boat, bow towards +z, waterline at y 0. */
-function boat(sail: boolean) {
-  const L = sail ? 4.1 : 3.3, B = sail ? 1.28 : 1.16, N = 26, M = 9, hull: number[] = [], deck: number[] = [], stripe: number[] = [];
+/** Rows of white marks on the panes, so that nobody walks into them. */
+const marks = () => join([1.05, 1.55].flatMap((y) => [...Array.from({ length: 34 }, (_, k) => soft(0.045, 0.045, 0.013, -1.86 + k * 0.1127, y, -0.72, plastic('#e4e8e6'), 0.001)), ...[-1.95, 1.95].flatMap((x) => Array.from({ length: 10 }, (_, k) => soft(0.013, 0.045, 0.045, x, y, -0.6 + k * 0.113, plastic('#e4e8e6'), 0.001)))]));
+/** A signpost, its foot set in the ground, with bands for plates. */
+const pole = () => join([rod([[0, -0.1, 0], [0, 3.06, 0]], 0.030, ZINC, 12), turned([[0.001, 3.075], [0.028, 3.07], [0.032, 3.05]], RUBBER, 0, 0, 12), turned([[0.075, 0.0], [0.07, 0.018], [0.033, 0.03]], ZINC, 0, 0, 12), ...[2.30, 2.60].map((y) => soft(0.075, 0.03, 0.075, 0, y, 0, ZINC, 0.01))]);
+
+/** A sailing or motor boat, bow towards +z, waterline at y 0; without `fine` as seen from across the harbour. */
+function boat(sail: boolean, trim: string, cloth: string, fine = true) {
+  const L = sail ? 4.1 : 3.3, B = sail ? 1.28 : 1.16, N = fine ? 26 : 9, M = fine ? 9 : 4, hull: number[] = [], deck: number[] = [], stripe: number[] = [], gel = (c: string): Stuff => [c, 0.16, 0, 6], white = plastic('#ecebe6', 0.22), cover: Stuff = [cloth, 0.9, 0, 7], teak = wood('#9b7650', 3), pane = plastic('#141c21', 0.06), rope: Stuff = ['#d6d2c4', 0.9, 0, 7];
   const edge = (t: number) => { const wide = B * Math.min(1, 0.80 + 0.5 * t) * (1 - Math.max(0, (t - 0.42) / 0.58) ** 2.3), top = 0.78 + 0.42 * t ** 2.2; return [Math.max(0.012, wide), top, -L + 2 * L * t]; };
   // From the keel up: round bilge, then a side that flares out towards the bow.
   const at = (t: number, k: number, s: number) => { const [w, h, z] = edge(t), a = k / M, y = -0.42 + (h + 0.42) * a ** 1.35; return [s * w * Math.sin(Math.min(1, a * 1.25) * Math.PI * 0.5) ** (0.75 + 0.6 * t), y, z - (1 - a) * 0.75 * t ** 3 * L * 0.35]; };
@@ -75,17 +99,34 @@ function boat(sail: boolean) {
     quad(deck, ...((s > 0 ? q : q.reverse()) as [number[], number[], number[], number[]]));
   }
   for (const s of [-1, 1]) for (let k = 0; k < M; k++) { const a = at(0, k, s), b = at(0, k + 1, s), q = [[0, a[1], a[2]], [0, b[1], b[2]], b, a]; quad(hull, ...((s > 0 ? q : q.reverse()) as [number[], number[], number[], number[]])); }
-  const shell = (p: number[], c: string) => { const g = mergeVertices(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), 1e-3); g.computeVertexNormals(); return paint(g, c); };
-  const rail = (y: number) => [-1, 1].map((s) => rod(Array.from({ length: 9 }, (_, i) => { const [w, h, z] = edge(0.30 + 0.69 * (i / 8)); return [s * w * 0.94, h + y, z]; }), 0.011, '#c4c8c9', 6));
-  const posts = [-1, 1].flatMap((s) => Array.from({ length: 5 }, (_, i) => { const [w, h, z] = edge(0.32 + 0.15 * i); return rod([[s * w * 0.94, h - 0.05, z], [s * w * 0.94, h + 0.48, z]], 0.010, '#c4c8c9', 6); }));
-  const parts = [shell(hull, '#e9e9e4'), shell(stripe, sail ? '#23395b' : '#7d2a2a'), shell(deck, '#d8d2c2'), ...rail(0.48), ...posts];
+  const shell = (p: number[], c: Stuff) => { const g = mergeVertices(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), 1e-3); g.computeVertexNormals(); return dress(g, c); };
+  const along = (t: number, k: number, up: number) => { const [w, h, z] = edge(t); return [w * k, h + up, z]; }, both = (f: (s: number) => THREE.BufferGeometry[]) => [-1, 1].flatMap(f);
+  const rail = (y: number, r: number, c: Stuff, from = 0.30) => both((s) => [rod(Array.from({ length: 12 }, (_, i) => { const [x, h, z] = along(from + (0.99 - from) * (i / 11), 0.94, y); return [s * x, h, z]; }), r, c, 6)]);
+  const cleat = (x: number, y: number, z: number) => [rod([[x, y + 0.045, z - 0.09], [x, y + 0.045, z + 0.09]], 0.011, CHROME, 6), rod([[x, y, z], [x, y + 0.045, z]], 0.012, CHROME, 6)];
+  if (!fine) {
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: Stuff) => dress(new THREE.BoxGeometry(w, h, d).translate(x, y, z), c), far = [shell(hull, gel('#e6e6e1')), shell(stripe, gel(trim)), shell(deck, ['#d8d2c2', 0.75, 0, 0])];
+    if (sail) far.push(box(1.4, 0.40, 2.6, 0, 1.0, 0.35, white), box(1.42, 0.12, 1.5, 0, 1.03, 0.45, pane), rod([[0, 0.8, 1.0], [0, 11.2, 0.94]], 0.055, ZINC, 5), rod([[0, 2.05, 0.9], [0, 1.96, -2.62]], 0.12, cover, 5), rod([[0, 10.2, 1.18], [0, 1.45, 3.88]], 0.045, cover, 4), rod([[-0.75, 7.2, 0.9], [0.75, 7.2, 0.9]], 0.018, ZINC, 3));
+    else far.push(box(1.7, 0.60, 1.65, 0, 1.1, 0.15, white), box(1.48, 0.50, 1.10, 0, 1.62, -0.05, pane), box(1.74, 0.08, 1.6, 0, 1.91, -0.12, white), box(1.5, 0.4, 0.5, 0, 0.95, -2.4, cover), box(0.4, 0.55, 0.48, 0, 1.12, -3.55, plastic('#1b2023', 0.3)));
+    return join(far);
+  }
+  const parts = [shell(hull, gel('#e6e6e1')), shell(stripe, gel(trim)), shell(deck, ['#d8d2c2', 0.75, 0, 0]), ...rail(0.48, 0.011, CHROME), ...rail(0.25, 0.005, CHROME), ...rail(-0.02, 0.026, sail ? teak : RUBBER, 0.01),
+    ...both((s) => Array.from({ length: 5 }, (_, i) => { const [w, h, z] = along(0.32 + 0.15 * i, 0.94, 0); return rod([[s * w, h - 0.05, z], [s * w, h + 0.48, z]], 0.010, CHROME, 6); })),
+    // Fenders on their lines, cleats, and mooring ropes: two to the pier ahead, one down to a buoy astern.
+    ...both((s) => [0.30, 0.47, 0.62].flatMap((t) => { const [w, h, z] = along(t, 1, 0); return [turned([[0.001, h - 0.68], [0.05, h - 0.66], [0.085, h - 0.58], [0.085, h - 0.24], [0.05, h - 0.17], [0.001, h - 0.15]], plastic(t === 0.47 ? '#e8e6de' : '#26426b', 0.4), s * (w + 0.07), z, 12), rod([[s * (w + 0.07), h - 0.16, z], [s * w * 0.95, h + 0.24, z]], 0.006, rope, 5)]; })),
+    ...both((s) => [...cleat(s * 0.72 * B, 0.76, -L + 0.25), rod([[s * 0.06, 1.17, L * 0.87], [s * 0.45, 0.86, (L * 0.87 + 4.66) / 2], [s * 0.95, 0.79, 4.66]], 0.011, rope, 6, 0.5)]), ...cleat(0, 1.13, L * 0.86), rod([[0.72 * B, 0.81, -L + 0.2], [0.6, 0.45, -L - 0.4], [0.3, -0.12, -L - 1.3]], 0.010, rope, 6, 0.5)];
   if (sail) parts.push(
-    soft(1.45, 0.42, 2.7, 0, 0.98, 0.35, '#ecebe6', 0.16), ...[-1, 1].map((s) => soft(0.02, 0.14, 1.7, s * 0.72, 1.02, 0.35, '#1c262c', 0.05)), soft(1.3, 0.10, 1.5, 0, 0.80, -2.3, '#9b7650', 0.03),
-    rod([[0, 0.8, 1.0], [0, 11.2, 0.94]], 0.055, '#c6cacb'), rod([[0, 1.95, 0.95], [0, 1.88, -2.6]], 0.05, '#c6cacb'), rod([[0, 2.10, 0.85], [0, 2.12, -1.0], [0, 2.00, -2.5]], 0.13, '#27486f'),
-    rod([[0, 11.1, 0.94], [0, 1.15, 4.0]], 0.008, '#a9adae', 5), rod([[0, 11.1, 0.94], [0, 0.9, -4.05]], 0.008, '#a9adae', 5), ...[-1, 1].flatMap((s) => [rod([[0, 11.0, 0.94], [s * 0.75, 7.2, 0.9], [s * 1.18, 0.85, 0.75]], 0.007, '#a9adae', 5), rod([[0, 7.2, 0.96], [s * 0.75, 7.2, 0.9]], 0.018, '#c6cacb', 6)]));
+    soft(1.45, 0.42, 2.7, 0, 0.98, 0.35, white, 0.16), soft(1.2, 0.16, 2.0, 0, 1.17, 0.2, white, 0.07), ...both((s) => [soft(0.03, 0.13, 0.72, s * 0.722, 1.03, 0.85, pane, 0.05), soft(0.03, 0.13, 0.55, s * 0.722, 1.03, 0.02, pane, 0.05), rod([[s * 0.5, 1.21, -0.85], [s * 0.5, 1.29, -0.7], [s * 0.5, 1.29, 1.0], [s * 0.45, 1.2, 1.15]], 0.016, teak, 6)]), soft(0.5, 0.05, 0.5, 0, 1.24, 0.72, pane, 0.02), soft(0.56, 0.03, 0.56, 0, 1.225, 0.72, white, 0.01), soft(0.62, 0.035, 0.7, 0, 1.262, -0.55, teak, 0.01),
+    // The cockpit: benches, a well, tiller, winches.
+    ...both((s) => [soft(0.40, 0.09, 1.7, s * 0.52, 0.87, -2.1, teak, 0.02), soft(0.07, 0.20, 1.9, s * 0.80, 0.93, -2.05, white, 0.03), turned([[0.055, 1.02], [0.040, 1.06], [0.036, 1.12], [0.052, 1.15], [0.001, 1.16]], CHROME, s * 0.80, -1.75, 14)]), soft(0.62, 0.02, 1.7, 0, 0.80, -2.1, teak, 0.005), rod([[0, 0.95, -3.55], [0.04, 1.05, -2.9], [0.10, 1.09, -2.35]], 0.022, wood('#7b4c2c', 3), 8),
+    rod([[0, 0.8, 1.0], [0, 11.2, 0.94]], 0.055, ZINC, 12), rod([[0, 1.95, 0.95], [0, 1.88, -2.6]], 0.05, ZINC, 10), rod([[0, 2.14, 0.90], [0, 2.13, 0.3], [0, 2.09, -0.9], [0, 2.03, -1.9], [0, 1.96, -2.62]], 0.115, cover, 14), ...[0.4, -0.3, -1.0, -1.7, -2.3].map((z) => rod([[-0.10, 2.20 - 0.02 * (0.4 - z), z], [0, 1.90, z + 0.02], [0.10, 2.20 - 0.02 * (0.4 - z), z]], 0.008, rope, 5)),
+    rod([[0, 11.1, 0.94], [0, 1.15, 4.0]], 0.008, CHROME, 5), rod([[0, 10.2, 1.18], [0, 1.45, 3.88]], 0.042, cover, 8), rod([[0, 11.1, 0.94], [0, 0.9, -4.05]], 0.008, CHROME, 5), rod([[0, 11.0, 0.90], [0, 2.0, -2.6]], 0.005, rope, 4), rod([[0, 11.2, 0.94], [0, 11.75, 0.94]], 0.006, CHROME, 4),
+    ...both((s) => [rod([[0, 11.0, 0.94], [s * 0.75, 7.2, 0.9], [s * 1.18, 0.85, 0.75]], 0.007, CHROME, 5, 0), rod([[0, 7.2, 0.96], [s * 0.75, 7.2, 0.9]], 0.018, ZINC, 6)]));
   else parts.push(
-    soft(1.75, 0.62, 1.7, 0, 1.10, 0.15, '#eeede8', 0.18), soft(1.55, 0.50, 1.15, 0, 1.62, -0.05, '#1f2a31', 0.16), soft(1.72, 0.09, 1.6, 0, 1.91, -0.12, '#eeede8', 0.04), soft(1.5, 0.35, 0.45, 0, 0.92, -2.0, '#6b4a36', 0.08),
-    soft(0.42, 0.52, 0.42, 0, 1.12, -3.52, '#22272a', 0.12), soft(0.20, 0.85, 0.22, 0, 0.45, -3.55, '#2c3235', 0.05));
+    soft(1.75, 0.62, 1.7, 0, 1.10, 0.15, white, 0.18), soft(1.52, 0.50, 1.12, 0, 1.62, -0.05, pane, 0.14), ...both((s) => [rod([[s * 0.74, 1.36, 0.56], [s * 0.70, 1.88, 0.36]], 0.028, white, 8), rod([[s * 0.76, 1.36, -0.10], [s * 0.735, 1.88, -0.12]], 0.022, white, 8), rod([[s * 0.76, 1.36, -0.66], [s * 0.735, 1.88, -0.66]], 0.028, white, 8)]), rod([[0, 1.38, 0.585], [0, 1.88, 0.37]], 0.020, white, 8), soft(1.76, 0.08, 1.62, 0, 1.91, -0.12, white, 0.035),
+    ...both((s) => [rod([[s * 0.6, 1.97, 0.5], [s * 0.6, 2.02, 0.3], [s * 0.6, 2.02, -0.6], [s * 0.6, 1.96, -0.75]], 0.012, CHROME, 6)]), disc(0.035, 0.09, 0, 2.0, 0.45, 'y', plastic('#eef0ee'), 12), rod([[-0.5, 1.94, -0.7], [-0.5, 3.1, -0.85]], 0.006, plastic('#eef0ee'), 5), disc(0.045, 0.06, 0.3, 1.2, 1.02, 'z', CHROME, 14),
+    soft(1.55, 0.30, 0.42, 0, 0.92, -2.35, cover, 0.07), soft(1.55, 0.36, 0.10, 0, 1.14, -2.55, cover, 0.05), ...both((s) => [soft(0.42, 0.28, 0.44, s * 0.42, 0.95, -1.15, cover, 0.07), soft(0.42, 0.40, 0.09, s * 0.42, 1.22, -1.36, cover, 0.04)]), soft(1.75, 0.02, 2.0, 0, 0.77, -1.8, teak, 0.005),
+    // The outboard: cowl, a stripe, the leg down into the water.
+    soft(0.42, 0.34, 0.50, 0, 1.24, -3.56, plastic('#1b2023', 0.18), 0.12), soft(0.40, 0.24, 0.44, 0, 1.02, -3.54, plastic('#23292c', 0.25), 0.08), soft(0.426, 0.045, 0.40, 0, 1.19, -3.56, plastic(trim, 0.2), 0.01), soft(0.18, 0.95, 0.20, 0, 0.45, -3.56, plastic('#2c3235'), 0.05), soft(0.30, 0.30, 0.10, 0, 0.75, -3.36, painted('#3a4043'), 0.02));
   return join(parts);
 }
 
@@ -101,8 +142,8 @@ function place(geometry: THREE.BufferGeometry, spots: number[][], material: THRE
 }
 
 /** Instances split into map squares, so only nearby ones are drawn. */
-function scattered(group: THREE.Group, geometry: THREE.BufferGeometry, spots: number[][], material: THREE.Material, y: (x: number, z: number) => number, range: number, list: Chunk[]) {
-  const cells = new Map<string, number[][]>(), size = 200;
+function scattered(group: THREE.Group, geometry: THREE.BufferGeometry, spots: number[][], material: THREE.Material, y: (x: number, z: number) => number, range: number, list: Chunk[], from = 0, size = 200) {
+  const cells = new Map<string, number[][]>();
   for (const s of spots) {
     const k = `${Math.floor(s[0] / size)},${Math.floor(s[1] / size)}`;
     cells.set(k, [...(cells.get(k) ?? []), s]);
@@ -112,76 +153,104 @@ function scattered(group: THREE.Group, geometry: THREE.BufferGeometry, spots: nu
     const mesh = place(geometry, l, material, y);
     mesh.computeBoundingSphere();
     mesh.frustumCulled = true;
-    list.push({ x: (i + 0.5) * size, z: (j + 0.5) * size, range, mesh });
+    list.push({ x: (i + 0.5) * size, z: (j + 0.5) * size, range, from, mesh });
     group.add(mesh);
   }
 }
-interface Chunk { x: number; z: number; range: number; mesh: THREE.Object3D }
+interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE.Object3D }
 
 export class Props {
   readonly group = new THREE.Group();
+  readonly time = { value: 0 };
   private chunks: Chunk[] = [];
 
   private bulbs = new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 });
 
   constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material) {
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, side: THREE.DoubleSide });
-    const glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+    settle(world, terrain);
+    const mat = propMaterial(), glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
-    scattered(this.group, lamp(), world.lamps, mat, y, 700, this.chunks);
+    scattered(this.group, lamp(), world.lamps, mat, y, 75, this.chunks, 0, 50);
+    scattered(this.group, farLamp(), world.lamps, mat, y, 700, this.chunks, 75, 50);
     scattered(this.group, lens(), world.lamps, this.bulbs, y, 700, this.chunks);
+    const hung = hang(world, terrain), head = new Map(hung.map((h) => [`${h.x},${h.z}`, h.y])), at = (x: number, z: number) => head.get(`${x},${z}`)!, spots = hung.map((h) => [h.x, h.z, h.a]);
+    scattered(this.group, hanging(), spots, mat, at, 260, this.chunks, 0, 100); scattered(this.group, bowl(), spots, this.bulbs, at, 700, this.chunks); scattered(this.group, mast(), hung.flatMap((h) => h.poles.map((p) => [...p, h.a])), mat, y, 500, this.chunks, 0, 100);
+    // The wires sag towards the lamp; each is one thin mesh for a square of the map.
+    const wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(rod([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'), 5)); }
+    for (const [k, l] of wires) { const [i, j] = k.split(',').map(Number), mesh = new THREE.Mesh(join(l), mat); mesh.castShadow = false; this.group.add(mesh); this.chunks.push({ x: (i + 0.5) * 100, z: (j + 0.5) * 100, range: 200, from: 0, mesh }); }
     scattered(this.group, panes(), world.shelters, glass, y, 300, this.chunks);
-    scattered(this.group, bench(), world.benches, mat, y, 300, this.chunks);
-    scattered(this.group, bin(), world.bins, mat, y, 300, this.chunks);
-    scattered(this.group, shelter(), world.shelters, mat, y, 700, this.chunks);
+    scattered(this.group, marks(), world.shelters, mat, y, 60, this.chunks, 0, 60);
+    scattered(this.group, bench(), world.benches, mat, y, 130, this.chunks, 0, 60);
+    scattered(this.group, bin(), world.bins, mat, y, 150, this.chunks, 0, 60);
+    scattered(this.group, shelter(), world.shelters, mat, y, 130, this.chunks, 0, 60);
+    scattered(this.group, farShelter(), world.shelters, mat, y, 700, this.chunks, 130, 60);
+    const signs = poles(world, terrain), flat = plates(signs, y, 100);
+    scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
+    for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
+    const solid = [...signs.map((p) => [p.x, p.z, 0.05]), ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
+    for (const k of playthings(terrain)) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
+    // Bins, benches and shelters stop people too.
+    const line = ([x, z, a]: number[], u0: number, v0: number, u1: number, v1: number) => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u0 + s * v0, z - s * u0 + c * v0, x + c * u1 + s * v1, z - s * u1 + c * v1]; };
+    for (const [x, z] of world.bins) solid.push([x, z, 0.2]);
+    plant(world, solid, [...world.benches.map((b) => line(b, -0.9, -0.1, 0.9, -0.1)), ...world.shelters.flatMap((b) => [line(b, -1.95, -0.72, 1.95, -0.72), line(b, -1.95, -0.72, -1.95, 0.55), line(b, 1.95, -0.72, 1.95, 0.55)])]);
     this.barriers(world, terrain, noise);
-    this.piers(world);
-    this.boats(world, terrain, mat);
+    this.piers(world, terrain, mat);
+    this.boats(world, terrain, propMaterial(false, this.time));
   }
 
   /** Street lamps, 0 to 1. */
   light(on: number) { this.bulbs.emissiveIntensity = on * 7; }
 
   update(x: number, z: number) {
-    for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < c.range;
+    for (const c of this.chunks) { const d = Math.hypot(c.x - x, c.z - z); c.mesh.visible = d < c.range && d >= c.from; }
   }
 
   private barriers(world: World, terrain: Terrain, noise: THREE.Texture) {
-    const metal: number[] = [];
-    const solid = { hedge: [] as number[], wall: [] as number[] };
-    for (const b of world.barriers) if (b.k === 'wall') masonry(solid.wall, b.p, Math.min(2.5, b.h ?? 0.7), terrain); else for (let i = 1; i < b.p.length; i++) {
-      const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az);
-      const step = b.k === 'fence' || b.k === 'rail' ? 2.4 : 3, n = Math.max(1, Math.round(len / step));
-      for (let s = 0; s < n; s++) {
-        const at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return [x, terrain.ground(x, z), z]; };
-        const p = at(s / n), q = at((s + 1) / n);
-        if (b.k === 'fence' || b.k === 'rail') {
-          const h = b.k === 'rail' ? 1 : Math.min(2, b.h ?? 1.2);
-          post(metal, p, h); bar(metal, p, q, h, 0.02);
-          if (b.k === 'fence') { bar(metal, p, q, h * 0.15, 0.015); for (let k = 1; k < 8; k++) post(metal, p.map((v, d) => v + ((q[d] - v) * k) / 8), h, 0.008); }
-          else bar(metal, p, q, h * 0.5, 0.015);
-        } else {
-          slab(solid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.60, 0.24);
+    const solid = { hedge: [] as number[], wall: [] as number[] }, SIZE = 100, steel = propMaterial(true), wire = wireMaterial();
+    // Every square keeps its own middle as origin, so that the finest wear has numbers fine enough.
+    interface Square { x: number; z: number; y: number; stuff: Map<Stuff, number[]>; mesh: number[]; along: number[] }
+    const squares = new Map<string, Square>(), squareAt = (x: number, z: number) => { const i = Math.floor(x / SIZE), j = Math.floor(z / SIZE), k = `${i},${j}`; let l = squares.get(k); if (!l) squares.set(k, (l = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, y: 0, stuff: new Map(), mesh: [], along: [] })); return l; };
+    const of = (q: Square, m: Stuff) => { let l = q.stuff.get(m); if (!l) q.stuff.set(m, (l = [])); return l; };
+    const GREY = painted('#4a5054', 0.5), BLACK = painted('#1d2123', 0.45), GREEN = painted('#2c4436', 0.5), BOARD = ['#d9d5c8', '#7b5b41', '#8f8a80', '#a2372b'].map((c) => wood(c, 2)), homes = world.buildings.filter((b) => b.u === 'house').map((b) => b.p[0]);
+    world.barriers.forEach((b, index) => {
+      if (b.k === 'wall') return masonry(solid.wall, b.p, Math.min(2.5, b.h ?? 0.7), terrain);
+      const home = b.k === 'fence' && (b.h ?? 1.2) < 1.8 && homes.some(([x, z]) => b.p.some(([u, v]) => Math.hypot(u - x, v - z) < 22)), kind = b.k === 'fence' ? ((b.h ?? 1.2) >= 1.8 ? 'mesh' : home ? (index % 5 < 3 ? 'boards' : 'bars') : index % 4 === 0 ? 'mesh' : 'bars') : b.k, coat = [GREY, BLACK, GREEN, ZINC][index % 4], board = BOARD[Math.floor(index / 5) % 4]; let gone = 0;
+      for (let i = 1; i < b.p.length; i++) {
+        const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az), step = kind === 'hedge' ? 3 : 2.4, n = Math.max(1, Math.round(len / step));
+        for (let s = 0; s < n; s++) {
+          const mid = squareAt(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n), at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return kind === 'hedge' ? [x, terrain.ground(x, z), z] : [x - mid.x, terrain.ground(x, z), z - mid.z]; };
+          const p = at(s / n), q = at((s + 1) / n), far = Math.hypot(q[0] - p[0], q[2] - p[2]), u = [(q[0] - p[0]) / (far || 1), (q[2] - p[2]) / (far || 1)], between = (t: number) => p.map((v, d) => v + (q[d] - v) * t), last = i === b.p.length - 1 && s === n - 1;
+          const stand = (o: Stuff, h: number, r: number) => { for (const e of last ? [p, q] : [p]) { post(of(mid, o), [e[0], e[1] - 0.2, e[2]], h + 0.2, r); block(of(mid, o), [e[0], e[1] + h, e[2]], u, r * 1.25, r * 1.25, 0, 0.012); } };
+          if (kind === 'hedge') slab(solid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.60, 0.24);
+          else if (kind === 'rail') { stand(ZINC, 1, 0.03); bar(of(mid, ZINC), p, q, 0.98, 0.024); bar(of(mid, ZINC), p, q, 0.5, 0.016); }
+          else if (kind === 'bars') {
+            const h = Math.min(2, b.h ?? 1.2), m = of(mid, coat), many = Math.max(2, Math.round(far / 0.13)); stand(coat, h + 0.04, 0.03); bar(m, p, q, h - 0.03, 0.02); bar(m, p, q, h * 0.13, 0.016);
+            for (let k = 1; k < many; k++) { const c = between(k / many); post(m, [c[0], c[1] + h * 0.13, c[2]], h * 0.87 - 0.03, 0.0075); }
+          } else if (kind === 'mesh') {
+            const h = Math.min(3, Math.max(1.2, b.h ?? 1.3)), c = index % 3 ? GREEN : ZINC; stand(c, h + 0.05, 0.028); for (const y of [0.35, h * 0.62, h - 0.1]) block(of(mid, BOLT), [p[0], p[1] + y, p[2]], u, 0.05, 0.036, 0, 0.03);
+            const g = mid.mesh, a0 = gone, a1 = gone + far; g.push(p[0], p[1] + 0.05, p[2], q[0], q[1] + 0.05, q[2], q[0], q[1] + h, q[2], p[0], p[1] + 0.05, p[2], q[0], q[1] + h, q[2], p[0], p[1] + h, p[2]); mid.along.push(a0, 0, a1, 0, a1, h - 0.05, a0, 0, a1, h - 0.05, a0, h - 0.05); gone = a1;
+          } else {
+            // Boards nailed on two rails, none quite like the next.
+            const h = Math.min(1.5, b.h ?? 1.1), o = of(mid, board), many = Math.max(2, Math.round(far / 0.125)); stand(board, h - 0.06, 0.045); for (const y of [0.24, h - 0.28]) block(o, [p[0], p[1] + y, p[2]], u, far, 0.022, 0, 0.07, q[1] - p[1], 0);
+            for (let k = 0; k < many; k++) { const c = between((k + 0.5) / many), v = Math.sin(k * 7.3 + index * 3.1 + s * 1.7); block(o, [c[0] + -u[1] * 0.034, c[1] + 0.05, c[2] + u[0] * 0.034], [u[0], u[1]], 0.046, 0.010, 0, h - 0.05 + 0.012 * v); }
+          }
         }
       }
+    });
+    const add = (g: THREE.BufferGeometry, m: THREE.Material, q?: Square) => { const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; if (q) mesh.position.set(q.x, 0, q.z); this.group.add(mesh); return mesh; };
+    const flat = (p: number[], kind = 0) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1)); return g; };
+    for (const q of squares.values()) {
+      const list = (mesh: THREE.Object3D, range: number) => this.chunks.push({ x: q.x, z: q.z, range, from: 0, mesh });
+      if (q.stuff.size) list(add(join([...q.stuff].map(([m, p]) => dress(flat(p), m))), steel, q), 420);
+      if (q.mesh.length) { const g = flat(q.mesh); g.setAttribute('uv', new THREE.Float32BufferAttribute(q.along, 2)); const o = add(g, wire, q); o.castShadow = false; list(o, 260); }
     }
-    const add = (p: number[], m: THREE.Material, kind = 0) => {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-      g.computeVertexNormals();
-      if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1));
-      const mesh = new THREE.Mesh(g, m);
-      mesh.castShadow = mesh.receiveShadow = true;
-      this.group.add(mesh);
-    };
-    add(metal, new THREE.MeshStandardMaterial({ color: '#50565a', roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide }));
-    add(solid.hedge, speckled('#1d2c12', noise, 1.3));
-    add(solid.wall, this.stone, 12);
+    add(flat(solid.hedge), speckled('#1d2c12', noise, 1.3));
+    add(flat(solid.wall, 12), this.stone);
   }
 
-  private piers(world: World) {
-    const p: number[] = [];
-    const top = 0.75, bottom = -0.4;
+  private piers(world: World, terrain: Terrain, mat: THREE.Material) {
+    const p: number[] = [], piles: number[][] = [], beams: number[] = [];
+    const top = 0.75, bottom = -0.4, sea = (x: number, z: number) => terrain.surface(x, z) === WATER;
     for (const ring of world.piers) {
       const c = ring.map(([x, z]) => new THREE.Vector2(x, z));
       if (THREE.ShapeUtils.isClockWise(c)) c.reverse();
@@ -189,6 +258,10 @@ export class Props {
       c.forEach((a, i) => {
         const b = c[(i + 1) % c.length];
         p.push(a.x, top, a.y, b.x, top, b.y, b.x, bottom, b.y, a.x, top, a.y, b.x, bottom, b.y, a.x, bottom, a.y);
+        // Piles outside the edge every few metres, and a low kerb of timber along it.
+        const len = a.distanceTo(b), dx = (b.x - a.x) / (len || 1), dz = (b.y - a.y) / (len || 1), out = [dz * 0.16, -dx * 0.16]; if (len < 2.5) return;
+        if (sea(a.x + dx * len * 0.5 + dz * 1.2, a.y + dz * len * 0.5 - dx * 1.2)) block(beams, [a.x - dz * 0.07 + dx * 0.05, top + 0.035, a.y + dx * 0.07 + dz * 0.05], [dx, dz], len - 0.1, 0.05, 0, 0.09, 0, 0);
+        for (let s = 0.6, n = Math.max(1, Math.round((len - 1.2) / 5)), k = 0; k <= n; k++) { const x = a.x + dx * (s + ((len - 1.2) * k) / n) + out[0], z = a.y + dz * (s + ((len - 1.2) * k) / n) + out[1]; if (sea(x, z) && sea(x + dz * 0.8, z - dx * 0.8) && piles.every(([u, v]) => Math.hypot(u - x, v - z) > 1.6)) piles.push([x, z, x * 3 + z]); }
       });
     }
     const g = new THREE.BufferGeometry();
@@ -198,12 +271,15 @@ export class Props {
     const mesh = new THREE.Mesh(g, this.stone);
     mesh.castShadow = mesh.receiveShadow = true;
     this.group.add(mesh);
+    const kerb = new THREE.BufferGeometry(); kerb.setAttribute('position', new THREE.Float32BufferAttribute(beams, 3)); kerb.computeVertexNormals(); const line = new THREE.Mesh(dress(kerb, ['#7d6a53', 0.85, 0, 0]), propMaterial(true)); line.castShadow = line.receiveShadow = true; this.group.add(line);
+    // Wet and weedy at the waterline, with a cap and a ring to tie up to.
+    const wet: Stuff = ['#5b4a38', 0.85, 0, 6]; scattered(this.group, join([turned([[0.115, -1.5], [0.112, 0.35], [0.108, 1.02], [0.09, 1.05]], wet, 0, 0, 14), turned([[0.118, 1.0], [0.120, 1.05], [0.06, 1.10], [0.001, 1.115]], ZINC, 0, 0, 14), dress(new THREE.TorusGeometry(0.05, 0.009, 6, 14).translate(0, 0.70, 0.125), ZINC)]), piles, mat, () => 0, 260, this.chunks, 0, 100);
   }
 
   /** Boats moored side by side along the longer piers. */
   private boats(world: World, terrain: Terrain, mat: THREE.Material) {
-    const kinds: number[][][] = [[], []];
-    const taken: [number, number][] = [];
+    const MAKES: [boolean, string, string][] = [[true, '#23395b', '#27486f'], [true, '#6d2323', '#5a2a2c'], [true, '#2f4a3b', '#d3cbb6'], [false, '#7d2a2a', '#6b4a36'], [false, '#1f3f66', '#33475c'], [false, '#3c4246', '#8a8478']], kinds: number[][][] = MAKES.map(() => []);
+    const taken: [number, number][] = [], decks = world.piers.map((ring) => ({ ring, x0: Math.min(...ring.map((p) => p[0])), x1: Math.max(...ring.map((p) => p[0])), z0: Math.min(...ring.map((p) => p[1])), z1: Math.max(...ring.map((p) => p[1])) }));
     for (const ring of world.piers) ring.forEach(([ax, az], i) => {
       const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az);
       if (len < 24) return;
@@ -212,13 +288,66 @@ export class Props {
         const x = ax + dx * s + dz * side * 4.6, z = az + dz * s - dx * side * 4.6;
         const r = Math.abs(Math.sin(x * 3.1 + z * 7.7));
         if (r < 0.3 || terrain.surface(x, z) !== 255 || terrain.surface(x + dz * side * 4, z - dx * side * 4) !== 255) continue;
-        if (taken.some(([u, v]) => Math.hypot(u - x, v - z) < 3.4) || world.piers.some((q) => q.some(([u, v]) => Math.hypot(u - x, v - z) < 2.5))) continue;
+        const clear = (o: number, w: number) => { const u = x + dz * side * o + dx * w, v = z - dx * side * o + dz * w; return terrain.surface(u, v) === WATER && !decks.some((q) => u > q.x0 && u < q.x1 && v > q.z0 && v < q.z1 && inRing(u, v, q.ring)); };
+        // Clear of every pier from stern to bow, and of the boats that lie there already.
+        if (taken.some(([u, v]) => Math.hypot(u - x, v - z) < 3.4) || ![-4.2, -2, 0, 2, 4.3].every((o) => [-1.4, 0, 1.4].every((w) => clear(o, w)))) continue;
         taken.push([x, z]);
-        kinds[r < 0.62 ? 0 : 1].push([x, z, Math.atan2(-dz * side, dx * side)]);
+        const sail = r < 0.62; kinds[(sail ? 0 : 3) + (Math.floor(r * 977) % 3)].push([x, z, Math.atan2(-dz * side, dx * side) + 0.05 * Math.sin(x * 9 + z)]);
       }
     });
-    kinds.forEach((spots, k) => scattered(this.group, boat(k === 0), spots, mat, () => 0.05, 1200, this.chunks));
+    kinds.forEach((spots, k) => { if (!spots.length) return; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) scattered(this.group, boat(...MAKES[k], fine), spots, mat, () => 0.05, range, this.chunks, from, 60); });
   }
+}
+
+/** Puts right what the map has in impossible places: lamps and bins in the roadway, in houses or in the sea, and shelters with their back to the street. */
+function settle(world: World, t: Terrain) {
+  const bad = (x: number, z: number) => { const c = t.surface(x, z); return t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
+  const ways = world.edges.filter((e) => e.k !== 'service' && e.d == null && !e.t).map((e) => ({ p: e.p, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
+  /** Is a lamp here in the way of someone who follows the middle of a street or path? */
+  const blocks = (x: number, z: number) => ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? Math.min(0.9, e.w * 0.32) : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
+  for (const s of world.lamps) if (t.deck(s[0], s[1]) == null && blocks(s[0], s[1])) find: for (let r = 0.4; r < 9; r += 0.4) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = s[0] + Math.cos(a) * r, v = s[1] + Math.sin(a) * r; if (!bad(u, v) && t.surface(u, v) !== 12 && !blocks(u, v)) { s[0] = u; s[1] = v; break find; } }
+  // Bins and benches stand beside the way, not on it: a step to the nearest free place, or gone.
+  for (const list of [world.bins, world.benches] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i], [x, z] = s; if (t.deck(x, z) != null || !blocks(x, z)) continue;
+    let found = false; for (let r = 0.3; r < 3.6 && !found; r += 0.3) for (let k = 0; k < 16 && !found; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (!bad(u, v) && !blocks(u, v)) { s[0] = u; s[1] = v; found = true; } }
+    if (!found) list.splice(i, 1);
+  }
+  for (const list of [world.lamps, world.bins] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i], [x, z] = s; if (!bad(x, z)) continue;
+    let found = false; for (let r = 0.5; r < 3.6 && !found; r += 0.5) for (let k = 0; k < 16 && !found; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (!bad(u, v) && !bad(u + Math.cos(a) * 0.4, v + Math.sin(a) * 0.4)) { s[0] = u; s[1] = v; found = true; } }
+    // In the middle of a wide yard a lamp may stay; not in a house or in the water.
+    if (!found && t.surface(x, z) >= SOLID) list.splice(i, 1);
+  }
+  // Out of hedges and off fences and walls, to the side of the street if that is free. On bridges the posts belong at the railing.
+  const fence = fences(world), good = (x: number, z: number, r: number) => !bad(x, z) && t.surface(x, z) !== 12 && !blocks(x, z) && !fence(x, z, r - 0.02);
+  for (const [list, r] of [[world.lamps, 0.2], [world.bins, 0.4]] as [number[][], number][]) for (const s of list) {
+    const f = t.deck(s[0], s[1]) == null && fence(s[0], s[1], r); if (!f) continue; const { x, z, d, need } = f, open = (k: number) => { for (let q = 1; q < 6; q += 0.5) { const c = t.surface(s[0] + x * k * q, s[1] + z * k * q); if (c > 0 && c < 6 || c === 13 || c === 16) return q; } return 9; };
+    // Metres to go on this side of it, and across to the other.
+    const ways = [[1, need - d], [-1, need + d]].sort((p, q) => open(p[0]) - open(q[0]));
+    for (const [k, by] of ways) { const u = s[0] + x * k * by, v = s[1] + z * k * by; if (good(u, v, r)) { s[0] = u; s[1] = v; break; } }
+  }
+  // The arm reaches out over what is paved, not over the lawn behind.
+  const paved = (s: number[], k: number) => [1, 2, 3].some((d) => { const c = t.surface(s[0] + Math.sin(s[2]) * d * k, s[1] + Math.cos(s[2]) * d * k); return c > 0 && c < 6 || c === 13 || c === 16; });
+  for (const s of world.lamps) if (!paved(s, 1) && paved(s, -1)) s[2] += Math.PI;
+  const road = (s: number[], k: number) => { for (let d = 1; d < 9; d += 0.5) { const c = t.surface(s[0] + Math.sin(s[2]) * d * k, s[1] + Math.cos(s[2]) * d * k); if (c === 1 || c === 16) return d; } return 99; };
+  for (let i = world.shelters.length - 1; i >= 0; i--) { const s = world.shelters[i]; if (t.surface(s[0], s[1]) >= SOLID) world.shelters.splice(i, 1); else if (road(s, 1) === 99 && road(s, -1) < 99) s[2] += Math.PI; }
+  // Bins at a stop stand beside the shelter, not in it or in front of the bench: at the end without the sign, or beyond the sign.
+  for (const [x, z, a] of world.shelters) for (const b of world.bins) {
+    const s = Math.sin(a), c = Math.cos(a), u = (b[0] - x) * c - (b[1] - z) * s, v = (b[0] - x) * s + (b[1] - z) * c; if (Math.abs(u) > 2.4 || v < -1.2 || v > 2.2) continue;
+    for (const [e, f] of [[-2.55, -0.3], [-2.55, 0.4], [3.4, -0.3], [-3.2, -0.3], [2.6, -0.5]]) { const i = x + c * e + s * f, j = z - s * e + c * f; if (!bad(i, j) && t.surface(i, j) !== 12 && !fence(i, j, 0.3) && !world.bins.some((o) => o !== b && Math.hypot(o[0] - i, o[1] - j) < 0.7)) { b[0] = i; b[1] = j; break; } }
+  }
+}
+
+/** Welded wire: upright wires close together, level ones further apart, cut out of a plain sheet. */
+function wireMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: '#4c5a52', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
+  m.defines = { USE_UV: '' };
+  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+    { // Wires thinner than a pixel cover their share of it.
+      vec2 step_ = vec2(0.05, 0.20), d = abs(fract(vUv / step_) - 0.5) * step_, w = fwidth(vUv), thick = vec2(0.0028, 0.0034); d = step_ * 0.5 - d;
+      vec2 c = clamp((thick - d) / max(w, vec2(1e-5)) + 0.5, 0.0, 1.0) * min(vec2(1.0), 2.0 * thick / max(w, vec2(1e-5))); vec2 far = 2.0 * thick / step_; c = mix(c, far, smoothstep(0.3, 0.8, w / step_));
+      float cover = 1.0 - (1.0 - c.x) * (1.0 - c.y); if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + 0.004) discard; }`); };
+  m.customProgramCacheKey = () => 'wire fence'; return m;
 }
 
 /** A wall with a straight top: it clears the higher ground beside it, runs evenly along a slope, and reaches down to the lower side. */
@@ -240,6 +369,12 @@ function masonry(out: number[], line: [number, number][], height: number, terrai
     quad(c(a, 1, da), c(b, 1, db), c(b, 1, yb), c(a, 1, ya)); quad(c(b, -1, db), c(a, -1, da), c(a, -1, ya), c(b, -1, yb)); quad(c(a, 1, ya), c(b, 1, yb), c(b, -1, yb), c(a, -1, ya));
     if (i === 1) quad(c(a, -1, da), c(a, 1, da), c(a, 1, ya), c(a, -1, ya)); if (i === at.length - 1) quad(c(b, 1, db), c(b, -1, db), c(b, -1, yb), c(b, 1, yb));
   }
+}
+
+/** An upright box along `u`, from h0 to h1 above `p`: reaching `long` metres to both sides of it, or with `start` 0 only onwards, its far end raised by `climb`; `half` is half its thickness. */
+function block(out: number[], p: number[], u: number[], long: number, half: number, h0: number, h1: number, climb = 0, start = -1) {
+  const c = (e: number, f: number, y: number) => { const s = e ? long : start ? -long : 0; return [p[0] + u[0] * s - u[1] * half * f, p[1] + y + (e ? climb : 0), p[2] + u[1] * s + u[0] * half * f]; }, quad = (a: number[], b: number[], d: number[], g: number[]) => out.push(...a, ...b, ...d, ...a, ...d, ...g);
+  quad(c(0, 1, h0), c(1, 1, h0), c(1, 1, h1), c(0, 1, h1)); quad(c(1, -1, h0), c(0, -1, h0), c(0, -1, h1), c(1, -1, h1)); quad(c(0, 1, h1), c(1, 1, h1), c(1, -1, h1), c(0, -1, h1)); quad(c(0, -1, h0), c(0, 1, h0), c(0, 1, h1), c(0, -1, h1)); quad(c(1, 1, h0), c(1, -1, h0), c(1, -1, h1), c(1, 1, h1));
 }
 
 function slab(out: number[], a: number[], b: number[], h: number, r: number) {

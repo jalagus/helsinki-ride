@@ -18,9 +18,13 @@ def box(x, z, a, grow=0.0):
     return [(x + s * u + c * v, z + c * u - s * v) for u, v in ((l, w), (l, -w), (-l, -w), (-l, w))]
 
 
-def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, walls):
-    """[x, z, heading, number] for each car. `aisles` are lines, `surface` the class of each square metre."""
-    rng = np.random.default_rng(7)
+def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, walls, houses, height):
+    """[x, z, heading, number] for each car. `aisles` are lines, `surface` the class of each square metre, `houses` outlines of what none may stand on and `height` that of the ground."""
+    houses = STRtree(houses)
+
+    def chance(*at):
+        """Chance that goes by the place and no more, so that a change to the map moves only the cars next to it."""
+        return np.random.default_rng([int(round(v * 2)) + 100000 for v in at])
     narrow = ("cycleway", "footway", "path", "pedestrian")
     lines, beside = (STRtree([LineString(e["p"]) for e in edges if (e["k"] in narrow) == s]) for s in (False, True))
     fences = STRtree(fences)
@@ -41,12 +45,18 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
             return False
         if len(fences.query(g, predicate="dwithin", distance=0.3)):
             return False
+        if len(houses.query(g, predicate="dwithin", distance=0.25)):
+            return False
+        # No car stands on a bank.
+        (a0, a1, b0, b1), mid = [height(*p) for p in box(x, z, a)], height(x, z)
+        if abs(a0 + a1 - b0 - b1) / 2 > 0.125 * LONG or abs(a0 + b1 - a1 - b0) / 2 > 0.1 * WIDE or abs(a0 - a1 + b0 - b1) > 0.4 or abs(mid - (a0 + a1 + b0 + b1) / 4) > 0.3:
+            return False
         near = [q for i in (-1, 0, 1) for j in (-1, 0, 1) for q in cells.get((int(x // 8) + i, int(z // 8) + j), [])]
         return not any(q.intersects(g) for q in near)
 
     def add(x, z, a):
         cells.setdefault((int(x // 8), int(z // 8)), []).append(Polygon(box(x, z, a, 0.1)))
-        out.append([round(x, 2), round(z, 2), round(a, 3), int(rng.integers(0, 1000))])
+        out.append([round(x, 2), round(z, 2), round(a, 3), int(chance(x, z, 1).integers(0, 1000))])
 
     def along(line, s):
         p, q = line.interpolate(max(0, s - 0.5)), line.interpolate(min(line.length, s + 0.5))
@@ -58,6 +68,7 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
         for side in (-1, 1):
             for s in np.arange(1.6, line.length - 1.2, 2.65):
                 x, z, dx, dz = along(line, s)
+                rng = chance(x, z, side)
                 px, pz = x - dz * side * 5.3, z + dx * side * 5.3
                 a = math.atan2(-dz * side, dx * side) + (math.pi if rng.random() < 0.35 else 0) + rng.normal(0, 0.02)
                 if rng.random() < 0.66 and fits(px + rng.normal(0, 0.12), pz, a, HARD, 2.0):
@@ -75,6 +86,7 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
         for side in (-1, 1):
             for s in np.arange(d0 + 2.5, line.length - d1 - 2.5, 5.9):
                 x, z, dx, dz = along(line, s)
+                rng = chance(x, z, side)
                 w = 0.0
                 while w < 10 and cls(x - dz * side * (w + 0.25), z + dx * side * (w + 0.25)) == 1:
                     w += 0.25
@@ -90,6 +102,7 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
     for ring in walls:
         for (ax, az), (bx, bz) in zip(ring, ring[1:]):
             l = math.hypot(bx - ax, bz - az)
+            rng = chance(ax, az, bx, bz)
             if l < 9 or rng.random() < 0.5:
                 continue
             dx, dz = (bx - ax) / l, (bz - az) / l
@@ -116,6 +129,7 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
             for face in (-1, 1):
                 for s in np.arange(q[:, 0].min() - 3, q[:, 0].max() + 3, 2.65):
                     x, z = mid + u * s + v * (row + face * 2.45)
+                    rng = chance(x, z)
                     if rng.random() < 0.58:
                         a = math.atan2(v[0], v[1]) + (math.pi if rng.random() < 0.4 else 0) + rng.normal(0, 0.02)
                         if fits(x, z, a, yard, 3.2):

@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { useBike } from '../bike/BikeContext';
 
-const FOCUSABLE = 'button:not(:disabled), input, select, [tabindex="0"]';
+const FOCUSABLE = 'button:not(:disabled), input, select, summary, [tabindex="0"]';
 
 export function useMenuNav(onBack?: () => void) {
   const ref = useRef<HTMLDivElement>(null);
@@ -11,7 +11,7 @@ export function useMenuNav(onBack?: () => void) {
   useEffect(() => { back.current = onBack; }, [onBack]);
 
   useEffect(() => {
-    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((e) => e.checkVisibility());
     const move = (dx: number, dy: number) => {
       const all = items(), now = document.activeElement as HTMLElement | null;
       if (!now || !all.includes(now)) { all[0]?.focus(); return; }
@@ -21,13 +21,14 @@ export function useMenuNav(onBack?: () => void) {
       for (const el of all) {
         if (el === now) continue;
         const b = el.getBoundingClientRect(), x = b.left + b.width / 2 - cx, y = b.top + b.height / 2 - cy;
-        const along = x * dx + y * dy, across = Math.abs(x * dy) + Math.abs(y * dx);
+        const along = x * dx + y * dy;
         if (along < 4) continue;
-        const s = along + across * 2;
+        // Sideways it is the gap between them that counts; how far apart they start only settles a tie.
+        const gap = dx ? Math.max(0, b.top - a.bottom, a.top - b.bottom) : Math.max(0, b.left - a.right, a.left - b.right), s = along + gap * 2 + Math.abs(dx ? b.top - a.top : b.left - a.left) * 0.2;
         if (s < score) { score = s; best = el; }
       }
-      best?.focus();
-      best?.scrollIntoView({ block: 'nearest' });
+      if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); }
+      else if (dy) now.closest('.panel')?.scrollBy({ top: dy * 140 }); // nothing more to choose, but maybe more to read
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { if (back.current) { e.preventDefault(); back.current(); } return; }

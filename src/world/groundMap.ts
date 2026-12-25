@@ -13,26 +13,28 @@ const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 
 
 /** Needs `uNoise`. */
 export const EDGE_GLSL = `
-  uniform sampler2D uNearMap, uFarMap; uniform vec2 uNearAt, uFarAt;
+  uniform highp sampler2DArray uGroundMap; uniform vec2 uNearAt, uFarAt;
   const float SOFT[${SOFT.length}] = float[${SOFT.length}](${SOFT.map((v) => v.toFixed(3)).join(', ')});
-  vec4 mapped(sampler2D map, vec2 p, float pixels) {
+  vec4 mapped(int layer, vec2 p, float pixels) {
     vec2 at = p * pixels - 0.5, f = fract(at); ivec2 i = ivec2(floor(at));
-    float a = texelFetch(map, i, 0).b, b = texelFetch(map, i + ivec2(1, 0), 0).b, c = texelFetch(map, i + ivec2(0, 1), 0).b, d = texelFetch(map, i + ivec2(1, 1), 0).b;
-    vec4 m = texelFetch(map, ivec2(floor(p * pixels)), 0);
+    float a = texelFetch(uGroundMap, ivec3(i, layer), 0).b, b = texelFetch(uGroundMap, ivec3(i + ivec2(1, 0), layer), 0).b, c = texelFetch(uGroundMap, ivec3(i + ivec2(0, 1), layer), 0).b, d = texelFetch(uGroundMap, ivec3(i + ivec2(1, 1), layer), 0).b;
+    vec4 m = texelFetch(uGroundMap, ivec3(ivec2(floor(p * pixels)), layer), 0);
     return vec4(floor(m.r * 255.0 + 0.5) - 1.0, floor(m.g * 255.0 + 0.5) - 1.0, mix(mix(a, b, f.x), mix(c, d, f.x), f.y) * ${FAR.toFixed(1)}, 1.0);
   }
   /** Surface at a point, the nearest other one, metres to it; w is 0 outside the maps. */
   vec4 around(vec2 p) {
-    vec2 q = p - uNearAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[0].span / 2 - 2).toFixed(1)}) return mapped(uNearMap, vec2(q.x, -q.y) / ${MAPS[0].span.toFixed(1)} + 0.5, ${MAPS[0].pixels.toFixed(1)});
-    q = p - uFarAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[1].span / 2 - 4).toFixed(1)}) return mapped(uFarMap, vec2(q.x, -q.y) / ${MAPS[1].span.toFixed(1)} + 0.5, ${MAPS[1].pixels.toFixed(1)});
+    vec2 q = p - uNearAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[0].span / 2 - 2).toFixed(1)}) return mapped(0, vec2(q.x, -q.y) / ${MAPS[0].span.toFixed(1)} + 0.5, ${MAPS[0].pixels.toFixed(1)});
+    q = p - uFarAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[1].span / 2 - 4).toFixed(1)}) return mapped(1, vec2(q.x, -q.y) / ${MAPS[1].span.toFixed(1)} + 0.5, ${MAPS[1].pixels.toFixed(1)});
     return vec4(-1.0, -1.0, ${FAR.toFixed(1)}, 0.0);
   }
   /** Below 0 the neighbour covers this point, above 0 its own surface does. Ragged, and the same seen from both sides. */
   float border(vec4 m, vec2 p, float relief) {
     int a = int(m.x), b = int(m.y); if (m.w < 0.5 || a < 0 || b < 0 || a > ${SOFT.length - 1} || b > ${SOFT.length - 1} || SOFT[a] * SOFT[b] == 0.0) return 9.0;
-    float w = 0.5 * (SOFT[a] + SOFT[b]), t = m.z / w; if (t > 1.6) return 9.0;
+    float w = a == 17 || b == 17 ? 0.07 : 0.5 * (SOFT[a] + SOFT[b]), t = m.z / w; if (t > 1.6) return 9.0;
     vec4 n = texture2D(uNoise, p * 0.021 / w), k = texture2D(uNoise, p.yx * 0.075 / w + 0.31);
     float g = (n.g - 0.5) * 1.7 + (n.b - 0.5) * 0.9 + (k.g - 0.5) * 0.8;
+    // Setts and slabs are cut and laid to a line against other hard ground.
+    bool laid = a == 3 || a == 4 || b == 3 || b == 4, hard = max(a, b) < 5 && min(a, b) > 0 || max(a, b) == 13 && min(a, b) < 5 && min(a, b) > 0; if (laid && hard) { g *= 0.12; relief *= 0.10; }
     return t + (a < b ? g : -g) + relief;
   }`;
 
@@ -65,7 +67,7 @@ const DONE = `uniform sampler2D uMap, uSeeds; uniform float uSize;
 const flat = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false };
 
 export class GroundMap {
-  readonly uniforms = { uNearMap: { value: null as THREE.Texture | null }, uFarMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) } };
+  readonly uniforms = { uGroundMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) } };
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera();
   private classes = new THREE.ShaderMaterial({
@@ -78,12 +80,13 @@ export class GroundMap {
   private quads = [SEED, JUMP, DONE].map((fragmentShader) => new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader, uniforms: this.u, depthTest: false, depthWrite: false })));
   private raw = new THREE.WebGLRenderTarget(MAPS[0].pixels, MAPS[0].pixels, { ...flat, format: THREE.RedFormat, depthBuffer: true });
   private seeds = [0, 1].map(() => new THREE.WebGLRenderTarget(MAPS[0].pixels, MAPS[0].pixels, flat));
-  private out = MAPS.map((m) => new THREE.WebGLRenderTarget(m.pixels, m.pixels, flat));
+  /** Both maps in one texture: a shader may read only 16. */
+  private out = new THREE.WebGLArrayRenderTarget(MAPS[0].pixels, MAPS[0].pixels, MAPS.length, flat);
   private at = [this.uniforms.uNearAt.value, this.uniforms.uFarAt.value];
 
   constructor(private ground: THREE.Group) {
     this.camera.up.set(0, 0, -1);
-    this.uniforms.uNearMap.value = this.out[0].texture; this.uniforms.uFarMap.value = this.out[1].texture;
+    this.uniforms.uGroundMap.value = this.out.texture;
   }
 
   update(eye: THREE.Vector3, renderer: THREE.WebGLRenderer) {
@@ -109,12 +112,12 @@ export class GroundMap {
     r.setRenderTarget(this.raw);
     r.render(this.scene, c);
     home?.add(this.ground);
-    const run = (q: number, to: THREE.WebGLRenderTarget) => { r.setRenderTarget(to); this.quads[q].render(r); };
+    const run = (q: number, to: THREE.WebGLRenderTarget, layer = 0) => { r.setRenderTarget(to, layer); this.quads[q].render(r); };
     this.u.uMap.value = this.raw.texture; this.u.uSize.value = size;
     run(0, this.seeds[0]);
     for (const s of m.jumps) { this.u.uSeeds.value = this.seeds[0].texture; this.u.uStep.value = s; run(1, this.seeds[1]); this.seeds.reverse(); }
     this.u.uSeeds.value = this.seeds[0].texture;
-    run(2, this.out[i]);
+    run(2, this.out, i);
     r.setRenderTarget(null);
   }
 }

@@ -1,12 +1,18 @@
-// The rider on foot, seen from their own eyes: what is below the neck, and a whole shadow.
+// People on foot: how they walk, run, stand about and look round. Used for passers-by and for the rider off the bike.
 import * as THREE from 'three';
-import { ARM, Body, JOINTS, joint, type Part, stepLeg } from './body';
+import { glance, joint } from './body';
+import { mounting, shifted } from './mount';
+import { CHEST, FORE, joints, type Joints, type Look, Person, SHIN, type Stance, THIGH, UPPER } from './person';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const mix = (a: number, b: number, t: number) => a + (b - a) * t, ease = (t: number) => t * t * (3 - 2 * t);
+const mix = (a: number, b: number, t: number) => a + (b - a) * t, step = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); }, TAU = Math.PI * 2;
+
+/** What makes one person's walk their own; 1 is usual, and the lean is in radians. */
+export interface Manner { sway: number; swing: number; bounce: number; lean: number; /** The hand on a strap, as in their looks. */ hold?: 'left' | 'right'; toes: number; /** Moment of their first glance, seconds. */ from: number; /** The arm that a bag on the shoulder keeps still. */ quiet?: 'left' | 'right' }
+const USUAL: Manner = { sway: 1, swing: 1, bounce: 1, lean: 0, toes: 0.10, from: 0 };
 
 export interface Gait {
-  /** Strides taken so far; one is a step with each foot. */
+  /** Strides taken so far; one is a step with each foot. The left heel lands at whole numbers. */
   strides: number;
   /** 0 standing, 1 walking or running; and 0 walking to 1 running. */
   going: number; run: number;
@@ -14,94 +20,149 @@ export interface Gait {
   dir: { x: number; z: number };
   /** Seconds, and how far down the head looks. */
   time: number; down: number;
+  /** Metres in one stride at this speed. */
+  stride?: number;
+  /** How far each foot is from where an even gait would have it, left first: what keeps a planted foot in its place. */
+  shift?: { x: number; z: number }[];
+  /** Height under each foot, where it does not simply follow the ground, and how far it is lifted beyond its usual step; turn of the shoe against the body. */
+  floor?: (number | null)[]; raise?: number[]; twist?: number[];
 }
 
 /** Metres covered in one stride. */
-export const strideLength = (speed: number) => mix(1.25, 2.7, Math.min(1, Math.max(0, (speed - 1.7) / 3.1))) * Math.min(1, 0.6 + speed * 0.24);
+/** `side` is how much of the way is sideways, where nobody takes more than short quick steps. */
+export const strideLength = (speed: number, side = 0) => (speed < 2 ? 0.76 + 0.48 * speed : mix(1.72, 2.7, Math.min(1, (speed - 2) / 2.8))) * (1 - 0.55 * side * side);
+const stance = (run: number) => mix(0.62, 0.36, run);
 
-/** A foot at one moment: how far ahead of the hip as a share of its reach, height, and the angle of the sole. */
+/** A foot at one moment: how far ahead as a share of its reach, height of its ball, and the angle of the sole (toes down is positive). */
 function foot(phase: number, run: number) {
-  const p = phase - Math.floor(phase), stance = mix(0.60, 0.38, run);
-  if (p < stance) {
-    const t = p / stance;
-    return { along: 1 - 2 * t, lift: 0, toe: t < 0.18 ? -0.30 * (1 - run) * (1 - t / 0.18) : t > 0.62 ? mix(0.62, 0.8, run) * ((t - 0.62) / 0.38) ** 1.4 : 0 };
+  const p = phase - Math.floor(phase), S = stance(run), off = mix(1.02, 1.0, run), strike = mix(-0.34, -0.06, run);
+  if (p < S) {
+    // The heel lands, the sole slaps down, the heel leaves again and the foot rolls off over the toes.
+    const flat = mix(0.11, 0.05, run), up = mix(0.33, 0.14, run);
+    return { along: 1 - (2 * p) / S, lift: 0, toe: p < flat ? strike * (1 - step(0, flat, p)) : p > up ? off * ((p - up) / (S - up)) ** 1.9 : 0 };
   }
-  const t = (p - stance) / (1 - stance);
-  return { along: -1 + 2 * ease(t), lift: Math.sin(Math.PI * t) * mix(0.075, 0.27, run) * (1 + 0.35 * Math.cos(Math.PI * t)), toe: mix(mix(0.62, 0.9, run), -0.30 * (1 - run), ease(Math.min(1, t * 1.15))) };
+  // In the air it starts and ends as fast as the ground goes by, so it neither jerks nor stops.
+  const t = (p - S) / (1 - S), m = (-2 * (1 - S)) / S, t2 = t * t, t3 = t2 * t;
+  return { along: -(2 * t3 - 3 * t2 + 1) + (t3 - 2 * t2 + t) * m + (3 * t2 - 2 * t3) + (t3 - t2) * m, lift: Math.sin(Math.PI * Math.min(1, t * 1.08)) ** 2 * mix(0.022, 0.05, run) + Math.sin(Math.PI * t) * mix(0.012, 0.17, run) + run * 0.12 * Math.sin(Math.PI * t) ** 3 * (1 - t), toe: mix(off + 0.12 * Math.sin(Math.PI * Math.min(1, t * 3)), strike, step(0.02, 0.86, t)) };
+}
+
+/** Where a foot of an even gait is, seen from the body, and where it is in its step. */
+function tread(g: Gait, i: number, toes = USUAL.toes) {
+  const { going: a, run } = g, side = i ? -1 : 1, f = foot(g.strides + i * 0.5, run), reach = ((g.stride ?? strideLength(mix(1.5, 4.8, run))) * stance(run) / 2) * a;
+  return { side, f, x: side * mix(0.128 + toes * 0.1, mix(mix(0.088, 0.070, run), 0.20, g.dir.x * g.dir.x), a) + g.dir.x * f.along * reach, z: 0.072 + 0.03 * (1 - a) * side + g.dir.z * (f.along * reach - 0.035 * a) };
 }
 
 /** Joints of someone walking, with `ground` giving the height under each foot relative to the body. */
-export function walk(g: Gait, ground: (x: number, z: number) => number = () => 0) {
-  const { going: a, run } = g, turn = g.strides * Math.PI * 2, breath = Math.sin(g.time * mix(1.6, 4.2, run * a));
-  const reach = mix(1.25 * 0.60, 2.7 * 0.38, run) / 2 * a;
-  const feet = [0, 0.5].map((off, i) => {
-    const side = i ? -1 : 1, f = foot(g.strides + off, run), toe = f.toe * a * Math.max(-0.4, g.dir.z + 0.15 * Math.abs(g.dir.x)), x = side * mix(0.105, 0.075, a) + g.dir.x * f.along * reach, z = 0.045 * (1 - a) * side + g.dir.z * f.along * reach + 0.02;
-    const y = Math.max(-0.32, Math.min(0.32, ground(x, z)));
-    return { side, toe, y, shoe: V(x, y + 0.0375 + f.lift * a + (toe > 0 ? 0.075 : 0.085) * Math.abs(Math.sin(toe)), z) };
+export function walk(g: Gait, ground: (x: number, z: number) => number = () => 0, j: Joints = REST, m: Manner = USUAL) {
+  const { going: a, run } = g, breath = Math.sin(g.time * mix(1.5, 4.2, run * a)), wave = (at: number, times = 1) => Math.cos(TAU * times * (g.strides - at)), at = (v: readonly [number, number, number], s = 1) => V(v[0] * s, v[1], v[2]);
+  const BALL = at(j.ball), HEEL = at(j.ankle).sub(BALL);
+  const feet = [0, 1].map((i) => {
+    const t = tread(g, i, m.toes), { side, f } = t, x = t.x + (g.shift?.[i].x ?? 0), z = t.z + (g.shift?.[i].z ?? 0), on = (u: number, w: number) => Math.max(-0.32, Math.min(0.32, ground(u, w)));
+    const roll = f.toe * a * Math.max(-0.4, g.dir.z + 0.15 * Math.abs(g.dir.x)), up = g.floor?.[i], y = up ?? on(x, z), rise = on(x, z - 0.17) - y, slope = up != null || Math.abs(rise) > 0.09 ? 0 : Math.atan2(rise, 0.17), toe = roll + slope * (1 - Math.min(1, f.lift * 12)), yaw = side * m.toes * mix(1.6, 1, a) + (g.twist?.[i] ?? 0);
+    // Toes up, the shoe rests on its heel; toes down, on its ball.
+    const shoe = V(x, y + BALL.y + f.lift * a + (g.raise?.[i] ?? 0) + 0.180 * Math.max(0, Math.sin(-roll)), z);
+    return { side, toe, yaw, y, shoe, ankle: HEEL.clone().setX(HEEL.x * side).applyEuler(new THREE.Euler(toe, yaw, 0, 'YXZ')).add(shoe) };
   });
-  // The body sinks to where the lower foot can still reach, and rises over the standing leg.
-  const low = Math.min(feet[0].y, feet[1].y);
-  let height = 0.945 + low * 0.9 - a * mix(0.045, 0.075, run) + a * mix(0.014, 0.035, run) * -Math.cos(turn * 2 + (run > 0.5 ? 2.2 : 0.4)) + 0.002 * breath;
-  const move = (from: THREE.Vector3, to: THREE.Vector3, x: number, y: number, z: number) => new THREE.Matrix4().compose(to, new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), V(1, 1, 1)).multiply(new THREE.Matrix4().makeTranslation(-from.x, -from.y, -from.z));
-  const swing = Math.cos(turn), lean = a * mix(0.03, 0.14, run) * g.dir.z;
-  const pelvis = () => move(JOINTS.saddle, V(a * 0.018 * Math.sin(turn + 0.5) + 0.008 * (1 - a) * Math.sin(g.time * 0.5), height, -0.02), -0.47 + lean * 0.6, -0.10 * a * swing, 0.035 * a * Math.sin(turn + 0.5));
-  const stand = () => feet.map((f) => { const hip = JOINTS.hip.clone(); hip.x *= f.side; return stepLeg(hip.applyMatrix4(hips), f.shoe, f.toe, f.side); });
-  let hips = pelvis(), legs = stand();
+  // Standing, the weight rests on one leg for a while and then on the other.
+  const weight = (1 - a) * Math.tanh(4 * Math.sin((g.time + m.from) * 0.42)), low = Math.min(feet[0].y, feet[1].y), reach = (g.stride ?? strideLength(1.5)) * 0.31 - 0.09;
+  // The body is lowest with both feet on the ground and highest over the straight leg; running, highest in the air.
+  const down = 0.098 + Math.sqrt(Math.max(0.5, 0.879 ** 2 - reach * reach)), top = Math.max(down, 0.957), amble = (top + down) / 2 - ((top - down) / 2) * Math.min(1.1, m.bounce) * wave(0.035, 2), jog = 0.900 - 0.032 * wave(0.17, 2);
+  let height = mix(0.957 - 0.004 * Math.abs(weight), mix(amble, jog, run), a) + low * 0.9;
+  const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), lean = a * (mix(0.035, 0.15, run) * g.dir.z + m.lean);
+  // Over the standing leg goes the weight, while the other hip drops a little and swings ahead with its leg.
+  const sway = a * m.sway * (1 - 0.5 * run), pelvis = q(lean * 0.45 + 0.02, -0.085 * a * wave(0.01) * mix(1, 0.8, run) * g.dir.z, 0.060 * sway * wave(0.20) + 0.055 * weight), hipsAt = () => V(0.021 * sway * wave(0.29) + 0.030 * weight, height, -0.006 * a * wave(0.08, 2));
+  const stand = (hips: THREE.Vector3) => feet.map((f) => {
+    const hip = V(j.hip[0] * f.side, 0, j.hip[2]).applyQuaternion(pelvis).add(hips), pole = V(f.side * 0.05 + 0.6 * Math.sin(f.yaw), 0.05, 1);
+    return { hip, knee: joint(hip, f.ankle, THIGH, SHIN, pole), ankle: f.ankle, shoe: f.shoe, toe: f.toe, yaw: f.yaw, side: f.side };
+  });
+  let hips = hipsAt(), legs = stand(hips);
   // On steep ground the knees bend until both feet reach.
-  for (let i = 0; i < 6; i++) { const over = Math.max(...legs.map((l) => l.hip.distanceTo(l.ankle))) - 0.872; if (over <= 0) break; height -= over * 1.15 + 0.002; hips = pelvis(); legs = stand(); }
-  const chest = move(JOINTS.waist, JOINTS.waist.clone().applyMatrix4(hips), -0.64 + lean + 0.008 * breath, 0.13 * a * swing, -0.02 * a * Math.sin(turn + 0.5));
-  // The neck was shaped for riding, stretched forwards; upright, the head sits back over the shoulders.
-  const head = move(JOINTS.nape, JOINTS.nape.clone().applyMatrix4(chest).add(V(0, 0.012, -0.045)), 0.02 + g.down * 0.7, 0, 0);
-  const arms = [1, -1].map((side) => {
-    const shoulder = JOINTS.shoulder.clone(); shoulder.x *= side; shoulder.applyMatrix4(chest);
-    // Each arm goes with the opposite leg; running bends the elbows.
-    const s = -side * swing * a, hang = V(side * (0.055 + 0.01 * breath), -0.525, 0.045 + s * 0.20), jog = V(side * -0.02, -0.30 + 0.07 * s, 0.13 + s * 0.17);
-    const hand = shoulder.clone().add(hang.lerp(jog, run * a));
-    hand.sub(shoulder).clampLength(0.2, (ARM[0] + ARM[1]) * 0.985).add(shoulder);
-    return { shoulder, hand, elbow: joint(shoulder, hand, ARM[0], ARM[1], V(side * 0.25, 0, -1)) };
+  for (let i = 0; i < 6; i++) { const over = Math.max(...legs.map((l) => l.hip.distanceTo(l.ankle))) - 0.8785; if (over <= 0) break; height -= over * 1.12 + 0.0005; hips = hipsAt(); legs = stand(hips); }
+  // Shoulders turn against the hips; the head stays level and looks where they go, or about.
+  const turn = 0.095 * a * m.swing * wave(0.03) * mix(1, 1.5, run) * g.dir.z, tip = -0.022 * sway * wave(0.22) - 0.035 * weight, chest = q(lean + 0.010 * breath, turn, tip), spine = pelvis.clone().slerp(chest, 0.5);
+  const look = glance(g.time + m.from), idle = 1 - 0.45 * a, gaze = run > 0.3 || g.down > 0 ? 0 : 1, nod = 0.010 * a * wave(0.10, 2), head = q(0.03 + g.down * 0.7 + look.down * 0.55 * gaze + nod, look.turn * (0.8 + idle * 0.5) * gaze, -0.07 * look.turn * gaze + 0.25 * tip), neck = chest.clone().slerp(head, 0.45);
+  const chain: Stance['trunk'] = [{ at: hips, turn: pelvis }], P = [at(j.hip, 0), at(j.waist), at(j.chest), at(j.neck), at(j.head)];
+  [spine, chest, neck, head].forEach((turn, i) => { const o = chain[i]; chain.push({ at: P[i + 1].clone().sub(P[i]).applyQuaternion(o.turn).add(o.at), turn }); });
+  const body = chain[CHEST], arms = [1, -1].map((side) => {
+    // Each arm goes with the opposite leg, bends as it comes forward and trails a little behind the shoulder; running bends the elbows.
+    const shoulder = at(j.shoulder, side).sub(P[CHEST]).applyQuaternion(body.turn).add(body.at), s = -side * wave(0.03) * g.dir.z, late = -side * wave(0.09) * g.dir.z, calm = m.quiet === (side > 0 ? 'left' : 'right') ? 1 - run : 0, w = a * m.swing * (1 - 0.7 * calm);
+    if (j.grip && m.hold === (side > 0 ? 'left' : 'right')) {
+      // The strap lies across the palm, so the wrist stays behind and outside it.
+      const strap = at(j.grip, side).sub(P[CHEST]), from = at(j.shoulder, side).sub(P[CHEST]), u = V(-side * 0.5, 0.35, 0.8).normalize(); let hand = strap, elbow = from;
+      for (let k = 0; k < 4; k++) { hand = strap.clone().addScaledVector(u, -0.088).addScaledVector(V(1, 0, 0).addScaledVector(u, -u.x).normalize(), side * 0.024); elbow = joint(from, hand, UPPER, FORE, V(side, -0.9, -0.1)); u.copy(hand).sub(elbow).normalize(); }
+      return { shoulder, elbow: elbow.applyQuaternion(body.turn).add(body.at), hand: hand.applyQuaternion(body.turn).add(body.at) };
+    }
+    const fore = mix(0.02 + 0.015 * breath * (1 - a) + w * (0.36 * s - 0.04), -0.10 + 0.62 * s, run * a), bend = mix(0.20 + w * (0.13 + 0.17 * late), 1.62 + 0.25 * late, run * a), out = side * mix(0.115 + 0.02 * weight * side, 0.16, run * a);
+    const across = -side * 0.02 - side * 0.10 * Math.max(0, late) * a * (1 - calm) - side * 0.30 * run * a * (0.5 + 0.5 * late);
+    const elbow = V(Math.sin(out + side * 0.07 * calm), -Math.cos(fore), Math.sin(fore)).normalize().multiplyScalar(UPPER).applyQuaternion(body.turn).add(shoulder), hand = V(out * 0.35 + across, -Math.cos(fore + bend), Math.sin(fore + bend)).normalize().multiplyScalar(FORE).applyQuaternion(body.turn).add(elbow);
+    return { shoulder, elbow, hand, wrist: 0.10 * late * a * (1 - run) };
   });
-  return { hips, chest, head, legs, arms };
+  return { trunk: chain, legs, arms };
 }
-
-const UNSEEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+const REST = joints(0);
 
 export class Pedestrian {
   readonly group = new THREE.Group();
-  private body: Body;
+  readonly body: Person;
   private gait: Gait = { strides: 0, going: 0, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0 };
-
-  /** The head and what is on it, each with its own look. */
-  private head: { mesh: THREE.Mesh; look: THREE.Material | THREE.Material[] }[] = [];
+  private manner: Manner;
   private headShown = true;
+  private down = [false, false];
+  private worn: THREE.Object3D[] = [];
 
-  /** `gear` is the helmet and glasses, which are copied. `trousers` cover the bare legs. */
-  constructor(like: Body, looks: Record<Part, THREE.Material>, gear: THREE.Object3D, same?: Pedestrian, trousers?: THREE.Material) {
-    this.body = new Body((part, leg) => (leg && trousers) || looks[part], like, same?.body);
-    const worn = gear.clone();
-    this.body.wear(worn);
-    for (const o of [this.body.face, worn]) o.traverse((mesh) => { if (mesh instanceof THREE.Mesh) this.head.push({ mesh, look: mesh.material }); });
-    this.showHead(false);
+  /** `gear` is a helmet and glasses, placed as on the rider; it is copied. */
+  constructor(look: Look, manner: Manner = USUAL, gear?: THREE.Object3D) {
+    this.manner = { ...manner, hold: look.hold }; this.body = new Person(look); this.gait.strides = (manner.from * 0.37) % 1;
+    if (gear) { const g = gear.clone(); this.body.wear(g); this.worn.push(g); }
     this.group.add(this.body.group);
     this.group.visible = false;
   }
 
   get strides() { return this.gait.strides; }
+  private planted: ({ x: number; z: number; heading: number } | null)[] = [null, null];
+  private moving = false;
+  /** Standing, the one step being taken to bring a foot under the body: which foot, how far along, and from where. */
+  private putting: { i: number; k: number; x: number; z: number; heading: number } | null = null;
+  /** Called when a foot takes the ground: place, direction of the shoe, which foot, and how fast they go. */
+  onStep?: (x: number, z: number, heading: number, side: number, speed: number) => void;
+  /** Metres from the viewer, for how finely they are drawn. */
+  distance(d: number) { this.body.distance(d); }
 
   /** The head would be in the way of its own eyes, so it is left out of the picture there. Its shadow stays. */
   showHead(on: boolean) {
     if (on === this.headShown) return;
-    this.headShown = on;
-    for (const h of this.head) h.mesh.material = on ? h.look : UNSEEN;
+    this.headShown = on; this.body.headless(!on);
+    for (const w of this.worn) w.traverse((o) => { if (!(o instanceof THREE.Mesh)) return; const m = o.userData as { look?: THREE.Material | THREE.Material[] }; m.look ??= o.material; o.material = on ? m.look : UNSEEN; });
+  }
+
+  /** How far from its usual place a foot in the air should land, so that the whole sole finds room on a step. */
+  private landing(g: Gait, i: number, phase: number, w: { speed: number; vx: number; vz: number; heading: number }, x: number, z: number, size: number, under: (u: number, v: number) => number) {
+    const s = Math.sin(w.heading), c = Math.cos(w.heading), left = ((1 - phase) * g.stride! * size) / Math.max(0.3, w.speed) / size, t = tread({ ...g, strides: i * 0.5 }, i, this.manner.toes);
+    const u = t.x + (w.vx * c - w.vz * s) * left, v = t.z + (w.vx * s + w.vz * c) * left, y = under(u, v), heel = under(u, v - 0.17) - y, toe = under(u, v + 0.09) - y;
+    if (Math.abs(heel) < 0.09 && Math.abs(toe) < 0.09) return { x: 0, z: 0 };
+    for (const d of [0.05, -0.05, 0.1, -0.1, 0.15, -0.15]) { const q = under(u, v + d); if (Math.abs(under(u, v + d - 0.17) - q) < 0.09 && Math.abs(under(u, v + d + 0.09) - q) < 0.09) return { x: 0, z: d }; }
+    return { x: 0, z: toe > 0.09 ? -0.06 : heel > 0.09 ? 0.09 : 0 };
+  }
+
+  /** Getting on or off a bike that stands at `b`: `t` is how far off they are, and `left` and `ahead` where they stand afterwards. */
+  mount(dt: number, t: number, b: { x: number; y: number; z: number; heading: number }, left: number, ahead: number, ground: (x: number, z: number) => number) {
+    const g = this.gait, s = Math.sin(b.heading), c = Math.cos(b.heading), under = (u: number, v: number) => ground(b.x + u * c + v * s, b.z + v * c - u * s) - b.y;
+    g.time += dt; g.going = g.run = g.down = 0; g.shift = g.floor = g.raise = g.twist = undefined; this.planted = [null, null]; this.putting = null; this.moving = false;
+    const y = under(left, ahead), end = shifted(walk(g, (u, v) => under(left + u, ahead + v) - y, this.body.rest, this.manner), V(left, y, ahead));
+    this.group.position.set(b.x, b.y, b.z); this.group.rotation.y = b.heading; this.body.set(mounting(t, end, this.body.rest, under));
   }
 
   /** `ground` gives the height at a place on the map. */
   update(dt: number, w: { x: number; y: number; z: number; heading: number; tilt: number; speed: number; vx: number; vz: number }, ground: (x: number, z: number) => number) {
-    const g = this.gait, s = Math.sin(w.heading), c = Math.cos(w.heading), near = (now: number, to: number, rate: number) => now + (to - now) * (1 - Math.exp(-dt * rate));
+    const g = this.gait, s = Math.sin(w.heading), c = Math.cos(w.heading), size = this.body.size, near = (now: number, to: number, rate: number) => now + (to - now) * (1 - Math.exp(-dt * rate));
     g.time += dt;
-    g.going = near(g.going, Math.min(1, w.speed / 0.9), 9);
+    g.going = near(g.going, Math.min(1, w.speed / 0.9), 7);
     g.run = near(g.run, Math.max(0, Math.min(1, (w.speed - 2.4) / 1.6)), 6);
-    if (w.speed > 0.15) {
-      g.strides += (w.speed * dt) / strideLength(w.speed);
+    // Someone who sets off lifts a foot that stands under them, so the walk begins in the middle of a step.
+    const was = this.moving; this.moving = w.speed > (was ? 0.2 : 0.3);
+    if (this.moving && !was) { const f = g.strides - Math.floor(g.strides); g.strides += (f < 0.5 ? 0.28 : 0.78) - f; this.putting = null; }
+    if (this.moving) {
+      g.strides += (w.speed * dt) / (strideLength(w.speed, g.dir.x) * size);
       const l = Math.hypot(w.vx, w.vz) || 1;
       g.dir.x = near(g.dir.x, (w.vx * c - w.vz * s) / l, 10); g.dir.z = near(g.dir.z, (w.vx * s + w.vz * c) / l, 10);
     }
@@ -110,7 +171,45 @@ export class Pedestrian {
     const back = 0.12, x = w.x - s * back, z = w.z - c * back;
     this.group.position.set(x, w.y, z);
     this.group.rotation.y = w.heading;
-    const p = walk(g, (u, v) => ground(x + u * c + v * s, z - u * s + v * c) - w.y);
-    this.body.set(p, p.legs, p.arms);
+    // A foot on the ground stays where it was put, whatever the body does meanwhile; one in the air makes up for it.
+    // All this in the body's own measure, which `size` turns into metres.
+    g.stride = strideLength(w.speed, g.dir.x); g.shift ??= [{ x: 0, z: 0 }, { x: 0, z: 0 }]; g.floor ??= [null, null]; g.raise ??= [0, 0]; g.twist ??= [0, 0];
+    const under = (u: number, v: number) => (ground(x + (u * c + v * s) * size, z + (v * c - u * s) * size) - w.y) / size, turned = (h: number) => Math.atan2(Math.sin(h - w.heading), Math.cos(h - w.heading));
+    const taken = this.moving ? (w.speed * dt) / (g.stride * size) : 0, long = stance(g.run);
+    for (const i of [0, 1]) {
+      const t = tread(g, i, this.manner.toes), h = g.shift[i], phase = (g.strides + i * 0.5) % 1;
+      const u = (t.x + h.x) * size, v = (t.z + h.z) * size, here = () => ({ x: x + u * c + v * s, z: z - u * s + v * c, heading: w.heading + g.twist![i] });
+      const keep = (at: { x: number; z: number; heading: number }) => { const dx = at.x - x, dz = at.z - z; h.x = (dx * c - dz * s) / size - t.x; h.z = (dx * s + dz * c) / size - t.z; g.twist![i] = Math.max(-0.6, Math.min(0.6, turned(at.heading))); };
+      let lifted = 0;
+      if (!this.moving) {
+        // Standing: both feet stay, and one that is out of place takes a step, never both at once.
+        const at = this.planted[i] ??= here(), home = { x: x + (t.x * c + t.z * s) * size, z: z + (t.z * c - t.x * s) * size }, off = Math.hypot(at.x - home.x, at.z - home.z), p = this.putting;
+        if (!p && (off > 0.07 || Math.abs(turned(at.heading)) > 0.4 || was)) {
+          const air = phase >= long;
+          if (off > 0.02 && (!was || air)) this.putting = { i, k: 0, ...at };
+        } else if (p?.i === i) {
+          p.k = Math.min(1, p.k + dt / 0.36); const e = p.k * p.k * (3 - 2 * p.k); lifted = 0.045 * Math.sin(Math.PI * p.k);
+          at.x = p.x + (home.x - p.x) * e; at.z = p.z + (home.z - p.z) * e; at.heading = p.heading - turned(p.heading) * e;
+          if (p.k === 1) { this.putting = null; this.onStep?.(at.x, at.z, w.heading, t.side, 0.6); }
+        }
+        this.down[i] = true; keep(at);
+      } else if (phase < long) {
+        const at = this.planted[i] ??= here();
+        if (phase <= taken * 1.5 && !this.down[i]) { this.down[i] = true; this.onStep?.(at.x, at.z, w.heading, t.side, w.speed); }
+        keep(at); const far = Math.hypot(h.x, h.z); if (far > 0.3) { h.x *= 0.3 / far; h.z *= 0.3 / far; this.planted[i] = null; }
+      } else {
+        this.planted[i] = null; this.down[i] = false; const k = Math.min(1, taken / Math.max(0.02, 0.92 - phase)), to = this.landing(g, i, phase, w, x, z, size, under);
+        h.x += (to.x - h.x) * k; h.z += (to.z - h.z) * k; g.twist[i] -= g.twist[i] * k;
+      }
+      g.raise[i] = lifted || Math.max(0, g.raise[i] - dt * 0.4);
+      // On steps the foot rises over the edge ahead of it before it gets there, and comes down on the tread.
+      const a = t.x + h.x, b = t.z + h.z, y = under(a, b), air = this.moving ? phase >= long : lifted > 0, reach = 0.15 * Math.min(1, Math.max(0, (0.97 - phase) * 6)), next = air ? Math.max(y, under(a + g.dir.x * reach, b + g.dir.z * reach)) : y, now = g.floor[i], limit = (q: number) => Math.max(-0.42, Math.min(0.42, q));
+      if (now == null ? next - y > 0.09 || Math.abs(under(a, b - 0.17) - y) > 0.09 : air || Math.abs(now - y) > 0.004 || Math.abs(under(a, b - 0.17) - y) > 0.09) g.floor[i] = limit((now ?? y) + (next - (now ?? y)) * (1 - Math.exp(-dt * (air ? 20 : 45)))); else g.floor[i] = null;
+    }
+    this.body.set(walk(g, under, this.body.rest, this.manner));
+    // Eyes go ahead of the head when it turns, and blink now and then.
+    const now = glance(g.time + this.manner.from), next = glance(g.time + this.manner.from + 0.16), lids = ((g.time + this.manner.from) * 0.27 + 0.13 * Math.sin(g.time * 0.61)) % 1, eye = this.body.material.userData.own.uEye.value as THREE.Vector3, most = (v: number) => Math.max(-0.42, Math.min(0.42, v));
+    eye.set(Math.max(0, 1 - Math.abs(lids - 0.5) / 0.022), most((next.turn - now.turn) * 3.5), most((now.down - next.down) * 2.5));
   }
 }
+const UNSEEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });

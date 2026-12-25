@@ -9,6 +9,11 @@ export interface Pose { x: number; z: number; dx: number; dz: number }
 
 export const ROADS = new Set(['secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street']);
 const KINDS: Record<string, string> = { cycleway: 'Cycle path', path: 'Path', footway: 'Path', track: 'Path', pedestrian: 'Walkway' };
+const RIM = 60; // metres from the edge of the map where ways are cut: they lead nowhere
+const SHORE = 45; // metres from the water that make a path a shore path
+const STALE = 15000, WORN = 2000; // metres ridden since, after which a way may be ridden again, and the detour that a wholly new one is worth instead
+/** Where someone has been: when each edge was last ridden, by the metres ridden until then, and how often of late; and how far each node is from the nearest way worth riding that is still new. */
+export interface Past { ridden: Map<number, { at: number; often: number }>; odometer: number; far: Float64Array | null }
 const deg = (a: number) => (a * 180) / Math.PI;
 
 export class RoadGraph {
@@ -18,8 +23,10 @@ export class RoadGraph {
   private near: Leg[][]; // legs leaving each node
   /** Edges on some loop; the rest are dead ends. */
   private loops: boolean[];
+  /** Paths along the water. */
+  private shore: boolean[];
 
-  constructor(world: Pick<World, 'nodes' | 'edges'>) {
+  constructor(world: Pick<World, 'nodes' | 'edges'> & Partial<Pick<World, 'half' | 'shore'>>) {
     this.edges = world.edges;
     this.at = this.edges.map((e) => {
       let s = 0;
@@ -32,7 +39,9 @@ export class RoadGraph {
       this.near[e.b].push({ edge: i, dir: -1 });
     });
     this.loops = this.edges.map(() => true);
-    const degree = this.near.map((l) => l.length);
+    const degree = this.near.map((l) => l.length), cut = (world.half ?? Infinity) - RIM;
+    // A way that the edge of the map cuts is a dead end, even where two of them meet there.
+    world.nodes.forEach(([x, z], n) => { if (Math.max(Math.abs(x), Math.abs(z)) > cut) for (const l of this.near[n]) if (this.loops[l.edge]) { this.loops[l.edge] = false; degree[n]--; degree[this.end(l)]--; } });
     const queue = degree.flatMap((d, n) => (d === 1 ? [n] : []));
     while (queue.length) {
       const n = queue.pop()!;
@@ -43,6 +52,12 @@ export class RoadGraph {
       degree[n]--; degree[other]--;
       if (degree[other] === 1) queue.push(other);
     }
+    const cell = (x: number, z: number) => Math.round(x / SHORE) * 4096 + Math.round(z / SHORE), wet = new Set<number>();
+    for (const line of world.shore ?? []) line.forEach(([x, z], i) => {
+      const [u, w] = line[Math.max(0, i - 1)], n = Math.ceil(Math.hypot(x - u, z - w) / 20) || 1;
+      for (let k = 1; k <= n; k++) { const px = u + ((x - u) * k) / n, pz = w + ((z - w) * k) / n; if (Math.max(Math.abs(px), Math.abs(pz)) < cut) for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) wet.add(cell(px + a * SHORE, pz + b * SHORE)); }
+    });
+    this.shore = this.edges.map((e) => !ROADS.has(e.k) && e.k !== 'service' && e.p.filter(([x, z]) => wet.has(cell(x, z))).length > e.p.length * 0.6);
   }
 
   end(l: Leg) { return l.dir === 1 ? this.edges[l.edge].b : this.edges[l.edge].a; }
@@ -64,8 +79,34 @@ export class RoadGraph {
     return deg(Math.atan2(a.dx * b.dz - a.dz * b.dx, a.dx * b.dx + a.dz * b.dz));
   }
 
+  /** How worn a way is, in metres of detour: 0 for a new one, less than infinite for one ridden long ago. */
+  private worn(edge: number, past: Past) { const r = past.ridden.get(edge); return !r ? 0 : past.odometer - r.at > STALE ? WORN : Infinity; }
+
+  /** Metres from every node to the nearest way worth a visit that is still new. */
+  frontier(past: Past): Float64Array {
+    const far = new Float64Array(this.near.length).fill(Infinity), queue: [number, number][] = [];
+    const push = (d: number, n: number) => { let i = queue.push([d, n]) - 1; while (i) { const up = (i - 1) >> 1; if (queue[up][0] <= d) break; queue[i] = queue[up]; i = up; } queue[i] = [d, n]; };
+    const pop = () => {
+      const top = queue[0], last = queue.pop()!; if (!queue.length) return top;
+      let i = 0; for (;;) { let k = 2 * i + 1; if (k >= queue.length) break; if (k + 1 < queue.length && queue[k + 1][0] < queue[k][0]) k++; if (queue[k][0] >= last[0]) break; queue[i] = queue[k]; i = k; }
+      queue[i] = last; return top;
+    };
+    this.edges.forEach((e, i) => { const d = this.loops[i] && e.k !== 'service' && this.length[i] > 30 ? this.worn(i, past) : Infinity; for (const n of e.o ? [e.a] : [e.a, e.b]) if (d < far[n]) { far[n] = d; push(d, n); } });
+    while (queue.length) {
+      const [d, n] = pop(); if (d > far[n]) continue;
+      // Backwards: from where the new way is to those who would ride to it.
+      for (const l of this.near[n]) { if (!this.loops[l.edge]) continue; const m = this.end(l), e = this.edges[l.edge], to = d + this.length[l.edge] * (e.o && l.dir === 1 ? 4 : e.k === 'service' ? 1.5 : 1); if (to < far[m]) { far[m] = to; push(to, m); } }
+    }
+    return far;
+  }
+
+  /** Does this edge meet another at a place where `test` holds for both? */
+  joins(e: Edge, test: (e: Edge, x: number, z: number) => boolean): boolean {
+    return [[e.a, e.p[0]], [e.b, e.p[e.p.length - 1]]].some(([n, p]) => this.near[n as number].some((l) => { const [x, z] = p as [number, number]; return test(this.edges[l.edge], x, z); }));
+  }
+
   /** Where to go at the end of a leg. Straight on along the main road unless a turn is asked for. */
-  choose(from: Leg, turn: Turn, visits?: Map<number, number>): { leg: Leg; turned: boolean } {
+  choose(from: Leg, turn: Turn, past?: Past): { leg: Leg; turned: boolean } {
     const options = this.near[this.end(from)].filter((l) => l.edge !== from.edge);
     if (!options.length) return { leg: { edge: from.edge, dir: from.dir === 1 ? -1 : 1 }, turned: false };
     const here = this.edges[from.edge];
@@ -75,21 +116,23 @@ export class RoadGraph {
         + (e.k === 'service' && here.k !== 'service' ? 45 : 0)
         + (ROADS.has(here.k) !== ROADS.has(e.k) ? 25 : 0)
         + (e.n && e.n === here.n ? -25 : 0)
-        + (this.loops[l.edge] ? 0 : 80)
-        + (e.o && l.dir === -1 ? 60 : 0)
-        + Math.min(3, visits?.get(l.edge) ?? 0) * 14;
+        + (this.loops[l.edge] ? 0 : turn ? 80 : 5000)
+        + (e.o && l.dir === -1 ? 150 : 0)
+        - (this.shore[l.edge] ? 30 : 0)
+        // Where one has been, on towards the nearest place that is new.
+        + (!past || !this.worn(l.edge, past) ? 0 : 60 + Math.min(6000, this.length[l.edge] + (past.far ??= this.frontier(past))[this.end(l)]) * 0.5 + (past.ridden.get(l.edge)?.often ?? 0) * 70);
     };
     const best = options.reduce((a, b) => (cost(b) < cost(a) ? b : a));
     if (!turn) return { leg: best, turned: false };
     const sign = turn === 'right' ? 1 : -1, straight = this.angle(from, best) * sign;
     // A turn is any way out clearly further to that side than carrying on.
-    const side = options.filter((l) => { const a = this.angle(from, l) * sign; return a > 25 && a < 165 && (l === best || a > straight + 15); });
+    const side = options.filter((l) => { if (this.edges[l.edge].o && l.dir === -1 && l !== best) return false; const a = this.angle(from, l) * sign; return a > 25 && a < 165 && (l === best || a > straight + 15); });
     if (!side.length) return { leg: best, turned: false };
     return { leg: side.reduce((a, b) => (cost(b) < cost(a) ? b : a)), turned: true };
   }
 
-  /** Where a way leads: its own name, or its kind and the first named street it comes to. */
-  leadsTo(leg: Leg): string {
+  /** Where a way leads: its own name, or its kind and the first named street it comes to other than `here`, the present one. */
+  leadsTo(leg: Leg, here?: string): string {
     const first = this.edges[leg.edge], kind = KINDS[first.k] ?? 'Side road';
     if (first.n) return first.n;
     if (!this.loops[leg.edge]) return `${kind}, dead end`;
@@ -97,14 +140,14 @@ export class RoadGraph {
     for (let d = this.length[leg.edge], n = 0; d < 600 && n < 60; n++) {
       at = this.choose(at, null).leg;
       const e = this.edges[at.edge];
-      if (e.n) return `${kind} to ${e.n}`;
+      if (e.n && e.n !== here) return `${kind} to ${e.n}`;
       d += this.length[at.edge];
     }
     return kind;
   }
 
   /** The next other street along a named one, which tells its two directions apart. */
-  towards(leg: Leg): string | null {
+  towards(leg: Leg, here?: string): string | null {
     const name = this.edges[leg.edge].n;
     if (!name) return null;
     let at = leg;
@@ -113,7 +156,7 @@ export class RoadGraph {
       const next = this.choose(at, null).leg;
       if (next.edge === at.edge) return 'dead end';
       const e = this.edges[next.edge];
-      if (e.n && e.n !== name) return `towards ${e.n}`;
+      if (e.n && e.n !== name && e.n !== here) return `towards ${e.n}`;
       at = next;
     }
     return null;
@@ -137,17 +180,16 @@ export class RoadGraph {
 const AHEAD = 45; // metres of route kept planned
 const SEARCH = 160; // metres ahead that an asked turn is looked for
 const LOCKED = 7; // no change of plan this close, or the path would jump
-const ROUND = 3.2; // corners are smoothed over this many metres each way
+const ROUND = 6.4; // corners are smoothed over this many metres each way
 
 /** A position on the network that moves along it and takes the turns the rider asks for. */
 export class Route {
   private legs: Leg[];
   private index = 0;
   private s: number;
-  private visits = new Map<number, number>();
   turn: Turn = null;
 
-  constructor(private graph: RoadGraph, x: number, z: number, heading: number, accept?: (e: Edge) => boolean) {
+  constructor(private graph: RoadGraph, x: number, z: number, heading: number, accept?: (e: Edge) => boolean, readonly past: Past = { ridden: new Map(), odometer: 0, far: null }) {
     const n = graph.nearest(x, z, accept);
     const p = graph.pose({ edge: n.edge, dir: 1 }, n.s);
     const dir = p.dx * Math.sin(heading) + p.dz * Math.cos(heading) >= 0 ? 1 : -1;
@@ -162,13 +204,22 @@ export class Route {
     this.s += d;
     while (this.s > this.graph.length[this.legs[this.index].edge]) {
       this.s -= this.graph.length[this.legs[this.index].edge];
-      const e = this.legs[this.index].edge;
-      this.visits.set(e, (this.visits.get(e) ?? 0) + 1);
+      this.been(this.legs[this.index].edge);
       this.index++;
       if (this.index > 30) { this.legs.splice(0, 20); this.index -= 20; }
       this.plan();
     }
     this.plan();
+  }
+
+  private saw(edge: number) { const p = this.past, was = p.ridden.get(edge); p.ridden.set(edge, { at: p.odometer, often: was && p.odometer - was.at < STALE ? Math.min(20, was.often + 1) : 1 }); }
+  private been(edge: number) { this.past.odometer += this.graph.length[edge]; this.saw(edge); this.past.far = null; }
+
+  /** Metres to where the planned way turns round at a dead end, if it does. */
+  get fold(): number | null {
+    let d = -this.s;
+    for (let i = this.index; i < this.legs.length; i++) { const l = this.legs[i], n = this.legs[i + 1]; d += this.graph.length[l.edge]; if (n && n.edge === l.edge && n.dir !== l.dir) return d; }
+    return null;
   }
 
   /** How many legs can no longer change, and the metres to the end of them. */
@@ -192,8 +243,8 @@ export class Route {
     const start = this.locked();
     let d = start.d, last = this.legs[start.count - 1];
     for (let n = 0; d < SEARCH && n < 200; n++) {
-      const { leg, turned } = this.graph.choose(last, side, this.visits);
-      if (turned) return { to: this.graph.leadsTo(leg), towards: this.graph.towards(leg), distance: Math.max(0, d) };
+      const { leg, turned } = this.graph.choose(last, side, this.past);
+      if (turned) return { ...this.names(leg), distance: Math.max(0, d) };
       last = leg;
       d += Math.max(0.5, this.graph.length[leg.edge]);
     }
@@ -203,11 +254,17 @@ export class Route {
   /** Where the asked turn leads, once a place for it is found. */
   get turnTo(): Omit<Offer, 'distance'> | null {
     const leg = this.legs[this.pendingAt];
-    return leg ? { to: this.graph.leadsTo(leg), towards: this.graph.towards(leg) } : null;
+    return leg ? this.names(leg) : null;
   }
+  private names(leg: Leg) { const here = this.edge.n; return { to: this.graph.leadsTo(leg, here), towards: this.graph.towards(leg, here) }; }
 
-  turnBack() {
+  /** `dead`: at a dead end. Otherwise someone wants to see again what they have just passed, so that counts as new. */
+  turnBack(dead = false) {
     const l = this.legs[this.index];
+    // What lies between here and the dead end counts as seen.
+    const f = dead ? this.fold : null; if (f != null) for (let i = this.index, d = -this.s; i < this.legs.length && d < f; i++) { d += this.graph.length[this.legs[i].edge]; if (i > this.index) this.saw(this.legs[i].edge); }
+    this.been(l.edge);
+    if (!dead) for (const [e, r] of this.past.ridden) if (this.past.odometer - r.at < 1500) this.past.ridden.delete(e);
     this.legs = [{ edge: l.edge, dir: l.dir === 1 ? -1 : 1 }];
     this.s = this.graph.length[l.edge] - this.s;
     this.index = 0;
@@ -233,7 +290,7 @@ export class Route {
     for (let i = this.index; i < this.legs.length; i++) d += this.graph.length[this.legs[i].edge];
     // Look further for a turn that has been asked for, so the sign can show it early.
     while (d < AHEAD || (this.turn && this.pendingAt < 0 && d < SEARCH)) {
-      const { leg, turned } = this.graph.choose(this.legs[this.legs.length - 1], this.pendingAt < 0 ? this.turn : null, this.visits);
+      const { leg, turned } = this.graph.choose(this.legs[this.legs.length - 1], this.pendingAt < 0 ? this.turn : null, this.past);
       if (turned) this.pendingAt = this.legs.length;
       this.legs.push(leg);
       d += Math.max(0.5, this.graph.length[leg.edge]);
@@ -251,16 +308,14 @@ export class Route {
 
   /** The riding line `ahead` metres on, kept to the right by `side` metres, with rounded corners: the mean of `n` points before and after, and many of them where a jerk would show. */
   sample(ahead: number, side: (e: Edge) => number, n = 4): Pose {
-    let x = 0, z = 0;
-    let first: Pose | null = null, last: Pose | null = null;
+    // Points count less the further off they are. With equal weights the direction would jump whenever an end of the stretch passes a corner.
+    let x = 0, z = 0, dx = 0, dz = 0, all = 0;
     for (let k = -n; k <= n; k++) {
-      const p = this.raw(ahead + (k / n) * ROUND, side);
-      x += p.x; z += p.z;
-      first ??= p; last = p;
+      const p = this.raw(ahead + (k / n) * ROUND, side), w = 1 - Math.abs(k) / (n + 1);
+      x += p.x * w; z += p.z * w; all += w; dx += p.x * Math.sign(k); dz += p.z * Math.sign(k);
     }
-    let dx = last!.x - first!.x, dz = last!.z - first!.z;
     const l = Math.hypot(dx, dz);
-    if (l < 0.3) ({ dx, dz } = this.raw(ahead, side)); else { dx /= l; dz /= l; }
-    return { x: x / (2 * n + 1), z: z / (2 * n + 1), dx, dz };
+    if (l < 0.3 * n) ({ dx, dz } = this.raw(ahead, side)); else { dx /= l; dz /= l; }
+    return { x: x / all, z: z / all, dx, dz };
   }
 }

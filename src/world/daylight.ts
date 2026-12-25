@@ -3,7 +3,7 @@
 
 export type TimeOfDay = 'cycle' | 'morning' | 'day' | 'evening' | 'night';
 /** Clock times of the fixed choices, and where the cycle begins. */
-export const HOURS: Record<TimeOfDay, number> = { cycle: 9.5, morning: 8.1, day: 13.6, evening: 19.75, night: 0.6 };
+export const HOURS: Record<TimeOfDay, number> = { cycle: 7, morning: 6.75, day: 13.6, evening: 20.35, night: 0.6 };
 
 const LATITUDE = (60.16 * Math.PI) / 180, NOON = 13.35; // summer time
 export interface Place { azimuth: number; height: number }
@@ -30,10 +30,10 @@ export interface Look {
 
 /** By height of the sun, in degrees. */
 const KEYS: [number, Look][] = [
-  [-13, { sun: [0.55, 0.70, 1], power: 0.20, ambient: 2.2, exposure: 4.6, haze: 0.00022, windows: 1.3, shafts: 0, lamps: 1, stars: 1, sky: 0.016 }],
-  [-9, { sun: [0.55, 0.70, 1], power: 0.12, ambient: 2.2, exposure: 4.3, haze: 0.00024, windows: 1.5, shafts: 0, lamps: 1, stars: 0.6, sky: 0.02 }],
-  [-7, { sun: [0.55, 0.70, 1], power: 0, ambient: 2.4, exposure: 3.9, haze: 0.00026, windows: 1.5, shafts: 0, lamps: 1, stars: 0.25, sky: 0.6 }],
-  [-4, { sun: [1, 0.42, 0.18], power: 0, ambient: 2.5, exposure: 3.1, haze: 0.00028, windows: 1.4, shafts: 0, lamps: 1, stars: 0, sky: 1 }],
+  [-13, { sun: [0.55, 0.70, 1], power: 0.052, ambient: 6.6, exposure: 3.0, haze: 0.00022, windows: 1.3, shafts: 0, lamps: 1, stars: 1, sky: 0.016 }],
+  [-9, { sun: [0.55, 0.70, 1], power: 0.032, ambient: 5.4, exposure: 3.05, haze: 0.00024, windows: 1.5, shafts: 0, lamps: 1, stars: 0.6, sky: 0.02 }],
+  [-7, { sun: [0.55, 0.70, 1], power: 0, ambient: 3.4, exposure: 3.1, haze: 0.00026, windows: 1.5, shafts: 0, lamps: 1, stars: 0.25, sky: 0.6 }],
+  [-4, { sun: [1, 0.42, 0.18], power: 0, ambient: 2.5, exposure: 2.85, haze: 0.00028, windows: 1.4, shafts: 0, lamps: 1, stars: 0, sky: 1 }],
   [-0.8, { sun: [1, 0.36, 0.13], power: 0, ambient: 2.5, exposure: 2.2, haze: 0.0003, windows: 1.2, shafts: 0, lamps: 0.7, stars: 0, sky: 1 }],
   [1.5, { sun: [1, 0.44, 0.19], power: 3.2, ambient: 2.5, exposure: 1.75, haze: 0.00032, windows: 0.9, shafts: 0.5, lamps: 0.15, stars: 0, sky: 1 }],
   [4, { sun: [1, 0.56, 0.30], power: 6, ambient: 2.5, exposure: 1.45, haze: 0.00034, windows: 0.6, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
@@ -51,6 +51,15 @@ export function lookAt(height: number): Look {
     sun: [m(a.sun[0], b.sun[0]), m(a.sun[1], b.sun[1]), m(a.sun[2], b.sun[2])], power: m(a.power, b.power), ambient: m(a.ambient, b.ambient), exposure: m(a.exposure, b.exposure), haze: m(a.haze, b.haze),
     windows: m(a.windows, b.windows), shafts: m(a.shafts, b.shafts), lamps: m(a.lamps, b.lamps), stars: m(a.stars, b.stars), sky: m(a.sky, b.sky),
   };
+}
+/** What the sky is like at an hour: share of it under heaps of cloud, veils of ice cloud high up, mist on low ground and water, and how far the clouds have drifted, in km. */
+export interface Weather { cover: number; ice: number; mist: number; drift: [number, number] }
+/** By the clock, round and round: [hour, cover, ice, mist]. Clear and misty at dawn, heaps of cloud by day, high veils at sunset. */
+const WEATHER = [[0, 0.06, 0.15, 0], [4.5, 0.12, 0.5, 0.5], [6.5, 0.12, 0.95, 1], [8.5, 0.2, 0.7, 0.35], [10.5, 0.32, 0.4, 0], [13.6, 0.42, 0.25, 0], [17, 0.34, 0.4, 0], [19.5, 0.2, 1, 0], [21, 0.18, 1, 0.1], [22.5, 0.1, 0.4, 0]];
+export function weatherAt(hour: number): Weather {
+  const h = ((hour % 24) + 24) % 24, i = WEATHER.findLastIndex((w) => w[0] <= h), a = WEATHER[i], b = WEATHER[i + 1] ?? [24, ...WEATHER[0].slice(1)], u = (h - a[0]) / (b[0] - a[0]), t = u * u * (3 - 2 * u), m = (k: number) => a[k] + (b[k] - a[k]) * t;
+  // Round a wide circle, so that midnight joins up and no two parts of the day see the same clouds. Its middle leaves the sun in a gap at the hours in the menu.
+  const turn = (h / 24) * 2 * Math.PI; return { cover: m(1), ice: m(2), mist: m(3), drift: [4 + 15 * Math.cos(turn), 16 + 15 * Math.sin(turn)] };
 }
 /** Below this height of the sun the moon gives the light. Neither shines at the moment of the change. */
 export const MOONLIT = -5.5;

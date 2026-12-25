@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { addBuilding, balcony, box, type Mesher } from './buildings';
 import type { Building } from './data';
-import { chimney, DARK, flagpole, front, look, Plan, plinth, roof, row, type Win } from './kit';
+import { chimney, DARK, flagpole, front, look, Plan, plinth, portal, roof, row, type Win } from './kit';
 import { baseOf, beam, C, cap, FLAT, glass, ledge, METAL, outward, type P2, pane, type Side, sidesOf, sign, walls } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 import type { Terrain } from './terrain';
@@ -38,7 +38,7 @@ export function exchange(m: Mesher, b: Building, t: Terrain) {
 
 /** Pohjoiskaari 15 of 1938: two yellow wings, a tall strip of glass where they meet, and rounded balconies one above another. */
 export function yellowBlock(m: Mesher, b: Building, t: Terrain) {
-  addBuilding(m, { ...b, c: '#d8b765', m: 'render', y: 1938, u: 'home', b: ['concrete', '#d8c58f'], k: ['felt', '#4b4a48'] }, t);
+  addBuilding(m, { ...b, c: '#d8b765', m: 'render', y: 1938, u: 'home', b: ['concrete', '#d8c58f'], k: ['felt', '#4b4a48'] }, t, true);
   const ring = outward(b), base = baseOf(ring, t), y0 = base + 1, y1 = base + b.h - 0.7, floor = floorOf(b), at = (x: number, z: number) => sidesOf(ring).find((s) => { const [p, , q] = s.at(0, 0, 0); return Math.hypot(p - x, q - z) < 0.6; });
   for (const s of sidesOf(ring)) plinth(m, s, lowest(ring, t) - 1.5, y0, C('#8c7a70'));
   // The stairs behind dark glass, on both sides of the inner corner.
@@ -59,7 +59,7 @@ const middleOf = (p: number[]) => [p[0], p[2]];
 /** Pajalahti school, 1930: pale walls on red granite, tall windows, and little eyebrows in a dark roof. */
 export function pajalahti(m: Mesher, b: Building, t: Terrain) {
   if (b.h < 6) return addBuilding(m, b, t);
-  addBuilding(m, { ...b, c: '#d6cdb6', m: 'render', y: 1930, u: 'work', r: 'flat' }, t);
+  addBuilding(m, { ...b, c: '#d6cdb6', m: 'render', y: 1930, u: 'work', r: 'flat' }, t, true);
   const a = new Plan([-111, -45.6], [-81.5, -40.4]), ring = outward(b), base = baseOf(ring, t), eave = base + b.h - 0.05, L = 29.6, W = 17;
   for (const s of sidesOf(ring)) plinth(m, s, lowest(ring, t) - 1.5, base + 0.75, C('#8a5a4c'));
   roof(m, a, 0, L, 0, W, eave, { cover: 'sheet', c: '#3f4346', pitch: 0.5, over: 0.75, hip: [8, 8], trim: C('#d6cdb6') });
@@ -82,13 +82,14 @@ export function fireStation(m: Mesher, b: Building, t: Terrain) {
       for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) pane(m, s, u + 0.14 + i * 0.63, u + 0.68 + i * 0.63, y + 1.75 + j * 0.72, y + 2.36 + j * 0.72, 0.145, C('#2b2e31'), [STYLE.glazed, 0, 0.2 + i * 0.1], 0.54, 0.61);
     }
   });
+  { const s = a.sides(0, L, -W, 0)[1], p = s.at(s.len / 2, 1, 0); portal(m, s, s.len / 2, 1.9, t.ground(p[0], p[2]), C('#7a2b22')); }
   roof(m, a, 0, L, -W, 0, eave, { cover: 'sheet', c: '#5b5f60', pitch: 0.14, over: 0.45, trim: C('#4c4f50'), gable: l });
   const [x, z] = a.p(-3.5, 2.5); flagpole(m, x, z, t.ground(x, z), 10);
 }
 
 /** The library and youth house of 1986: one floor of dark red brick with its name on the wall. */
 export function library(m: Mesher, b: Building, t: Terrain) {
-  addBuilding(m, { ...b, c: '#74402f', m: 'brick', y: 1986, k: ['felt', '#56534f'] }, t);
+  addBuilding(m, { ...b, c: '#74402f', m: 'brick', y: 1986, k: ['felt', '#56534f'] }, t, true);
   const ring = outward(b), y = baseOf(ring, t) + b.h;
   ledge(m, ring, 0.12, y - 0.55, y + 0.05, C('#59443a'), STYLE.sheet);
   for (const [x, z] of [[228, -146], [207, -171]]) { const s = facing(ring, x, z, 5); letters(m, s, 'KIRJASTO', s.len / 2, y - 1.12, 0.5, C('#e6e3da')); }
@@ -99,7 +100,7 @@ export function library(m: Mesher, b: Building, t: Terrain) {
 /** The big school of 1968: brick between ribbons of glass in reddish frames, and beside it the swimming hall. */
 export function yhteiskoulu(m: Mesher, b: Building, t: Terrain) {
   const hall = b.h < 10;
-  addBuilding(m, { ...b, c: hall ? '#8a4e3a' : '#935540', m: 'brick', y: 1968, k: ['felt', '#4d4b49'] }, t);
+  addBuilding(m, { ...b, c: hall ? '#8a4e3a' : '#935540', m: 'brick', y: 1968, k: ['felt', '#4d4b49'] }, t, true);
   const ring = outward(b), y = baseOf(ring, t);
   for (const s of sidesOf(ring)) if (s.len > 6) {
     beam(m, s, 0, s.len, 0, 0.06, y + b.h - 0.55, y + b.h - 0.12, C('#4a3029'), METAL);
@@ -110,9 +111,11 @@ export function yhteiskoulu(m: Mesher, b: Building, t: Terrain) {
 /** The navy's headquarters of 1952: yellow roughcast on slate, two roofs of tile meeting at an angle, anchors at the door. */
 export function navy(m: Mesher, b: Building, t: Terrain) {
   const ring = outward(b), base = baseOf(ring, t) + 0.7, low = lowest(ring, t) - 1.5, eave = base + 6.6, l = look('#d3b872', TEXTURE.pebble, '#e0dccf');
-  const A = new Plan([387.3, -712.1], [354.8, -734.6]), LA = 39.5, WA = 11.8; A.sides(0, LA, 0, WA).forEach((s) => { const long = s.len > 15, n = long ? 10 : 2; front(m, s, base, eave, [0.9, 4].flatMap((h) => row(n, 0.8, s.len - 0.8, 1.35, base + h, base + h + 1.5, 2, 1)), l); plinth(m, s, low, base, C('#4d5154')); });
+  // Windows start above the ground outside, which climbs up the walls on the hill side; those left without light are not built.
+  const clear = (s: Side, list: Win[]) => list.flatMap(([u, w, lo, hi, ...panes]): Win[] => { const y = Math.max(...[-0.8, 0, 0.8].map((d) => { const p = s.at(u + d, 0.7, 0); return t.ground(p[0], p[2]); })) + 0.35; return hi - Math.max(lo, y) < 0.7 ? [] : [[u, w, Math.max(lo, y), hi, ...panes]]; });
+  const A = new Plan([387.3, -712.1], [354.8, -734.6]), LA = 39.5, WA = 11.8; A.sides(0, LA, 0, WA).forEach((s) => { const long = s.len > 15, n = long ? 10 : 2; front(m, s, base, eave, clear(s, [0.9, 4].flatMap((h) => row(n, 0.8, s.len - 0.8, 1.35, base + h, base + h + 1.5, 2, 1))), l); plinth(m, s, low, base, C('#4d5154')); });
   // The second wing runs along the last part of the outline.
-  const B = new Plan([395.8, -711.4], [409.9, -731.7]), LB = 24.7, WB = -11.6; B.sides(0, LB, WB, 0).forEach((s) => { const long = s.len > 15, n = long ? 6 : 2; front(m, s, base, eave, [0.9, 4].flatMap((h) => row(n, 0.8, s.len - 0.8, 1.35, base + h, base + h + 1.5, 2, 1)), l); plinth(m, s, low, base, C('#4d5154')); });
+  const B = new Plan([395.8, -711.4], [409.9, -731.7]), LB = 24.7, WB = -11.6; B.sides(0, LB, WB, 0).forEach((s) => { const long = s.len > 15, n = long ? 6 : 2; front(m, s, base, eave, clear(s, [0.9, 4].flatMap((h) => row(n, 0.8, s.len - 0.8, 1.35, base + h, base + h + 1.5, 2, 1))), l); plinth(m, s, low, base, C('#4d5154')); });
   const cover = { cover: 'tile' as const, c: '#7c4132', pitch: 0.62, over: 0.55, trim: C('#dcd6c4') };
   const ridge = roof(m, A, 0, LA, 0, WA, eave, { ...cover, hip: [4.4, 4.4] }); roof(m, B, 0, LB, WB, 0, eave, { ...cover, hip: [4.4, 4.4] });
   chimney(m, A, 12, WA / 2 - 0.6, 1.2, 0.8, ridge - 1, ridge + 1.1); chimney(m, A, 28, WA / 2 + 0.6, 1.2, 0.8, ridge - 1, ridge + 1.1); chimney(m, B, 13, WB / 2, 1.2, 0.8, ridge - 1, ridge + 1.1);
@@ -151,17 +154,17 @@ export function scouts(m: Mesher, b: Building, t: Terrain) {
     beam(m, s, -0.03, s.len + 0.03, -0.3, 0.07, base + H, base + H + 0.32, C('#3a3f41'), METAL);
   }
   cap(m, ring, base + H + 0.05, C('#4f4d4a'));
-  const s = facing(ring, 176, 192); for (let k = 0; k < 3; k++) { const [x, , z] = s.at(s.len / 2 - 3 + k * 3, 5, 0); flagpole(m, x, z, t.ground(x, z), 9); }
+  const s = facing(ring, 176, 192), step = s.at(s.len / 2, 1, 0); portal(m, s, s.len / 2, 2, t.ground(step[0], step[2]), C('#5b3a26'), -0.14); for (let k = 0; k < 3; k++) { const [x, , z] = s.at(s.len / 2 - 3 + k * 3, 5, 0); flagpole(m, x, z, t.ground(x, z), 9); }
 }
 
 /** The old ward of the Maria hospital, 1951: grey-brown roughcast under a hipped roof of dark sheet. */
-export function ward(m: Mesher, b: Building, t: Terrain) { addBuilding(m, { ...b, c: '#a08c74', m: 'render', y: 1951, r: 'flat', b: ['metal', '#4c5450'] }, t); const a = new Plan([-210.9, 33.4], [-206, 10]), y = baseOf(b.p as P2[], t) + b.h; const r = { cover: 'sheet' as const, c: '#46494b', pitch: 0.4, over: 0.4 }; roof(m, a, 0, 28, 0, 17.2, y + 0.1, { ...r, hip: [7, 6] }); roof(m, a, 17, 56.8, 7.2, 19.4, y + 0.1, { ...r, hip: [5, 5] }); }
+export function ward(m: Mesher, b: Building, t: Terrain) { addBuilding(m, { ...b, c: '#a08c74', m: 'render', y: 1951, r: 'flat', b: ['metal', '#4c5450'] }, t, true); const a = new Plan([-210.9, 33.4], [-206, 10]), y = baseOf(b.p as P2[], t) + b.h; const r = { cover: 'sheet' as const, c: '#46494b', pitch: 0.4, over: 0.4 }; roof(m, a, 0, 28, 0, 17.2, y + 0.1, { ...r, hip: [7, 6] }); roof(m, a, 17, 56.8, 7.2, 19.4, y + 0.1, { ...r, hip: [5, 5] }); }
 
 /** Restaurant and sailing club at the harbour: long terraces with parasols and signal masts. */
 export function bluePeter(m: Mesher, b: Building, t: Terrain) {
-  addBuilding(m, { ...b, c: '#d8d6cd', m: 'wood', y: 1995, k: ['felt', '#3b3d3f'] }, t);
+  addBuilding(m, { ...b, c: '#d8d6cd', m: 'wood', y: 1995, k: ['felt', '#3b3d3f'] }, t, true);
   const ring = outward(b), y = baseOf(ring, t), s = facing(ring, 679, 646, 8), floor = y + 0.15;
-  ledge(m, ring, 0.6, y + b.h - 0.35, y + b.h + 0.02, C('#1f3f63'), STYLE.metal); letters(m, s, 'BLUE PETER', s.len / 2, y + b.h - 1.0, 0.55, C('#1f3f63'));
+  ledge(m, ring, 0.6, y + b.h - 0.6, y + b.h + 0.02, C('#1f3f63'), STYLE.metal); letters(m, s, 'BLUE PETER', s.len / 2, y + b.h - 0.48, 0.38, C('#e4e4de'), 0.6);
   beam(m, s, 0, s.len, 0, 6, floor - 0.5, floor, C('#9a6a50'), [STYLE.plain, TEXTURE.wood, 0.3]);
   for (let u = 0; u <= s.len; u += s.len / 8) beam(m, s, u - 0.03, u + 0.03, 5.92, 5.98, floor, floor + 1.05, C('#5b6063'), METAL); beam(m, s, 0, s.len, 5.92, 5.98, floor + 1.02, floor + 1.08, C('#5b6063'), METAL);
 }

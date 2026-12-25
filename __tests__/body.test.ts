@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
 import { ARM, armOf, CRANK, CRANK_LEN, leg, posture, type Doing } from '../src/game/body';
+import { passer } from '../src/game/passers';
 import { strideLength, walk } from '../src/game/pedestrian';
+import { mounting, shifted } from '../src/game/mount';
+import { joints, Person } from '../src/game/person';
 import { ball, sculpt } from '../src/game/sculpt';
 
 describe('sculpt', () => {
@@ -64,18 +68,77 @@ describe('someone on foot', () => {
   it('keeps every limb its own length, on the flat and on a slope', () => {
     for (const slope of [-0.5, 0, 0.5]) for (const run of [0, 0.5, 1]) for (let s = 0; s < 1; s += 0.04) {
       const p = at(s, run, 1, slope);
-      for (const l of p.legs) { expect(l.hip.distanceTo(l.ankle)).toBeLessThan(0.88); expect(l.hip.distanceTo(l.knee)).toBeCloseTo(0.45, 2); }
-      for (const a of p.arms) expect(a.shoulder.distanceTo(a.hand)).toBeLessThan(0.55);
+      for (const l of p.legs) { expect(l.hip.distanceTo(l.ankle)).toBeLessThan(0.881); expect(l.hip.distanceTo(l.knee)).toBeCloseTo(0.45, 2); expect(l.knee.distanceTo(l.ankle)).toBeCloseTo(0.43, 1); }
+      for (const a of p.arms) { expect(a.shoulder.distanceTo(a.elbow)).toBeCloseTo(0.285, 3); expect(a.elbow.distanceTo(a.hand)).toBeCloseTo(0.265, 3); }
     }
   });
   it('has a foot on the ground at every moment of a walk, and none sinks into it', () => {
-    for (let s = 0; s < 1; s += 0.02) { const low = at(s, 0).legs.map((l) => l.shoe.y); expect(Math.min(...low)).toBeLessThan(0.09); expect(Math.min(...low)).toBeGreaterThan(0.03); }
+    for (let s = 0; s < 1; s += 0.02) { const low = at(s, 0).legs.map((l) => l.shoe.y - 0.180 * Math.max(0, Math.sin(-l.toe))); expect(Math.min(...low)).toBeCloseTo(0.014, 3); }
+  });
+  it('lands on the heel and leaves over the toes', () => {
+    expect(at(0.005, 0).legs[0].toe).toBeLessThan(-0.2); expect(at(0.25, 0).legs[0].toe).toBeCloseTo(0, 5); expect(at(0.6, 0).legs[0].toe).toBeGreaterThan(0.7);
   });
   it('does not slide: a planted foot goes back as fast as the body goes on', () => {
-    const v = 1.7, dt = 0.02, step = (v * dt) / strideLength(v), a = at(0.2, 0).legs[0].shoe.z, b = at(0.2 + step, 0).legs[0].shoe.z;
-    expect((a - b) / dt).toBeGreaterThan(v * 0.75); expect((a - b) / dt).toBeLessThan(v * 1.25);
+    const v = 1.5, dt = 0.02, step = (v * dt) / strideLength(v), a = at(0.2, 0).legs[0].shoe.z, b = at(0.2 + step, 0).legs[0].shoe.z;
+    expect((a - b) / dt).toBeGreaterThan(v * 0.95); expect((a - b) / dt).toBeLessThan(v * 1.05);
+  });
+  it('moves smoothly: no joint jumps from one moment to the next', () => {
+    for (const run of [0, 1]) for (let s = 0; s < 2; s += 0.01) {
+      const p = at(s, run), q = at(s + 0.01, run);
+      p.legs.forEach((l, i) => { for (const k of ['hip', 'knee', 'ankle'] as const) expect(l[k].distanceTo(q.legs[i][k]), `${k} at ${s}`).toBeLessThan(run ? 0.13 : 0.06); });
+      expect(p.trunk[4].at.distanceTo(q.trunk[4].at)).toBeLessThan(0.02);
+    }
+  });
+  it('keeps the head steadier than the hips', () => {
+    const turn = (k: number) => { const a = Array.from({ length: 50 }, (_, i) => { const p = walk({ strides: i / 50, going: 1, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0 }); return p.trunk[k].turn.y; }); return Math.max(...a) - Math.min(...a); };
+    expect(turn(4)).toBeLessThan(turn(0) * 0.3);
   });
   it('stands still when not going anywhere', () => {
     const a = at(0.1, 0, 0), b = at(0.6, 0, 0); a.legs.forEach((l, i) => expect(l.shoe.distanceTo(b.legs[i].shoe)).toBeLessThan(0.001));
   });
+});
+
+describe('those who cycle to get somewhere', () => {
+  it('need no shapes that the walkers do not have', async () => {
+    vi.resetModules(); const a = await import('../src/game/person'), sa = await import('../src/game/sculpt'), who = await import('../src/game/passers');
+    a.dress(Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), true); a.dress(Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), false);
+    expect(sa.record(() => who.TOWNIES.forEach((l) => new a.Person(l)))).toEqual([]);
+  }, 60000);
+});
+
+describe('getting off the bike', () => {
+  const end = walk({ strides: 0, going: 0, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0 }), last = shifted(end, new THREE.Vector3(0.62, 0, -0.26)), j = joints(0), at = (t: number) => mounting(t, last, j);
+  it('keeps limbs their length and moves without jumps, over the saddle and never through it', () => {
+    for (let t = 0; t <= 1.0001; t += 0.01) {
+      const p = at(t), q = at(Math.min(1, t + 0.01));
+      for (const l of p.legs) { expect(l.hip.distanceTo(l.ankle), `at ${t}`).toBeLessThan(0.881); expect(l.hip.distanceTo(l.knee)).toBeCloseTo(0.45, 2); }
+      for (const a of p.arms) expect(a.shoulder.distanceTo(a.hand), `at ${t}`).toBeLessThan(0.551);
+      p.legs.forEach((l, i) => { expect(l.ankle.distanceTo(q.legs[i].ankle), `foot ${i} at ${t}`).toBeLessThan(0.09); expect(l.knee.distanceTo(q.legs[i].knee), `knee ${i} at ${t}`).toBeLessThan(0.09); });
+      const foot = p.legs[1].ankle; if (Math.abs(foot.x) < 0.09 && foot.z > -0.88 && foot.z < -0.2) expect(foot.y).toBeGreaterThan(1.0);
+    }
+  });
+  it('ends as someone standing beside it', () => { const p = at(1); p.legs.forEach((l, i) => expect(l.ankle.distanceTo(last.legs[i].ankle)).toBeLessThan(0.002)); expect(p.trunk[4].at.distanceTo(last.trunk[4].at)).toBeLessThan(0.002); });
+});
+
+describe('sculpting ahead', () => {
+  it('makes what a person needs, in the order they need it', async () => {
+    vi.resetModules(); const a = await import('../src/game/person'), sa = await import('../src/game/sculpt'), looks = [passer(1)[0], passer(8)[0]], ahead = [false, true].flatMap((over) => sa.record(() => a.dress(looks, over)));
+    vi.resetModules(); const b = await import('../src/game/person'), sb = await import('../src/game/sculpt'), used = sb.record(() => looks.forEach((l) => new b.Person(l)));
+    const by = (l: typeof used) => { const m = new Map<string, number[]>(); for (const [k, s] of l) m.set(k, [...(m.get(k) ?? []), s.pos.length]); return [...m].sort(([p], [q]) => (p < q ? -1 : 1)); };
+    expect(by(ahead)).toEqual(by(used));
+  }, 40000);
+});
+
+describe('someone\'s body', () => {
+  const p = new Person({ ...passer(3)[0] }), g = p.mesh.geometry, v = new THREE.Vector3(), set = (s: number) => { p.set(walk({ strides: s, going: 1, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0 }, undefined, p.rest)); p.group.updateMatrixWorld(true); p.mesh.skeleton.update(); };
+  it('gives every point bones that add up to one', () => {
+    const w = g.attributes.skinWeight; for (let i = 0; i < w.count; i++) expect(w.getX(i) + w.getY(i) + w.getZ(i) + w.getW(i)).toBeCloseTo(1, 4);
+  });
+  it('stays in one piece while walking, with the shoes on the ground', () => {
+    for (const s of [0, 0.15, 0.3, 0.62, 0.8]) {
+      set(s); let low = 9, high = -9; for (let i = 0; i < g.attributes.position.count; i += 7) { p.mesh.getVertexPosition(i, v); expect(Number.isFinite(v.x + v.y + v.z)).toBe(true); low = Math.min(low, v.y); high = Math.max(high, v.y); }
+      expect(low, `at ${s}`).toBeGreaterThan(-0.035); expect(low, `at ${s}`).toBeLessThan(0.015); expect(high).toBeGreaterThan(1.6); expect(high).toBeLessThan(1.85);
+    }
+  });
+  it('gives the walkers different looks', () => { expect(new Set(Array.from({ length: 9 }, (_, k) => JSON.stringify(passer(k)[0]))).size).toBe(9); });
 });

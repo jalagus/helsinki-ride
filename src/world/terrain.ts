@@ -1,6 +1,6 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
 import { Perch, TOWER } from './perch';
-import type { Bridge, Level, MapData, Stairs, Underpass } from './data';
+import { UNIT, type Bridge, type Level, type MapData, type Stairs, type Underpass } from './data';
 import { rockRise, rockRoom } from './rock';
 import { WATER } from './surfaces';
 
@@ -20,15 +20,18 @@ const CELL = 2; // metres in the grid of kerb heights
 const isRoad = (s: number) => s === 1 || s === 16;
 
 const ROCK = 9;
+const FACET = 0.3; // metres
+const KNOWN = 1 << 16;
 /** Thickness of the walls of an underpass; the same as in tools/map/underpass.py. */
 export const SHELL = 0.35;
-const APPROACH = 5; // metres at each end where a deck lies on the ground
+const APPROACH = 5; // metres at each end where a deck comes down to the ground
+const OUTSIDE = 0.1; // metres beyond the end where that ground is measured, or below the deck itself where it reaches further
 
 /**
  * Deck height at a point, from the nearest spot on the bridge's centre line.
- * Given the ground there, the deck's ends settle onto it, whatever its slope.
+ * Given the ground, the deck's ends settle onto what lies just outside them: below the deck itself the ground has often fallen away already.
  */
-export function deckHeight(b: Pick<Bridge, 'p'>, x: number, z: number, ground?: number): number {
+export function deckHeight(b: Pick<Bridge, 'p'>, x: number, z: number, ground?: (x: number, z: number) => number): number {
   let best = Infinity, y = 0, run = 0, along = 0;
   for (let i = 1; i < b.p.length; i++) {
     const [ax, az, ay] = b.p[i - 1], [bx, bz, by] = b.p[i];
@@ -39,8 +42,36 @@ export function deckHeight(b: Pick<Bridge, 'p'>, x: number, z: number, ground?: 
     run += len;
   }
   if (ground == null) return y;
-  const k = Math.min(1, Math.min(along, run - along) / APPROACH);
-  return ground + 0.03 + (y - ground - 0.03) * k * k * (3 - 2 * k);
+  const far = Math.min(along, run - along), near = Math.min(APPROACH, run / 3); if (far >= near) return y;
+  const n = b.p.length, [e, i] = along < run / 2 ? [b.p[0], b.p[1]] : [b.p[n - 1], b.p[n - 2]], l = Math.hypot(e[0] - i[0], e[1] - i[1]) || 1, ux = (e[0] - i[0]) / l, uz = (e[1] - i[1]) / l;
+  // Straight out from this point. Further in, a bank beside the road does not tilt the deck.
+  const side = (z - e[1]) * ux - (x - e[0]) * uz, out = Math.max(OUTSIDE, (x - e[0]) * ux + (z - e[1]) * uz), at = (t: number) => ground(e[0] + ux * out - uz * t, e[1] + uz * out + ux * t), k = far / near, mid = at(0), edge = at(side), flat = Math.max(mid - 0.3, Math.min(mid + 0.3, edge)), end = edge + (flat - edge) * Math.min(1, k * 1.6) + 0.03;
+  return end + (y - end) * k * k * (3 - 2 * k);
+}
+
+/** Metres from a point on a deck to where the deck ends: the sides of its outline that lie across it, near the ends of its centre line. */
+function fromEnds(b: Pick<Bridge, 'o' | 'p'>, x: number, z: number): number {
+  const n = b.p.length, [sx, sz] = b.p[0], [ex, ez] = b.p[n - 1], l = Math.hypot(ex - sx, ez - sz) || 1; let best = Infinity;
+  b.o.forEach(([ax, az], i) => {
+    const [bx, bz] = b.o[(i + 1) % b.o.length], dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz); if (len < 0.05 || Math.abs((dx * (ex - sx) + dz * (ez - sz)) / l / len) > 0.7) return;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (len * len))); best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+  });
+  return best < Infinity ? best : Math.min(Math.hypot(x - sx, z - sz), Math.hypot(x - ex, z - ez));
+}
+
+/** Ground up to this much higher than a deck, in metres, is an error of the survey: the deck wins. */
+const POKES = 0.8;
+
+/** The pieces of a deck's outline that carry a railing, as [x, y, z] of both ends: its long sides, but not where it has met the ground. */
+export function railings(b: Pick<Bridge, 'o' | 'p'>, y: (x: number, z: number) => number, ground: (x: number, z: number) => number): [number[], number[]][] {
+  const [sx, sz] = b.p[0], [ex, ez] = b.p[b.p.length - 1], l = Math.hypot(ex - sx, ez - sz), out: [number[], number[]][] = [];
+  b.o.forEach(([ax, az], i) => {
+    const [bx, bz] = b.o[(i + 1) % b.o.length], len = Math.hypot(bx - ax, bz - az), steps = Math.ceil(len / 3);
+    if (len < 0.05 || Math.abs(((bx - ax) * (ex - sx) + (bz - az) * (ez - sz)) / l / len) <= 0.7) return;
+    const at = (s: number) => { const x = ax + ((bx - ax) * s) / steps, z = az + ((bz - az) * s) / steps; return [x, y(x, z), z]; };
+    for (let s = 0; s < steps; s++) { const p = at(s), r = at(s + 1); if (Math.max(p[1] - ground(p[0], p[2]), r[1] - ground(r[0], r[2])) > 0.4) out.push([p, r]); }
+  });
+  return out;
 }
 
 /** A straight passage below an embankment. */
@@ -65,11 +96,17 @@ export class Bore {
   floor(x: number, z: number): number { return this.u.a[2] + (this.u.b[2] - this.u.a[2]) * Math.max(0, Math.min(1, this.local(x, z)[0] / this.len)); }
 }
 
+/** The straight piece of a retaining wall in one square metre: its ends, the four corners' heights as seen from beyond it (clockwise from the north-west), and whether the map has a wall there. */
+export interface Cut { ax: number; az: number; bx: number; bz: number; far: [number, number, number, number]; mapped: boolean }
+/** On which side of the line a point is: above 0 to the left of a to b as the map is seen, which is where (bz - az, ax - bx) points away from. */
+export const besides = (c: Cut, x: number, z: number) => (c.bx - c.ax) * (z - c.az) - (c.bz - c.az) * (x - c.ax);
+const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
 export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'under' | 'buildings'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'under' | 'buildings'>> }) {
     this.half = data.world.half;
     this.room = rockRoom(data.surface, 2 * this.half, ROCK);
     this.boxes = data.world.bridges.map((b) => {
@@ -81,10 +118,18 @@ export class Terrain {
     this.upper = (upper?.o ?? []).map((o) => { const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]); return { o, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.flights = stairs;
     this.bores = (data.world.under ?? []).map((u) => new Bore(u));
+    const { cuts, size } = data, wide = (size - 1) * data.world.grid + 1;
+    cuts?.cell.forEach((k, i) => {
+      const x = (k % wide) - this.half, z = Math.floor(k / wide) - this.half, at = (v: number) => { const s = v / UNIT, e = Math.floor(s) % 4, f = s - Math.floor(s), [p, q] = CORNERS[e], [r, t] = CORNERS[(e + 1) % 4]; return [x + p + (r - p) * f, z + q + (t - q) * f]; };
+      const [ax, az] = at(cuts.line[i * 2] & 32767), [bx, bz] = at(cuts.line[i * 2 + 1]), f = i * 4;
+      this.cuts.set(k, { ax, az, bx, bz, far: [cuts.far[f], cuts.far[f + 1], cuts.far[f + 2], cuts.far[f + 3]], mapped: cuts.line[i * 2] > 32767 });
+    });
     this.kerbs = this.lowerKerbs();
     const tower = data.world.buildings?.find((b) => b.n === TOWER);
     this.perch = tower && new Perch(tower, this);
   }
+  /** Retaining walls, by the number of the square metre. */
+  readonly cuts = new Map<number, Cut>();
   private upper: { o: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
   private raised: Map<number, number>;
   /** Passages below embankments. */
@@ -96,8 +141,23 @@ export class Terrain {
   private kerbs: Float32Array;
   private room: Uint8Array;
 
-  /** How far bare rock stands above the survey here. */
+  /** How far bare rock stands above the survey here, or below it. Taken from points FACET apart, as fine as rock is drawn, so that wheels climb a broken edge instead of jumping it. */
   rise(x: number, z: number): number {
+    const n = 2 * this.half, k = Math.floor(z + this.half) * n + Math.floor(x + this.half);
+    if (!this.room[k]) return 0;
+    const u = x / FACET, v = z / FACET, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+    return (this.facet(i, j) * (1 - a) + this.facet(i + 1, j) * a) * (1 - b) + (this.facet(i, j + 1) * (1 - a) + this.facet(i + 1, j + 1) * a) * b;
+  }
+  private facet(i: number, j: number): number {
+    const key = (i + 32768) * 65536 + j + 32768, at = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) & (KNOWN - 1);
+    if (this.knownAt[at] !== key) { this.knownAt[at] = key; this.known[at] = this.shape(i * FACET, j * FACET); }
+    return this.known[at];
+  }
+  /** Lately asked points of the rock. */
+  private known = new Float32Array(KNOWN);
+  private knownAt = new Float64Array(KNOWN).fill(-1);
+
+  private shape(x: number, z: number): number {
     const n = 2 * this.half, u = x + this.half - 0.5, v = z + this.half - 0.5, i = Math.floor(u), j = Math.floor(v), r = this.room;
     if (i < 0 || j < 0 || i > n - 2 || j > n - 2) return 0;
     const k = j * n + i, a = r[k], b = r[k + 1], c = r[k + n], d = r[k + n + 1];
@@ -176,7 +236,13 @@ export class Terrain {
     // Triangles of one metre within those of four.
     const s = Math.min(3, Math.floor(fu * grid)), t = Math.min(3, Math.floor(fv * grid)), p = fu * grid - s, q = fv * grid - t, m = (n - 1) * grid + 1, o = (j * grid + t) * m + i * grid + s;
     const add = level === 2 ? (r: number) => this.lid(r) ?? fine[r] / 100 : (r: number) => fine[r] / 100;
-    const e = add(o), f = add(o + 1), g = add(o + m), l = add(o + m + 1);
+    let e = add(o), f = add(o + 1), g = add(o + m), l = add(o + m + 1);
+    const cut = this.cuts.size ? this.cuts.get(o) : undefined;
+    if (cut) {
+      // Each side of a wall has its own ground, right up to the line.
+      const x0 = i * grid + s - this.half, z0 = j * grid + t - this.half, here = besides(cut, x, z) > 0, over = (a: number, b: number) => besides(cut, x0 + a, z0 + b) > 0 !== here;
+      if (over(0, 0)) e = cut.far[0] / 100; if (over(1, 0)) f = cut.far[1] / 100; if (over(1, 1)) l = cut.far[2] / 100; if (over(0, 1)) g = cut.far[3] / 100;
+    }
     return y + (p > q ? e + p * (f - e) + q * (l - f) : e + q * (g - e) + p * (l - g));
   }
 
@@ -191,6 +257,32 @@ export class Terrain {
   }
   private lids?: Map<number, number>;
 
+  /** The piece of wall in the square metre at this point, if any. */
+  cut(x: number, z: number): Cut | undefined {
+    const m = (this.data.size - 1) * this.data.world.grid + 1;
+    return this.cuts.get(Math.floor(z + this.half) * m + Math.floor(x + this.half));
+  }
+
+  /** Is there a retaining wall between two points no more than two metres apart? */
+  walled(ax: number, az: number, bx: number, bz: number): boolean {
+    if (!this.cuts.size) return false;
+    const m = (this.data.size - 1) * this.data.world.grid + 1, i1 = Math.floor(Math.max(ax, bx) + this.half), j1 = Math.floor(Math.max(az, bz) + this.half);
+    for (let j = Math.floor(Math.min(az, bz) + this.half); j <= j1; j++) for (let i = Math.floor(Math.min(ax, bx) + this.half); i <= i1; i++) {
+      const c = this.cuts.get(j * m + i); if (!c || besides(c, ax, az) > 0 === besides(c, bx, bz) > 0) continue;
+      const s = (x: number, z: number) => (bx - ax) * (z - az) - (bz - az) * (x - ax); if (s(c.ax, c.az) * s(c.bx, c.bz) <= 0) return true;
+    }
+    return false;
+  }
+
+  /** How the surveyed ground rises towards x and z, measured over `w` metres each way but never across a wall. */
+  slope(x: number, z: number, level: Level, w: number): [number, number] {
+    const here = this.survey(x, z, level), along = (dx: number, dz: number) => {
+      const p = this.walled(x, z, x + dx, z + dz), q = this.walled(x, z, x - dx, z - dz); if (p && q) return 0;
+      return ((p ? here : this.survey(x + dx, z + dz, level)) - (q ? here : this.survey(x - dx, z - dz, level))) / (p || q ? w : 2 * w);
+    };
+    return [along(w, 0), along(0, w)];
+  }
+
   /** Does the ground have a shape finer than the coarse grid in the cell around this point? */
   isRough(x: number, z: number): boolean {
     const { rough, size: n, world: { grid } } = this.data, i = Math.floor((x + this.half) / grid), j = Math.floor((z + this.half) / grid);
@@ -199,14 +291,14 @@ export class Terrain {
 
   /** The underpass someone at height `y` is in, if any. */
   bore(x: number, z: number, y: number): Bore | undefined {
-    return this.bores.find((b) => b.covers(x, z) && y < b.u.c - 0.6);
+    // Someone on the bank beside a mouth is above it, however low the bank: they must not drop in through its side.
+    return this.bores.find((b) => b.covers(x, z) && y < Math.min(b.u.c - 0.6, b.floor(x, z) + (Math.abs(b.local(x, z)[1]) > b.u.w / 2 ? 0.4 : 1.3)));
   }
 
   /** Smooth surface normal, written to `out` as x, y, z. */
   normal(x: number, z: number, out: { x: number; y: number; z: number }, level = this.level(x, z)) {
     const w = this.isRough(x, z) ? 1.1 : 3;
-    let dx = (this.survey(x + w, z, level) - this.survey(x - w, z, level)) / (2 * w);
-    let dz = (this.survey(x, z + w, level) - this.survey(x, z - w, level)) / (2 * w);
+    let [dx, dz] = this.slope(x, z, level, w);
     if (this.surface(x, z) === ROCK) { dx += (this.rise(x + 0.2, z) - this.rise(x - 0.2, z)) / 0.4; dz += (this.rise(x, z + 0.2) - this.rise(x, z - 0.2)) / 0.4; }
     const l = Math.hypot(dx, 1, dz);
     out.x = -dx / l; out.y = 1 / l; out.z = -dz / l;
@@ -215,9 +307,25 @@ export class Terrain {
   /** The bridge deck over a point, if any. */
   deck(x: number, z: number): number | null {
     for (const { b, x0, z0, x1, z1 } of this.boxes) {
-      if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inRing(x, z, b.o)) return deckHeight(b, x, z, this.ground(x, z));
+      if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inRing(x, z, b.o)) return deckHeight(b, x, z, this.beside);
     }
     return null;
+  }
+  private beside = (x: number, z: number) => this.street(x, z);
+
+  /** How high ground is drawn: where it would come up through a bridge it is kept a little below the deck. */
+  below(x: number, z: number, y: number): number {
+    for (const { b, x0, z0, x1, z1 } of this.boxes) {
+      if (x < x0 || x > x1 || z < z0 || z > z1 || !inRing(x, z, b.o)) continue;
+      const deck = deckHeight(b, x, z, this.beside), end = fromEnds(b, x, z);
+      if (y < deck + POKES) return Math.min(y, deck - 0.006 - 0.244 * Math.min(1, end / 2));
+    }
+    return y;
+  }
+
+  /** The railings of the bridges, as walls: ends, and the heights of the feet between which they count. The same rule draws them. */
+  rails(): [number, number, number, number, number, number][] {
+    return this.boxes.flatMap(({ b }) => railings(b, (x, z) => deckHeight(b, x, z, this.beside), b.own ? () => -Infinity : this.beside).map(([p, r]) => [p[0], p[2], r[0], r[2], Math.min(p[1], r[1]) - 0.6, Math.max(p[1], r[1]) + 3] as [number, number, number, number, number, number]));
   }
 
   /** What a rider at height `y` stands on: the deck if they are on it, or the ground below it. */
@@ -226,11 +334,22 @@ export class Terrain {
     if (bore) return bore.floor(x, z);
     const deck = this.deck(x, z);
     const here = this.surface(x, z), ground = this.street(x, z);
-    return deck != null && deck <= y + 1.5 && (deck > ground || here === WATER) ? deck : ground;
+    return deck != null && deck <= y + 1.5 && (deck > ground - POKES || here === WATER) ? deck : ground;
   }
 
   /** What someone on foot stands on: also the stairs and platform of the bird tower. */
   stand(x: number, z: number, y: number): number { return Math.max(this.ride(x, z, y), this.perch?.floor(x, z, y) ?? -Infinity); }
+
+  /** What a foot stands on: as `stand`, but on stairs the tread under it instead of the slope along them. */
+  foot(x: number, z: number, y: number): number {
+    const h = Math.max(this.ride(x, z, y), this.perch?.floor(x, z, y, true) ?? -Infinity);
+    for (const { a, b, w, n } of this.flights) {
+      const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), t = ((x - a[0]) * dx + (z - a[1]) * dz) / (l * l);
+      if (t < 0 || t > 1.03 || Math.abs((x - a[0]) * dz - (z - a[1]) * dx) / l > w / 2) continue;
+      if (Math.abs(a[2] + (b[2] - a[2]) * Math.min(1, t) - h) < 0.12) return n ? a[2] + ((b[2] - a[2]) / n) * Math.min(n, Math.floor(t * n) + 1) : h + 0.03;
+    }
+    return h;
+  }
 
   /** On a bridge, out of reach of what stands below it? */
   onDeck(x: number, z: number, y: number): boolean {

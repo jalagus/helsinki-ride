@@ -11,7 +11,7 @@ const BOARD = [STYLE.plain, TEXTURE.wood, 0.3], FLOWERS = ['#c22026', '#d43a3e',
 const lowest = (r: P2[], t: Terrain) => Math.min(...r.map(([x, z]) => t.ground(x, z)));
 const highest = (r: P2[], t: Terrain) => Math.max(...r.map(([x, z]) => t.ground(x, z)));
 
-/** Café Mutteri: the eight-sided pavilion where people waited for the ferry from 1914 on. */
+/** Café Mutteri: the eight-sided pavilion of 1927 that sold tickets for the ferry. */
 export function mutteri(m: Mesher, b: Building, t: Terrain) {
   const ring = clockwise(b.p as P2[]), c: P2 = [ring.reduce((s, p) => s + p[0], 0) / 8, ring.reduce((s, p) => s + p[1], 0) / 8];
   const y = highest(ring, t) + 0.22, low = lowest(ring, t) - 0.6, white = C('#dcd8c8'), cream = C('#cfc8ae'), sill = y + 1.02, head = y + 2.62;
@@ -60,19 +60,37 @@ export function mutteri(m: Mesher, b: Building, t: Terrain) {
   lump(m, eight(0.62), y + 5.2, y + 5.75, C('#9a4c36'), 0); lump(m, eight(0.78), y + 5.75, y + 5.85, C('#7a3a2a'), 0); lump(m, eight(0.5), y + 5.85, y + 6.15, C('#9a4c36'), 0); lump(m, eight(0.05), y + 6.15, y + 6.7, C('#dcd8c8'), 0);
 }
 
-/** Villa Salin of 1901: cream walls, a dark red hipped roof, blue-green trim and a veranda of small panes. */
+/** Villa Salin of 1901: pale render, white boards on the east end with its wide steps, a maroon hipped roof, blue-green trim, a wing towards the sea and a low veranda of small panes. */
 export function salin(m: Mesher, b: Building, t: Terrain) {
-  const a = new Plan([-585.4, 291.3], [-571, 286.7]), L = 15.1, W = 9.4, low = lowest(b.p as P2[], t) - 1, y = highest(b.p as P2[], t) + 0.35, eave = y + 6.1, wall = look('#d9cda9', TEXTURE.render, '#3f6d68', '#4b7d76'), wood = look('#d5c9a4', TEXTURE.wood, '#3f6d68', '#4b7d76');
-  const two = (list: number[], w: number): Win[] => list.flatMap((u): Win[] => [[u, w, y + 0.75, y + 2.35, 2, 3], [u, w, y + 3.85, y + 5.35, 2, 3]]);
-  const s = a.sides(0, L, 0, W), look2 = [wood, wall, wall, wall];
-  s.forEach((q, i) => { front(m, q, y, eave, two(q.len > 12 ? [2, 5, q.len - 5, q.len - 2] : [2.4, q.len - 2.4], 1.05), look2[i], i === 2 ? [[q.len / 2, 1.2, y + 0.05, y + 2.3, 2, 4]] : [], C('#4b7d76')); plinth(m, q, low, y); beam(m, q, 0, q.len, 0, 0.05, y + 3.0, y + 3.16, C('#4b7d76'), FLAT); });
-  roof(m, a, 0, L, 0, W, eave, { cover: 'sheet', c: '#5e2420', pitch: 0.62, over: 0.6, hip: [4.4, 4.4], trim: C('#4b7d76') });
-  chimney(m, a, 5.2, W / 2, 0.8, 0.6, eave + 1.4, eave + 4.2); chimney(m, a, 10, W / 2 + 0.6, 0.8, 0.6, eave + 1.4, eave + 4.1);
-  // The veranda towards the sea, two walls of small panes below a balcony.
-  const v = new Plan(a.p(4.4, W), a.p(L, W)), pane = v.sides(0, 6.2, 0, 2.6), top = y + 2.95;
-  for (const q of pane.slice(1)) { plinth(m, q, low, y); front(m, q, y, top, row(Math.max(1, Math.round(q.len / 1.5)), 0.12, q.len - 0.12, q.len / Math.max(1, Math.round(q.len / 1.5)) - 0.2, y + 0.85, y + 2.6, 3, 4), wood); }
-  cap(m, v.ring(-0.2, 6.4, 0, 2.8), top + 0.06, C('#5e2420'), STYLE.sheet); walls(m, clockwise(v.ring(-0.2, 6.4, 0, 2.8)), top - 0.1, top + 0.06, C('#4b7d76'), STYLE.plain, 0);
-  for (const q of v.sides(0.1, 6.1, 0, 2.5).slice(1)) { for (let u = 0.05; u < q.len; u += 0.14) beam(m, q, u, u + 0.045, -0.04, 0, top + 0.06, top + 0.95, C('#d9d3bd'), FLAT); beam(m, q, 0, q.len, -0.07, 0.03, top + 0.95, top + 1.02, C('#4b7d76'), FLAT); }
+  const a = new Plan([-585.4, 291.3], [-571, 286.7]), L = 15.1, W = 9.4, low = lowest(b.p as P2[], t) - 1, y = highest(b.p as P2[], t) + 0.35, eave = y + 6.1, blue = C('#4b7d76'), wall = look('#ddd8c6', TEXTURE.render, '#3f6d68', '#4b7d76'), wood = look('#e3dfd0', TEXTURE.wood, '#3f6d68', '#4b7d76'), maroon = '#5e2420';
+  const two = (list: number[], w: number): Win[] => list.flatMap((u): Win[] => [[u, w, y + 0.75, y + 2.45, 2, 3], [u, w, y + 3.85, y + 5.35, 2, 3]]), [north, east, south, west] = a.sides(0, L, 0, W), foot = (q: typeof north) => { plinth(m, q, low, y); };
+  front(m, north, y, eave, two([2, 5, L - 5, L - 2], 1.05), wall); front(m, west, y, eave, two([2.4, W - 2.4], 1.05), wall);
+  // Seen from outside the south wall starts in the west: behind the veranda and the wing it needs no windows below.
+  front(m, south, y, eave, [[1.5, 1.05, y + 3.85, y + 5.35, 2, 3], [3.9, 1.05, y + 3.85, y + 5.35, 2, 3], ...two([L - 2.3], 1.05)], wall);
+  // The east end from left to right: a tall window, a double door with a window beside it, small ones by the corner; above them a wide window between two small ones.
+  const from = m.style.length / 3; front(m, east, y, eave, [[1.9, 1.4, y + 0.7, y + 2.75, 2, 2], [6.05, 1.05, y + 0.75, y + 2.4, 2, 3], [8.2, 0.75, y + 1.75, y + 2.35, 1, 1], [1.9, 1, y + 4.2, y + 5.3, 1, 1], [5.2, 2.5, y + 3.6, y + 5.4, 4, 2], [8.2, 0.75, y + 4.3, y + 5.25, 1, 1]], wood, [[4.75, 1.35, y + 0.03, y + 2.4, 2, 4]], blue);
+  // The boards of the wall lie flat; those of the door stand.
+  for (let k = from; k < m.style.length / 3; k++) if (m.style[k * 3 + 1] === TEXTURE.wood && m.style[k * 3 + 2] === wood.style[2]) [m.wall[k * 4], m.wall[k * 4 + 1]] = [m.wall[k * 4 + 1], m.wall[k * 4]];
+  for (const q of [north, east, south, west]) foot(q); for (const q of [north, south, west]) beam(m, q, 0, q.len, 0, 0.05, y + 3.0, y + 3.12, C('#c9c4b2'), FLAT);
+  // Broad wooden steps with rails on both sides.
+  const plank = [STYLE.plain, TEXTURE.wood, 0.3], g = east.at(6, 3, 0), ground = t.ground(g[0], g[2]), n = Math.max(2, Math.round((y - ground) / 0.17)), tread = 0.31, oak = C('#8a5d3c');
+  beam(m, east, 3.9, 8.4, 0.05, 1.5, low, y - 0.12, C('#5a4433'), plank); for (let k = 0; k < 10; k++) beam(m, east, 3.85, 8.45, 0.05 + k * 0.146, 0.185 + k * 0.146, y - 0.12, y - 0.07, oak, plank);
+  for (let k = 1; k < n; k++) { const h = y - 0.07 - ((y - ground) * k) / n, o = 1.5 + (k - 1) * tread; beam(m, east, 3.95, 8.35, o, o + tread - 0.06, low, h - 0.05, C('#4a382b'), plank); beam(m, east, 3.85, 8.45, o, o + tread + 0.03, h - 0.05, h, oak, plank); }
+  for (const u of [3.9, 8.4]) {
+    const end = 1.5 + (n - 1) * tread, posts: [number, number][] = [[0.1, y], [1.45, y], [end, ground]]; for (const [o, h] of posts) beam(m, east, u - 0.045, u + 0.045, o - 0.045, o + 0.045, h - 0.1, h + 0.95, blue, FLAT);
+    for (let k = 1; k < 3; k++) for (const h of [0.5, 0.95]) { const [o0, y0] = posts[k - 1], [o1, y1] = posts[k], q = (e: number, d: number) => [east.at(u + e, o0, y0 + h + d), east.at(u + e, o1, y1 + h + d)]; for (const [e0, d0, e1, d1] of [[-0.04, -0.04, -0.04, 0.04], [-0.04, 0.04, 0.04, 0.04], [0.04, 0.04, 0.04, -0.04], [0.04, -0.04, -0.04, -0.04]]) { const [p0, p1] = q(e0, d0), [r0, r1] = q(e1, d1); m.face([p0, p1, r1, r0], blue, FLAT, false); m.face([r0, r1, p1, p0], blue, FLAT, false); } }
+  }
+  roof(m, a, 0, L, 0, W, eave, { cover: 'sheet', c: maroon, pitch: 0.55, over: 0.6, hip: [4.4, 4.4], trim: C('#6b2f29') });
+  // The wing, its gable to the sea.
+  const c = new Plan(a.p(10.5, 4), a.p(10.5, 10.35)), LC = 6.35, WC = 5.2, [side0, end, side1] = c.sides(0, LC, 0, WC), high = eave + 0.35;
+  front(m, end, y, high, two([1.5, 3.7], 1), wall); for (const q of [side0, side1]) front(m, q, y, high, [], wall); for (const q of [side0, end, side1]) foot(q);
+  roof(m, c, 0, LC, 0, WC, high, { cover: 'sheet', c: maroon, pitch: 0.42, over: 0.55, trim: C('#d8d3c2'), gable: wall });
+  chimney(m, a, 5.2, W / 2, 0.8, 0.6, eave + 1.4, eave + 4.0, C('#6b3a34')); chimney(m, a, 11.4, W / 2 - 0.4, 1.1, 0.7, eave + 1.4, eave + 4.1, C('#6b3a34'));
+  // The veranda in the corner beside the wing: walls of small panes under a low roof, with a balcony on it.
+  const v = new Plan(a.p(-0.75, 5.65), a.p(5.3, 5.65)), LV = 6.05, WV = 4.75, top = y + 2.95, sides = v.sides(0, LV, 0, WV);
+  for (const q of [sides[0], sides[2], sides[3]]) { foot(q); const k = Math.max(1, Math.round(q.len / 1.5)); front(m, q, y, top, q === sides[0] ? [] : row(k, 0.12, q.len - 0.12, q.len / k - 0.2, y + 0.85, y + 2.6, 3, 4), wood); }
+  const lid = v.ring(-0.25, LV, -0.1, WV + 0.25); cap(m, lid, top + 0.06, C(maroon), STYLE.sheet); walls(m, clockwise(lid), top - 0.1, top + 0.06, C('#6b2f29'), STYLE.plain, 0);
+  for (const q of [sides[2], sides[3]]) { for (let u = 0.05; u < q.len; u += 0.14) beam(m, q, u, u + 0.045, -0.14, -0.1, top + 0.06, top + 0.95, C('#d9d3bd'), FLAT); beam(m, q, 0, q.len, -0.17, -0.07, top + 0.95, top + 1.02, blue, FLAT); }
 }
 
 /** The policemen's summer home of 1954: yellow boards under long roofs of tile, open porches towards the sea. */

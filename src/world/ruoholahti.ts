@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { addBuilding, type Mesher } from './buildings';
 import type { Building } from './data';
-import { DARK, Plan } from './kit';
+import { DARK, Plan, portal } from './kit';
 import { area, box } from './buildings';
-import { baseOf, beam, C, cap, clockwise, FLAT, glass, ledge, METAL, outward, type P2, pane, sidesOf, sign, walls } from './shapes';
+import { baseOf, beam, C, cap, clockwise, FLAT, glass, ledge, METAL, outward, type P2, pane, side, sidesOf, sign, walls } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 import type { Terrain } from './terrain';
 
@@ -40,6 +40,9 @@ export function cableFactory(m: Mesher, b: Building, t: Terrain) {
   // The banner on the end wall towards the square.
   pane(m, end, 14, 20.5, base + 9, attic + 1.6, 0.12, C('#2b3a86'), [STYLE.plain, 0, 0.2]); pane(m, end, 14.5, 20, base + 9.6, base + 13, 0.14, C('#3f9a5e'), [STYLE.plain, 0, 0.2]);
   const [x, h, z] = end.at(14.55, 0.15, attic + 0.2); sign(m, 'KAAPELI', x, h, z, end.dx, end.dz, 0.86, C('#e9e6dc'));
+  // Ways in from the courts and at both ends.
+  const court = holes.flatMap((h) => { const c = clockwise(h); return c.map((p, i) => side(p, c[(i + 1) % c.length], [2 * p[0] - c.reduce((v, q) => v + q[0], 0) / c.length, 2 * p[1] - c.reduce((v, q) => v + q[1], 0) / c.length])); }).filter((w) => w.len > 15);
+  for (const w of [...court, ...sidesOf(ring).filter((q) => q.len > 60)]) for (const k of w.len > 60 ? [0.25, 0.75] : [0.5]) { const u = Math.round((w.len * k) / 4.3) * 4.3, p = w.at(u, 1.2, 0); portal(m, w, u, 2.9, t.ground(p[0], p[2]), C('#4a2f26')); }
   danceHouse(m, base);
 }
 
@@ -71,7 +74,7 @@ function danceHouse(m: Mesher, base: number) {
 
 /** Courthouse, built 1937-40 for Alko: dark red brick in long rows of windows, a tower with a ladder of glass, copper lanterns on the roofs. */
 export function courthouse(m: Mesher, b: Building, t: Terrain) {
-  addBuilding(m, { ...b, m: 'brick', c: '#6d4c40', y: 1940, k: ['felt', b.h < 25 ? '#8f8674' : '#5b5954'] }, t);
+  addBuilding(m, { ...b, m: 'brick', c: '#6d4c40', y: 1940, k: ['felt', b.h < 25 ? '#8f8674' : '#5b5954'] }, t, true);
   const ring = outward(b), y = baseOf(ring, t);
   for (const s of sidesOf(ring)) if (s.len > 3) beam(m, s, 0, s.len, 0, 0.09, y + b.h - 0.35, y + b.h + 0.3, C('#6b4a3d'), BRICKS);
   if (b.h > 40) for (const s of sidesOf(ring)) if (s.len > 8) {

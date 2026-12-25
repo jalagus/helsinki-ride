@@ -2,11 +2,11 @@
 // the air plus ray-marched clouds. Ambient light, haze and the sea all read
 // the same panorama, so everything agrees on the weather.
 import * as THREE from 'three';
-import { lookAt, MOONLIT, moonAt, sunAt, type Look, type Place } from './daylight';
+import { lookAt, MOONLIT, moonAt, sunAt, weatherAt, type Look, type Place } from './daylight';
 import { sunLight } from './sunShadow';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
-const CLOUDS = 0.33, STRIPS = 32, FADES = 16, DARK = -9.6;
+const STRIPS = 96, WIDE = 6144, TALL = 2048, FADES = 16, DARK = -9.6;
 
 /** Compass bearing to game axes: north is -z, east is +x. */
 function direction(p: Place, out: THREE.Vector3) {
@@ -19,11 +19,41 @@ export const SKY_LOOKUP = `
   uniform sampler2D uSky;
   vec3 skyAt(vec3 d, float lod) {
     vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0)));
-    return textureLod(uSky, vec2(uv.x, clamp(uv.y, 0.002, 0.998)), lod).rgb;
+    vec3 c = textureLod(uSky, vec2(uv.x, clamp(uv.y, 0.002, 0.998)), lod).rgb;
+    // Straight up all columns of the painting meet in one point: go over to the mean of what lies round it.
+    if (d.y > 0.9975) { vec3 m = vec3(0.0); for (int i = 0; i < 8; i++) m += textureLod(uSky, vec2((float(i) + 0.5) / 8.0, 0.9988), lod).rgb; c = mix(c, m / 8.0, smoothstep(0.9975, 0.9994, d.y)); }
+    return c;
+  }`;
+/** What to multiply the sky's light by. A camera is set for the light of the day, so shade looks only a little cool: most of the cast of the whole sky's
+ * light on level ground is taken out, the same share of every colour, so that no colour can come out on top that was not there. */
+export const EVENED = `
+  vec3 evened(vec3 light, vec2 much) {
+    float l = dot(light, vec3(0.2126, 0.7152, 0.0722)); vec3 k = pow(vec3(l) * mix(vec3(1.0, 0.97, 1.06), vec3(0.84, 0.97, 1.17), much.y) / max(light, vec3(1e-6)), vec3(much.x));
+    return k * l / max(dot(light * k, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
+  }`;
+
+/** Billows for the clouds in a block that repeats: soft shapes in red, ever smaller round cells in the others. */
+const BILLOWS = `varying vec2 vUv; uniform float uDeep;
+  vec3 h33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+  float grad(vec3 p, float n) {
+    vec3 i = floor(p), f = fract(p), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); float s = 0.0;
+    for (int k = 0; k < 8; k++) { vec3 o = vec3(k & 1, (k >> 1) & 1, k >> 2), g = h33(mod(i + o, n) + 3.0) * 2.0 - 1.0, w = mix(1.0 - u, u, o); s += dot(g, f - o) * w.x * w.y * w.z; }
+    return s;
+  }
+  float cells(vec3 p, float n) {
+    vec3 i = floor(p), f = fract(p); float d = 9.0;
+    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) { vec3 o = vec3(x, y, z), r = o + h33(mod(i + o, n) + 17.0) - f; d = min(d, dot(r, r)); }
+    return 1.0 - min(sqrt(d), 1.0);
+  }
+  float round_(vec3 p, float n) { return cells(p * n, n) * 0.625 + cells(p * n * 2.0, n * 2.0) * 0.25 + cells(p * n * 4.0, n * 4.0) * 0.125; }
+  void main() {
+    vec3 p = vec3(vUv, uDeep); float a = 0.0, k = 1.0, n = 4.0; for (int i = 0; i < 5; i++) { a += k * grad(p * n, n); k *= 0.55; n *= 2.0; }
+    float r4 = round_(p, 4.0); a = clamp(0.5 + a * 0.62, 0.0, 1.0);
+    gl_FragColor = vec4(clamp((a - (r4 - 1.0) * 0.55) / 1.55 * 1.25, 0.0, 1.0), round_(p, 6.0), round_(p, 12.0), round_(p, 24.0));
   }`;
 
 const PANORAMA = `
-  varying vec2 vUv; uniform vec3 uSun; uniform float uCover, uGain, uNight;
+  varying vec2 vUv; uniform vec3 uSun; uniform float uCover, uIce, uGain, uNight; uniform vec2 uDrift; uniform highp sampler3D uBillows;
   const float RE = 6360.0, RA = 6420.0;
   const vec3 BR = vec3(5.8e-3, 13.5e-3, 33.1e-3), BO = vec3(0.65e-3, 1.88e-3, 0.085e-3);
   const float BM = 3.2e-3;
@@ -63,17 +93,28 @@ const PANORAMA = `
     return sum * 17.0;
   }
 
-  const float LOW = 1.15, HIGH = 2.7;
-  float cloud(vec3 p, int detail) {
-    float h = (p.y - LOW) / (HIGH - LOW);
-    if (h < 0.0 || h > 1.0) return 0.0;
-    float where = fbm(vec3(p.xz * 0.26, 3.7), 3);
-    float shape = fbm(p * vec3(1.35, 1.6, 1.35) + 11.0, detail);
-    // Flat bases, billowing tops.
-    float profile = smoothstep(0.0, 0.09, h) * smoothstep(1.0, 0.25, h);
-    float base = smoothstep(0.62 - uCover * 0.42, 0.86 - uCover * 0.42, where + 0.09) * profile;
-    return clamp((base - (1.0 - shape) * 0.78) * 3.4, 0.0, 1.0);
+  const float LOW = 1.1, HIGH = 3.0, THICK = 42.0; // km, km, and how much light a km of the densest cloud takes away
+  float remap(float v, float a, float b) { return clamp((v - a) / (b - a), 0.0, 1.0); }
+  /** The heap a place belongs to: how far inside it is, above 0 within. About as steep everywhere as a distance in km, so that the march can take long steps outside. */
+  float heap(vec3 p, float gap) {
+    float h = p.y - LOW; vec2 q = p.xz + uDrift + vec2(0.35, 0.2) * h;
+    // Weather some twenty km across, and in it columns of rising air a km or two wide.
+    float wide = textureLod(uBillows, vec3(q / 31.0, 0.31), 0.0).r, cells = textureLod(uBillows, vec3(q / 14.5 + 0.4, 0.77), 0.0).g;
+    float much = remap(cells * 0.62 + wide * 0.62, 1.02 - 0.70 * uCover - gap, 1.42 - 0.70 * uCover - gap);
+    // Air rises to one level before it turns to cloud, so the undersides are flat; above, the heap narrows like a dome, high where the column is strong.
+    float tall = 0.10 + 1.15 * much, dome = h / tall;
+    return min(much * 1.22 - 0.17 - 0.34 * dome * dome * dome, (h - 0.05 * wide) * 2.4);
   }
+  /** How thick the cloud is, 0 to 1. Lumps on lumps: each size is rounded outwards, as a cauliflower is. */
+  float cloud(vec3 p, float base, int fine, out float f) {
+    f = base + 0.30; if (base < -0.34) return 0.0;
+    float h = p.y - LOW; vec3 q = p + vec3(uDrift.x, 0.0, uDrift.y);
+    vec4 n = textureLod(uBillows, q / 4.1 + 0.13, 0.0); f = base + (n.g - 0.60) * 0.62 + (n.b - 0.58) * 0.22;
+    if (fine > 0) { vec4 d = textureLod(uBillows, q / 1.13 + 0.3, 0.0); f += (d.g - 0.58) * 0.17 + (d.b - 0.58) * 0.07; if (fine > 1) f += (d.a - 0.58) * 0.05 + (textureLod(uBillows, q / 0.31, 0.0).g - 0.58) * 0.028; }
+    // Firm at the top, where it still grows, and frayed where it thins out below.
+    float firm = mix(0.16, 0.05, clamp(h * 2.2, 0.0, 1.0)); return smoothstep(0.0, firm, f) * smoothstep(0.0, 0.09, h) * (0.45 + 0.55 * clamp(h * 1.6, 0.0, 1.0));
+  }
+  float hg(float mu, float g) { return 0.0796 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5); }
 
   void main() {
     float a = (vUv.x - 0.5) * 6.2831853, y = vUv.y * vUv.y, q = sqrt(max(0.0, 1.0 - y * y));
@@ -82,48 +123,51 @@ const PANORAMA = `
     vec3 sunHere = through(opticalDepth(o + vec3(0.0, 2.0, 0.0), uSun)) * 17.0;
     vec3 over = air(o, vec3(0.0, 1.0, 0.0));
     float mu = dot(d, uSun), cover = 0.0;
-    // High, thin ice cloud.
+    // High, thin ice cloud: fibres drawn out by the wind, bent and tangled, in patches with clear sky between.
     if (d.y > 0.01) {
-      float t = 8.0 / (d.y + 0.03); vec2 p = d.xz * t;
-      float streak = fbm(vec3(p.x * 0.10 + p.y * 0.05, p.y * 0.42, 1.0) + 2.0 * fbm(vec3(p * 0.07, 4.0), 3), 6);
-      float ice = smoothstep(0.50, 0.88, streak) * smoothstep(0.02, 0.2, d.y) * 0.42;
-      sky = mix(sky, sunHere * (0.032 + 0.16 * pow(max(mu, 0.0), 10.0)) + over * 0.7, ice);
+      float t = 8.5 / (d.y + 0.035); vec2 p = d.xz * t + uDrift * 1.7;
+      vec2 bend = vec2(fbm(vec3(p * 0.040, 4.0), 4), fbm(vec3(p * 0.040, 9.0), 4)) - 0.47, along = vec2(0.864, 0.503);
+      float u = dot(p, along) + bend.y * 6.0, v = dot(p, vec2(-along.y, along.x)) + bend.x * 13.0 + 0.8 * fbm(vec3(p * 0.23, 3.0), 3);
+      float patch_ = smoothstep(0.52 - 0.20 * uIce, 0.80 - 0.14 * uIce, fbm(vec3(p * 0.052 + bend * 1.2, 2.0), 6));
+      // Long locks, then threads within them, each combed the same way but fraying apart.
+      float veil = fbm(vec3(u * 0.10, v * 0.30, 1.0), 6), locks = fbm(vec3(u * 0.17, v * 1.1, 6.0), 6), threads = fbm(vec3(u * 0.55 + locks, v * 5.5, 8.0), 5);
+      float ice = patch_ * (0.22 * veil + 1.25 * remap(veil * 0.42 + locks * 0.42 + threads * 0.24, 0.44, 0.86)) * smoothstep(0.02, 0.2, d.y) * (0.26 + 0.44 * uIce);
+      // Rows of small puffs at a middle height, mostly in the morning and the evening.
+      float t2 = 4.6 / (d.y + 0.02); vec2 m = d.xz * t2 + uDrift * 1.3; float field = smoothstep(0.50, 0.68, fbm(vec3(m * 0.085, 12.0), 4)) * smoothstep(0.45, 0.9, uIce) * smoothstep(0.05, 0.22, d.y);
+      if (field > 0.0) { vec4 k = textureLod(uBillows, vec3((m + bend * 2.0) / 4.4, 0.6), 0.0), l = textureLod(uBillows, vec3(m / 1.3, 0.2), 0.0); ice = max(ice, 0.62 * field * smoothstep(0.52, 0.86, k.b * 0.75 + l.g * 0.28 + 0.10 * field)); }
+      ice = clamp(ice, 0.0, 0.8);
+      sky = mix(sky, sunHere * (0.030 + 0.030 * pow(max(mu, 0.0), 2.0) + 0.14 * pow(max(mu, 0.0), 12.0)) + over * 0.85, ice);
     }
-    // Cumulus.
+    // Heaps of cloud.
     if (d.y > 0.012) {
-      float t0 = sphere(o, d, RE + LOW).y, t1 = sphere(o, d, RE + HIGH).y;
-      t1 = min(t1, t0 + 9.0);
-      const int N = 56;
-      float dt = (t1 - t0) / float(N), t = t0 + dt * hash(vec3(gl_FragCoord.xy, 1.0)), clear = 1.0;
-      vec3 light = vec3(0.0);
-      float g1 = 0.72, g2 = -0.18;
-      float phase = mix((1.0 - g2 * g2) / pow(1.0 + g2 * g2 - 2.0 * g2 * mu, 1.5), (1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * mu, 1.5), 0.42) * 0.0796;
-      for (int i = 0; i < N && clear > 0.02; i++, t += dt) {
-        vec3 w = o + d * t, p = vec3(w.x, length(w) - RE, w.z);
-        float c = cloud(p, 6);
-        if (c <= 0.0) continue;
-        float shade = 0.0, s = 0.07;
-        for (int k = 0; k < 5; k++) { shade += cloud(p + uSun * s, 4) * s; s *= 1.8; }
-        float ext = c * 13.0, h = (p.y - LOW) / (HIGH - LOW);
-        // Beer's law plus a softer term for light that bounces inside the cloud.
-        float lit = exp(-shade * 9.0) * phase + 0.075 * exp(-shade * 2.2) + 0.034 * exp(-shade * 0.6);
-        lit *= 1.0 - 0.55 * exp(-c * 9.0);
-        vec3 s0 = sunHere * lit * 1.25 + mix(over * 0.95 + sunHere * 0.030, over * 1.5 + sunHere * 0.02, h) * 0.62;
-        float tr = exp(-ext * dt);
-        light += clear * s0 * (1.0 - tr);
-        clear *= tr;
+      float t0 = sphere(o, d, RE + LOW).y, t1 = min(sphere(o, d, RE + HIGH).y, t0 + 16.0), clear = 1.0, deep = 0.0;
+      // The sun and the moon shine on the ground here, so nothing thick hangs in front of them.
+      float gap = -0.42 * smoothstep(0.955, 0.998, mu) - 0.10 * smoothstep(0.75, 0.97, mu), jitter = hash(vec3(gl_FragCoord.xy, 1.0)), t = t0, least = 0.010 + t0 * 0.0016;
+      t += least * jitter; vec3 light = vec3(0.0), sunC = sunHere * 1.12;
+      // Light goes on and on inside a cloud: each round is weaker, less aimed and less held back than the one before.
+      vec4 aim = vec4(mix(hg(mu, 0.80), hg(mu, -0.20), 0.45), mix(hg(mu, 0.5), hg(mu, -0.1), 0.5), hg(mu, 0.2), 0.0796);
+      for (int i = 0; i < 520 && clear > 0.012 && t < t1; i++) {
+        vec3 w = o + d * t, p = vec3(w.x, length(w) - RE, w.z); float base = heap(p, gap);
+        if (base < -0.34) { t += max(least, min((-0.30 - base) * 0.45, 0.07 + t * 0.004)); continue; }
+        float f, c = cloud(p, base, 2, f); if (c <= 0.0) { t += max(least, -f * 0.30); continue; }
+        float g, shade = 0.0, s = 0.022, at = 0.0;
+        for (int k = 0; k < 7; k++) { vec3 q = p + uSun * (at + s * (0.32 + 0.36 * jitter)); shade += cloud(q, heap(q, gap), k < 2 ? 1 : 0, g) * s; at += s; s *= 1.75; }
+        shade *= THICK; float h = clamp((p.y - LOW) / 1.1, 0.0, 1.0);
+        float lit = dot(aim * vec4(1.0, 0.62, 0.42, 0.30), exp(-shade * vec4(1.0, 0.36, 0.12, 0.035)));
+        // What the sky and the ground send in: a lot at the top, little under a heavy base.
+        vec3 s0 = sunC * lit * (1.0 - 0.45 * exp(-c * 6.0) * smoothstep(0.9, -0.3, mu)) + over * mix(0.46, 1.25, h) + sunHere * 0.0085 * max(uSun.y, 0.0) * (1.0 - 0.6 * h);
+        float tr = exp(-c * THICK * least); light += clear * s0 * (1.0 - tr); deep += clear * (1.0 - tr) * t; clear *= tr; t += least;
       }
       // Distant clouds dissolve into the haze.
-      float far = 1.0 - exp(-pow(t0 / 26.0, 1.5));
-      vec3 with = light + sky * clear;
-      sky = mix(with, sky, far);
+      if (clear < 0.02) { light /= 1.0 - clear; deep /= 1.0 - clear; clear = 0.0; } float far = 1.0 - exp(-pow((clear < 1.0 ? deep / (1.0 - clear) : t0) / 34.0, 1.4));
+      sky = mix(light + sky * clear, sky, far);
       cover = (1.0 - clear) * (1.0 - far);
     }
     // At night the air still glows a little, and the city lights the clouds from below.
     // Light that has bounced about high up, long after the sun has left the ground: the blue hour.
     sky += vec3(0.050, 0.098, 0.165) * (0.35 + 0.65 * sqrt(d.y)) * (1.0 - 0.6 * cover) * smoothstep(0.16, -0.03, uSun.y) * smoothstep(-0.17, -0.01, uSun.y);
-    vec3 glow = mix(vec3(0.0085, 0.0080, 0.0095), vec3(0.0016, 0.0027, 0.0062), pow(d.y, 0.45));
-    sky = max(sky, 0.0) * uGain + uNight * mix(glow, vec3(0.0090, 0.0078, 0.0080), cover);
+    vec3 glow = mix(vec3(0.0070, 0.0082, 0.0125), vec3(0.0014, 0.0030, 0.0080), pow(d.y, 0.45));
+    sky = max(sky, 0.0) * uGain + uNight * mix(glow, vec3(0.0042, 0.0046, 0.0062), cover);
     gl_FragColor = vec4(sky, 1.0 - cover);
   }`;
 
@@ -133,6 +177,7 @@ export class Sky {
   readonly panorama: THREE.WebGLRenderTarget;
   readonly dir = new THREE.Vector3();
   look: Look = lookAt(40);
+  weather = weatherAt(12);
   private sunDir = new THREE.Vector3();
   private moonlit = false;
   /** What lights the painted sky, and how strongly. */
@@ -144,20 +189,21 @@ export class Sky {
   private copy: FullScreenQuad;
   private blurred: THREE.PMREMGenerator;
   private paint: FullScreenQuad;
-  private paintUniforms = { uSun: { value: new THREE.Vector3() }, uCover: { value: CLOUDS }, uGain: { value: 1 }, uNight: { value: 0 } };
+  private paintUniforms = { uBillows: { value: null as THREE.Texture | null }, uSun: { value: new THREE.Vector3() }, uCover: { value: 0.4 }, uIce: { value: 0 }, uDrift: { value: new THREE.Vector2() }, uGain: { value: 1 }, uNight: { value: 0 } };
   private dome: THREE.Mesh;
   private domeUniforms;
   private env?: THREE.WebGLRenderTarget;
 
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer) {
-    this.panorama = new THREE.WebGLRenderTarget(4096, 1024, {
+    this.panorama = new THREE.WebGLRenderTarget(WIDE, TALL, {
       type: THREE.HalfFloatType, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false,
     });
+    this.paintUniforms.uBillows.value = this.billows();
     this.paint = new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: this.paintUniforms, depthTest: false, depthWrite: false,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: PANORAMA,
     }));
-    this.next = new THREE.WebGLRenderTarget(4096, 1024, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+    this.next = new THREE.WebGLRenderTarget(WIDE, TALL, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
     this.newest = this.next.clone();
     this.copy = new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: { uImage: { value: this.next.texture } }, depthTest: false, depthWrite: false, transparent: true,
@@ -165,23 +211,27 @@ export class Sky {
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'varying vec2 vUv; uniform sampler2D uImage; void main() { gl_FragColor = texture2D(uImage, vUv); }',
     }));
     this.blurred = new THREE.PMREMGenerator(renderer);
-    this.domeUniforms = { uMoon: { value: new THREE.Vector3(0, -1, 0) }, uStars: { value: 0 }, uSky: { value: this.panorama.texture }, uSun: { value: this.dir }, uDisc: { value: new THREE.Color() }, uBelow: { value: new THREE.Color() }, uTint: { value: new THREE.Color(1, 1, 1) } };
+    this.domeUniforms = { uMoon: { value: new THREE.Vector3(0, -1, 0) }, uStars: { value: 0 }, uSky: { value: this.panorama.texture }, uSun: { value: this.dir }, uDisc: { value: new THREE.Color() }, uBelow: { value: new THREE.Color() }, uMuch: { value: new THREE.Vector2() } };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 20), new THREE.ShaderMaterial({
       uniforms: this.domeUniforms, side: THREE.BackSide, depthWrite: false,
       // Drawn at the far plane, so its depth reads as "nothing here".
-      vertexShader: `varying vec3 vD;
+      vertexShader: `varying vec3 vD; flat varying vec3 vEven; uniform sampler2D uSky; uniform vec2 uMuch; ${EVENED}
         #ifdef USE_REVERSED_DEPTH_BUFFER
           const float FAR = 0.0000001;
         #else
           const float FAR = 0.9999999;
         #endif
-        void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * FAR; }`,
-      fragmentShader: `${SKY_LOOKUP} varying vec3 vD; uniform vec3 uSun, uDisc, uBelow, uTint, uMoon; uniform float uStars;
+        void main() { vD = position; vEven = vec3(1.0);
+          if (uMuch.x > 0.0) { vec3 sum = vec3(0.0); for (int i = 0; i < 128; i++) sum += textureLod(uSky, vec2(fract(float(i) * 0.3819660), pow((float(i) + 0.5) / 128.0, 0.25)), 0.0).rgb; vEven = evened(sum / 128.0, uMuch); }
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * FAR; }`,
+      fragmentShader: `${SKY_LOOKUP} varying vec3 vD; flat varying vec3 vEven; uniform vec3 uSun, uDisc, uBelow, uMoon; uniform float uStars;
         float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float soft(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + 1.0), f.x), f.y); }
         void main() {
-          vec3 d = normalize(vD), c = skyAt(d, 0.0) * uTint;
-          c += uDisc * smoothstep(0.99992, 0.99997, dot(d, uSun));
+          vec3 d = normalize(vD), c = skyAt(d, 0.0) * vEven;
+          float sunny = smoothstep(0.99992, 0.99997, dot(d, uSun));
+          // Cloud in front hides the disc.
+          if (sunny > 0.0) c += uDisc * sunny * pow(textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 0.0).a, 3.0);
           if (uStars > 0.0 && d.y > 0.0) {
             float clear = pow(textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 0.0).a, 2.0) * uStars;
             // Stars on the faces of a cube around us, one in a few hundred squares.
@@ -190,10 +240,10 @@ export class Sky {
             float star = step(0.955, r) * pow((r - 0.955) / 0.045, 5.0) + 0.05 * step(0.93, r), twinkle = exp(-dot(at, at) * 190.0);
             c += clear * star * twinkle * 0.9 * mix(vec3(1.0, 0.80, 0.62), vec3(0.72, 0.85, 1.0), h2(i + 5.0)) * smoothstep(0.0, 0.25, d.y);
             // The moon, a little larger than life, with its dark seas.
-            float m = dot(d, uMoon); if (m > 0.99) {
-              vec3 u = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0))), v = cross(u, uMoon); vec2 q = vec2(dot(d, u), dot(d, v)) / 0.0105; float l = length(q), sea = 0.6 * soft(q * 2.1 + 4.0) + 0.4 * soft(q * 5.0 + 9.0);
+            float m = dot(d, uMoon); if (m > 0.86) {
+              vec3 u = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0))), v = cross(u, uMoon); vec2 q = vec2(dot(d, u), dot(d, v)) / 0.0125; float l = length(q), sea = 0.6 * soft(q * 2.1 + 4.0) + 0.4 * soft(q * 5.0 + 9.0);
               c = mix(c, vec3(0.62, 0.60, 0.54) * (1.0 - 0.50 * smoothstep(0.45, 0.68, sea)) * (1.0 - 0.18 * l * l), smoothstep(1.0, 0.94, l) * clear);
-              c += vec3(0.010, 0.013, 0.020) * exp(-l * 0.35) * clear;
+              c += (vec3(0.020, 0.024, 0.032) * exp(-l * 0.55) + vec3(0.0045, 0.0055, 0.0080) * exp(-l * 0.10)) * clear;
             }
           }
           gl_FragColor = vec4(mix(c, uBelow, smoothstep(0.0, -0.02, d.y)), 1.0);
@@ -208,6 +258,15 @@ export class Sky {
     scene.add(this.group);
   }
 
+  private billows() {
+    const n = 128, t = new THREE.WebGL3DRenderTarget(n, n, n, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping }), r = this.renderer;
+    t.texture.wrapR = THREE.RepeatWrapping;
+    const m = new THREE.ShaderMaterial({ uniforms: { uDeep: { value: 0 } }, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: BILLOWS }), q = new FullScreenQuad(m);
+    for (let i = 0; i < n; i++) { m.uniforms.uDeep.value = (i + 0.5) / n; r.setRenderTarget(t, i); q.render(r); }
+    r.setRenderTarget(null); m.dispose(); q.dispose();
+    return t.texture;
+  }
+
   /** Shadow map size per cascade and how far from the camera shadows reach. */
   shadows(size: number, reach: number) {
     const s = this.sun.shadow;
@@ -220,14 +279,14 @@ export class Sky {
 
   /** Place the sun and the moon for a clock time. The painted sky follows in `follow`. */
   aim(hour: number, facade: THREE.MeshStandardMaterial) {
-    const sun = sunAt(hour), moon = moonAt(hour), l = this.look = lookAt(sun.height);
+    const sun = sunAt(hour), moon = moonAt(hour), l = this.look = lookAt(sun.height); this.weather = weatherAt(hour);
     direction(sun, this.sunDir); direction(moon, this.domeUniforms.uMoon.value);
     // One light does for both, as they never shine together.
     this.moonlit = sun.height < MOONLIT;
     this.dir.copy(this.moonlit ? this.domeUniforms.uMoon.value : this.sunDir);
     // The painted sky keeps the last glow of the sun until it has gone out by itself, and only then takes the faint light of the moon:
     // the moon's sky is as bright as day until it is turned down, so it must never show at the sun's strength.
-    const dusk = sun.height > DARK; this.above.copy(dusk ? this.sunDir : this.domeUniforms.uMoon.value); this.gain = dusk ? 1 : 0.016 * Math.min(1, (DARK - sun.height) / 3.5);
+    const dusk = sun.height > DARK; this.above.copy(dusk ? this.sunDir : this.domeUniforms.uMoon.value); this.gain = dusk ? 1 : 0.009 * Math.min(1, (DARK - sun.height) / 3.5);
     this.sun.position.copy(this.dir);
     this.sun.color.setRGB(...l.sun); this.sun.intensity = l.power;
     this.scene.environmentIntensity = l.ambient;
@@ -269,7 +328,7 @@ export class Sky {
     this.strip = 0; this.waiting = true;
     this.painted.copy(this.above);
     const u = this.paintUniforms, l = this.look;
-    u.uSun.value.copy(this.above); u.uGain.value = this.gain; u.uNight.value = Math.max(0, Math.min(1, (l.exposure - 2.2) / 2.2));
+    u.uSun.value.copy(this.above); u.uGain.value = this.gain; u.uCover.value = this.weather.cover; u.uIce.value = this.weather.ice; u.uDrift.value.set(...this.weather.drift); u.uNight.value = Math.max(0, Math.min(1, (l.exposure - 2.2) / 1.3));
   }
 
   private paintStrip() {
@@ -305,12 +364,11 @@ export class Sky {
     const u = this.domeUniforms, l = this.look, disc = u.uDisc.value.clone(), stars = u.uStars.value, below = u.uBelow.value.clone();
     const ground = new THREE.Color().setRGB(...l.sun).multiplyScalar(l.power * Math.max(0, this.dir.y) * 0.055);
     u.uDisc.value.setRGB(0, 0, 0); u.uStars.value = 0; u.uSky.value = this.newest.texture;
-    u.uBelow.value.set('#8d8f7c').multiply(ground).multiplyScalar(4).addScalar(0.03 * Math.min(1, l.sky + 0.06) * Math.min(1, 1.3 / l.exposure));
-    // A camera set for warm light sees the shade as cool, so ambient light leans blue when the sun is low.
-    const warm = 1 - Math.min(1, Math.max(0, Math.asin(this.dir.y)) / 0.7);
-    // Around sunrise and sunset the lit clouds alone would dye all shade red, so most of that is taken out, as eyes do.
-    const high = (Math.asin(this.dir.y) * 180) / Math.PI, low = high < -3 ? 0 : 1 - Math.min(1, Math.max(0, (high - 1.5) / 11));
-    u.uTint.value.setRGB((1 - 0.10 * warm) * (1 - 0.36 * low), 1 - 0.10 * low + 0.18 * low ** 4, (1 + 0.12 * warm) * (1 + 0.16 * low - 0.22 * low ** 4));
+    u.uBelow.value.set('#8e8b7f').multiply(ground).multiplyScalar(4).addScalar(0.03 * Math.min(1, l.sky + 0.06) * Math.min(1, 1.3 / l.exposure));
+    // While the sun is low and red, more of it, and towards blue: beside warm sun shade is seen as cool. Less at night, which is blue.
+    const high = (Math.asin(this.sunDir.y) * 180) / Math.PI, low = Math.min(1, Math.max(0, high > 0 ? (14 - high) / 10 : (high + 6) / 5)), dark = Math.min(1, Math.max(0, (-high - 5) / 5));
+    this.even.set(0.62 + 0.16 * low - 0.20 * dark, low);
+    u.uMuch.value.copy(this.even); this.fromBelow.copy(u.uBelow.value);
     const s = new THREE.Scene(), was = this.dome.position.clone(), old = this.env;
     s.add(this.dome);
     this.dome.position.set(0, 0, 0);
@@ -318,10 +376,12 @@ export class Sky {
     old?.dispose();
     if (!this.shine) { this.shine = this.blurred.fromScene(s, 0, 1, 9000); this.scene.environment = this.shine.texture; }
     this.dome.position.copy(was);
-    u.uTint.value.setRGB(1, 1, 1); u.uDisc.value.copy(disc); u.uStars.value = stars; u.uBelow.value.copy(below); u.uSky.value = this.panorama.texture;
+    u.uMuch.value.set(0, 0); u.uDisc.value.copy(disc); u.uStars.value = stars; u.uBelow.value.copy(below); u.uSky.value = this.panorama.texture;
     this.group.add(this.dome);
   }
   private shine?: THREE.WebGLRenderTarget;
+  /** How much of the sky's cast is taken out of the light it gives (`EVENED`) and how blue it is left, and what the ground below was taken to send back. */
+  readonly even = new THREE.Vector2(0.6, 0); readonly fromBelow = new THREE.Color();
 
   update(camera: THREE.Vector3) { this.dome.position.copy(camera); }
 }

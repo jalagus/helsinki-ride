@@ -1,0 +1,222 @@
+"""The land seen across the water beyond the mapped area: Espoo in the west, Kuusisaari, Munkkiniemi and Seurasaari in the north,
+the city in the east and the islands in the south. Drawn by src/world/farShore.ts, which reads the same formats.
+
+    uv run tools/map/far.py      # try it alone; build.py calls build()
+
+Outlines, buildings, bridges and towers from OpenStreetMap (ODbL), trees by height from the canopy cover dataset 2024 (HSY, CC BY 4.0),
+ground heights from Helsinki's elevation model (CC BY 4.0). That model ends at the border: Espoo's ground is a guess that rises gently from the shore.
+Only what can be seen from Lauttasaari is kept.
+"""
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy", "scipy", "shapely>=2.1", "pyproj", "tifffile", "pillow"]
+# ///
+import gzip
+import json
+import math
+import re
+import urllib.parse
+
+import numpy as np
+
+from area import CACHE, E0, HALF, N0
+
+DIR = CACHE / "far"
+STEP = 20                                    # metres between the points of the grid
+X0, Z0, X1, Z1 = -7000, -6000, 5600, 7000    # game coordinates
+NX, NZ = (X1 - X0) // STEP, (Z1 - Z0) // STEP
+OSM = """[out:json][timeout:200][bbox:60.094,24.750,60.213,24.982];
+(way["natural"="coastline"];way["building"](if:length()>90);way["building"](if:length()>40)(60.14,24.78,60.20,24.90);relation["building"];
+way["man_made"~"^(tower|chimney|lighthouse|storage_tank|water_tower|gasometer)$"];node["man_made"~"^(tower|chimney|lighthouse|water_tower|mast)$"]["height"];node["man_made"="lighthouse"];
+way["bridge"]["highway"~"^(motorway|trunk|primary|secondary|tertiary|cycleway|footway)$"];way["highway"="motorway"];);
+out geom;"""
+_box = f"{E0 + X0},{N0 - Z1},{E0 + X1},{N0 - Z0}"
+CANOPY = {"2_10m": 7, "10_15m": 12.5, "15_20m": 17.5, "yli20m": 22}
+JOBS = [(DIR / "osm.json", "https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": OSM}).encode())]
+JOBS += [(DIR / f"canopy_{c}.png", "https://kartta.hsy.fi/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&styles=&format=image/png&transparent=true&srs=EPSG:3879"
+          f"&bbox={_box}&width={NX * 2}&height={NZ * 2}&layers=asuminen_ja_maankaytto:latvuspeitto_puusto_{c}_2024", None) for c in CANOPY]
+JOBS += [(DIR / "dem.tif", "https://kartta.hel.fi/ws/geoserver/avoindata/wcs?service=WCS&version=2.0.1&request=GetCoverage&coverageId=avoindata__Korkeusmalli_2021_1m"
+          f"&format=image/tiff&subset=E(25487000,{E0 + X1})&subset=N({N0 - Z1},{N0 - Z0})&scalefactor=0.05", None)]
+
+
+def number(v):
+    m = re.match(r"\s*(\d+(?:[.,]\d+)?)", str(v or ""))
+    return float(m[1].replace(",", ".")) if m else 0.0
+
+
+def text(t):
+    """Whole numbers from -20 to 70 as one character each, without the ones JSON would escape."""
+    c = np.asarray(t, int) + 55
+    return np.where(c >= 92, c + 1, c).astype(np.uint8).tobytes().decode("ascii")
+
+
+def build(say=print):
+    import shapely
+    import tifffile
+    from PIL import Image
+    from pyproj import Transformer
+    from scipy import ndimage
+    from shapely.geometry import LineString, Point, Polygon, box
+    from shapely.ops import polygonize, unary_union
+
+    to_gk = Transformer.from_crs(4326, 3879, always_xy=True)
+
+    def local(geom):
+        e, n = to_gk.transform([p["lon"] for p in geom], [p["lat"] for p in geom])
+        return [(a - E0, N0 - b) for a, b in zip(e, n)]
+
+    things = json.loads((DIR / "osm.json").read_text())["elements"]
+    tags = lambda e: e.get("tags", {})
+    frame, home = box(X0, Z0, X1, Z1), box(-HALF, -HALF, HALF, HALF)
+
+    # Land lies to the left of a coastline as it is drawn. z points south here, so left of (dx, dz) is (dz, -dx).
+    coast = [LineString(local(e["geometry"])) for e in things if tags(e).get("natural") == "coastline"]
+    votes = []
+    for l in coast:
+        for (ax, az), (bx, bz) in zip(l.coords[:-1], l.coords[1:]):
+            d = math.hypot(bx - ax, bz - az)
+            if d > 2:
+                votes += [((ax + bx) / 2 + s * (bz - az) / d, (az + bz) / 2 - s * (bx - ax) / d, s) for s in (0.5, -0.5)]
+    faces = list(polygonize(unary_union([*coast, frame.exterior])))
+    tree = shapely.STRtree(faces)
+    score = np.zeros(len(faces))
+    for v, f in tree.query(shapely.points([v[:2] for v in votes]), predicate="within").T:
+        score[f] += votes[v][2]
+    land = unary_union([f for f, s in zip(faces, score) if s > 0])
+    shapely.prepare(land)
+    x, z = np.meshgrid(X0 + STEP * np.arange(NX + 1), Z0 + STEP * np.arange(NZ + 1))
+    points = shapely.points(x, z)
+    dry = shapely.contains(land, points)
+    away = shapely.distance(shapely.boundary(land), points)
+
+    dem = tifffile.imread(DIR / "dem.tif")
+    e, n = (E0 + x - 25487000) / 20 - 0.5, (N0 - Z0 - (N0 - z)) / 20 - 0.5
+    known = ndimage.map_coordinates((dem > -50).astype(float), [n, e], order=0, cval=0) > 0.5
+    h = ndimage.map_coordinates(np.where(dem > -50, dem, 0), [n, e], order=1, cval=0)
+    rng = np.random.default_rng(5)
+    hills = ndimage.gaussian_filter(rng.standard_normal(x.shape), 9)
+    hills = np.clip(0.55 + 0.45 * hills / hills.std(), 0, 1.6)
+    h = np.where(known, h, 2.2 + np.minimum(away * 0.035, 9) * hills)
+    # The line where this crosses the water is the shore.
+    y = np.where(dry, np.clip(np.minimum(h, away * 0.3), 0.08, 46), -np.clip(away * 0.3, 0.08, 5))
+
+    # Heights of trees and houses per square between the points.
+    canopy = np.zeros((NZ, NX))
+    share = np.zeros((NZ, NX))
+    for c, top in CANOPY.items():
+        a = np.asarray(Image.open(DIR / f"canopy_{c}.png").convert("RGBA"))[..., 3] / 255
+        a = a.reshape(NZ, 2, NX, 2).mean((1, 3))
+        share += a
+        canopy += a * top
+    canopy = np.where(share > 0.28, canopy / np.maximum(share, 1e-6), 0)
+    ground = (y[:-1, :-1] + y[1:, :-1] + y[:-1, 1:] + y[1:, 1:]) / 4
+    canopy[ground < 0.3] = 0
+    middle = shapely.points(x[:-1, :-1] + STEP / 2, z[:-1, :-1] + STEP / 2)
+
+    houses, towers = [], []
+    for e in things:
+        t = tags(e)
+        kind = t.get("man_made")
+        if e["type"] == "node":
+            px, pz = local([e])[0]
+            if kind in ("tower", "chimney", "lighthouse", "water_tower", "mast") and not home.contains(Point(px, pz)):
+                towers.append((px, pz, 1.5, number(t.get("height")) or (22 if kind == "lighthouse" else 0), kind))
+            continue
+        rings = [e["geometry"]] if e["type"] == "way" else [m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and "geometry" in m]
+        for g in rings:
+            if kind is None and "building" not in t or len(g) < 4:
+                continue
+            p = Polygon(local(g)).buffer(0)
+            if p.is_empty or p.geom_type != "Polygon" or not land.intersects(p) or home.intersects(p):
+                continue
+            tall = number(t.get("height"))
+            if kind in ("chimney", "tower", "lighthouse", "water_tower", "gasometer", "storage_tank"):
+                c = p.centroid
+                towers.append((c.x, c.y, math.sqrt(p.area / math.pi), tall or {"water_tower": 45, "lighthouse": 24, "gasometer": 38, "storage_tank": 18}.get(kind, 0), kind))
+                continue
+            if "building" not in t or t["building"] in ("roof", "carport", "ruins", "bridge", "no"):
+                continue
+            floors = number(t.get("building:levels"))
+            villa = p.area < 420 and floors < 4
+            tall = tall or (floors * (2.9 if villa else 3.2) + 1 if floors else 6 if villa else 8 if p.area < 900 else 13)
+            work = t["building"] in ("office", "commercial", "retail", "industrial", "warehouse", "university", "school", "public", "civic", "hospital", "service", "train_station")
+            houses.append((p, tall, 2 if villa else 1 if work else 0, t.get("name", "")))
+
+    top = np.zeros_like(canopy)
+    tree = shapely.STRtree(middle.ravel())
+    cells = [np.unravel_index(tree.query(p.buffer(9), predicate="contains"), canopy.shape) for p, *_ in houses]
+    for (_, tall, *_), c in zip(houses, cells):
+        top[c] = np.maximum(top[c], tall)
+    paved = ndimage.uniform_filter((top > 6).astype(float), 5) > 0.22
+
+    # How high something has to be in each square to be seen from somewhere on the island: from the shore, and from a few heights.
+    solid = np.where(top > 0, ground + top, ground + canopy * 0.85)
+    inside = np.maximum(abs(x[:-1, :-1] + 10), abs(z[:-1, :-1] + 10)) < HALF
+    solid[inside] = 0
+    rim = np.argwhere(inside & (ground > 0.2) & (ground < 2.5))[::23]
+    eyes = [(X0 + STEP * i + 10, Z0 + STEP * j + 10, 5.0) for j, i in rim] + [(a, b, 26.0) for a in (-1100, -300, 500) for b in (-900, 0, 900)] + [(-1590, 60, 9.0), (1200, -500, 14.0)]
+    need = np.full(canopy.size, 1e3)
+    turn, r = np.linspace(0, 2 * math.pi, 2600, endpoint=False)[:, None], np.arange(30, 9000, 14.0)[None]
+    for ex, ez, ey in eyes:
+        i, j = ((ex + np.sin(turn) * r - X0) // STEP).astype(int), ((ez + np.cos(turn) * r - Z0) // STEP).astype(int)
+        ok = (i >= 0) & (i < NX) & (j >= 0) & (j < NZ)
+        k = np.where(ok, j * NX + i, 0)
+        slope = np.where(ok, (solid.ravel()[k] - ey) / r, -9)
+        before = np.maximum.accumulate(slope, 1)
+        before = np.concatenate([np.full((len(turn), 1), -9.0), before[:, :-1]], 1)
+        np.minimum.at(need, k[ok], (before * r + ey)[ok])
+    need = need.reshape(canopy.shape)
+    wooded = (canopy > 0) & (ground + canopy > need + 1.5) & ~inside & (top == 0)
+    kept = [q for q, c in zip(houses, cells) if len(c[0]) and (ground[c] + q[1] > need[c] + 1).any()]
+    built = np.zeros_like(wooded)
+    for q, c in zip(houses, cells):
+        built[c] |= bool((ground[c] + q[1] > need[c] + 1).any()) if len(c[0]) else False
+    bare = (ground > -0.3) & (ground > need - 1.5)
+    shown = ndimage.binary_dilation(wooded | built | bare, iterations=1) & ~inside
+    node = np.zeros(x.shape, bool)
+    for a, b in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        node[a:NZ + a, b:NX + b] |= shown
+
+    code = np.where(node, np.clip(np.round(np.sign(y) * np.sqrt(abs(y) * 78)), -19, 60), -20)
+    kinds = np.searchsorted([1, 10, 15, 20], canopy, side="right")
+    cover = np.where(~shown, -1, np.where(wooded, kinds, np.where(paved, 5, 0)))
+
+    out = []
+    for p, tall, kind, name in kept:
+        q = p.simplify(2.5)
+        ring = [(round(a), round(b)) for a, b in shapely.geometry.polygon.orient(q if q.geom_type == "Polygon" and not q.is_empty else p, 1).exterior.coords[:-1]]
+        ring = [a for i, a in enumerate(ring) if a != ring[i - 1]]
+        if len(ring) > 2:
+            out.append([round(tall), kind, *ring[0], *[v for a, b in zip(ring[1:], ring) for v in (a[0] - b[0], a[1] - b[1])]])
+    stacks = [[round(a, 1), round(b, 1), round(max(r_, 1.2), 1), round(t), k] for a, b, r_, t, k in towers
+              if frame.contains(Point(a, b)) and t >= 20 and land.contains(Point(a, b)) and not home.contains(Point(a, b))
+              and (t + ground[int((b - Z0) // STEP), int((a - X0) // STEP)] > need[int((b - Z0) // STEP), int((a - X0) // STEP)] + 1)]
+    # Bridges over the sea, and the motorway to the west.
+    spans, sea = [], frame.difference(land).difference(home)
+    for e in things:
+        t = tags(e)
+        if "highway" not in t:
+            continue
+        l = LineString(local(e["geometry"])).intersection(frame).difference(home)
+        for q in getattr(l, "geoms", [l]):
+            wet = "bridge" in t and q.intersection(sea).length > 12
+            if q.is_empty or not wet and not (t["highway"] == "motorway" and q.distance(Point(-1600, 60)) < 1500):
+                continue
+            w = {"motorway": 13, "trunk": 13, "primary": 11, "secondary": 10, "tertiary": 9}.get(t["highway"], 3.5)
+            spans.append([w, int(wet), *[round(v, 1) for c in q.simplify(1).coords for v in c]])
+    say(f"far shore: {len(out)} of {len(houses)} houses, {int(wooded.sum())} wooded squares, {len(stacks)} towers, {len(spans)} bridges and roads")
+    return {"x": X0, "z": Z0, "step": STEP, "w": NX, "h": NZ, "ground": text(code.ravel()), "cover": text(cover.ravel()), "houses": out, "towers": stacks, "spans": spans}
+
+
+if __name__ == "__main__":
+    far = build()
+    for k, v in far.items():
+        print(k, len(gzip.compress(json.dumps(v, separators=(",", ":")).encode(), 9)) // 1024, "kB")
+    OUT_ = CACHE.parents[2] / "public" / "map" / "world.json.gz"
+    world = json.loads(gzip.decompress(OUT_.read_bytes()))
+    world["far"] = far
+    OUT_.write_bytes(gzip.compress(json.dumps(world, separators=(",", ":"), ensure_ascii=False).encode(), 9))
+    print("put into", OUT_, OUT_.stat().st_size // 1024, "kB")
+    from PIL import Image
+    a = np.frombuffer(far["cover"].encode(), np.uint8).reshape(NZ, NX)
+    Image.fromarray((a.astype(int) * 0 + (a - a.min()) * 40).astype(np.uint8)).save(CACHE / "far" / "check.png")

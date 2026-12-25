@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import type { World } from './data';
 import type { Terrain } from './terrain';
+import type { SkyView } from './skyView';
+import { hang } from './hung';
 import { LAMPS } from './underpass';
 
 const STEP = 2, REACH = 26, HEIGHT = 5.6; // metres
@@ -11,13 +13,14 @@ const STEP = 2, REACH = 26, HEIGHT = 5.6; // metres
 export const BORES = 6;
 const PARS = `uniform sampler2D uLampMap; uniform float uLampOn, uLampHalf; uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
 const LIGHT = `
+  float inBore = 1.0;
   if (uLampOn > 0.001) {
     // Out of view space: a vector times a rotation is the same as its inverse times the vector.
     vec3 lampW = cameraPosition - vViewPosition * mat3(viewMatrix), lampN = normalize(normal * mat3(viewMatrix));
     vec4 lampM = texture2D(uLampMap, lampW.xz / (2.0 * uLampHalf) + 0.5);
     vec3 lampL = vec3((lampM.r - 0.5) * ${(2 * REACH).toFixed(1)}, max(lampM.a * 64.0 - lampW.y, -3.0), (lampM.g - 0.5) * ${(2 * REACH).toFixed(1)});
     float lampE = lampM.b * lampM.b * (0.12 + 0.88 * max(dot(lampN, normalize(lampL + vec3(0.0, 0.01, 0.0))), 0.0)) * smoothstep(-2.5, 0.5, lampL.y);
-    reflectedLight.directDiffuse += material.diffuseColor * vec3(1.0, 0.66, 0.36) * lampE * uLampOn;
+    vec3 lampC = material.diffuseColor * vec3(1.0, 0.66, 0.36) * lampE * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC;
   }
   #include <lights_fragment_end>
   {
@@ -26,12 +29,13 @@ const LIGHT = `
     for (int i = 0; i < ${BORES}; i++) {
       vec4 a = uBoreAt[i], b = uBoreSize[i]; vec2 d = w.xz - a.xy; vec2 q = vec2(dot(d, a.zw), dot(d, vec2(-a.w, a.z)));
       if (b.x < 0.5 || w.y > b.z + 0.03 || w.y < b.w - 0.2 || abs(q.y) > b.y + 0.05 || q.x < -0.5 || q.x > b.x + 0.5) continue;
-      float in_ = max(min(q.x, b.x - q.x), 0.0), sky = 0.07 + 0.66 * exp(-in_ / 2.6);
-      reflectedLight.indirectDiffuse *= sky; reflectedLight.indirectSpecular *= sky;
+      float in_ = max(min(q.x, b.x - q.x), 0.0), sky = 0.12 + 0.88 * exp(-max(min(q.x, b.x - q.x) + 0.5, 0.0) / 2.2);
+      inBore = sky; reflectedLight.indirectDiffuse *= sky; reflectedLight.indirectSpecular *= sky;
       float s = mod(q.x, ${LAMPS.toFixed(1)}) - ${(LAMPS / 2).toFixed(1)}; vec3 along = vec3(a.z, 0.0, a.w), to = along * -s + vec3(-a.w, 0.0, a.z) * -q.y + vec3(0.0, b.z - 0.12 - w.y, 0.0);
-      float near = dot(to, to), e = (0.14 + 0.86 * max(dot(n, to / sqrt(near)), 0.0)) * 7.0 / (near + 0.9) * smoothstep(-0.5, 0.6, in_) * mix(1.0, 0.24, uLampOn);
-      reflectedLight.directDiffuse += material.diffuseColor * vec3(1.0, 0.86, 0.66) * e;
-      if (abs(q.y) < 0.10 && abs(s) < 0.62 && w.y > b.z - 0.10) reflectedLight.directDiffuse += vec3(1.0, 0.88, 0.70) * 5.0 * mix(1.0, 0.3, uLampOn);
+      float near = dot(to, to), e = (0.14 + 0.86 * max(dot(n, to / sqrt(near)), 0.0)) * 9.0 / (near + 0.9) * smoothstep(-0.5, 0.6, in_) * mix(1.0, 0.34, uLampOn);
+      vec3 lampC = material.diffuseColor * vec3(1.0, 0.86, 0.66) * e;
+      if (abs(q.y) < 0.10 && abs(s) < 0.62 && w.y > b.z - 0.10) lampC += vec3(1.0, 0.88, 0.70) * 5.0 * mix(1.0, 0.3, uLampOn);
+      reflectedLight.directDiffuse += lampC; notSun += lampC;
       break;
     }
   }`;
@@ -50,15 +54,16 @@ export class Lamplight {
   private uniforms;
   private done = new WeakSet<THREE.Material>();
 
-  constructor(world: World, terrain: Terrain) {
+  constructor(world: World, terrain: Terrain, private sky: SkyView) {
     const n = (2 * world.half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
-    for (const [lx, lz, a] of world.lamps) {
-      const x = lx + Math.sin(a) * 0.9, z = lz + Math.cos(a) * 0.9, y = (terrain.deck(x, z) ?? terrain.ground(x, z)) + HEIGHT;
+    const spots: [number, number, number, number][] = world.lamps.map(([lx, lz, a]) => { const x = lx + Math.sin(a) * 0.9, z = lz + Math.cos(a) * 0.9; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + HEIGHT, HEIGHT]; });
+    for (const h of hang(world, terrain)) spots.push([h.x, h.z, h.y - 0.4, h.y - 0.4 - terrain.street(h.x, h.z)]);
+    for (const [x, z, y, up] of spots) {
       const ci = Math.floor((x + world.half) / STEP), cj = Math.floor((z + world.half) / STEP);
       for (let j = Math.max(0, cj - r); j <= Math.min(n - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(n - 1, ci + r); i++) {
         const dx = x - ((i + 0.5) * STEP - world.half), dz = z - ((j + 0.5) * STEP - world.half), d = Math.hypot(dx, dz);
         if (d > REACH) continue;
-        const w = (1 - (d / REACH) ** 2) ** 2 / (1 + (d / HEIGHT) ** 2), k = (j * n + i) * 4;
+        const w = (1 - (d / REACH) ** 2) ** 2 / (1 + (d / up) ** 2), k = (j * n + i) * 4;
         sum[k] += dx * w; sum[k + 1] += dz * w; sum[k + 2] += w; sum[k + 3] += y * w;
       }
     }
@@ -70,10 +75,12 @@ export class Lamplight {
     const map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
     map.minFilter = map.magFilter = THREE.LinearFilter;
     map.needsUpdate = true;
-    this.uniforms = { uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half },
+    this.uniforms = { ...sky.uniforms, uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half },
       ...boreUniforms(terrain) };
   }
 
+  get map() { return this.uniforms.uLampMap.value; }
+  get power() { return this.uniforms.uLampOn.value; }
   set power(on: number) { this.uniforms.uLampOn.value = on; }
 
   /** Let every material below `root` be lit. Safe to call again when new things have been added. */
@@ -91,7 +98,7 @@ export class Lamplight {
     m.onBeforeCompile = (s, r) => {
       make.call(m, s, r);
       Object.assign(s.uniforms, this.uniforms);
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${PARS}`).replace('#include <lights_fragment_end>', LIGHT);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${PARS}\n${this.sky.pars}`).replace('#include <lights_fragment_end>', LIGHT + this.sky.light);
     };
     m.customProgramCacheKey = () => key;
     m.needsUpdate = true;

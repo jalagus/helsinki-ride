@@ -1,5 +1,5 @@
 // The shape of bare rock: swells, ledges and rubble-sized bumps on top of the
-// surveyed ground, which only has a height every four metres.
+// surveyed ground, which only has a height every metre.
 
 const hash = (i: number, j: number, s: number) => { let h = Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -23,7 +23,7 @@ const clamp = (v: number) => Math.min(1, Math.max(0, v));
 const shoulder = (t: number) => 1 - (1 - clamp(t)) ** 3;
 
 /**
- * Height in metres above the survey at a point `room` metres in from the rock's edge.
+ * Height in metres above the survey (or below it, in clefts) at a point `room` metres in from the rock's edge.
  * Whalebacks worn smooth by the ice, split by deep clefts, with a side broken off here and there.
  */
 export function rockRise(x: number, z: number, room: number): number {
@@ -39,8 +39,12 @@ export function rockRise(x: number, z: number, room: number): number {
   const slab = cell(u / 3.1, v / 2.1, 30), some = ease(clamp(noise2(u / 11, v / 9, 9) * 2.6 - 0.75));
   y += some * ((slab.of(2) - 0.5) * 0.55 + slab.dx * (slab.of(3) - 0.5) * 0.5 + slab.dz * (slab.of(4) - 0.5) * 0.5 - 0.22 * clamp(1 - slab.gap / 0.09));
   y += 0.16 * (noise2(u / 2.4, v / 1.3, 3) - 0.5) + 0.05 * (noise2(u / 0.8, v / 0.6, 4) - 0.5);
-  return Math.max(0.02, y) * shoulder(room / 1.5);
+  // The survey has these swells in it already, a little blurred: well inside a rock they go round it, not on top. A small knob still stands proud.
+  return 0.9 * Math.max(0.02, y) * shoulder(room / 1.5) - 0.6 * ease(clamp((room - 1.2) / 3));
 }
+
+/** Rock that the ice left quite smooth, round the giant's kettle: x, z, radius. */
+const SMOOTH = [[-1319.2, 517.9, 3.4]];
 
 /** Metres from every rock cell of the surface grid to the nearest other surface, in steps of 0.05 m. */
 export function rockRoom(surface: Uint8Array, n: number, rock: number): Uint8Array {
@@ -48,6 +52,7 @@ export function rockRoom(surface: Uint8Array, n: number, rock: number): Uint8Arr
   let any = false;
   for (let k = 0; k < surface.length; k++) if (surface[k] === rock) { d[k] = far; any = true; }
   if (!any) return d;
+  for (const [x, z, r] of SMOOTH) for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const u = Math.floor(x) + i + n / 2, v = Math.floor(z) + j + n / 2; if (Math.hypot(i, j) < r && u >= 0 && v >= 0 && u < n && v < n) d[v * n + u] = 0; }
   const near = (k: number, o: number, c: number) => { const v = d[o] + c; if (v < d[k]) d[k] = v; };
   for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i; if (d[k]) { near(k, k - 1, 20); near(k, k - n, 20); near(k, k - n - 1, 28); near(k, k - n + 1, 28); } }
   for (let j = n - 2; j > 0; j--) for (let i = n - 2; i > 0; i--) { const k = j * n + i; if (d[k]) { near(k, k + 1, 20); near(k, k + n, 20); near(k, k + n + 1, 28); near(k, k + n - 1, 28); } }
@@ -57,9 +62,9 @@ export function rockRoom(surface: Uint8Array, n: number, rock: number): Uint8Arr
 /**
  * Split triangles until no side is longer than `most`. Whether a side is split
  * depends on that side alone, so neighbours always agree and no gaps open.
- * Points are x, z pairs; both lists grow or are replaced.
+ * Points are x, z pairs; both lists grow or are replaced. `from` receives the two points that each new one lies between.
  */
-export function refine(points: number[], tris: number[], most: number): number[] {
+export function refine(points: number[], tris: number[], most: number, from: number[] = []): number[] {
   for (let pass = 0; pass < 5; pass++) {
     const mid = new Map<number, number>(), out: number[] = [];
     let split = false;
@@ -68,7 +73,7 @@ export function refine(points: number[], tris: number[], most: number): number[]
       if (dx * dx + dz * dz <= most * most) return -1;
       const key = a < b ? a * 4194304 + b : b * 4194304 + a;
       let m = mid.get(key);
-      if (m == null) { m = points.length / 2; points.push((points[a * 2] + points[b * 2]) / 2, (points[a * 2 + 1] + points[b * 2 + 1]) / 2); mid.set(key, m); }
+      if (m == null) { m = points.length / 2; points.push((points[a * 2] + points[b * 2]) / 2, (points[a * 2 + 1] + points[b * 2 + 1]) / 2); mid.set(key, m); from.push(a, b); }
       split = true;
       return m;
     };
@@ -90,13 +95,15 @@ export function refine(points: number[], tris: number[], most: number): number[]
 /**
  * Cut the triangles in cells of the coarse grid for which `rough` holds along the triangles of the 1 m grid,
  * so that corners lie on every bend of the fine ground. Every triangle lies within one coarse cell.
+ * They are cut along walls too. Points on a wall come once for each side, and `at` says where to ask for their height: a little way in on their own side.
  */
-export function cutFine(xz: number[], idx: number[], rough: (x: number, z: number) => boolean, half: number, grid: number): { xz: number[]; idx: number[] } {
-  const out: number[] = [], known = new Map<number, number>();
-  const point = (x: number, z: number) => {
+export function cutFine(xz: number[], idx: number[], rough: (x: number, z: number) => boolean, half: number, grid: number, wall: (x: number, z: number) => Line | undefined = () => undefined): { xz: number[]; idx: number[]; at: number[] } {
+  const out: number[] = [], sides = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>()], at = [...xz];
+  const point = (x: number, z: number, cut?: Line, s = 0) => {
     const key = Math.round((x + half) * 1000) * 4194304 + Math.round((z + half) * 1000);
-    let k = known.get(key);
-    if (k == null) { k = xz.length / 2; xz.push(x, z); known.set(key, k); }
+    let nx = 0, nz = 0; if (cut && s) { const l = Math.hypot(cut.bx - cut.ax, cut.bz - cut.az) || 1; nx = -(cut.bz - cut.az) / l; nz = (cut.bx - cut.ax) / l; if (Math.abs((x - cut.ax) * nx + (z - cut.az) * nz) > 1e-4) s = 0; } else s = 0;
+    const known = sides[s + 1]; let k = known.get(key);
+    if (k == null) { k = xz.length / 2; xz.push(x, z); at.push(x + nx * s * ASIDE, z + nz * s * ASIDE); known.set(key, k); }
     return k;
   };
   type Poly = number[];
@@ -121,9 +128,41 @@ export function cutFine(xz: number[], idx: number[], rough: (x: number, z: numbe
   };
   for (let t = 0; t < idx.length; t += 3) {
     const [a, b, c] = [idx[t] * 2, idx[t + 1] * 2, idx[t + 2] * 2], mx = (xz[a] + xz[b] + xz[c]) / 3, mz = (xz[a + 1] + xz[b + 1] + xz[c + 1]) / 3;
-    if (!rough(mx, mz)) { out.push(idx[t], idx[t + 1], idx[t + 2]); continue; }
+    if (!rough(mx, mz)) {
+      // Sides shared with a cell that is cut get the same points as over there, or the two come apart.
+      const ring: number[] = [];
+      for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+        ring.push(p / 2);
+        for (const [u, v] of [[0, 1], [1, 0]]) {
+          const line = xz[p + u] + half, along = xz[q + v] - xz[p + v];
+          if (Math.abs(xz[q + u] - xz[p + u]) > 1e-4 || Math.abs(line / grid - Math.round(line / grid)) > 1e-4 || Math.abs(along) < 1e-3) continue;
+          const over = 2 * xz[p + u] - (u ? mz : mx), on = (xz[p + v] + xz[q + v]) / 2, aside = xz[p + u] + Math.sign(over - xz[p + u]) * 0.01;
+          if (!(u ? rough(on, aside) : rough(aside, on))) continue;
+          const from = xz[p + v] + half, to = xz[q + v] + half, s = Math.sign(along);
+          for (let k = s > 0 ? Math.floor(from + 1e-3) + 1 : Math.ceil(from - 1e-3) - 1; s > 0 ? k < to - 1e-3 : k > to + 1e-3; k += s) { ring.push(u ? point(k - half, xz[p + 1]) : point(xz[p], k - half)); }
+        }
+      }
+      if (ring.length === 3) { out.push(idx[t], idx[t + 1], idx[t + 2]); continue; }
+      // Cut off ears from the sides that got points, so that no piece is flat.
+      while (ring.length > 3) {
+        let best = 0, most = -1;
+        for (let i = 0; i < ring.length; i++) {
+          const [p, q, r] = [ring[(i + ring.length - 1) % ring.length] * 2, ring[i] * 2, ring[(i + 1) % ring.length] * 2], ux = xz[q] - xz[p], uz = xz[q + 1] - xz[p + 1], vx = xz[r] - xz[q], vz = xz[r + 1] - xz[q + 1], wx = xz[p] - xz[r], wz = xz[p + 1] - xz[r + 1];
+          const good = Math.abs(ux * vz - uz * vx) / (ux * ux + uz * uz + vx * vx + vz * vz + wx * wx + wz * wz);
+          // What is left must not be flat either.
+          const rest = ring.filter((_, j) => j !== i), flat = rest.every((o) => { const [m, n] = [rest[0] * 2, rest[1] * 2]; return Math.abs((xz[n] - xz[m]) * (xz[o * 2 + 1] - xz[m + 1]) - (xz[n + 1] - xz[m + 1]) * (xz[o * 2] - xz[m])) < 1e-5; });
+          if (!flat && good > most) { most = good; best = i; }
+        }
+        out.push(ring[(best + ring.length - 1) % ring.length], ring[best], ring[(best + 1) % ring.length]); ring.splice(best, 1);
+      }
+      out.push(ring[0], ring[1], ring[2]);
+      continue;
+    }
     const size = Math.abs((xz[b] - xz[a]) * (xz[c + 1] - xz[a + 1]) - (xz[b + 1] - xz[a + 1]) * (xz[c] - xz[a]));
-    if (size > grid * grid - 1e-6) {
+    // Is any square metre of this cell cut by a wall?
+    let walled = false; const cx = Math.floor((mx + half) / grid) * grid - half + 0.5, cz = Math.floor((mz + half) / grid) * grid - half + 0.5;
+    for (let j = 0; j < grid && !walled; j++) for (let i = 0; i < grid && !walled; i++) walled = !!wall(cx + i, cz + j);
+    if (size > grid * grid - 1e-6 && !walled) {
       // A whole half of a cell: the same sixteen pieces every time.
       const at = (i: number, j: number) => point(xz[a] + ((xz[b] - xz[a]) * i + (xz[c] - xz[a]) * j) / grid, xz[a + 1] + ((xz[b + 1] - xz[a + 1]) * i + (xz[c + 1] - xz[a + 1]) * j) / grid);
       for (let j = 0; j < grid; j++) for (let i = 0; i + j < grid; i++) { out.push(at(i, j), at(i + 1, j), at(i, j + 1)); if (i + j < grid - 1) out.push(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)); }
@@ -131,7 +170,16 @@ export function cutFine(xz: number[], idx: number[], rough: (x: number, z: numbe
     }
     let list: Poly[] = [[xz[a], xz[a + 1], xz[b], xz[b + 1], xz[c], xz[c + 1]]];
     list = split(split(split(list, (x) => x + half), (_, z) => z + half), (x, z) => x - z);
-    for (const p of list) { const f = point(p[0], p[1]); for (let i = 2; i + 3 < p.length; i += 2) { const g = point(p[i], p[i + 1]), h = point(p[i + 2], p[i + 3]); if (f !== g && g !== h && f !== h) out.push(f, g, h); } }
+    const fan = (p: Poly, cut?: Line, s = 0) => { const f = point(p[0], p[1], cut, s); for (let i = 2; i + 3 < p.length; i += 2) { const g = point(p[i], p[i + 1], cut, s), h = point(p[i + 2], p[i + 3], cut, s); if (f !== g && g !== h && f !== h) out.push(f, g, h); } };
+    for (const p of list) {
+      let x = 0, z = 0; if (walled) for (let i = 0; i < p.length; i += 2) { x += p[i] / (p.length / 2); z += p[i + 1] / (p.length / 2); }
+      const line = walled ? wall(x, z) : undefined; if (!line) { fan(p); continue; }
+      const { ax, az, bx, bz } = line, l = Math.hypot(bx - ax, bz - az), low: Poly = [], high: Poly = []; cut(p, (x, z) => ((bx - ax) * (z - az) - (bz - az) * (x - ax)) / l, low, high);
+      if (low.length > 5) fan(low, line, -1); if (high.length > 5) fan(high, line, 1);
+    }
   }
-  return { xz, idx: out };
+  return { xz, idx: out, at };
 }
+/** A straight cut through a square metre. */
+interface Line { ax: number; az: number; bx: number; bz: number }
+const ASIDE = 0.002; // metres

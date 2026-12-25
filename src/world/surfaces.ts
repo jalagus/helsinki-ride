@@ -2,11 +2,12 @@
 // material that paints them. Everything is computed; there are no image files.
 import * as THREE from 'three';
 import { EDGE_GLSL, type GroundMap } from './groundMap';
+import { TRACKS_GLSL, type Tracks } from './tracks';
 import { LAYER, LUMP_GLSL, SHADED, SURFACE_GLSL, type Layer, type SurfaceTextures } from './textures';
 
-/** Shared by every material that shows relief. `uDeep` 1 = full depth, 0 = flat. */
-export interface SurfaceUniforms { uLumps: THREE.IUniform; uColour: THREE.IUniform; uRelief: THREE.IUniform; uSun: THREE.IUniform; uDeep: THREE.IUniform<number> }
-export const surfaceUniforms = (t: SurfaceTextures, sun: THREE.Vector3): SurfaceUniforms => ({ uColour: { value: t.colour }, uRelief: { value: t.relief }, uLumps: { value: t.lumps }, uSun: { value: sun }, uDeep: { value: 1 } });
+/** Shared by every material that shows relief. `uDeep` 1 = full depth, 0 = flat. `uFine` below 1 reads sharper copies of the textures, for a picture built from several smaller ones. */
+export interface SurfaceUniforms { uLumps: THREE.IUniform; uColour: THREE.IUniform; uRelief: THREE.IUniform; uSun: THREE.IUniform; uDeep: THREE.IUniform<number>; uFine: THREE.IUniform<number> }
+export const surfaceUniforms = (t: SurfaceTextures, sun: THREE.Vector3): SurfaceUniforms => ({ uColour: { value: t.colour }, uRelief: { value: t.relief }, uLumps: { value: t.lumps }, uSun: { value: sun }, uDeep: { value: 1 }, uFine: { value: 1 } });
 
 export const SURFACES = [
   'yard', 'road', 'path', 'cobble', 'paver', 'gravel', 'lawn', 'meadow', 'forest', 'rock', 'sand', 'plants',
@@ -90,15 +91,16 @@ export const GREEN_GLSL = `
 /** Which texture each surface class shows. */
 const LOOKS_LIKE: Layer[] = ['turf', 'asphalt', 'asphalt', 'cobble', 'paver', 'gravel', 'turf', 'turf', 'litter', 'rock', 'sand', 'litter', 'granite', 'asphalt', 'turf', 'planks', 'asphalt', 'asphalt'];
 
-export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map: GroundMap['uniforms']): THREE.MeshStandardMaterial {
+export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map: GroundMap['uniforms'], tracks: Tracks['uniforms']): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
   const shaded = SHADED('gLit', 'gOpen');
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, look, map, { uNoise: { value: noise }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) } });
+    Object.assign(s.uniforms, look, map, tracks, { uNoise: { value: noise }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) } });
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aClass; flat varying int vClass; varying vec3 vW, vWn;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvClass = int(aClass + 0.5); 
+      .replace('#include <common>', '#include <common>\nattribute float aClass; attribute vec3 aBed; varying vec3 vBed; flat varying int vClass; flat varying float vLoose; varying vec3 vW, vWn;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvClass = int(aClass + 0.5); vBed = aBed; vLoose = 0.0;
 #ifdef USE_INSTANCING
+  vLoose = 1.0;
   vW = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz; mat3 turnW = mat3(instanceMatrix); vWn = normalize(turnW * (normal / vec3(dot(turnW[0], turnW[0]), dot(turnW[1], turnW[1]), dot(turnW[2], turnW[2]))));
 #else
   vW = (modelMatrix * vec4(position, 1.0)).xyz; vWn = normal;
@@ -106,8 +108,8 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
 `);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        flat varying int vClass; varying vec3 vW, vWn;
-        uniform sampler2D uNoise; ${GREEN_GLSL} ${SURFACE_GLSL} ${LUMP_GLSL} ${EDGE_GLSL}
+        flat varying int vClass; flat varying float vLoose; varying vec3 vW, vWn, vBed;
+        uniform sampler2D uNoise; ${GREEN_GLSL} ${SURFACE_GLSL} ${LUMP_GLSL} ${EDGE_GLSL} ${TRACKS_GLSL}
         const int LOOK[${SURFACES.length}] = int[${SURFACES.length}](${LOOKS_LIKE.map((l) => LAYER[l]).join(', ')});
         float lot(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         /** Repairs: squares of newer asphalt with a sealed edge. Slope of the edge, how much of it is new, and the tar. */
@@ -121,26 +123,26 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
         struct Skin { vec3 colour, normal; float rough, height, open, lit; };
         /** Everything about surface 'k' at 'p' metres across it. */
         Skin skin(int k, vec3 N, vec2 p, vec2 px, vec2 py, vec3 e, vec3 sun, float away) {
-          int layer = LOOK[k]; bool laid = k == 3 || k == 4 || k == 15;
+          bool wall = k == 4 && N.y < 0.5; int layer = wall ? ${LAYER.granite} : LOOK[k]; bool laid = k == 3 || (k == 4 && !wall) || k == 15;
           vec4 roam = texture2D(uNoise, p * 0.017 + 0.63);
           Surf s = readSurface(layer, p, px, py, e, sun, away, vec2(laid ? -1.0 : roam.r));
           p += s.shift;
           vec4 big = texture2D(uNoise, p * 0.006), mid = texture2D(uNoise, p * 0.045 + 0.37), fine = texture2D(uNoise, p * 0.31), grain = texture2D(uNoise, p * 1.7);
-          vec3 c = s.colour; float rough = s.rough;
+          vec3 c = s.colour; float rough = s.rough, press = 0.0;
           // Relief larger than single stones: dents and wear, clods, split rock.
           int kind = layer == ${LAYER.asphalt} ? 0 : k == 9 ? 3 : 2;
-          float much = kind != 2 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : k == 10 ? 0.40 : 0.85;
+          float much = kind == 0 ? 0.42 : kind == 3 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : k == 10 ? 0.22 : k == 5 ? 0.45 : 0.85;
           vec4 bumps = lump(kind, p, px, py) * much;
           if (layer == ${LAYER.asphalt} && k != 17) {
-            c *= k == 1 ? vec3(1.20, 1.22, 1.23) : vec3(1.40, 1.42, 1.42);
-            c *= 0.78 + 0.26 * mid.r + 0.30 * (big.r - 0.5) + 0.16 * (fine.g - 0.5);
+            c *= k == 1 ? vec3(1.62, 1.62, 1.60) : k == 2 ? vec3(2.35, 2.30, 2.22) : vec3(1.75, 1.75, 1.72);
+            c *= 0.84 + 0.18 * mid.r + 0.26 * (big.r - 0.5) + 0.12 * (fine.g - 0.5);
             // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.
             float stain = smoothstep(0.55, 0.85, texture2D(uNoise, p * 0.052 + 0.11).g), fresh = smoothstep(0.62, 0.66, texture2D(uNoise, p * 0.0075 + 0.7).g);
             // How worn the street is changes from block to block.
-            float worn_ = smoothstep(0.40, 0.62, texture2D(uNoise, p * 0.0052 + 0.4).r) * (1.0 - fresh); vec4 split = lump(1, p, px, py), fix = k == 1 ? repairs(p) * smoothstep(60.0, 30.0, away) : vec4(0.0);
+            float worn_ = smoothstep(0.46, 0.66, texture2D(uNoise, p * 0.0052 + 0.4).r) * (1.0 - fresh); vec4 split = lump(1, p, px, py), fix = k == 1 ? repairs(p) * smoothstep(60.0, 30.0, away) : vec4(0.0);
             split *= worn_ * (1.0 - fix.z); bumps.xy += split.xy * 1.2 - fix.xy; bumps.w = max(bumps.w * (0.5 + 0.5 * worn_) * (1.0 - fix.z), split.w);
-            c *= (1.0 - 0.50 * split.w) * (1.0 - 0.26 * bumps.w) * (1.0 + 5.0 * bumps.z); c = mix(c, vec3(0.050, 0.050, 0.053) + 0.35 * c, fix.z * 0.55) * (1.0 - 0.55 * fix.w); rough = mix(rough, 0.55, fix.w * 0.7);
-            c *= (1.0 - 0.16 * stain) * (1.0 - 0.12 * fresh); rough -= 0.10 * stain;
+            c *= (1.0 - 0.36 * split.w) * (1.0 - 0.26 * bumps.w) * (1.0 + 5.0 * bumps.z); c = mix(c, vec3(0.050, 0.050, 0.053) + 0.35 * c, fix.z * 0.55) * (1.0 - 0.55 * fix.w); rough = mix(rough, 0.55, fix.w * 0.7);
+            c *= (1.0 - 0.11 * stain) * (1.0 - 0.18 * fresh); rough -= 0.10 * stain;
             if (k == 16) {
               // Paint sits on the stones and has worn off their neighbours.
               float worn = smoothstep(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.22 - 0.10);
@@ -158,32 +160,62 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             c *= 0.85 + 0.5 * mid.r; c = mix(c, uColours[8] * (0.4 + s.height), smoothstep(0.45, 0.65, mid.g) * 0.55);
           } else if (k == 9) {
             // Brown-pink granite where it is steep and rain keeps it clean; grey with lichen on top.
-            float flat_ = smoothstep(0.55, 0.92, N.y), lum = dot(c, vec3(0.3, 0.6, 0.1));
+            float up = N.y + 0.22 * (mid.b - 0.5) + 0.16 * (fine.g - 0.5), flat_ = smoothstep(0.50, 0.94, up), lum = dot(c, vec3(0.3, 0.6, 0.1));
             c = mix(lum * vec3(1.02, 0.80, 0.62), lum * vec3(0.74, 0.73, 0.70), clamp(flat_ * 0.8 + 0.5 * (mid.b - 0.5), 0.0, 1.0)) * (0.34 + 0.72 * mid.r);
             // Crystals, down to a millimetre or two.
-            { float n_ = 1.0 - smoothstep(4.0, 14.0, away); vec4 g1 = texture2D(uNoise, p * 2.9), g2 = texture2D(uNoise, p * 7.7); c *= 1.0 + n_ * ((g1.b - 0.5) * 0.7 + (g2.g - 0.5) * 0.5); s.normal.xy += n_ * (vec2(g1.b, g2.b) - 0.5) * 0.5; }
+            { float n_ = 1.0 - smoothstep(4.0, 14.0, away); vec4 g1 = texture2D(uNoise, p * 2.9), g2 = texture2D(uNoise, p * 7.7); c *= 1.0 + n_ * ((g1.b - 0.5) * 0.7 + (g2.g - 0.5) * 0.5); s.normal.xy += n_ * (vec2(g1.b, g2.b) - 0.5) * 0.5;
+              // The grain of the granite itself, from the same texture as cut stone.
+              float n2 = 1.0 - smoothstep(3.0, 11.0, away); if (n2 > 0.0) { vec3 at = vec3(p / 1.1, ${LAYER.granite}.0), g = textureGrad(uColour, at, px / 1.1, py / 1.1).rgb; g *= g; c *= mix(vec3(1.0), clamp(g / 0.36, 0.25, 1.7), 0.75 * n2); s.normal.xy += n2 * (textureGrad(uRelief, at, px / 1.1, py / 1.1).xy * 2.0 - 1.0) * 1.2; } }
             // Black streaks where water runs down.
-            vec4 run = texture2D(uNoise, vec2(p.x * 0.42, p.y * 0.035) + 0.2); c *= 1.0 - (1.0 - flat_) * 0.55 * smoothstep(0.52, 0.72, run.g * 0.7 + run.b * 0.3);
+            vec4 run = texture2D(uNoise, vec2(p.x * 0.10 + 0.05 * mid.r, p.y * 0.030) + 0.2); c *= 1.0 - (1.0 - flat_) * 0.50 * smoothstep(0.50, 0.74, run.g * 0.75 + fine.g * 0.25);
             // Lichen: black crusts, and pale ones that spread in rings with a sharp edge.
             float crust = smoothstep(0.47, 0.60, fine.g * 0.55 + mid.b * 0.45), pale = smoothstep(0.55, 0.585, fine.r * 0.45 + grain.r * 0.25 + mid.g * 0.30);
             c *= mix(1.0, 0.46, crust * (0.35 + 0.65 * flat_)); c = mix(c, vec3(0.285, 0.280, 0.245) * (0.75 + 0.5 * grain.b), 0.62 * pale); rough = 0.92;
             // Moss in cushions: thick, bright where it is dry, and only where it can hold on.
             vec4 tuft = texture2D(uNoise, p * 5.3); float moss = smoothstep(0.50, 0.545, mid.g * 0.42 + big.r * 0.22 + fine.g * 0.24 + 0.16 * (1.0 - s.height) - 0.10 * (1.0 - flat_));
-            c = mix(c, mix(vec3(0.050, 0.066, 0.012), vec3(0.205, 0.215, 0.026), clamp(0.55 * fine.b + 0.9 * (tuft.g - 0.25), 0.0, 1.0)) * (0.55 + 0.75 * tuft.b), moss * smoothstep(0.34, 0.62, N.y));
-            s.normal.xy += moss * (vec2(tuft.g, tuft.b) - 0.5) * 0.9;
+            c = mix(c, mix(mix(vec3(0.026, 0.040, 0.010), vec3(0.108, 0.130, 0.026), clamp(0.55 * fine.b + 1.1 * (tuft.g - 0.25), 0.0, 1.0)), vec3(0.165, 0.150, 0.048), 0.55 * smoothstep(0.50, 0.72, big.g * 0.4 + fine.r * 0.6)) * (0.55 + 0.75 * tuft.b), moss * smoothstep(0.42, 0.66, up));
+            s.normal.xy += moss * smoothstep(0.42, 0.66, up) * (vec2(tuft.g, tuft.b) - 0.5) * 0.9;
           } else if (k == 12) {
             c *= 0.75 + 0.4 * mid.r;
             // Upright faces: rain has drawn dark streaks down them, and algae hold on in patches.
             if (N.y < 0.5) { vec4 run = texture2D(uNoise, vec2(p.x * 0.11, p.y * 0.022) + 0.4); c *= 0.80 * (1.0 - 0.30 * smoothstep(0.42, 0.78, run.g * 0.6 + run.b * 0.4)); c = mix(c, vec3(0.090, 0.105, 0.052) * (0.6 + 0.8 * grain.b), 0.30 * smoothstep(0.50, 0.72, mid.g * 0.6 + fine.r * 0.4)); }
           }
+          else if (wall) {
+            // Upright: coursed granite blocks where it stands in the sea, cast concrete higher up.
+            float sea = step(p.y, 2.6), lum = dot(c, vec3(0.3, 0.6, 0.1)); vec4 run = texture2D(uNoise, vec2(p.x * 0.13, p.y * 0.025) + 0.4);
+            vec2 q = vec2(p.x / 1.45, p.y / 0.52); q.x += 0.5 * mod(floor(q.y), 2.0) + 0.35 * lot(vec2(floor(q.y), 2.0)); vec2 id = floor(q), f = abs(fract(q) - 0.5), gap = (0.5 - f) * vec2(1.45, 0.52); float joint = smoothstep(0.016, 0.005, min(gap.x, gap.y) + 0.010 * (fine.g - 0.5)), one = lot(id + 3.0);
+            vec3 poured = mix(vec3(lum), vec3(0.31, 0.305, 0.29), 0.72) * (0.80 + 0.30 * mid.r);
+            c = mix(poured, mix(c * (0.66 + 0.40 * one), vec3(0.085, 0.080, 0.070) * (0.6 + grain.b), joint), sea); s.open *= 1.0 - 0.6 * joint * sea;
+            vec2 lean = sign(fract(q) - 0.5) * smoothstep(0.045, 0.012, gap) * 0.35; s.normal.xy += sea * (lean + 0.10 * vec2(one - 0.5, lot(id + 8.0) - 0.5));
+            c *= 1.0 - 0.32 * smoothstep(0.42, 0.78, run.g * 0.6 + run.b * 0.4);
+          }
+          else if (k == 3) { c *= (1.18 + 0.44 * mid.r + 0.2 * (big.r - 0.5)); rough -= 0.10 * smoothstep(0.4, 0.8, s.height); }
+          else if (k == 5) { c *= vec3(1.38, 1.32, 1.23) * (0.72 + 0.44 * mid.r + 0.25 * (big.r - 0.5));
+            // On the shore the waves have washed the sand out and left pebbles as large as fists.
+            float washed = smoothstep(1.3, 0.7, vW.y + 0.5 * (mid.g - 0.5));
+            if (washed > 0.0) {
+              vec3 at = vec3(p / 4.6 + 0.05 * (mid.gb - 0.5), ${LAYER.pebble}.0); vec4 stones = textureGrad(uColour, at, px / 4.6, py / 4.6); vec3 r2 = textureGrad(uRelief, at, px / 4.6, py / 4.6).xyw;
+              washed *= smoothstep(0.44, 0.62, mid.b * 0.4 + big.g * 0.3 + fine.r * 0.3 + 0.20 * stones.a);
+              c = mix(c, stones.rgb * stones.rgb * (0.70 + 0.35 * mid.r) * (0.75 + 0.4 * grain.b), washed); s.normal = normalize(mix(s.normal, vec3((r2.xy * 2.0 - 1.0) * 1.1, 0.75), washed)); s.open = mix(s.open, r2.z, washed);
+            } }
           else if (k == 10) {
             // Dry sand is pale, trodden and damp sand a little darker and browner; needles and grit gather here and there.
-            c *= 0.62 + 0.14 * mid.r + 0.10 * (big.r - 0.5) + 0.10 * (fine.g - 0.5); c *= mix(vec3(1.0), vec3(0.80, 0.77, 0.72), smoothstep(0.42, 0.70, big.g * 0.5 + mid.g * 0.5));
-            c = mix(c, vec3(0.16, 0.125, 0.085), 0.35 * smoothstep(0.60, 0.74, fine.r * 0.6 + grain.g * 0.4));
+            c *= 0.66 + 0.16 * mid.r + 0.12 * (big.r - 0.5) + 0.08 * (fine.g - 0.5); c *= mix(vec3(1.0), vec3(0.86, 0.83, 0.78), smoothstep(0.45, 0.72, big.g * 0.5 + mid.g * 0.5));
+            c = mix(c, vec3(0.16, 0.125, 0.085), 0.30 * smoothstep(0.62, 0.76, fine.r * 0.6 + grain.g * 0.4));
+            // Grains of quartz and dark mica, seen close by.
+            { float n_ = 1.0 - smoothstep(2.0, 9.0, away); vec4 g1 = texture2D(uNoise, p * 4.1), g2 = texture2D(uNoise, p * 11.3); c *= 1.0 + n_ * ((g1.b - 0.5) * 0.35 + (g2.a - 0.5) * 0.30); s.normal.xy += n_ * (vec2(g2.a, g1.a) - 0.5) * 0.22; }
+            // By the water it is dark, smooth and firm; the highest waves leave a line of weed and twigs.
+            float up = vW.y + 0.30 * (mid.g - 0.5) + 0.10 * (fine.r - 0.5), damp = smoothstep(0.52, 0.20, up), weed = smoothstep(0.075, 0.0, abs(up - 0.56)) * smoothstep(0.50, 0.66, fine.g * 0.5 + grain.b * 0.5);
+            c *= mix(vec3(1.0), vec3(0.50, 0.47, 0.43), damp); rough = mix(rough, 0.55, damp); s.normal.xy *= 1.0 - 0.7 * damp; s.lit = mix(s.lit, 1.0, 0.7 * damp); c = mix(c, vec3(0.045, 0.038, 0.022) * (0.5 + grain.b), 0.75 * weed); press = 1.0;
           }
           else { c *= 0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5); }
           if (kind == 3) c *= (1.0 - 0.55 * bumps.w) * (0.85 + 2.2 * bumps.z);
           else if (kind == 2) c *= clamp(1.0 + 3.5 * bumps.z, 0.55, 1.35) * (1.0 - 0.25 * bumps.w);
+          if (press > 0.0) {
+            // Fresh prints and tyre tracks: pressed smooth, darker where damper sand shows, with crumbs along the edge.
+            float dent; vec2 w_ = vW.xz + 0.007 * (vec2(texture2D(uNoise, vW.xz * 1.6).g, texture2D(uNoise, vW.zx * 1.6).b) - 0.5); vec4 t = tracks(w_, sun, away, dent);
+            if (t.w > 0.0) { float in_ = smoothstep(0.0, -0.008, dent); s.normal.xy *= 1.0 - 0.6 * in_ * t.w; s.normal = normalize(vec3(s.normal.xy - t.xy * 1.5, s.normal.z)); bumps *= 1.0 - in_ * t.w; s.lit = mix(s.lit, 1.0, in_ * t.w * 0.8) * (1.0 - 0.75 * t.z); s.open *= 1.0 - 0.30 * smoothstep(0.0, -0.022, dent); c *= 1.0 - 0.13 * in_ + 5.0 * max(dent, 0.0); }
+          }
           s.normal = normalize(vec3(s.normal.xy - bumps.xy * s.normal.z, s.normal.z)); s.open *= 1.0 - 0.55 * bumps.w;
           Skin o; o.colour = max(c, 0.0); o.normal = s.normal; o.rough = clamp(rough, 0.05, 1.0); o.height = s.height; o.open = s.open; o.lit = s.lit;
           return o;
@@ -191,17 +223,42 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
         bool green(int k) { return k == 0 || k == 6 || k == 7 || k == 8 || k == 11 || k == 14; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
-          vec3 N = normalize(vWn), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0);
+          vec3 N = normalize(vWn), T = vec3(1.0, 0.0, 0.0), B = vec3(0.0, 0.0, 1.0), smooth_ = N, look_ = N;
           // Rock shows its broken faces. Laid walls are straight, so their courses follow them; on uneven ground that would swing the pattern about.
-          if (vClass == 9) { vec3 flat_ = normalize(cross(dFdx(vW), dFdy(vW))); flat_ *= sign(dot(flat_, N)); N = normalize(mix(N, flat_, 0.28)); }
-          if (abs(N.y) < (vClass == 9 ? 0.74 : 0.6)) { T = vClass == 4 || vClass == 12 || vClass == 3 || vClass == 15 ? normalize(vec3(N.z, 0.0, -N.x)) : abs(N.x) > abs(N.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B = vec3(0.0, 1.0, 0.0); }
-          vec2 p = vec2(dot(vW, T), dot(vW, B)); vec2 px = dFdx(p), py = dFdy(p);
-          vec3 eye = normalize(vW - cameraPosition), e = vec3(dot(eye, T), dot(eye, B), abs(dot(eye, N))), sun = vec3(dot(uSun, T), dot(uSun, B), dot(uSun, N));
-          float away = length(vW - cameraPosition);
-          Skin s = skin(vClass, N, p, px, py, e, sun, away);
-          #ifndef USE_INSTANCING
+          if (vClass == 9) { vec3 flat_ = normalize(cross(dFdx(vW), dFdy(vW))); flat_ *= sign(dot(flat_, N)); look_ = normalize(mix(N, flat_, smoothstep(0.88, 0.62, dot(N, flat_)))); N = normalize(mix(N, flat_, 0.28)); }
+          vec3 wx = dFdx(vW), wy = dFdy(vW), eye = normalize(vW - cameraPosition); float away = length(vW - cameraPosition), second = 0.0; bool laid = vClass == 4 || vClass == 12 || vClass == 3 || vClass == 15;
+          vec3 T2 = T, B2 = B;
+          if (laid) { if (abs(N.y) < 0.6) { T = normalize(vec3(N.z, 0.0, -N.x)); B = vec3(0.0, 1.0, 0.0); } }
+          else {
+            // Seen from above, from the east or from the south, whichever fits best, with the next best blended in where they meet.
+            vec3 w = pow(abs(look_), vec3(5.0)) * vec3(1.0, 1.5, 1.0); w = max(w - min(w.x, min(w.y, w.z)), 0.0); w /= w.x + w.y + w.z;
+            int a = w.y >= w.x && w.y >= w.z ? 1 : w.x > w.z ? 0 : 2, b = a == 1 ? (w.x > w.z ? 0 : 2) : a == 0 ? (w.y > w.z ? 1 : 2) : (w.y > w.x ? 1 : 0);
+            T = a == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B = a == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+            T2 = b == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B2 = b == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0); second = w[b];
+          }
+          vec2 p = vec2(dot(vW, T), dot(vW, B)), px = vec2(dot(wx, T), dot(wx, B)), py = vec2(dot(wy, T), dot(wy, B));
+          vec3 e = vec3(dot(eye, T), dot(eye, B), abs(dot(eye, N))), sun = vec3(dot(uSun, T), dot(uSun, B), dot(uSun, N));
+          // The sea bed: the two commonest of sand, rock and gravel at this place, with a ragged border between them.
+          int base = vClass, next = -1; float gain = 0.0;
+          if (vBed.z > 0.99) {
+            vec4 q = texture2D(uNoise, vW.xz * 0.09), r = texture2D(uNoise, vW.xz * 0.6); vec3 share = vec3(vBed.xy, 1.0 - vBed.x - vBed.y) + 0.35 * (q.rgb - 0.5) + 0.18 * (r.rgb - 0.5); share *= step(0.01, vec3(vBed.xy, 1.0 - vBed.x - vBed.y));
+            base = share.x > share.y && share.x > share.z ? 10 : share.y > share.z ? 9 : 5; float most = max(share.x, max(share.y, share.z));
+            vec3 rest = vec3(base == 10 ? -9.0 : share.x, base == 9 ? -9.0 : share.y, base == 5 ? -9.0 : share.z); float then = max(rest.x, max(rest.y, rest.z));
+            gain = 0.5 * smoothstep(0.22, 0.0, most - then); if (gain > 0.0) next = rest.x == then ? 10 : rest.y == then ? 9 : 5;
+          }
+          Skin s = skin(base, smooth_, p, px, py, e, sun, away);
+          if (next >= 0) { Skin o = skin(next, N, p, px, py, e, sun, away); s.colour = mix(s.colour, o.colour, gain); s.rough = mix(s.rough, o.rough, gain); s.normal = normalize(mix(s.normal, o.normal, gain)); s.open = mix(s.open, o.open, gain); s.lit = mix(s.lit, o.lit, gain); }
+          if (vBed.z > 0.99) {
+            // No moss below the water, but mud and sand that fill the gaps between the stones, thickest where it is calm.
+            s.colour.g = min(s.colour.g, max(s.colour.r, s.colour.b)); vec4 q = texture2D(uNoise, vW.xz * 0.13 + 0.2), r = texture2D(uNoise, vW.xz * 0.71);
+            float mud = smoothstep(0.34, 0.62, q.r * 0.6 + r.g * 0.4 - 0.22 * (s.height - 0.5)) * mix(0.45, 0.92, smoothstep(0.05, -0.45, vW.y));
+            s.colour = mix(s.colour * (0.7 + 0.6 * r.b), vec3(0.155, 0.130, 0.088) * (0.75 + 0.5 * r.r), mud); s.normal = normalize(vec3(s.normal.xy * (1.0 - 0.8 * mud), s.normal.z)); s.open = mix(s.open, 1.0, 0.8 * mud); s.lit = mix(s.lit, 1.0, 0.8 * mud);
+          }
+          // Loose stones lie on the ground: what grows there stops at them. (Three defines USE_INSTANCING in vertex shaders only.)
+          if (vLoose < 0.5 && vBed.z < 0.5 && (vWn.y > 0.5 || (vClass != 4 && vClass != 12))) { // nor does it climb the face of a quay
           if (SOFT[vClass] > 0.0) {
-            vec4 m = around(vW.xz); int other = int(m.y);
+            vec4 m = around(vW.xz); if (int(m.x) != vClass && int(m.y) == vClass) m = vec4(m.y, m.x, 0.0, m.w); // right on the edge, the map may be a pixel off
+            int other = int(m.y);
             // Bridges lie over other ground than their own.
             if (int(m.x) == vClass && other >= 0 && border(m, vW.xz, 0.0) < 0.75) {
               Skin o = skin(other, N, p, px, py, e, sun, away);
@@ -213,16 +270,40 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
               bool g0 = green(vClass), g1 = green(other); vec4 q = texture2D(uNoise, vW.xz * 0.23);
               if (!g0 && g1 && vClass != 9) s.colour = mix(s.colour, vec3(0.120, 0.098, 0.068) * (0.6 + 0.8 * q.b), 0.62 * exp(-m.z / 0.22) * smoothstep(0.30, 0.65, q.g));
               if (vClass == 9 && g1) { s.colour = mix(s.colour, vec3(0.060, 0.082, 0.026) * (0.6 + q.b), 0.75 * smoothstep(1.7, 0.1, m.z + 1.6 * (q.r - 0.5)) * smoothstep(0.35, 0.6, q.g + 0.2 * (0.5 - s.height)) * smoothstep(0.55, 0.9, N.y)); s.open *= 1.0 - 0.30 * exp(-m.z / 0.35); }
+              // Sand and grit washed to the kerb, and a damp line right in the corner.
+              if (vClass == 1 && other == 12) { float dusty = exp(-m.z / 0.30) * smoothstep(0.22, 0.62, q.g + 0.3 * (q.b - 0.5)); s.colour = mix(s.colour, vec3(0.30, 0.265, 0.215) * (0.6 + 0.8 * q.b), 0.55 * dusty); s.colour *= 1.0 - 0.45 * exp(-m.z / 0.035); }
+              // Two bands along the kerb where wheels run have worn smooth; the strip between them and the kerb keeps its grit.
+              if (vClass == 1 && other == 12) { float track = smoothstep(0.34, 0.10, abs(m.z - 1.15 - 0.25 * (q.r - 0.5))); s.colour *= 1.0 - 0.10 * track; s.rough -= 0.09 * track; s.normal.xy *= 1.0 - 0.35 * track; }
+              // Feet and wheels press the middle of a gravel way hard and pale, and push the loose stones to its sides.
+              if (vClass == 5) { float trod = smoothstep(0.25, 1.3, m.z + 0.9 * (q.g - 0.5)); s.colour = mix(s.colour, vec3(0.275, 0.245, 0.200) * (0.72 + 0.35 * s.height + 0.30 * q.b), 0.55 * trod); s.normal = normalize(vec3(s.normal.xy * (1.0 - 0.45 * trod), s.normal.z)); }
               if (g0 && !g1 && other != 12) s.colour = mix(s.colour, vec3(0.135, 0.108, 0.070) * (0.5 + s.height), 0.60 * exp(-m.z / 0.20) * smoothstep(0.35, 0.62, q.g));
             }
           }
-          #endif
+          }
+          gNormal = N * s.normal.z + T * s.normal.x + B * s.normal.y;
+          if (second > 0.12) {
+            vec2 p2 = vec2(dot(vW, T2), dot(vW, B2));
+            Skin o = skin(vClass, smooth_, p2, vec2(dot(wx, T2), dot(wx, B2)), vec2(dot(wy, T2), dot(wy, B2)), vec3(dot(eye, T2), dot(eye, B2), e.z), vec3(dot(uSun, T2), dot(uSun, B2), sun.z), away);
+            // The higher of the two shows, so that grains stay whole instead of turning into a blur of both.
+            float f = smoothstep(0.32, 0.68, second + 0.55 * (o.height - s.height)) * smoothstep(0.12, 0.24, second);
+            s.colour = mix(s.colour, o.colour, f); s.rough = mix(s.rough, o.rough, f); s.open = mix(s.open, o.open, f); s.lit = mix(s.lit, o.lit, f); gNormal = mix(gNormal, N * o.normal.z + T2 * o.normal.x + B2 * o.normal.y, f);
+          }
+          // The waterline: black lichen and weed on stone and walls, damp ground above the reach of the waves.
+          if (vW.y < 0.75 && vW.y > -0.7) {
+            vec4 q = texture2D(uNoise, (vW.xz + vW.y * 0.7) * 0.19), q2 = texture2D(uNoise, (vW.xz + vW.y) * 1.3); float h = vW.y + 0.34 * (q.g - 0.5) + 0.16 * (q2.g - 0.5);
+            bool stone_ = vClass == 9 || abs(N.y) < 0.5; float damp = smoothstep(0.30, 0.05, h);
+            if (stone_) {
+              s.colour *= mix(vec3(1.0), vec3(0.40, 0.40, 0.38), smoothstep(0.40, 0.22, h) * 0.85);
+              s.colour = mix(s.colour, vec3(0.050, 0.062, 0.020) * (0.5 + q2.b), 0.75 * smoothstep(0.12, -0.02, h) * smoothstep(0.30, 0.55, q.r * 0.5 + q2.r * 0.5));
+              s.rough = mix(s.rough, 0.34, smoothstep(0.26, 0.05, h));
+            } else if (vClass != 10) { s.colour *= mix(1.0, 0.74, damp); s.rough = mix(s.rough, 0.45, smoothstep(0.22, 0.05, h)); }
+          }
           vec3 c = s.colour;
           #if defined(USE_COLOR) || defined(USE_INSTANCING_COLOR)
             c *= vColor.rgb; // boulders, each its own shade
           #endif
           diffuseColor.rgb = c; gRough = s.rough; gLit = s.lit; gOpen = mix(1.0, s.open, 0.9);
-          gNormal = normalize(N * s.normal.z + T * s.normal.x + B * s.normal.y);
+          gNormal = normalize(gNormal);
         }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNormal, 0.0)).xyz);')

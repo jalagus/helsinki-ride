@@ -53,16 +53,17 @@ export function Hud({ game }: { game: Game }) {
 
       <div className="hud-map">
         <canvas ref={mini} width={400} height={400} aria-label="Map around you" />
-        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Free riding')} <span className="clock">{s.hour}</span></div>
+        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Off the road')} <span className="clock">{s.hour}</span></div>
       </div>
 
       <SightCard sight={s.sight} />
+      {!s.walking && <p className="mode" key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
 
       {s.walking && (
-        <p className="hint">{s.speedKmh < 0.5 && <><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk · mouse or arrows look · <kbd>Shift</kbd> run · </>}<kbd>E</kbd> {s.bike.near ? 'get on the bike' : 'bring the bike here'}</p>
+        <p className="hint">{s.speedKmh < 0.5 && <><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk · mouse or arrows look · <kbd>Shift</kbd> run · </>}{s.dark && <><kbd>L</kbd> lamp · </>}<kbd>E</kbd> {s.bike.near ? 'get on the bike' : 'bring the bike here'}</p>
       )}
       {!s.walking && !real && s.speedKmh < 0.5 && s.powerW < 5 && (
-        <p className="hint"><kbd>W</kbd> pedal · <kbd>A</kbd> <kbd>D</kbd> {s.follow ? 'choose the next turn' : 'steer'} · <kbd>Q</kbd> keep pedalling · <kbd>E</kbd> get off · <kbd>Esc</kbd> menu</p>
+        <p className="hint"><kbd>W</kbd> pedal · <kbd>A</kbd> <kbd>D</kbd> {s.follow ? 'choose the next turn' : 'steer'} · <kbd>Q</kbd> keep pedalling · {s.dark && <><kbd>L</kbd> lamp · </>}<kbd>E</kbd> get off · <kbd>Esc</kbd> menu</p>
       )}
     </div>
   );
@@ -83,7 +84,7 @@ function TurnOffer({ side, offer }: { side: 'left' | 'right'; offer: Offer | nul
 }
 
 const FOUND = 'sights.v1', SHOW_MS = 11_000;
-export const foundSights = (): string[] => { try { return JSON.parse(localStorage.getItem(FOUND) ?? '[]'); } catch { return []; } };
+export const foundSights = (): string[] => { try { const found: unknown = JSON.parse(localStorage.getItem(FOUND) ?? '[]'); return Array.isArray(found) ? found.filter((q) => typeof q === 'string') : []; } catch { return []; } };
 
 /** What is here, for a while after arriving. */
 function SightCard({ sight }: { sight: Sight | null }) {

@@ -29,12 +29,12 @@ export class Perch {
 
   covers(x: number, z: number) { const [u, v] = this.local(x, z); return u > 0 && u < REST.u1 && v < 0 && v > REST.v0; }
 
-  /** What someone with feet at `y` stands on in the tower, if it is not the ground. */
-  floor(x: number, z: number, y: number): number {
+  /** What someone with feet at `y` stands on in the tower, if it is not the ground: the slope along its stairs, or with `treads` each of their boards. */
+  floor(x: number, z: number, y: number, treads = false): number {
     const [u, v] = this.local(x, z); let best = -Infinity;
     if (u < 0 || u > REST.u1 || v > 0 || v < REST.v0) return best;
     const on = (h: number) => { if (this.y + h <= y + STEP && this.y + h > best) best = this.y + h; };
-    for (const [s, along, across] of [[LOWER, u, v], [UPPER, v, u]] as const) { const t = (along - s.from) / (s.to - s.from); if (t >= 0 && t <= 1 && Math.abs(across - s.mid) <= s.half + 0.05) on(s.h0 + (s.h1 - s.h0) * t); }
+    for (const [s, along, across] of [[LOWER, u, v], [UPPER, v, u]] as const) { const t = (along - s.from) / (s.to - s.from); if (t >= 0 && t <= 1 && Math.abs(across - s.mid) <= s.half + 0.05) { const n = Math.round((s.h1 - s.h0) / 0.19); on(s.h0 + (s.h1 - s.h0) * (treads ? Math.round(t * n) / n : t)); } }
     if (within(REST, u, v)) on(LANDING);
     if (within(TOP, u, v) || (u > EDGE && u < WIDTH - EDGE && v < -EDGE && v > EDGE - WIDTH)) on(HIGH);
     return best;

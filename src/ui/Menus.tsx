@@ -1,5 +1,5 @@
 // Full-screen menus over the 3D scene.
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { JERSEYS, type Settings } from '../game/settings';
@@ -7,6 +7,7 @@ import { STARTS } from '../game/starts';
 import { BikeCheck } from './BikeCheck';
 import { clock } from './Hud';
 import { useMenuNav } from './useMenuNav';
+import { Wordmark } from './Wordmark';
 
 export function Panel({ title, wide, full, onBack, children }: { title: string; wide?: boolean; full?: boolean; onBack: () => void; children: ReactNode }) {
   const nav = useMenuNav(onBack);
@@ -31,48 +32,71 @@ function BikeStatus() {
   );
 }
 
-export function MainMenu({ onRide, onOpen }: { onRide: (start: string) => void; onOpen: (s: 'settings' | 'bike' | 'controls' | 'map') => void }) {
-  const nav = useMenuNav();
+const MODES = [
+  ['free', 'Free ride', 'Steer anywhere: streets, paths, parks and shores.'],
+  ['road', 'Follow roads', 'The bike keeps to the road. You choose the turns.'],
+] as const;
+const TIMES: [Settings['daylight'], string][] = [['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night'], ['cycle', 'Day to night']];
+
+type Sub = 'settings' | 'bike' | 'controls' | 'map';
+
+/** `last` is the screen just come back from, whose button is chosen again. */
+export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
+  const nav = useMenuNav(), chosen = STARTS.find((q) => q.id === s.start) ?? STARTS[0], mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
+  // The view follows the place that is pointed at, once the pointer rests on it.
+  useEffect(() => { game.preview(chosen.id); }, [game, chosen.id]);
+  useEffect(() => () => clearTimeout(wait.current), []);
+  const point = (id: string) => { clearTimeout(wait.current); wait.current = window.setTimeout(() => update({ start: id }), 220); };
   return (
-    <div className="overlay left" ref={nav}>
-      <section className="title">
-        <h1><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" /> Helsinki Ride</h1>
-        <p>Lauttasaari</p>
-        <h2 className="label">Start from</h2>
-        <div className="starts">
-          {STARTS.map((s, i) => <button key={s.id} className={i ? 'quiet' : ''} {...(i ? {} : { 'data-first': true })} onClick={() => onRide(s.id)}>{s.name}</button>)}
-        </div>
-        <button className="quiet" onClick={() => onOpen('map')}>Map and sights</button>
-        <div className="row">
-          <button className="quiet" onClick={() => onOpen('bike')}>Bike</button>
-          <button className="quiet" onClick={() => onOpen('settings')}>Settings</button>
-          <button className="quiet" onClick={() => onOpen('controls')}>Controls</button>
-        </div>
+    <div className="menu" ref={nav}>
+      <div className="menu-top">
+        <Wordmark />
+        <nav className="menu-list" aria-label="Main menu">
+          <button className="play" data-first={last ? undefined : true} onClick={() => onRide(chosen.id)}>Ride<small>from {chosen.name}</small></button>
+          <button data-first={last === 'map' || undefined} onClick={() => onOpen('map')}>Map and sights</button>
+          <button data-first={last === 'bike' || undefined} onClick={() => onOpen('bike')}>Bike</button>
+          <button data-first={last === 'settings' || undefined} onClick={() => onOpen('settings')}>Settings</button>
+          <button data-first={last === 'controls' || undefined} onClick={() => onOpen('controls')}>Controls</button>
+        </nav>
         <BikeStatus />
-      </section>
-      <p className="credit">
-        Map data: City of Helsinki (CC BY 4.0) and © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL)
-      </p>
+      </div>
+      <div className="menu-foot">
+        <div className="menu-choices">
+          <div className="pick" role="group" aria-label="How to ride">
+            {MODES.map(([id, name]) => <button key={id} aria-pressed={id === s.mode} onClick={() => update({ mode: id })}>{name}</button>)}
+            <p>{mode[2]}</p>
+          </div>
+          <div className="pick" role="group" aria-label="Time of day">
+            {TIMES.map(([id, name]) => <button key={id} aria-pressed={id === s.daylight} onClick={() => update({ daylight: id })}>{name}</button>)}
+          </div>
+        </div>
+        <div className="places" role="group" aria-label="Start from" onMouseLeave={() => clearTimeout(wait.current)}>
+          {STARTS.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
+        </div>
+        <p className="credit">
+          Map data: City of Helsinki, HSY and Luke (CC BY 4.0) and © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL)
+        </p>
+      </div>
     </div>
   );
 }
 
-export function PauseMenu({ game, onResume, onOpen, onEnd }: { game: Game; onResume: () => void; onOpen: (s: 'settings' | 'bike' | 'controls' | 'map') => void; onEnd: () => void }) {
+export function PauseMenu({ game, last, onResume, onOpen, onEnd }: { game: Game; last: string | null; onResume: () => void; onOpen: (s: Sub) => void; onEnd: () => void }) {
   const nav = useMenuNav(onResume);
   return (
-    <div className="overlay" ref={nav}>
-      <section className="panel narrow" aria-label="Paused">
+    <div className="menu paused" ref={nav}>
+      <div className="menu-top">
         <h2>Paused</h2>
-        <div className="stack">
-          <button data-first onClick={onResume}>Resume</button>
-          <button className="quiet" onClick={() => onOpen('map')}>Map</button>
-          <button className="quiet" onClick={() => { game.toRoad(); onResume(); }}>Back to the nearest road</button>
-          <button className="quiet" onClick={() => onOpen('bike')}>Bike</button>
-          <button className="quiet" onClick={() => onOpen('settings')}>Settings</button>
-          <button className="quiet" onClick={() => onOpen('controls')}>Controls</button>
-          <button className="quiet" onClick={onEnd}>End ride</button>
-        </div>
-      </section>
+        <nav className="menu-list" aria-label="Paused">
+          <button className="play" data-first={last ? undefined : true} onClick={onResume}>Resume</button>
+          <button data-first={last === 'map' || undefined} onClick={() => onOpen('map')}>Map and sights</button>
+          <button onClick={() => { game.toRoad(); onResume(); }}>Back to the nearest road</button>
+          <button data-first={last === 'bike' || undefined} onClick={() => onOpen('bike')}>Bike</button>
+          <button data-first={last === 'settings' || undefined} onClick={() => onOpen('settings')}>Settings</button>
+          <button data-first={last === 'controls' || undefined} onClick={() => onOpen('controls')}>Controls</button>
+          <button onClick={onEnd}>End ride</button>
+        </nav>
+      </div>
     </div>
   );
 }
@@ -109,9 +133,9 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
   return (
     <Panel title="Settings" wide onBack={onBack}>
       <div className="two">
-      <Choice label="Steering" value={s.steering} onChange={(steering) => update({ steering })} options={[['road', 'Follow roads'], ['free', 'Free']]} />
+      <Choice label="How to ride" value={s.mode} onChange={(mode) => update({ mode })} options={[['free', 'Free ride'], ['road', 'Follow roads']]} />
       <Choice label="Camera" value={s.camera} onChange={(camera) => update({ camera })} options={[['behind', 'Behind'], ['far', 'Far'], ['saddle', 'Saddle'], ['side', 'Side']]} />
-      <Choice label="Time of day" value={s.daylight} onChange={(daylight) => update({ daylight })} options={[['cycle', 'Day and night'], ['morning', 'Morning'], ['day', 'Day'], ['evening', 'Evening'], ['night', 'Night']]} />
+      <Choice label="Time of day" value={s.daylight} onChange={(daylight) => update({ daylight })} options={[['cycle', 'Day to night'], ['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night']]} />
       <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
       <Choice label="Traffic, people and birds" value={s.life ? 'on' : 'off'} onChange={(v) => update({ life: v === 'on' })} options={[['on', 'On'], ['off', 'Off']]} />
       <label className="slider">Sound <output>{s.sound ? `${Math.round(s.sound * 100)}%` : 'Off'}</output>
@@ -133,16 +157,16 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
 }
 
 const CONTROLS: [string, string, string][] = [
-  ['Pedal', 'W or ↑', 'Pedal'], ['Sprint', 'Shift', 'Pedal harder'], ['Keep pedalling', 'Q', ''], ['Brake', 'S or ↓', 'Down'],
-  ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Follow roads or steer freely', 'F', 'Y'], ['Change camera', 'C', 'Up or Z'],
+  ['Pedal', 'W or ↑', 'Pedal'], ['Sprint', 'Shift', 'Pedal harder'], ['Keep pedalling', 'Q', ''], ['Brake, or back up from a standstill', 'S or ↓', 'Down'],
+  ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Free ride or follow roads', 'F', 'Y'], ['Back to the nearest road', 'R', ''], ['Change camera', 'C', 'Up'], ['Helmet lamp on or off', 'L', 'Z'], ['Look around', 'Drag with the mouse', ''],
   ['Get off and on the bike', 'E', 'Power-up button'], ['On foot: walk', 'W A S D', 'Up, Down'], ['On foot: look around', 'Mouse or arrows', 'Left, Right, Y, B'], ['On foot: run', 'Shift', ''],
   ['Map', 'M', ''], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
 ];
 export function ControlsScreen({ onBack }: { onBack: () => void }) {
   return (
-    <Panel title="Controls" onBack={onBack}>
-      <p>By default you follow the road. Press left or right to take the next turn that way; press the other way to cancel.</p>
-      <table>
+    <Panel title="Controls" wide onBack={onBack}>
+      <p>In a free ride you steer yourself and can leave the road. When following roads, left or right takes the next turn that way, and the other one cancels it.</p>
+      <table className="keys">
         <thead><tr><th>Action</th><th>Keyboard</th><th>Trainer and Zwift Ride</th></tr></thead>
         <tbody>{CONTROLS.map(([a, k, r]) => <tr key={a}><td>{a}</td><td>{k}</td><td>{r}</td></tr>)}</tbody>
       </table>

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { Rider } from '../src/game/rider';
+import { STARTS } from '../src/game/starts';
+import { Stroll } from '../src/game/stroll';
 import { RoadGraph } from '../src/game/roads';
 import { parseMap } from '../src/world/data';
 import { Obstacles } from '../src/world/obstacles';
@@ -26,4 +28,28 @@ it('rides across junctions without a jerk', () => {
   }
   expect(rough).toEqual([]);
   expect(worst).toBeLessThan(0.1);
+});
+
+it('rides calmly behind the menu: no sharp swings or sudden leaning', () => {
+  const terrain = new Terrain(map), rider = new Rider(terrain, new RoadGraph(map.world), new Obstacles(map.world, [], terrain.bores, terrain.perch)); rider.setFollow(true);
+  for (const s of STARTS) {
+    if ('walk' in s) continue;
+    rider.place(s.x, s.z, Math.PI - (s.heading * Math.PI) / 180, (e) => e.k !== 'service'); rider.speed = Math.min(6.5, rider.calm);
+    for (let i = 0; i < 60 * 40; i++) {
+      const h = rider.heading, l = rider.lean; rider.update(1 / 60, { powerW: 165, steer: 0, brake: rider.speed > 7.5 ? 0.15 : rider.speed > rider.calm ? 0.4 : 0 });
+      const turned = Math.abs(Math.atan2(Math.sin(rider.heading - h), Math.cos(rider.heading - h))) * 60;
+      if (i > 5) { expect(turned, `${s.id} turning`).toBeLessThan(1.6); expect(Math.abs(rider.lean - l) * 60, `${s.id} leaning`).toBeLessThan(0.6); }
+    }
+  }
+});
+
+it('strolls along dry sand', () => {
+  const terrain = new Terrain(map), s = STARTS.find((q) => 'walk' in q)!; if (!('walk' in s)) throw new Error('no walk');
+  const stroll = new Stroll(s.walk, (x, z) => terrain.ground(x, z)); let turn = 0;
+  while (stroll.left > 0.1) { const h = stroll.heading; stroll.update(1 / 30); turn = Math.max(turn, Math.abs(stroll.heading - h) * 30); expect(terrain.surface(stroll.x, stroll.z) & 127, `${stroll.x.toFixed(0)}, ${stroll.z.toFixed(0)}`).toBe(10); expect(stroll.y).toBeGreaterThan(0.1); }
+  expect(turn).toBeLessThan(0.3);
+});
+
+it('has room for every street name on the sheet of signs', () => {
+  expect(new Set(map.world.edges.map((e) => e.n).filter(Boolean)).size).toBeLessThanOrEqual(104);
 });

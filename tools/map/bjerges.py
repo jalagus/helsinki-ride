@@ -27,8 +27,9 @@ ROCKS = [[(381.8, -596.6), (385, -598), (386.8, -596), (386.4, -592.6), (384, -5
 PATH, LAWN, FOREST, ROCK, PLANTS, GRAVEL = 2, 6, 8, 9, 11, 5
 GROUND = [(FOREST, PLOT)] + [(LAWN, Polygon([(379.6, -587.4), (386.4, -589.6), (391.4, -587.4), (389.4, -583.4), (384.6, -581.6), (380.4, -583.8)]).buffer(0.5)), (LAWN, Polygon([(385.4, -571), (391.4, -571.4), (391, -574), (388.6, -573.4)]).buffer(0.4))]
 GROUND += [(ROCK, Polygon(r).buffer(1).buffer(-0.6)) for r in ROCKS] + [(GRAVEL, LineString(p).buffer(0.62)) for p in PATHS] + [(GRAVEL, PATIO), (GRAVEL, Point(POND).buffer(1.9))]
-# The neighbours' car park below the wall on the other side.
-GROUND.append((13, Polygon([(388.6, -626), (391, -631), (401.4, -637), (409, -629.6), (402.6, -620), (421.4, -599), (418.6, -596.8), (404, -604.6), (392.2, -619.2)])))
+# The neighbours' car park below the wall on the other side, and the planted bank between them with trees and ivy.
+GROUND.append((FOREST, Polygon([(387.6, -624.6), (396.51, -611.37), (402.55, -603.41), (411.5, -591.6), (419.5, -596.6), (411, -603), (403.6, -608.8), (398.4, -614.2), (392.4, -621.6), (389.6, -626.4)])))
+GROUND.append((13, Polygon([(389.6, -626.4), (391, -631), (401.4, -637), (409, -629.6), (402.6, -620), (421.4, -599), (419.5, -596.6), (411, -603), (403.6, -608.8), (398.4, -614.2), (392.4, -621.6)])))
 BLOCK = [[list(p) for p in line] for line in WALL + [BEND]]
 # Read from summer and spring pictures from the air: x, z, kind, height.
 TREES = [(368.9, -611.3, "pine", 11), (380.9, -604.2, "pine", 7.5), (380.8, -590.9, "pine", 8.5), (390.6, -591.9, "pine", 10.5), (388.2, -595.2, "birch", 14), (387.5, -594.7, "birch", 13), (368.9, -598.4, "leaf", 6.5), (371.9, -579.4, "leaf", 13.5),

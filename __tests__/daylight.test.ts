@@ -26,8 +26,10 @@ describe('the clock', () => {
 });
 
 describe('rock', () => {
-  it('meets its neighbours at the survey height and never sinks far below it', () => {
-    for (let i = 0; i < 400; i++) { const x = i * 1.37, z = i * -0.71; expect(rockRise(x, z, 0)).toBe(0); const h = rockRise(x, z, 6); expect(h).toBeGreaterThan(-0.2); expect(h).toBeLessThan(2.4); }
+  it('meets its neighbours at the survey height and goes round it inside', () => {
+    let sum = 0;
+    for (let i = 0; i < 400; i++) { const x = i * 1.37, z = i * -0.71; expect(rockRise(x, z, 0)).toBe(0); const h = rockRise(x, z, 6); expect(h).toBeGreaterThan(-0.65); expect(h).toBeLessThan(1.7); sum += h; }
+    expect(Math.abs(sum / 400)).toBeLessThan(0.25);
   });
   it('has smooth backs, and walls where it broke', () => {
     let gentle = 0, steep = 0, n = 0;

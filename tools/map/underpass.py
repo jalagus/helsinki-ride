@@ -9,7 +9,7 @@ import math
 
 import numpy as np
 from scipy import ndimage
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import Polygon
 
 # OSM ways through each bore, the first one leading; clear width in metres.
 BORES = [

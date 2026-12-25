@@ -58,7 +58,7 @@ export function roof(m: Mesher, a: Plan, u0: number, u1: number, v0: number, v1:
     // Both slopes meet at the ridge, whatever their widths.
     const run = Math.abs(v - top), fall = (ridge - eave) / run, low = eave - o * fall, w = v + k * o, L = Math.hypot(run + o, ridge - low);
     m.face([a.at(e0, w, low + thick), a.at(e1, w, low + thick), a.at(r1, top, ridge + thick), a.at(r0, top, ridge + thick)], c, s, true, [[e0, 0], [e1, 0], [r1, L], [r0, L]]);
-    m.face([a.at(e0, w, low), a.at(e1, w, low), a.at(e1, v - k * 0.05, eave), a.at(e0, v - k * 0.05, eave)], trim, [STYLE.plain, TEXTURE.wood, 0.3], false, [[e0, 0], [e1, 0], [e1, o], [e0, o]]);
+    m.face([a.at(e0, w, low), a.at(e1, w, low), a.at(hip[1] ? u1 : e1, v - k * 0.05, eave), a.at(hip[0] ? u0 : e0, v - k * 0.05, eave)], trim, [STYLE.plain, TEXTURE.wood, 0.3], false, [[e0, 0], [e1, 0], [hip[1] ? u1 : e1, o], [hip[0] ? u0 : e0, o]]);
     m.face([a.at(e0, w, low + thick), a.at(e1, w, low + thick), a.at(e1, w, low - 0.05), a.at(e0, w, low - 0.05)], trim, METAL, false);
     // Gutter.
     const g = [a.p(e0, w + k * 0.06), a.p(e1, w + k * 0.06)] as [P2, P2], [mx, mz] = [(g[0][0] + g[1][0]) / 2, (g[0][1] + g[1][1]) / 2]; box(m, mx, mz, a.ux, a.uz, (e1 - e0) / 2, 0.06, low + 0.02, low + 0.12, C('#8b9092'), 0.3, STYLE.metal);
@@ -102,4 +102,15 @@ export function deck(m: Mesher, s: Side, u0: number, u1: number, out: number, fl
   for (let u = u0 + 0.08; u < u1; u += 0.16) beam(m, s, u, u + 0.09, out - 0.05, out - 0.02, ground - 0.4, floor - 0.14, c, board);
   for (let k = 0; k < posts; k++) { const u = u0 + 0.06 + ((u1 - u0 - 0.12) * k) / (posts - 1); beam(m, s, u - 0.06, u + 0.06, out - 0.12, out, ground - 0.4, top, c, board); }
   if (rail) for (const y of [0.5, 0.95]) { beam(m, s, u0, u1, out - 0.09, out - 0.03, floor + y - 0.05, floor + y + 0.05, c, board); for (const u of [u0, u1 - 0.06]) beam(m, s, u, u + 0.06, 0, out - 0.09, floor + y - 0.05, floor + y + 0.05, c, board); }
+}
+
+/** A way in on the face of a wall: glass doors in a frame, a step and a slab overhead with its lamp. `y` is the ground outside. */
+export function portal(m: Mesher, s: Side, u: number, w: number, y: number, frame = DARK, o = 0, high = 2.3) {
+  const f = m.fine ?? m, a = u - w / 2, n = Math.max(1, Math.round(w / 1.0)), top = y + 0.08 + high;
+  beam(m, s, a - 0.12, a + w + 0.12, o, o + 0.1, y - 0.4, top + 0.14, frame, METAL); glass(m, s, a, a + w, y + 0.1, top, o + 0.105, w / n, high, 0.62);
+  for (let k = 0; k <= n; k++) beam(f, s, a + (w * k) / n - 0.045, a + (w * k) / n + 0.045, o + 0.1, o + 0.16, y + 0.08, top, frame, METAL);
+  for (const [h, t] of [[0.08, 0.2], [2.06, 0.06], [high, 0.08]]) beam(f, s, a, a + w, o + 0.1, o + 0.15, y + h, y + h + t, frame, METAL);
+  for (let k = 0; k < n; k++) { const h = a + (w * (k + (k % 2 ? 0.12 : 0.88))) / n; beam(f, s, h - 0.015, h + 0.015, o + 0.17, o + 0.2, y + 0.9, y + 1.5, C('#b4b8ba'), METAL); }
+  beam(m, s, a - 0.4, a + w + 0.4, o, o + 1.3, y - 0.4, y + 0.08, C('#a39f96'), [STYLE.plain, TEXTURE.concrete, 0.4]);
+  beam(m, s, a - 0.5, a + w + 0.5, o, o + 1.4, top + 0.24, top + 0.36, frame, METAL); beam(f, s, u - 0.15, u + 0.15, o + 0.5, o + 0.8, top + 0.18, top + 0.25, C('#d9d4c4'), [STYLE.metal, 1, 0.2]);
 }
