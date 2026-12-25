@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { parseMap } from '../src/world/data';
 import { FarGround } from '../src/world/farShore';
-import { Course, LOOPS, Sailing, SIZES } from '../src/world/sailing';
+import { Course, LOOPS, Sailing, sizeOf } from '../src/world/sailing';
 import { WATER } from '../src/world/surfaces';
 import { shelter, WIND } from '../src/world/waves';
 
@@ -17,7 +17,7 @@ const land = (x: number, z: number) => { for (let r = 2; r < 80; r += 2) for (le
 
 describe('boats under way', () => {
   it.each(LOOPS.map((_, i) => [i] as const))('stay on open water on loop %i', (i) => {
-    const course = courses[i], room = 20 + 2 * Math.max(...LOOPS[i].boats.map((b) => SIZES[b.kind].long));
+    const course = courses[i], room = 20 + 2 * Math.max(...LOOPS[i].boats.map((b) => sizeOf(b).long));
     for (let k = 0; k < course.p.length; k += 3) {
       const [x, z] = course.p[k]; expect(wet(x, z)).toBe(true); expect(land(x, z), `land near ${x.toFixed()}, ${z.toFixed()}`).toBeGreaterThan(room);
       if (Math.abs(x) < half + 50 && Math.abs(z) < half + 50) for (const ring of [...map.world.piers, ...map.world.bridges.map((b) => b.o)]) expect(off(x, z, ring), `pier or bridge near ${x.toFixed()}, ${z.toFixed()}`).toBeGreaterThan(room);

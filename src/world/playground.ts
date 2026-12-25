@@ -54,7 +54,7 @@ function bars() {
   tall.forEach((y, k) => parts.push(rod([[-1.95 + k * 1.3, y, 0], [-0.65 + k * 1.3, y, 0]], 0.019, CHROME, 12))); return join(parts);
 }
 /** Kinds: shape, half length and width of the ground it needs, and posts that people run into, as [x, z, radius] from its middle. */
-const KINDS = [
+export const KINDS = [
   { make: swing, l: 2.1, w: 1.7, solid: [[-1.7, -0.9, 0.08], [-1.7, 0.9, 0.08], [1.7, -0.9, 0.08], [1.7, 0.9, 0.08]] }, { make: tower, l: 1.2, w: 2.7, solid: [[0, 0, 0.75], [0, 1.6, 0.3], [0, 2.3, 0.3]] }, { make: spring, l: 0.9, w: 0.9, solid: [[0, 0, 0.3]] },
   { make: seesaw, l: 1.7, w: 0.4, solid: [[0, 0, 0.2], [-1.2, 0, 0.2], [1.2, 0, 0.2]] }, { make: net, l: 2.0, w: 2.0, solid: [[0, 0, 1.75]] }, { make: bars, l: 2.0, w: 0.5, solid: [[-1.95, 0, 0.09], [-0.65, 0, 0.09], [0.65, 0, 0.09], [1.95, 0, 0.09]] },
   { make: () => tower(GREEN, YELLOW), l: 1.2, w: 2.7, solid: [[0, 0, 0.75], [0, 1.6, 0.3], [0, 2.3, 0.3]] },

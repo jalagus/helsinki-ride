@@ -4,12 +4,15 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { World } from './data';
 import { bar, post } from './ground';
 import { fences, hang } from './hung';
+import { cruiser, grand, rib, skiff } from './motorboats';
 import { plant } from './obstacles';
+import { beachThings } from './kasinonranta';
 import { playthings } from './playground';
 import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wood, ZINC } from './propKit';
 import { plates, poles } from './signs';
 import { SOLID, WATER } from './surfaces';
 import { inRing, type Terrain } from './terrain';
+import { furnish } from './yards';
 
 const ring = (n: number, r: number, f: (x: number, z: number) => THREE.BufferGeometry, turn = 0) => Array.from({ length: n }, (_, k) => { const a = turn + (k / n) * Math.PI * 2; return f(Math.cos(a) * r, Math.sin(a) * r); });
 
@@ -84,6 +87,12 @@ function panes() {
 const marks = () => join([1.05, 1.55].flatMap((y) => [...Array.from({ length: 34 }, (_, k) => soft(0.045, 0.045, 0.013, -1.86 + k * 0.1127, y, -0.72, plastic('#e4e8e6'), 0.001)), ...[-1.95, 1.95].flatMap((x) => Array.from({ length: 10 }, (_, k) => soft(0.013, 0.045, 0.045, x, y, -0.6 + k * 0.113, plastic('#e4e8e6'), 0.001)))]));
 /** A signpost, its foot set in the ground, with bands for plates. */
 const pole = () => join([rod([[0, -0.1, 0], [0, 3.06, 0]], 0.030, ZINC, 12), turned([[0.001, 3.075], [0.028, 3.07], [0.032, 3.05]], RUBBER, 0, 0, 12), turned([[0.075, 0.0], [0.07, 0.018], [0.033, 0.03]], ZINC, 0, 0, 12), ...[2.30, 2.60].map((y) => soft(0.075, 0.03, 0.075, 0, y, 0, ZINC, 0.01))]);
+
+/** Gives a boat from `motorboats.ts` the material of what stands at the piers. */
+function moor(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = g.attributes.position.count, stuff = new Float32Array(n * 3); for (let i = 0; i < n; i++) stuff.set([0.24, 0, 6], i * 3);
+  g.deleteAttribute('aMore'); return g.setAttribute('aStuff', new THREE.BufferAttribute(stuff, 3));
+}
 
 /** A sailing or motor boat, bow towards +z, waterline at y 0; without `fine` as seen from across the harbour. */
 function boat(sail: boolean, trim: string, cloth: string, fine = true) {
@@ -188,11 +197,12 @@ export class Props {
     scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
     for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
     const solid = [...signs.map((p) => [p.x, p.z, 0.05]), ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
-    for (const k of playthings(terrain)) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
+    const patches = playthings(terrain); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
+    const beach = [...beachThings(), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
     // Bins, benches and shelters stop people too.
     const line = ([x, z, a]: number[], u0: number, v0: number, u1: number, v1: number) => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u0 + s * v0, z - s * u0 + c * v0, x + c * u1 + s * v1, z - s * u1 + c * v1]; };
     for (const [x, z] of world.bins) solid.push([x, z, 0.2]);
-    plant(world, solid, [...world.benches.map((b) => line(b, -0.9, -0.1, 0.9, -0.1)), ...world.shelters.flatMap((b) => [line(b, -1.95, -0.72, 1.95, -0.72), line(b, -1.95, -0.72, -1.95, 0.55), line(b, 1.95, -0.72, 1.95, 0.55)])]);
+    plant(world, solid, [...beach.flatMap((k) => k.lines), ...world.benches.map((b) => line(b, -0.9, -0.1, 0.9, -0.1)), ...world.shelters.flatMap((b) => [line(b, -1.95, -0.72, 1.95, -0.72), line(b, -1.95, -0.72, -1.95, 0.55), line(b, 1.95, -0.72, 1.95, 0.55)])]);
     this.barriers(world, terrain, noise);
     this.piers(world, terrain, mat);
     this.boats(world, terrain, propMaterial(false, this.time));
@@ -276,26 +286,46 @@ export class Props {
     const wet: Stuff = ['#5b4a38', 0.85, 0, 6]; scattered(this.group, join([turned([[0.115, -1.5], [0.112, 0.35], [0.108, 1.02], [0.09, 1.05]], wet, 0, 0, 14), turned([[0.118, 1.0], [0.120, 1.05], [0.06, 1.10], [0.001, 1.115]], ZINC, 0, 0, 14), dress(new THREE.TorusGeometry(0.05, 0.009, 6, 14).translate(0, 0.70, 0.125), ZINC)]), piles, mat, () => 0, 260, this.chunks, 0, 100);
   }
 
-  /** Boats moored side by side along the longer piers. */
+  /** Boats moored side by side along the longer piers, and a few big motor yachts lying alongside. */
   private boats(world: World, terrain: Terrain, mat: THREE.Material) {
-    const MAKES: [boolean, string, string][] = [[true, '#23395b', '#27486f'], [true, '#6d2323', '#5a2a2c'], [true, '#2f4a3b', '#d3cbb6'], [false, '#7d2a2a', '#6b4a36'], [false, '#1f3f66', '#33475c'], [false, '#3c4246', '#8a8478']], kinds: number[][][] = MAKES.map(() => []);
-    const taken: [number, number][] = [], decks = world.piers.map((ring) => ({ ring, x0: Math.min(...ring.map((p) => p[0])), x1: Math.max(...ring.map((p) => p[0])), z0: Math.min(...ring.map((p) => p[1])), z1: Math.max(...ring.map((p) => p[1])) }));
-    for (const ring of world.piers) ring.forEach(([ax, az], i) => {
-      const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az);
-      if (len < 24) return;
-      const dx = (bx - ax) / len, dz = (bz - az) / len;
-      for (let s = 4; s < len - 3; s += 3.9) for (const side of [-1, 1]) {
-        const x = ax + dx * s + dz * side * 4.6, z = az + dz * s - dx * side * 4.6;
-        const r = Math.abs(Math.sin(x * 3.1 + z * 7.7));
-        if (r < 0.3 || terrain.surface(x, z) !== 255 || terrain.surface(x + dz * side * 4, z - dx * side * 4) !== 255) continue;
-        const clear = (o: number, w: number) => { const u = x + dz * side * o + dx * w, v = z - dx * side * o + dz * w; return terrain.surface(u, v) === WATER && !decks.some((q) => u > q.x0 && u < q.x1 && v > q.z0 && v < q.z1 && inRing(u, v, q.ring)); };
-        // Clear of every pier from stern to bow, and of the boats that lie there already.
-        if (taken.some(([u, v]) => Math.hypot(u - x, v - z) < 3.4) || ![-4.2, -2, 0, 2, 4.3].every((o) => [-1.4, 0, 1.4].every((w) => clear(o, w)))) continue;
-        taken.push([x, z]);
-        const sail = r < 0.62; kinds[(sail ? 0 : 3) + (Math.floor(r * 977) % 3)].push([x, z, Math.atan2(-dz * side, dx * side) + 0.05 * Math.sin(x * 9 + z)]);
+    const scaled = (g: THREE.BufferGeometry, k: number) => g.scale(k, k, k);
+    // How each is made, half its length, half its width, and how common it is.
+    const MAKES: { make: (fine: boolean) => THREE.BufferGeometry; long: number; wide: number; share: number }[] = [
+      ...([['#23395b', '#27486f', 1, 3], ['#6d2323', '#5a2a2c', 0.84, 3], ['#2f4a3b', '#d3cbb6', 1.14, 2], ['#1d2226', '#3a4046', 0.92, 2]] as const).map(([trim, cover, k, share]) => ({ make: (fine: boolean) => scaled(boat(true, trim, cover, fine), k), long: 4.1 * k, wide: 1.28 * k, share })),
+      ...([['#7d2a2a', '#6b4a36', 1, 2], ['#1f3f66', '#33475c', 0.9, 2]] as const).map(([trim, cover, k, share]) => ({ make: (fine: boolean) => scaled(boat(false, trim, cover, fine), k), long: 3.3 * k, wide: 1.16 * k, share })),
+      ...(['#e4e3dc', '#5f7f5a', '#8a5a34'] as const).map((c) => ({ make: (fine: boolean) => moor(skiff(c, { moored: true, fine })), long: 2.35, wide: 0.9, share: 2 })),
+      { make: (fine) => moor(rib('#3a3f43', { moored: true, fine })), long: 2.95, wide: 1.25, share: 1 },
+      ...(['#eceeec', '#22384f'] as const).map((c) => ({ make: (fine: boolean) => moor(cruiser(c, { moored: true, fine })), long: 4.4, wide: 1.5, share: 2 })),
+    ], BIG = ['#eef0ee', '#23303d'].map((c) => (fine: boolean) => moor(grand(c, { moored: true, fine })));
+    const wheel = MAKES.flatMap((m, k) => Array.from({ length: m.share }, () => k)), kinds: number[][][] = MAKES.map(() => []), big: number[][][] = BIG.map(() => []);
+    const decks = world.piers.map((ring) => ({ ring, x0: Math.min(...ring.map((p) => p[0])), x1: Math.max(...ring.map((p) => p[0])), z0: Math.min(...ring.map((p) => p[1])), z1: Math.max(...ring.map((p) => p[1])) }));
+    const water = (u: number, v: number) => terrain.surface(u, v) === WATER && !decks.some((q) => u > q.x0 && u < q.x1 && v > q.z0 && v < q.z1 && inRing(u, v, q.ring));
+    /** Where boats lie already: middle, direction of the bow, half length and half width. */
+    const taken: number[][] = [], inside = (u: number, v: number, [x, z, sx, sz, l, w]: number[], room: number) => Math.abs((u - x) * sx + (v - z) * sz) < l + room && Math.abs((u - x) * sz - (v - z) * sx) < w + room;
+    /** Whether a boat fits: water all round it, no pier under it and no other boat. */
+    const fits = (x: number, z: number, sx: number, sz: number, l: number, w: number) => {
+      const n = Math.ceil(l / 1.1), points: number[][] = []; for (let i = -n; i <= n; i++) for (const c of [-1, 0, 1]) points.push([x + sx * l * (i / n) + sz * w * c, z + sz * l * (i / n) - sx * w * c]);
+      const near = taken.filter((q) => Math.hypot(q[0] - x, q[1] - z) < l + q[4] + 3);
+      return points.every(([u, v]) => water(u, v) && !near.some((q) => inside(u, v, q, 0.45))) && !near.some((q) => [-1, 0, 1].some((i) => [-1, 1].some((c) => inside(q[0] + q[2] * q[4] * i + q[3] * q[5] * c, q[1] + q[3] * q[4] * i - q[2] * q[5] * c, [x, z, sx, sz, l, w], 0.45))));
+    };
+    const sides = world.piers.flatMap((ring) => ring.map(([ax, az], i) => { const [bx, bz] = ring[(i + 1) % ring.length], len = Math.hypot(bx - ax, bz - az); return { ax, az, len, dx: (bx - ax) / len, dz: (bz - az) / len }; }));
+    // The big ones first: along the outer end of long piers, with open water beside them, far from each other.
+    for (const { ax, az, len, dx, dz } of sides.filter((q) => q.len > 40)) for (const [s, side] of [[len - 14, 1], [len - 14, -1], [14, 1], [14, -1]]) {
+      const off = 3.5, x = ax + dx * s + dz * side * off, z = az + dz * s - dx * side * off, out = 14;
+      if (taken.length >= 5 || taken.some((q) => Math.hypot(q[0] - x, q[1] - z) < 350) || !fits(x, z, dx, dz, 10.9, 2.8) || !fits(x + dz * side * out, z - dx * side * out, dx, dz, 14, 8)) continue;
+      big[taken.length % BIG.length].push([x, z, Math.atan2(dx, dz)]); taken.push([x, z, dx, dz, 10.9, 2.8]);
+    }
+    for (const { ax, az, len, dx, dz } of sides) {
+      if (len < 24) continue;
+      for (let s = 3; s < len - 2.5; s += 3.9) for (const side of [-1, 1]) {
+        const r = Math.abs(Math.sin((ax + dx * s) * 3.1 + (az + dz * s) * 7.7 + side)); if (r < 0.26) continue; // an empty berth
+        const k = wheel[Math.floor(r * 7919) % wheel.length], { long, wide } = MAKES[k], x = ax + dx * s + dz * side * (long + 0.5), z = az + dz * s - dx * side * (long + 0.5);
+        if (!fits(x, z, -dz * side, dx * side, long, wide)) continue;
+        taken.push([x, z, -dz * side, dx * side, long, wide]); kinds[k].push([x, z, Math.atan2(-dz * side, dx * side) + 0.04 * Math.sin(x * 9 + z)]);
       }
-    });
-    kinds.forEach((spots, k) => { if (!spots.length) return; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) scattered(this.group, boat(...MAKES[k], fine), spots, mat, () => 0.05, range, this.chunks, from, 60); });
+    }
+    kinds.forEach((spots, k) => { if (!spots.length) return; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) scattered(this.group, MAKES[k].make(fine), spots, mat, () => 0.05, range, this.chunks, from, 60); });
+    big.forEach((spots, k) => { if (!spots.length) return; for (const [fine, range, from] of [[true, 220, 0], [false, 1800, 220]] as const) scattered(this.group, BIG[k](fine), spots, mat, () => 0.05, range, this.chunks, from, 60); });
   }
 }
 

@@ -142,6 +142,11 @@ Run lint, typecheck and tests before declaring any task done.
 - `landings()` in `build.py` gives the ground under the ends of a bridge the bridge's own surfaces. `border()` in `groundMap.ts` keeps setts, slabs and rubber straight at their edges.
 - `church.ts` holds the whole church; its red granite walls (`RED`) must match `GRANITE` in `tools/map/church.py`. `made_good()` in `build.py` mends ground dug up during the survey (`sights.DUG`) and makes room for the giant's kettle.
   Loose stone walls are `HEAPED` in `monuments.ts`; `MAPPED_WALLS` in `sights.py` keeps the plain ones away. `portal()` in `kit.ts` puts an entrance on any wall. Every sight needs a link to its source in `from`.
+- `docs/modelling-an-area.md` is the process for making a place look right, with a table of rules. Follow it for any new place, and add a rule there whenever a fix could apply elsewhere: first look for the other cases, then fix them all in the build.
+  `tools/map/empty.py` lists mapped places where nothing stands, `aerial.py` saves the city's photo with a grid in game metres, `tools/look.mjs` takes pictures of the running game.
+- `yards.py` lists playgrounds, courts and gyms (`world.yards`), `yards.ts` furnishes them by kind. `kasinonranta.ts` has the beach by hand (ship, gym, nets); `OWN_YARDS` and `OWN_FENCES` in `sights.py` keep the rules away from it.
+- `boatKit.ts` has the pieces of boats, `motorboats.ts` those with engines (also moored: `moored`, and `fine` false from afar), `sailing.ts` the ones under sail and the routes. `boats()` in `props.ts` fills the piers: big yachts first, then a berth for each boat's size.
+- The walk in `pedestrian.ts` swings the leg by measured angles (`SWING`: thigh, knee, sole); the run keeps its own curves and `run` blends them. The jersey is drawn twice, in `bikeModel.ts` and as `kit` in `person.ts`: change both.
 - The logo is `public/favicon.svg`, used for the tab, the main menu and the README.
 - `src/ui/`: menus, HUD, map and bike screens. `App.tsx` maps keys and pad.
 - Axes: x east, y up, z south, metres. Heading 0 is +z and grows to the left.

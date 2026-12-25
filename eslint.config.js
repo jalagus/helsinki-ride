@@ -8,4 +8,5 @@ export default defineConfig([
   js.configs.recommended,
   tseslint.configs.recommended,
   reactHooks.configs.flat.recommended,
+  { files: ['tools/**/*.mjs'], languageOptions: { globals: Object.fromEntries(['console', 'process', 'fetch', 'WebSocket', 'Buffer', 'URL', 'setTimeout', 'window', 'document', 'localStorage'].map((k) => [k, 'readonly'])) } },
 ]);

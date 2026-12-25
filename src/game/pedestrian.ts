@@ -30,26 +30,44 @@ export interface Gait {
 
 /** Metres covered in one stride. */
 /** `side` is how much of the way is sideways, where nobody takes more than short quick steps. */
-export const strideLength = (speed: number, side = 0) => (speed < 2 ? 0.76 + 0.48 * speed : mix(1.72, 2.7, Math.min(1, (speed - 2) / 2.8))) * (1 - 0.55 * side * side);
-const stance = (run: number) => mix(0.62, 0.36, run);
+export const strideLength = (speed: number, side = 0) => (speed < 2 ? 0.72 + 0.45 * speed : mix(1.62, 2.7, Math.min(1, (speed - 2) / 2.8))) * (1 - 0.55 * side * side);
+const stance = (run: number) => mix(0.59, 0.36, run);
+
+/** Curves through values spread evenly over 0 to 1. */
+const curve = (v: readonly number[], t: number) => { const n = v.length - 1, x = Math.max(0, Math.min(n - 1e-6, t * n)), i = Math.floor(x), u = x - i, a = v[Math.max(0, i - 1)], b = v[i], c = v[i + 1], d = v[Math.min(n, i + 2)]; return b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a))); };
+/**
+ * How a leg swings through at a walk, from toe-off to heel strike, in degrees: thigh against the vertical, bend of the knee, and sole (toes down is positive).
+ * The usual course of these in walking adults: the knee bends most just after the toes leave and the shin swings out ahead before the heel lands.
+ */
+const SWING = { thigh: [-14, -7, 2, 11, 18, 23, 26, 27, 26, 25, 23], knee: [40, 51, 59, 62, 59, 51, 39, 26, 14, 7, 5], sole: [58, 67, 64, 53, 38, 21, 5, -8, -16, -20, -19.5] };
+const HIP = 0.944, SOLE_BACK = 0.125, SOLE_UP = 0.076, REACH = 0.42, MIDDLE = -0.012; // height of the hip; ankle behind and above the ball of the foot; half the ground covered in a step at an ordinary pace, and its middle
+const SWUNG = (() => {
+  const N = 24, raw = Array.from({ length: N + 1 }, (_, k) => {
+    const t = k / N, d = Math.PI / 180, a = curve(SWING.thigh, t) * d, b = a - curve(SWING.knee, t) * d, r = curve(SWING.sole, t) * d;
+    return { z: THIGH * Math.sin(a) + SHIN * Math.sin(b) - SOLE_UP * Math.sin(r) + SOLE_BACK * Math.cos(r), y: HIP - THIGH * Math.cos(a) - SHIN * Math.cos(b) - SOLE_UP * Math.cos(r) - SOLE_BACK * Math.sin(r) - 0.014 - 0.18 * Math.max(0, Math.sin(-r)) - 0.07 * Math.sin(Math.max(0, r - 0.5)) };
+  }), first = raw[0], last = raw[N], e0 = -1 - (first.z - MIDDLE) / REACH, e1 = 1 - (last.z - MIDDLE) / REACH;
+  // It must leave and meet the ground exactly where the standing foot does.
+  return { along: raw.map((q, k) => (q.z - MIDDLE) / REACH + e0 + (e1 - e0) * step(0, 1, k / N)), lift: raw.map((q, k) => { const t = k / N; return Math.max(0.016 * Math.sin(Math.PI * t), (0.060 * Math.sin(Math.max(0, curve(SWING.sole, t) * Math.PI / 180)) + 0.012) * step(0, 0.16, t) * step(0.9, 0.6, t), q.y - first.y * (1 - step(0, 0.5, t)) - last.y * step(0.5, 1, t)); }) };
+})();
 
 /** A foot at one moment: how far ahead as a share of its reach, height of its ball, and the angle of the sole (toes down is positive). */
 function foot(phase: number, run: number) {
   const p = phase - Math.floor(phase), S = stance(run), off = mix(1.02, 1.0, run), strike = mix(-0.34, -0.06, run);
   if (p < S) {
     // The heel lands, the sole slaps down, the heel leaves again and the foot rolls off over the toes.
-    const flat = mix(0.11, 0.05, run), up = mix(0.33, 0.14, run);
-    return { along: 1 - (2 * p) / S, lift: 0, toe: p < flat ? strike * (1 - step(0, flat, p)) : p > up ? off * ((p - up) / (S - up)) ** 1.9 : 0 };
+    const flat = mix(0.11, 0.05, run), up = mix(0.29, 0.14, run);
+    return { along: 1 - (2 * p) / S, lift: 0, toe: p < flat ? strike * (1 - step(0, flat, p)) : p > up ? off * ((p - up) / (S - up)) ** mix(1.55, 1.9, run) : 0 };
   }
-  // In the air it starts and ends as fast as the ground goes by, so it neither jerks nor stops.
+  // Walking, the leg swings as people's do; running, it starts and ends as fast as the ground goes by, so it neither jerks nor stops.
   const t = (p - S) / (1 - S), m = (-2 * (1 - S)) / S, t2 = t * t, t3 = t2 * t;
-  return { along: -(2 * t3 - 3 * t2 + 1) + (t3 - 2 * t2 + t) * m + (3 * t2 - 2 * t3) + (t3 - t2) * m, lift: Math.sin(Math.PI * Math.min(1, t * 1.08)) ** 2 * mix(0.022, 0.05, run) + Math.sin(Math.PI * t) * mix(0.012, 0.17, run) + run * 0.12 * Math.sin(Math.PI * t) ** 3 * (1 - t), toe: mix(off + 0.12 * Math.sin(Math.PI * Math.min(1, t * 3)), strike, step(0.02, 0.86, t)) };
+  const leap = { along: -(2 * t3 - 3 * t2 + 1) + (t3 - 2 * t2 + t) * m + (3 * t2 - 2 * t3) + (t3 - t2) * m, lift: Math.sin(Math.PI * Math.min(1, t * 1.08)) ** 2 * 0.05 + 0.17 * Math.sin(Math.PI * t) + 0.12 * Math.sin(Math.PI * t) ** 3 * (1 - t), toe: mix(off + 0.12 * Math.sin(Math.PI * Math.min(1, t * 3)), strike, step(0.02, 0.86, t)) };
+  return { along: mix(curve(SWUNG.along, t), leap.along, run), lift: mix(curve(SWUNG.lift, t), leap.lift, run), toe: mix(curve(SWING.sole, t) * Math.PI / 180, leap.toe, run) };
 }
 
 /** Where a foot of an even gait is, seen from the body, and where it is in its step. */
 function tread(g: Gait, i: number, toes = USUAL.toes) {
   const { going: a, run } = g, side = i ? -1 : 1, f = foot(g.strides + i * 0.5, run), reach = ((g.stride ?? strideLength(mix(1.5, 4.8, run))) * stance(run) / 2) * a;
-  return { side, f, x: side * mix(0.128 + toes * 0.1, mix(mix(0.088, 0.070, run), 0.20, g.dir.x * g.dir.x), a) + g.dir.x * f.along * reach, z: 0.072 + 0.03 * (1 - a) * side + g.dir.z * (f.along * reach - 0.035 * a) };
+  return { side, f, x: side * mix(0.128 + toes * 0.1, mix(mix(0.088, 0.070, run), 0.20, g.dir.x * g.dir.x), a) + g.dir.x * f.along * reach, z: 0.072 + 0.03 * (1 - a) * side + g.dir.z * (f.along * reach - mix(0.084, 0.035, run) * a) };
 }
 
 /** Joints of someone walking, with `ground` giving the height under each foot relative to the body. */
@@ -60,13 +78,14 @@ export function walk(g: Gait, ground: (x: number, z: number) => number = () => 0
     const t = tread(g, i, m.toes), { side, f } = t, x = t.x + (g.shift?.[i].x ?? 0), z = t.z + (g.shift?.[i].z ?? 0), on = (u: number, w: number) => Math.max(-0.32, Math.min(0.32, ground(u, w)));
     const roll = f.toe * a * Math.max(-0.4, g.dir.z + 0.15 * Math.abs(g.dir.x)), up = g.floor?.[i], y = up ?? on(x, z), rise = on(x, z - 0.17) - y, slope = up != null || Math.abs(rise) > 0.09 ? 0 : Math.atan2(rise, 0.17), toe = roll + slope * (1 - Math.min(1, f.lift * 12)), yaw = side * m.toes * mix(1.6, 1, a) + (g.twist?.[i] ?? 0);
     // Toes up, the shoe rests on its heel; toes down, on its ball.
-    const shoe = V(x, y + BALL.y + f.lift * a + (g.raise?.[i] ?? 0) + 0.180 * Math.max(0, Math.sin(-roll)), z);
+    const tip = Math.max(0, roll - 0.5) * (1 - run); // at the very end it rolls over the tip of the toes, and the ball leaves the ground too
+    const shoe = V(x, y + BALL.y + f.lift * a + (g.raise?.[i] ?? 0) + 0.180 * Math.max(0, Math.sin(-roll)) + 0.07 * Math.sin(tip), z + 0.07 * (1 - Math.cos(tip)));
     return { side, toe, yaw, y, shoe, ankle: HEEL.clone().setX(HEEL.x * side).applyEuler(new THREE.Euler(toe, yaw, 0, 'YXZ')).add(shoe) };
   });
   // Standing, the weight rests on one leg for a while and then on the other.
-  const weight = (1 - a) * Math.tanh(4 * Math.sin((g.time + m.from) * 0.42)), low = Math.min(feet[0].y, feet[1].y), reach = (g.stride ?? strideLength(1.5)) * 0.31 - 0.09;
+  const weight = (1 - a) * Math.tanh(4 * Math.sin((g.time + m.from) * 0.42)), low = Math.min(feet[0].y, feet[1].y), reach = Math.max(0.1, ((g.stride ?? strideLength(1.5)) * stance(run)) / 2 - 0.16);
   // The body is lowest with both feet on the ground and highest over the straight leg; running, highest in the air.
-  const down = 0.098 + Math.sqrt(Math.max(0.5, 0.879 ** 2 - reach * reach)), top = Math.max(down, 0.957), amble = (top + down) / 2 - ((top - down) / 2) * Math.min(1.1, m.bounce) * wave(0.035, 2), jog = 0.900 - 0.032 * wave(0.17, 2);
+  const down = 0.100 + Math.sqrt(Math.max(0.5, 0.877 ** 2 - reach * reach)), top = Math.max(down, 0.962), amble = (top + down) / 2 - ((top - down) / 2) * Math.min(1.1, m.bounce) * wave(0.035, 2), jog = 0.900 - 0.032 * wave(0.17, 2);
   let height = mix(0.957 - 0.004 * Math.abs(weight), mix(amble, jog, run), a) + low * 0.9;
   const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), lean = a * (mix(0.035, 0.15, run) * g.dir.z + m.lean);
   // Over the standing leg goes the weight, while the other hip drops a little and swings ahead with its leg.
@@ -92,7 +111,7 @@ export function walk(g: Gait, ground: (x: number, z: number) => number = () => 0
       for (let k = 0; k < 4; k++) { hand = strap.clone().addScaledVector(u, -0.088).addScaledVector(V(1, 0, 0).addScaledVector(u, -u.x).normalize(), side * 0.024); elbow = joint(from, hand, UPPER, FORE, V(side, -0.9, -0.1)); u.copy(hand).sub(elbow).normalize(); }
       return { shoulder, elbow: elbow.applyQuaternion(body.turn).add(body.at), hand: hand.applyQuaternion(body.turn).add(body.at) };
     }
-    const fore = mix(0.02 + 0.015 * breath * (1 - a) + w * (0.36 * s - 0.04), -0.10 + 0.62 * s, run * a), bend = mix(0.20 + w * (0.13 + 0.17 * late), 1.62 + 0.25 * late, run * a), out = side * mix(0.115 + 0.02 * weight * side, 0.16, run * a);
+    const fore = mix(0.02 + 0.015 * breath * (1 - a) + w * (0.33 * s - 0.07), -0.10 + 0.62 * s, run * a), bend = mix(0.20 + w * (0.13 + 0.17 * late), 1.62 + 0.25 * late, run * a), out = side * mix(0.115 + 0.02 * weight * side, 0.16, run * a);
     const across = -side * 0.02 - side * 0.10 * Math.max(0, late) * a * (1 - calm) - side * 0.30 * run * a * (0.5 + 0.5 * late);
     const elbow = V(Math.sin(out + side * 0.07 * calm), -Math.cos(fore), Math.sin(fore)).normalize().multiplyScalar(UPPER).applyQuaternion(body.turn).add(shoulder), hand = V(out * 0.35 + across, -Math.cos(fore + bend), Math.sin(fore + bend)).normalize().multiplyScalar(FORE).applyQuaternion(body.turn).add(elbow);
     return { shoulder, elbow, hand, wrist: 0.10 * late * a * (1 - run) };

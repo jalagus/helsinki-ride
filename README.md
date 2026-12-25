@@ -53,7 +53,8 @@ uv run tools/map/fetch.py   # download the open data into tools/map/cache
 uv run tools/map/build.py   # write public/map (about 5 min)
 ```
 
-`tools/map/area.py` sets the area. Sources: City of Helsinki open data
+`tools/map/area.py` sets the area. How to make a new one look right is in
+[docs/modelling-an-area.md](docs/modelling-an-area.md). Sources: City of Helsinki open data
 (building, tree, street and habitat registers, 2021 elevation model; CC BY 4.0),
 [HSY](https://www.hsy.fi/) (Helsinki region canopy cover dataset 2024; CC BY 4.0),
 [Natural Resources Institute Finland, Luke](https://kartta.luke.fi/) (multi-source

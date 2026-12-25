@@ -21,6 +21,8 @@ KETTLE = (-1319.2, 517.9)
 # Walls of the soldiers' graves and the old stone fence beside them, and what is left of the rampart's, built in monuments.ts.
 MAPPED_WALLS = LineString([(-382.86, -142.86), (-359.86, -137.87), (-363.51, -121.13), (-378.97, -124.18)]).buffer(0.8).union(LineString([(-387.14, -121.43), (-369.87, -118.04)]).buffer(0.8)).union(LineString([(-384.34, -110.15), (-401.13, -113.76)]).buffer(0.8)).union(LineString([(373.57, 1287.27), (349.23, 1294.06)]).buffer(0.8)).union(LineString([(403.03, 1278.27), (385.46, 1283.58)]).buffer(0.8))
 # Guns, gun pits, graves, sculptures: x, z, metres to keep clear of trees and bushes.
+OWN_FENCES = {1571641710}  # in OpenStreetMap, but drawn by hand: the outdoor gym at Kasinonranta (src/world/kasinonranta.ts)
+OWN_YARDS = [Polygon([(-535, 195), (-375, 195), (-375, 262), (-535, 262)])]  # nor is anything put by rule where all is placed by hand
 CLEAR = [(-762.9, -260), (-828.2, -207), (-772, -276.2), (573.4, 1220), (-683.4, 52.5), (-342.9, 271.3), (-49, -766), (544.3, -440.7), (1413.2, -654.4), (1193.5, -553.5), (1158.3, -888.5), (733.4, -443.3)]
 CLEAR = [(x, z, r) for (x, z), r in zip(CLEAR, [4.6, 4.2, 4.2, 4.5, 1.6, 2.4, 2.4, 1.6, 7, 5, 4, 5.6])] + [(-384.3 + 0.97 * u - 0.243 * v, -128.1 + 0.243 * u + 0.97 * v, 3.4) for u in (-1, 2) for v in (-4, 0, 4)]
 # The bird tower, which the map has a few metres off. Its feet as in the aerial picture and in src/world/perch.ts:

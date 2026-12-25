@@ -7,7 +7,7 @@ Left out: water, houses, and places where the ground is made by hand on purpose 
 """
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "tifffile", "shapely>=2.1"]
+# dependencies = ["numpy", "scipy", "tifffile", "shapely>=2.1"]
 # ///
 import gzip
 import json

@@ -42,6 +42,8 @@ export interface World {
   piers: [number, number][][]; lamps: [number, number, number][]; /** Lamps on wires over the street. */ hung?: [number, number][]; benches: [number, number, number][];
   bins: [number, number][]; shelters: [number, number, number][];
   barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail'; p: [number, number][]; h?: number }[];
+  /** Playgrounds, courts and gyms: kind, middle, turn that points +z along the longer side, both sides in metres, and the outline. */
+  yards?: { k: string; x: number; z: number; a: number; l: number; w: number; o: [number, number][] }[];
   stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
   places: { n: string; x: number; z: number; k: string }[];
   /** Parked cars: place, heading, and a number from 0 to 999 that decides make and colour. */

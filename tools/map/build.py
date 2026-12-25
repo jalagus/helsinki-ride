@@ -43,6 +43,7 @@ import outcrops
 import underpass
 import walls
 import woods
+import yards
 from area import CACHE, E0, GRID, HALF, N0, OUT, TILE
 
 # Surface classes; the same numbers are used in src/world/surfaces.ts.
@@ -242,6 +243,9 @@ NATURAL = {"wood": FOREST, "scrub": MEADOW, "bare_rock": ROCK, "scree": ROCK, "s
 LANDUSE = {"forest": FOREST, "grass": LAWN, "meadow": MEADOW, "industrial": YARD_ASPHALT, "commercial": YARD_ASPHALT,
            "retail": YARD_ASPHALT, "construction": GRAVEL, "flowerbed": PLANTS, "village_green": LAWN}
 
+# What a court is made of where nobody has said.
+COURT = {"soccer": LAWN, "padel": LAWN, "basketball": YARD_ASPHALT, "tennis": YARD_ASPHALT, "skateboard": YARD_ASPHALT, "beachvolleyball": SAND, "fitness": RUBBER, "parkour": RUBBER, "panna": RUBBER}
+
 
 def osm_area_class(t):
     if t.get("natural") in NATURAL:
@@ -253,7 +257,7 @@ def osm_area_class(t):
     if t.get("leisure") == "playground":
         return SAND
     if t.get("leisure") == "pitch":
-        return {"grass": LAWN, "asphalt": YARD_ASPHALT, "sand": SAND, "tartan": RUBBER, "artificial_turf": LAWN}.get(t.get("surface"), GRAVEL)
+        return {"grass": LAWN, "asphalt": YARD_ASPHALT, "sand": SAND, "tartan": RUBBER, "artificial_turf": LAWN}.get(t.get("surface"), COURT.get(yards.kind(t), GRAVEL))
     if t.get("highway") in ("pedestrian", "footway", "service") and t.get("area") == "yes":
         return way_class(t)
     if t.get("amenity") == "parking":
@@ -1013,6 +1017,8 @@ def building_list(osm, land):
     part_tree = STRtree([g for _, g in parts])
     pages = facades.survey()
     used, out, more, covered = set(), [], [], []
+    pitches = [g for t, g in osm.areas if t.get("leisure") == "pitch" and g.area > 300]
+    tent = lambda g: any(g.intersection(q).area > 0.85 * max(g.area, q.area) for q in pitches)
 
     def add(g, reg, t):
         page = facades.match(pages.get(reg.get("c_kiinteistotunnus")), reg.get("katunimi_suomi"), reg.get("osoitenumero"), (reg.get("c_valmpvm") or "")[:4], t.get("name"))
@@ -1095,6 +1101,9 @@ def building_list(osm, land):
     for reg, g in load("Rakennukset_alue_rekisteritiedot"):
         if "Räystäs" in (reg.get("tyyppi") or ""):
             continue
+        # A hall that lies exactly on an outdoor pitch is a tent put up for the winter; it is summer in the game.
+        if reg.get("tyyppi") == "Halli" and tent(g):
+            continue
         t = {}
         best = 0
         for i in tree.query(g, predicate="intersects"):
@@ -1106,7 +1115,7 @@ def building_list(osm, land):
         add(g, reg, t)
     seen = STRtree(covered)
     for i, (t, g) in enumerate(named):
-        if i not in used and len(seen.query(g, predicate="intersects")) == 0 and t.get("building") != "construction":
+        if i not in used and len(seen.query(g, predicate="intersects")) == 0 and t.get("building") != "construction" and t.get("seasonal") != "winter" and t.get("building") != "air-supported" and not tent(g):
             add(g, {}, t)
     # Lauttis is modelled by hand on one outline.
     out, more = ([b for b in part if b.get("n") != "Lauttis" and not Point(b["p"][0]).buffer(0.5).within(Polygon(lauttis.PYLON).buffer(1))] for part in (out, more))
@@ -1323,6 +1332,7 @@ def main():
         if c is not None and t.get("natural") not in ("coastline", "water"):
             low.append((c, g))
     low.sort(key=lambda e: (e[0] in HARD, -e[1].area))
+    courts_ = union([g for t, g in osm.areas if t.get("leisure") == "pitch" and osm_area_class(t) != GRAVEL])
     carriageway, bays, register = [], [], load("YLRE_Katu_ja_viherosat_kaikki_alue")
     # Cycle lanes painted on the carriageway are part of it: no kerb runs between them and the cars.
     asphalt = union([g for p, g in register if p["paatyyppi"] == "Ajorata" and p["alatyyppi"] != "Koroke"])
@@ -1333,6 +1343,8 @@ def main():
         if c is None:
             continue
         g = clean(g)
+        if c in (GRAVEL, SAND, LAWN, MEADOW):
+            g = clean(g.difference(courts_))  # the city calls pitches gravel, or whatever lies round them; the map knows turf from asphalt
         if c == GRAVEL and p["alatyyppi"] == "Puistokäytävät" and p.get("yllapidon_taso_selite") == "Maisemaniitty":
             # Old stone-dust tracks across a meadow: grass has taken their sides back.
             green.append((MEADOW, g))
@@ -1631,7 +1643,7 @@ def main():
     for w in osm.ways:
         kind = w["t"].get("barrier")
         kind = {"retaining_wall": "wall", "guard_rail": "rail", "handrail": "rail"}.get(kind, kind)
-        if kind in ("fence", "hedge", "wall", "rail") and w["id"] not in brook.FENCES and np.all(np.abs(w["pts"]) < HALF) and not LineString(w["pts"]).within(MAPPED_WALLS):
+        if kind in ("fence", "hedge", "wall", "rail") and w["id"] not in brook.FENCES | sights.OWN_FENCES and np.all(np.abs(w["pts"]) < HALF) and not LineString(w["pts"]).within(MAPPED_WALLS):
             for piece in lines_of(LineString(w["pts"]).difference(shaped).difference(on_decks).difference(gates(LineString(w["pts"])))):
                 barriers.append({"k": kind, "p": np.round(np.array(piece.coords), 2).tolist(), **({"h": num(w["t"]["height"])} if num(w["t"].get("height")) else {})})
 
@@ -1666,6 +1678,8 @@ def main():
     # None stands across a wall or on a bank.
     level = lambda c: (lambda y: max(y) - min(y) < 0.9)([float(fine[int(round(z)) + HALF, int(round(x)) + HALF]) for x, z in car_parks.box(*c[:3])])
     parked = [c for c in parked if level(c) and not len(faces.query(Polygon(car_parks.box(*c[:3])), predicate="intersects"))]
+    courts = yards.collect(osm.areas)
+    parked = yards.off_cars(parked, courts)
     say("parked cars", len(parked))
     driving.lay(edges, drivable, union([cycle_lanes] + bays), [Polygon(car_parks.box(x, z, a, 0.2)) for x, z, a, _ in parked] + [Point(t[0], t[1]).buffer(0.35) for t in trees if t[2] != "bush"] + [LineString(b["p"]).buffer(0.2) for b in barriers], say)
 
@@ -1679,7 +1693,7 @@ def main():
         "buildings": bldg, "bridges": deck_out, "nodes": nodes, "edges": edges, "trees": trees,
         "piers": [ring(p) for p in piers], "lamps": [facing(p) for p in lamps], "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p, street_tree, streets) for p in shelters], "hung": [facing(p, street_tree, streets)[:2] for p in hung],
-        "cars": parked, "barriers": barriers, "stacks": stacks, "places": places, "shore": shore, "stony": stony, "brook": brook.COURSE,
+        "cars": parked, "barriers": barriers, "yards": courts, "stacks": stacks, "places": places, "shore": shore, "stony": stony, "brook": brook.COURSE,
         "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "under": under, "far": far.build(say), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK, "drops": drops,
     }
     OUT.mkdir(parents=True, exist_ok=True)
