@@ -17,7 +17,7 @@ const RED: { line: P2[]; behind: P2; over: number; bed: number }[] = [
 ];
 const GRANITE = C('#a9a7a1'), RISER = C('#5d5c59'), SMOOTH = C('#94938e'), STONE = [STYLE.plain, TEXTURE.concrete, 0.3];
 /** The first of its stairs in the map's list. */
-export const FIRST = 11;
+export const FIRST = 11, COUNT = 22;
 const POOL: P2[] = [[-564.9, -182.5], [-555.1, -180.7], [-557.2, -170.7], [-566.9, -172.7]], WALLS: [P2, P2][] = [[[-562.4, -187.9], [-529.05, -181.05]], [[-555.25, -167.0], [-552.1, -180.0]]];
 
 /** Concrete cast in panels, with their joints. */
@@ -135,7 +135,7 @@ function redWalls(m: Mesher, t: Terrain) {
 
 export function churchyard(m: Mesher, t: Terrain) {
   redWalls(m, t);
-  for (const { a, b, w, n } of t.flights.slice(FIRST)) {
+  for (const { a, b, w, n } of t.flights.slice(FIRST, FIRST + COUNT)) {
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l;
     if (!n) {
       // A ramp: one smooth slab with a kerb along both sides.

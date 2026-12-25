@@ -185,6 +185,10 @@ Run lint, typecheck and tests before declaring any task done.
 - The turf in `north/kentta.ts` has its own floodlight, which is added to `notSun`. `buildShore` lays no coping under a low deck or where a main road ends at the water.
 - `north/stonework.ts` lays all walls with `m: 'stone'`, their gate posts, and retaining walls marked `stone` in `cuts`; `props.ts`, `gates.ts` and `ground.ts` leave those to it. `LOOK` and `SIZES` set the kinds; `aBed` tells the shader (class 18) stone, mortar or gap. Relief is made when the viewer comes near and dropped again.
 - `front_paths()` in `plots.py` chooses front doors (`w` of a building) and lays paths to them. It repeats the floor height and the choice of front walls from `villa.ts`: change both together (`stonework.test.ts`).
+- `sports.py` gives running tracks and artificial turf true curves, lanes and white lines (`world.turf`, `world.lines`); `mats.ts` draws them over the map's red rubber, lit by the masts in `floods` of the area.
+- `steps.py` lists mapped outdoor steps, `steps.ts` fits flights to the slope (`Terrain.laid`). Stairs modelled by hand are `Terrain.flights` (`world.stairs`); find a flight there by `FIRST` and `COUNT`, or by place. Both are looked up by square (`near()`).
+- `pyrkka.py` and `pyrkka.ts` hold the sports ground at Lahnalahdentie and its exercise stairs (148 steps, after the owner's photo): positions must match. A floor with `up` stands on posts and leaves the ground alone; `DUG` with `None` takes the height from the rim.
+- The rider's trunk is modelled twice, in `body.ts` (seated) and `anatomy.ts` (on foot): keep them equally broad.
 - The logo is `public/favicon.svg`, used for the tab, the main menu and the README.
 - `src/ui/`: menus, HUD, map and bike screens. `App.tsx` maps keys and pad.
 - Axes: x east, y up, z south, metres. Heading 0 is +z and grows to the left.

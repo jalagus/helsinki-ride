@@ -149,6 +149,14 @@ Then walk and ride through the place in the game, by day and by night, and on Lo
 | A kerb went up and down | The 1 m survey takes in the bank behind it. Smooth heights along the kerb | In the build: `even_kerbs()`; not used for Lauttasaari |
 | Front doors opened onto grass | Nobody maps garden paths. The build picks the door and lays the path | In the build: `front_paths()` |
 | Pictures from a frozen copy showed old code | Its server keeps what it has loaded: restart it after each refresh | Every picture round |
+| A running track was missing | Tracks are areas in the map, not ways. Give each its colour, true curves, lanes and white lines | In the build: `sports.py`; drawn by `mats.ts` |
+| A field's surface had the wrong colour or year | Compare the city's photos of several years: one odd year is often a repair or bad colour. Take what most of them show, and ask the person who knows the place | `aerial.py` |
+| Outdoor steps were a painted strip on a slope | Every way mapped as `steps` gets treads fitted to the ground, in flights with landings between | In the build: `steps.py`; drawn by `steps.ts` |
+| Ground under raised stairs or a deck rose up to it | The survey may have been flown after they were built. Take the ground from the hillside at both sides (`DUG` without a height) | In the area's module, as in `pyrkka.py` |
+| Long stairs with a story of their own looked like any others | Read the photo for what holds them up: treads, beams, posts, rails, lamps, signs. Count the steps from a source, then spread them over the surveyed heights | A pair of modules, `pyrkka.py` and `pyrkka.ts` |
+| The same person had two sizes | Whatever is modelled twice drifts apart. Picture both with the same camera and test that their measures agree | `pyrkka.test.ts`, "as broad on the bike as on foot" |
+| The build stopped on lines that almost coincide | `union()` tries again on a grid of 0.1 mm | In the build |
+| Steps at a wall were as steep as the wall | The survey jumps where real steps reach out from the foot of the wall. Give the flight the length its rise needs, on the lower side. Leave out copings and plants on it | `layOut()` in `steps.ts`, `Terrain.stepped()` |
 
 ### What makes it look real
 

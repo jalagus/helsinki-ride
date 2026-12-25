@@ -35,6 +35,8 @@ import far
 import lanes as driving
 import outcrops
 import plots
+import sports
+import steps
 import underpass
 import walls
 import woods
@@ -84,7 +86,10 @@ def clean(g):
 
 def union(gs):
     gs = [clean(g) for g in gs]
-    return unary_union(gs) if gs else Polygon()
+    try:
+        return unary_union(gs) if gs else Polygon()
+    except shapely.GEOSException:  # edges that all but coincide: on a grid of a tenth of a millimetre they do
+        return shapely.union_all([shapely.set_precision(g, 1e-4) for g in gs], grid_size=1e-4)
 
 
 # ---- OpenStreetMap -------------------------------------------------------------
@@ -316,8 +321,10 @@ def osm_area_class(t):
         return LAWN
     if t.get("leisure") == "playground":
         return SAND
+    if sports.is_track(t):
+        return {"asphalt": YARD_ASPHALT, "gravel": GRAVEL, "fine_gravel": GRAVEL, "compacted": GRAVEL, "dirt": GRAVEL, "ground": GRAVEL, "sand": SAND, "grass": LAWN}.get(t.get("surface"), RUBBER)
     if t.get("leisure") == "pitch":
-        return {"grass": LAWN, "asphalt": YARD_ASPHALT, "sand": SAND, "tartan": RUBBER, "artificial_turf": LAWN}.get(t.get("surface"), COURT.get(yards.kind(t), GRAVEL))
+        return {"grass": LAWN, "asphalt": YARD_ASPHALT, "sand": SAND, "tartan": RUBBER, "artificial_turf": RUBBER}.get(t.get("surface"), COURT.get(yards.kind(t), GRAVEL))
     if t.get("highway") in ("pedestrian", "footway", "service") and t.get("area") == "yes":
         return way_class(t)
     if t.get("amenity") == "parking":
@@ -417,12 +424,25 @@ def made_good(dem):
     """Ground that was dug up when the survey was flown, drawn from the heights round it, and room for the giant's kettle."""
     for ring, known in sights.DUG:
         g = Polygon(ring)
+        if known is None:  # something was built there before the survey: the ground on both sides of it goes on beneath
+            rim = g.buffer(0.4).exterior
+            known = [(q.x, q.y, float(ndimage.map_coordinates(dem, [[q.y + HALF - 0.5], [q.x + HALF - 0.5]], order=1)[0])) for q in (rim.interpolate(d) for d in np.arange(0, rim.length, 1.0))]
         x0, z0, x1, z1 = (int(math.floor(v)) for v in g.bounds)
         gx, gz = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(z0, z1 + 1) + 0.5)
         a, k = dem[z0 + HALF:z1 + HALF + 1, x0 + HALF:x1 + HALF + 1], np.array(known)
         far = np.where(shapely.contains_xy(g, gx, gz), shapely.distance(g.exterior, shapely.points(gx, gz)), 0)
         d = (gx[..., None] - k[:, 0]) ** 2 + (gz[..., None] - k[:, 1]) ** 2 + 4.0
         a += ((k[:, 2] / d).sum(-1) / (1 / d).sum(-1) - a) * np.clip(far / 1.5, 0, 1)
+    # Open treads need room beneath: up to a third of a metre under those of the flights that stand on posts.
+    for s in sights.FLIGHTS if HOME else []:
+        (ax, az, ya), (bx, bz, yb), l = s["a"], s["b"], math.dist(s["a"][:2], s["b"][:2])
+        ux, uz, r = (bx - ax) / l, (bz - az) / l, s["w"] / 2 + 1.4
+        x0, x1, z0, z1 = (int(math.floor(v)) for v in (min(ax, bx) - r, max(ax, bx) + r, min(az, bz) - r, max(az, bz) + r))
+        gx, gz = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(z0, z1 + 1) + 0.5)
+        t, o = (gx - ax) * ux + (gz - az) * uz, np.abs((gz - az) * ux - (gx - ax) * uz)
+        top = ya + (yb - ya) * np.clip(t / l, 0, 1) - np.clip(0.04 + t * 0.15, 0.04, 0.34) + np.clip(o - s["w"] / 2 - 0.3, 0, None) * 0.6
+        a = dem[z0 + HALF:z1 + HALF + 1, x0 + HALF:x1 + HALF + 1]
+        a[:] = np.where((o < r) & (t > -0.5) & (t < l + 1), np.minimum(a, top), a)
     if not sights.KETTLE:
         return
     # The rock is even round the kettle, and lower under the drawn hole.
@@ -498,7 +518,7 @@ def terrain(sea, osm):
     if HOME:
         a, b, w = bjerges.TERRACE
         stairs.append({"a": [*a, 24.05], "b": [*b, 24.05], "w": w, "n": 1})
-    stairs += church.STAIRS
+    stairs += church.STAIRS + (sights.FLIGHTS if HOME else [])
     return h, upper, stairs, survey, raw, flown
 
 
@@ -839,6 +859,8 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
     beach_slope(H, sea, sandy, free)
     # The ground just under the boards of a terrace, level, so that the grass left open round the trunks lies flush with them.
     for f in cafe.FLOORS + given("FLOORS"):
+        if f.get("up"):
+            continue
         inner = Polygon(f["o"]).buffer(-0.9)
         x0, z0, x1, z1 = (int(math.floor(v)) for v in inner.bounds)
         px, pz = np.meshgrid(np.arange(x0, x1 + 2), np.arange(z0, z1 + 2))
@@ -1705,6 +1727,7 @@ def say(*a):
 
 def main():
     osm = Osm()
+    mats = sports.lay(osm.areas, say)
     sea = union([g for _, g in load("Merialue_kantakartasta")]).intersection(AREA)
     sea = sea.union(union([LineString(p).buffer(half, cap_style="flat") for p, half in given("STRAITS") or []])).intersection(AREA)
     if KNOWN:  # beyond the survey, and just inside its border, where the city's sea ends a little early
@@ -1739,7 +1762,7 @@ def main():
     low.sort(key=lambda e: (e[0] in HARD, -e[1].area))
     low += [(SAND, p) for p in new_sand] + [(SAND, p) for g in strips for p in polys(g)]
     low += given("BASE")  # where the map calls a garden an asphalt yard, or says nothing
-    courts_ = union([g for t, g in osm.areas if t.get("leisure") == "pitch" and osm_area_class(t) != GRAVEL])
+    courts_ = union([g for t, g in osm.areas if (t.get("leisure") == "pitch" or sports.is_track(t)) and osm_area_class(t) != GRAVEL])
     carriageway, bays, register = [], [], load("YLRE_Katu_ja_viherosat_kaikki_alue")
     # Cycle lanes painted on the carriageway are part of it: no kerb runs between them and the cars.
     asphalt = union([g for p, g in register if p["paatyyppi"] == "Ajorata" and p["alatyyppi"] != "Koroke"])
@@ -1775,7 +1798,7 @@ def main():
     ways, drive_ways = [], []
     for w in sorted(osm.ways, key=lambda w: w["t"].get("highway") in CARS):
         t = w["t"]
-        if t.get("highway") not in ROAD_WIDTH or (t.get("area") == "yes" and t["highway"] != "service") or t.get("tunnel") not in (None, "no") or t.get("bridge") not in (None, "no") or t.get("indoor") == "yes":
+        if t.get("highway") not in ROAD_WIDTH or (t.get("area") == "yes" and t["highway"] != "service") or t.get("tunnel") not in (None, "no") or t.get("bridge") not in (None, "no") or t.get("indoor") == "yes" or t["highway"] == "steps" and way_class(t) == WOOD:
             continue
         line, width, c = LineString(w.get("line", w["pts"])), way_width(t), way_class(t)
         for piece in shapely.get_parts(line.difference(paved)):
@@ -2096,6 +2119,7 @@ def main():
     bins = [p for k, p in enumerate(bins) if all(p.distance(q) > 6 for q in bins[:k])]
     have = STRtree(lamps + hung)
     lamps += [p for t, p in osm.nodes if t.get("highway") == "street_lamp" and AREA.contains(p) and not len(have.query(p, predicate="dwithin", distance=5))]
+    lamps += [Point(p) for p in given("LAMPS")]
     lamps = [q for p in lamps if not any(math.dist(p.coords[0][:2], l) < 1.5 for l in given("NO_LAMPS")) and (q := ashore(p, land, [deck_all, *piers]))]
     road_tree = STRtree([LineString(e["p"]) for e in edges])
     lines = [LineString(e["p"]) for e in edges]
@@ -2182,6 +2206,7 @@ def main():
     level = lambda c: (lambda y: max(y) - min(y) < 0.9)([float(fine[int(round(z)) + HALF, int(round(x)) + HALF]) for x, z in car_parks.box(*c[:3])])
     parked = [c for c in parked if level(c) and not len(faces.query(Polygon(car_parks.box(*c[:3])), predicate="intersects"))]
     courts = yards.collect(osm.areas)
+    flights = steps.collect(osm.ways, way_width, AREA.buffer(-3).difference(sea), [s.EDGE.buffer(3).union(s.UPPER) for s in SITES] + [church.AREA.buffer(3), bjerges.PLOT.buffer(1), sights.TOWER, deck_all] + [Polygon(p) for p in given("OWN_PLOTS")], [Polygon(b["p"]) for b in bldg], stairs, say)
     parked = yards.off_cars(parked, courts)
     say("parked cars", len(parked))
     driving.lay(edges, drivable, union([cycle_lanes] + bays), [Polygon(car_parks.box(x, z, a, 0.2)) for x, z, a, _ in parked] + [Point(t[0], t[1]).buffer(0.35) for t in trees if t[2] != "bush"] + [LineString(b["p"]).buffer(0.2) for b in barriers if b["k"] != "gate"], say)
@@ -2196,7 +2221,7 @@ def main():
         "buildings": bldg, "bridges": deck_out, "nodes": nodes, "edges": edges, "trees": trees,
         "piers": [ring(p) for p in piers], "lamps": [facing(p) for p in lamps], "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p, street_tree, streets) for p in shelters], "hung": [facing(p, street_tree, streets)[:2] for p in hung],
-        "cars": parked, "barriers": barriers, "yards": courts, "stacks": stacks, "places": places, "shore": shore, "stony": stony, **({"brook": brook.COURSE} if HOME else {}),
+        "cars": parked, "barriers": barriers, "yards": courts, **mats, "steps": flights, "stacks": stacks, "places": places, "shore": shore, "stony": stony, **({"brook": brook.COURSE} if HOME else {}),
         "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS + given("FLOORS"), "under": under, "far": far.build(say), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK + given("BLOCK"), "drops": drops, **({"flush": given("KERBLESS") + unkerbed} if image is not None else {}),
     }
     OUT.mkdir(parents=True, exist_ok=True)

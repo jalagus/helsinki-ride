@@ -3,6 +3,7 @@
 Places were read from the city's aerial pictures of 2026; names of buildings are those of the city museum's survey.
 """
 
+import pyrkka
 from shapely.geometry import LineString, Point, Polygon
 
 NAMES = [
@@ -42,3 +43,9 @@ YARD, ROAD, PAVER, GRAVEL, LAWN, MEADOW = 0, 1, 4, 5, 6, 7
 GROUND = [(GRAVEL, Point(-762.9, -260).buffer(3.6)), (GRAVEL, Point(573.4, 1220).buffer(3.4)), (GRAVEL, Polygon([(-390.4, -138), (-382.6, -136), (-378.2, -121.2), (-386, -122.8)])), (GRAVEL, Point(-342.9, 271.3).buffer(1.5)),
           (PAVER, Polygon([(1386, -638), (1419, -667), (1432, -653)]).buffer(1.5).union(Point(1413.2, -654.4).buffer(6.4))), (PAVER, Point(1193.5, -553.5).buffer(6)),
           (MEADOW, TOWER.buffer(1.5)), (YARD, Polygon([by_tower(*p) for p in ((-2.5, 6.5), (-2, -6), (7.5, -6), (6.6, -1), (6.2, 3), (5, 5), (0.5, 5.4))])), (GRAVEL, Polygon([by_tower(*p) for p in ((-2.5, 8), (-1.6, 1), (-1.5, -3), (1, -5.5), (8, -5), (8.5, -8), (6, -12), (0, -13), (-3.5, -9), (-3.6, 0), (-4, 8))])), (GRAVEL, Polygon([by_tower(*p) for p in ((-3, 5.6), (0.8, 5.5), (0.9, 6.7), (-3, 7.2))]))]
+
+# The sports ground at Lahnalahdentie.
+DUG += pyrkka.DUG
+CLEAR += pyrkka.CLEAR
+GROUND += pyrkka.GROUND
+FLOORS, FLIGHTS, PLAYED, TRACK_LINES, OWN_STEPS, RUNWAYS, LAMPS = pyrkka.FLOORS, pyrkka.FLIGHTS, pyrkka.PLAYED, pyrkka.TRACK_LINES, pyrkka.OWN_STEPS, pyrkka.RUNWAYS, pyrkka.LAMPS

@@ -1,5 +1,6 @@
 // Buildings from real outlines and floor counts. Facades (windows, bricks,
 // panels, boards) are computed in the shader, in metres, so they stay sharp.
+import { drawSteps } from './steps';
 import * as THREE from 'three';
 import { isGate } from './barriers';
 import type { Building, World } from './data';
@@ -785,6 +786,7 @@ export function buildBuildings(world: World, terrain: Terrain, material: THREE.M
     if (landmark(m, b, terrain)) continue;
     if (isVilla(b)) villa(m, b, terrain, town); else addBuilding(m, b, terrain, true, town);
   }
+  drawSteps(terrain.laid, mesher);
   for (const b of world.barriers) if (isGate(b)) gates(mesher(b.p[0]), [b], terrain);
   // Chimneys, tanks and towers.
   const m = new Mesher();

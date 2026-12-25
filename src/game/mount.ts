@@ -54,7 +54,7 @@ export function mounting(t: number, end: Stance, j: Joints, ground: (left: numbe
     const shoulder = at(j.shoulder, side).sub(at(j.chest)).applyQuaternion(trunk[CHEST].turn).add(trunk[CHEST].at), bars = armOf(p, side).hand.applyQuaternion(tilt), free = i ? ease(0.36, 0.72, t) : ease(0.55, 0.90, t), last = end.arms[i];
     const hang = last.hand.clone().sub(last.shoulder).add(shoulder), hand = bars.lerp(hang, free), v = hand.clone().sub(shoulder), far = (UPPER + FORE) * 0.99; if (v.length() > far) hand.copy(shoulder).addScaledVector(v.normalize(), far);
     const bend = last.elbow.clone().sub(last.shoulder.clone().add(last.hand).multiplyScalar(0.5));
-    return { shoulder, elbow: joint(shoulder, hand, UPPER, FORE, V(0.75 * side, -0.45, -0.45).lerp(bend.normalize(), free)), hand, wrist: (last.wrist ?? 0) * free };
+    return { shoulder, elbow: joint(shoulder, hand, UPPER, FORE, V(0.30 * side, -0.70, -0.45).lerp(bend.normalize(), free)), hand, wrist: (last.wrist ?? 0) * free };
   });
   return { trunk, legs, arms };
 }

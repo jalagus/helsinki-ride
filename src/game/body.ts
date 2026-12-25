@@ -44,8 +44,9 @@ if (TF.y < 0) TF.negate();
 if (SF.z < 0) SF.negate();
 const off = (f: THREE.Vector3, d: number, x = 0): Vec => [x + f.x * d, f.y * d, f.z * d];
 
-const SHOULDER: Vec = [0.172, 1.362, 0.098], GRIP: Vec = [0.212, 0.985, 0.478];
-const HAND = GRIP, ELBOW = arr(joint(V(...SHOULDER), V(...HAND), 0.285, 0.265, V(0.75, -0.45, -0.45)));
+/** Reaching forwards brings the shoulders in: on foot each joint is 16 mm further out (`joints` in person.ts). The trunk must stay as broad as `MAN` in anatomy.ts, or the rider swells on the bike. */
+const SHOULDER: Vec = [0.160, 1.362, 0.102], GRIP: Vec = [0.212, 0.985, 0.478];
+const HAND = GRIP, ELBOW = arr(joint(V(...SHOULDER), V(...HAND), 0.285, 0.265, V(0.30, -0.70, -0.45)));
 
 // Muscles, on the left side; the right is its mirror image.
 const upperLeg = bentLeg(HIP, KNEE, true, arr(TF)), shinLeg = bentLeg(KNEE, ANKLE, false, arr(SF));
@@ -65,14 +66,14 @@ const hand: Field = (x, y, z) => {
   d = melt(d, rod(x, y, z, [HAND[0] - 0.014, HAND[1], HAND[2] + 0.012], t, 0.018, 0.0125), 0.014);
   return melt(d, rod(x, y, z, t, [HAND[0] - 0.034, HAND[1] - 0.024, HAND[2] + 0.056], 0.0115, 0.0090), 0.008);
 };
-const trunk: Field = (x, y, z) => {
+export const trunk: Field = (x, y, z) => {
   const X = Math.abs(x);
-  let d = rod(x, y, z, [0, 1.035, -0.205], [0, 1.155, -0.115], 0.102, 0.099, 1.45);
-  d = melt(d, rod(x, y, z, [0, 1.155, -0.115], [0, 1.285, 0.018], 0.099, 0.114, 1.42), 0.05);
-  d = melt(d, rod(x, y, z, [0, 1.285, 0.018], [0, 1.372, 0.112], 0.114, 0.082, 1.48), 0.05);
-  d = melt(d, ball(X, y, z, [0.108, 1.325, 0.018], [0.060, 0.085, 0.082]), 0.05); // shoulder blades and flanks
+  let d = rod(x, y, z, [0, 1.035, -0.205], [0, 1.155, -0.115], 0.100, 0.096, 1.30);
+  d = melt(d, rod(x, y, z, [0, 1.155, -0.115], [0, 1.285, 0.018], 0.096, 0.108, 1.30), 0.04);
+  d = melt(d, rod(x, y, z, [0, 1.285, 0.018], [0, 1.372, 0.112], 0.108, 0.076, 1.38), 0.04);
+  d = melt(d, ball(X, y, z, [0.098, 1.322, 0.020], [0.050, 0.080, 0.074]), 0.04); // shoulder blades and flanks
   d = melt(d, ball(X, y, z, [0.070, 1.285, 0.105], [0.070, 0.052, 0.052]), 0.045); // chest
-  d = melt(d, rod(X, y, z, [0.03, 1.425, 0.150], [0.150, 1.388, 0.098], 0.050, 0.040), 0.06); // neck to shoulder
+  d = melt(d, rod(X, y, z, [0.03, 1.425, 0.150], [0.138, 1.382, 0.100], 0.044, 0.034), 0.05); // neck to shoulder
   d = melt(d, rod(X, y, z, [0.012, 1.10, -0.235], [0.016, 1.32, -0.02], 0.030, 0.034), 0.05); // either side of the spine
   return d;
 };
@@ -91,15 +92,15 @@ export const face: Field = (x, y, z) => melt(bareHead(x, y, z), neck(x, y, z), 0
 const hem = (a: number, b: number) => -melt(-a, -b, 0.007);
 const jersey: Field = (x, y, z) => {
   const X = Math.abs(x), back = (y - 1.085) * 0.73 + (z + 0.195) * 0.68;
-  let d = melt(trunk(x, y, z), arm(X, y, z), 0.03);
+  let d = melt(trunk(x, y, z), arm(X, y, z), 0.02);
   d = melt(d, seat(x, y, z), 0.05) - 0.0055 - 0.0045 * Math.max(0, Math.min(1, (0.10 - back) * 12));
   // A band stands up round the neck.
   const up = (y - 1.448) * 0.892 + (z - 0.180) * 0.452;
   d = melt(d, neck(x, y, z) - 0.0068 - 0.0012 * Math.max(0, Math.min(1, (up + 0.004) * 300)), 0.014);
-  const belly = Math.exp(-(((back - 0.10) / 0.09) ** 2)) * Math.max(0, Math.min(1, (z - 0.45 * y + 0.60) * 8)), pit = Math.exp(-((X - 0.150) ** 2 + (y - 1.30) ** 2 + (z - 0.085) ** 2) / 0.0045);
+  const belly = Math.exp(-(((back - 0.10) / 0.09) ** 2)) * Math.max(0, Math.min(1, (z - 0.45 * y + 0.60) * 8)), pit = Math.exp(-((X - 0.140) ** 2 + (y - 1.30) ** 2 + (z - 0.085) ** 2) / 0.0045);
   const armT = ((X - SHOULDER[0]) * (ELBOW[0] - SHOULDER[0]) + (y - SHOULDER[1]) * (ELBOW[1] - SHOULDER[1]) + (z - SHOULDER[2]) * (ELBOW[2] - SHOULDER[2])) / 0.0812;
   if (d < 0.025 && d > -0.025) {
-    const side = x > 0 ? 1.3 : 6.1, ahead = (z + 0.195) * 0.73 - (y - 1.085) * 0.68, u = X - 0.155, v = Math.hypot(y - 1.315, z - 0.060), r_ = Math.hypot(u, v), across = S(0.03, 0.07, ahead);
+    const side = x > 0 ? 1.3 : 6.1, ahead = (z + 0.195) * 0.73 - (y - 1.085) * 0.68, u = X - 0.145, v = Math.hypot(y - 1.315, z - 0.060), r_ = Math.hypot(u, v), across = S(0.03, 0.07, ahead);
     // Cloth is pulled tight from the armpits over the shoulder blades and gathers where the belly folds.
     d -= 0.0095 * ridge(noise(Math.atan2(u, back - 0.21) * 3.2 + side, r_ * 8, side + (ahead > 0.02 ? 4 : 0))) * Math.exp(-r_ / 0.075) * S(0.01, 0.05, r_) + 0.0030 * pit;
     d -= 0.0100 * belly * ridge(noise(x * 7 + 3, back * 30 + 1.5 * noise(x * 11, 1, 2), 5));
@@ -257,7 +258,7 @@ const AS_SCULPTED: Posture = { hips: new THREE.Matrix4(), chest: new THREE.Matri
 export function armOf(p: Posture, side: number) {
   const shoulder = V(SHOULDER[0] * side, SHOULDER[1], SHOULDER[2]).applyMatrix4(p.chest);
   const hand = V(HAND[0] * side, HAND[1], HAND[2]).sub(STEERER).applyAxisAngle(V(0, 1, 0), p.steer).add(STEERER);
-  return { shoulder, hand, elbow: joint(shoulder, hand, ARM[0], ARM[1], V(0.75 * side, -0.45, -0.45)) };
+  return { shoulder, hand, elbow: joint(shoulder, hand, ARM[0], ARM[1], V(0.30 * side, -0.70, -0.45)) };
 }
 
 /** Bone that sits at `a` and points to `b`. */

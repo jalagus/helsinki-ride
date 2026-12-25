@@ -1,4 +1,5 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
+import { type Laid, layOut } from './steps';
 import { areaOf } from './crossings';
 import { Perch, TOWER } from './perch';
 import { UNIT, type Bridge, type Floor, type Level, type MapData, type Stairs, type Underpass } from './data';
@@ -105,11 +106,13 @@ export interface Cut { ax: number; az: number; bx: number; bz: number; far: [num
 export const besides = (c: Cut, x: number, z: number) => (c.bx - c.ax) * (z - c.az) - (c.bz - c.az) * (x - c.ax);
 const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
+const NONE: Stairs[] = [];
+
 export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'area' | 'edges' | 'upper' | 'stairs' | 'floors' | 'under' | 'flush' | 'buildings'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'area' | 'edges' | 'upper' | 'stairs' | 'floors' | 'steps' | 'under' | 'flush' | 'buildings'>> }) {
     this.half = data.world.half;
     this.room = rockRoom(data.surface, 2 * this.half, ROCK, areaOf(data.world));
     this.boxes = data.world.bridges.map((b) => {
@@ -120,6 +123,7 @@ export class Terrain {
     this.raised = new Map(upper?.h);
     this.upper = (upper?.o ?? []).map((o) => { const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]); return { o, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.flights = stairs;
+    this.laid = []; for (const s of stairs) this.keep(s);
     this.floors = (data.world.floors ?? []).map((f) => { const xs = f.o.map((p) => p[0]), zs = f.o.map((p) => p[1]); return { f, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.bores = (data.world.under ?? []).map((u) => new Bore(u));
     const { cuts, size } = data, wide = (size - 1) * data.world.grid + 1;
@@ -128,6 +132,8 @@ export class Terrain {
       const [ax, az] = at(cuts.line[i * 2] & 32767), [bx, bz] = at(cuts.line[i * 2 + 1] & 32767), f = i * 4;
       this.cuts.set(k, { ax, az, bx, bz, far: [cuts.far[f], cuts.far[f + 1], cuts.far[f + 2], cuts.far[f + 3]], mapped: cuts.line[i * 2] > 32767, stone: cuts.line[i * 2 + 1] > 32767 });
     });
+    // Once the ground is complete, and all at once: what lies on it already must not lift the next.
+    this.laid = layOut(data.world.steps ?? [], (x, z) => this.ground(x, z)); for (const s of this.laid) this.keep(s);
     this.kerbs = this.lowerKerbs();
     const tower = data.world.buildings?.find((b) => b.n === TOWER);
     this.perch = tower && new Perch(tower, this);
@@ -138,8 +144,12 @@ export class Terrain {
   private raised: Map<number, number>;
   /** Passages below embankments. */
   readonly bores: Bore[];
-  /** Outdoor stairs. */
+  /** Outdoor stairs modelled by hand. */
   readonly flights: Stairs[];
+  /** Steps laid by rule along the slope. */
+  readonly laid: Laid[];
+  /** All of them by the square of eight metres they reach into. */
+  private stepsAt = new Map<number, Stairs[]>();
   /** Boarded terraces. */
   readonly floors: { f: Floor; x0: number; z0: number; x1: number; z1: number }[];
   /** The bird tower. */
@@ -216,9 +226,24 @@ export class Terrain {
     return this.upper.some((u) => x >= u.x0 && x <= u.x1 && z >= u.z0 && z <= u.z1 && inRing(x, z, u.o)) ? 1 : 0;
   }
 
+  private keep(s: Stairs) {
+    const { a, b, w } = s, r = w / 2 + 0.6, f = (v: number) => Math.floor(v / 8);
+    for (let i = f(Math.min(a[0], b[0]) - r); i <= f(Math.max(a[0], b[0]) + r); i++) for (let j = f(Math.min(a[1], b[1]) - r); j <= f(Math.max(a[1], b[1]) + r); j++) { const k = i * 4096 + j, l = this.stepsAt.get(k); if (l) l.push(s); else this.stepsAt.set(k, [s]); }
+  }
+  private near(x: number, z: number): Stairs[] { return this.stepsAt.get(Math.floor(x / 8) * 4096 + Math.floor(z / 8)) ?? NONE; }
+
+  /** Is there a flight of steps here, laid by rule? */
+  stepped(x: number, z: number): boolean {
+    return this.laid.length > 0 && this.near(x, z).some((s) => { if (!('deep' in s)) return false; const dx = s.b[0] - s.a[0], dz = s.b[1] - s.a[1], l = Math.hypot(dx, dz), u = ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / l, v = ((z - s.a[1]) * dx - (x - s.a[0]) * dz) / l; return u > -0.3 && u < l + 0.3 && Math.abs(v) < s.w / 2 + 0.15; });
+  }
+  /** Outlines of those flights, on which nothing grows. */
+  stepCovers(): Cover[] {
+    return this.laid.map(({ a, b, w }) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l, at = (s: number, o: number) => [a[0] + ux * s - uz * o, a[1] + uz * s + ux * o], o = w / 2 + 0.12, p = at(-0.1, -o), q = at(l + 0.1, -o), r = at(l + 0.1, o), t = at(-0.1, o); return { p: [...p, ...r, ...q, ...p, ...t, ...r] }; });
+  }
+
   /** Height of the slope along stairs at this point, if there are any. */
   private stair(x: number, z: number): number {
-    for (const { a, b, w } of this.flights) {
+    for (const { a, b, w } of this.near(x, z)) {
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), t = ((x - a[0]) * dx + (z - a[1]) * dz) / (l * l);
       if (t >= 0 && t <= 1.03 && Math.abs((x - a[0]) * dz - (z - a[1]) * dx) / l <= w / 2) return a[2] + (b[2] - a[2]) * Math.min(1, t);
     }
@@ -371,7 +396,7 @@ export class Terrain {
   /** What a foot stands on: as `stand`, but on stairs the tread under it instead of the slope along them. */
   foot(x: number, z: number, y: number): number {
     const h = Math.max(this.ride(x, z, y), this.perch?.floor(x, z, y, true) ?? -Infinity);
-    for (const { a, b, w, n } of this.flights) {
+    for (const { a, b, w, n } of this.near(x, z)) {
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), t = ((x - a[0]) * dx + (z - a[1]) * dz) / (l * l);
       if (t < 0 || t > 1.03 || Math.abs((x - a[0]) * dz - (z - a[1]) * dx) / l > w / 2) continue;
       if (Math.abs(a[2] + (b[2] - a[2]) * Math.min(1, t) - h) < 0.12) return n ? a[2] + ((b[2] - a[2]) / n) * Math.min(n, Math.floor(t * n) + 1) : h + 0.03;

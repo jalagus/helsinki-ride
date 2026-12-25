@@ -193,7 +193,7 @@ export class Rider {
     this.route.advance(step);
     // Change sides of the road gradually when the road's width changes.
     const usual = this.usual = this.clearSide(keepRight(this.route.edge)), target = this.dodge ? Math.max(usual - this.dodge, -Math.max(0.3, this.route.edge.w / 2 - 0.7)) : usual;
-    this.offNow += (target - this.offNow) * Math.min(1, step * 0.15);
+    this.offNow += (target - this.offNow) * Math.min(1, step * (this.byWater ? 0.45 : 0.15));
     const p = this.route.sample(0, () => this.offNow, 56);
     const fade = Math.exp(-dt * 1.6);
     this.pull.x *= fade; this.pull.z *= fade;
@@ -229,10 +229,11 @@ export class Rider {
     const p = this.route.sample(d, () => this.offNow, 56), fade = Math.exp(-t * 1.6); return { x: p.x + this.pull.x * fade, z: p.z + this.pull.z * fade };
   }
 
+  private byWater = false;
   /** The usual side of the road, or closer to the middle where a wall or a trunk is in the way just ahead. */
   private clearSide(usual: number) {
     if (this.terrain.onDeck(this.x, this.z, this.y)) return usual;
-    const street = ROADS.has(this.route.edge.k); let free: number | null = null;
+    const street = ROADS.has(this.route.edge.k); let free: number | null = null, shore = false;
     // First between the usual side and the same on the left, and only then further out.
     const tries: number[] = []; for (let off = usual; off > -usual; off -= 0.3) tries.push(off);
     const inner = tries.length; for (let d = 0.3; d < 3.4; d += 0.3) tries.push(usual + d, -usual - d);
@@ -240,11 +241,13 @@ export class Rider {
       if (i >= inner && free != null) break;
       const line = [0, 2.5, 5].map((d) => this.route.sample(d, () => off));
       if (line.some((p) => this.obstacles.push(p.x, p.z, WIDE, this.shove, this.y))) continue;
+      // Beside water the middle of a path may be all there is: look further ahead, since the line is changed slowly.
+      if (!street && [0, 2.5, 5, 9, 14].some((d) => { const p = this.route.sample(d, () => off); return [-0.3, 0, 0.3].some((r) => this.terrain.wet(p.x - p.dz * r, p.z + p.dx * r, this.y)); })) { shore = true; continue; }
       // Some streets are narrower than the map says: stay off the kerb and what is behind it.
-      if (!street || line.every((p) => [0, 0.55].every((r) => CARRIAGEWAY.has(this.terrain.surface(p.x - p.dz * r, p.z + p.dx * r))))) return off;
+      if (!street || line.every((p) => [0, 0.55].every((r) => CARRIAGEWAY.has(this.terrain.surface(p.x - p.dz * r, p.z + p.dx * r))))) { this.byWater = shore; return off; }
       free ??= off;
     }
-    return free ?? usual;
+    this.byWater = false; return free ?? usual;
   }
 
   private shove = { x: 0, z: 0 };

@@ -6,6 +6,7 @@ import type { AreaId } from '../world/crossings';
 import type { World } from '../world/data';
 import type { Cover } from '../world/groundMap';
 import type { Thing } from '../world/kasinonranta';
+import type { Floods } from '../world/mats';
 import type { Loop } from '../world/sailing';
 import type { Terrain } from '../world/terrain';
 
@@ -48,6 +49,10 @@ export interface Hand {
   lines?: [number, number][][]; solid?: { x: number; z: number; r: number }[];
   /** Lamps of its own that light the ground: x, z, height above the sea, height above the ground, and strength against a street lamp. */
   glow?: (t: Terrain) => [number, number, number, number, number][];
+  /** Rails that stop people, where the ground has to be asked for them. */
+  rails?: (t: Terrain) => [number, number][][];
+  /** Masts that light the artificial turf. */
+  floods?: Floods;
   /** What lies on the ground so that nothing grows up through it, such as boats drawn up on land or crushed stone along a wall. */
   covers?: (world: World, t: Terrain) => Cover[];
   /** Where a church strikes the hours. */

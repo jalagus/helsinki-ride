@@ -1,4 +1,6 @@
 // Owns the 3D scene and the ride. The interface talks to it through methods and `snapshot()`.
+import { sportsMats } from '../world/mats';
+import { railLines } from '../world/steps';
 import * as THREE from 'three';
 import { buildBuildings, facadeMaterial } from '../world/buildings';
 import { fetchAhead, type MapData } from '../world/data';
@@ -157,13 +159,13 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.terrain = new Terrain(data);
     const stones = scatterBoulders(data.world, this.terrain);
-    this.obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...(hand.lines ?? []), ...carLines(data.world)] }, [...stones, ...(hand.solid ?? [])], this.terrain.bores, this.terrain.perch, this.terrain.rails());
+    this.obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...(hand.lines ?? []), ...(hand.rails?.(this.terrain) ?? []), ...railLines(this.terrain.laid), ...carLines(data.world)] }, [...stones, ...(hand.solid ?? [])], this.terrain.bores, this.terrain.perch, this.terrain.rails());
     yield ['sky', 0];
     this.sky = new Sky(this.scene, this.renderer);
     const noise = noiseTexture();
     this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), this.sky.dir);
     const land = new THREE.Group();
-    this.around = new GroundMap(land, [...this.terrain.deckCovers(), ...(hand.covers?.(data.world, this.terrain) ?? [])]); this.tracks = new Tracks(this.terrain);
+    this.around = new GroundMap(land, [...this.terrain.deckCovers(), ...this.terrain.stepCovers(), ...(hand.covers?.(data.world, this.terrain) ?? [])]); this.tracks = new Tracks(this.terrain);
     const ground = groundMaterial(noise, this.surfaces, this.around.uniforms, this.tracks.uniforms);
     this.facade = facadeMaterial(noise, this.surfaces);
     this.waves = new Waves(shelter(data.surface, data.world.half, WATER));
@@ -182,6 +184,7 @@ export class Game {
     this.plants = new Plants(data.world, this.terrain, this.renderer, this.surfaces);
     this.boulders = new Boulders(stones, this.terrain, ground);
     this.scenes = (hand.scenes ?? []).map((make) => make({ world: data.world, terrain: this.terrain, facade: this.facade, ground, time: this.plants.time }));
+    const mats = sportsMats(data.world, this.terrain, hand.floods); if (mats) this.scenes.push(mats);
     this.grass = new Grass(data, this.terrain, this.around.uniforms, noise);
     for (let from = performance.now(); ; ) {
       const done = tiles.done(); yield ['ground', done]; if (done === 1) break;

@@ -40,7 +40,7 @@ describe('retaining walls', () => {
   it('are drawn where wheels and feet find them', () => {
     let on = 0;
     for (const mesh of draw(508, -375)) { const p = mesh.geometry.attributes.position, k = mesh.geometry.attributes.aClass; if (mesh.geometry.index == null) continue; for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), z = p.getZ(i), c = terrain.cut(x, z); if (!c || Math.abs(besides(c, x, z)) < 0.02 || k.getX(i) === 1 || k.getX(i) === 16 || terrain.level(x, z)) continue;
+      const x = p.getX(i), z = p.getZ(i), c = terrain.cut(x, z); if (!c || Math.abs(besides(c, x, z)) < 0.02 || k.getX(i) === 1 || k.getX(i) === 16 || terrain.level(x, z) || terrain.stepped(x, z)) continue;
       expect(Math.abs(p.getY(i) - terrain.ground(x, z))).toBeLessThan(0.12); on++;
     } }
     expect(on).toBeGreaterThan(100);

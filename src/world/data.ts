@@ -35,7 +35,7 @@ export interface Bridge {
 }
 /** Outdoor stairs: middle of the foot and of the top as [x, z, height], width, number of steps. */
 export interface Stairs { a: [number, number, number]; b: [number, number, number]; w: number; n: number }
-export interface Floor { o: [number, number][]; y: number; holes: [number, number, number][] }
+export interface Floor { o: [number, number][]; y: number; holes: [number, number, number][]; /** Stands on posts: the ground beneath keeps its own shape. */ up?: 1 }
 /**
  * A straight passage below an embankment: middle of the floor at both mouths as [x, z, height], clear width, height of the ceiling,
  * floor surfaces as [class, from, to] across it, and heights of the ground above by node of the 1 m grid.
@@ -56,7 +56,7 @@ export interface World {
   /** Outlines within which streets have no kerbs. */
   flush?: [number, number][][];
   /** Playgrounds, courts and gyms: kind, middle, turn that points +z along the longer side, both sides in metres, and the outline. */
-  yards?: { k: string; x: number; z: number; a: number; l: number; w: number; o: [number, number][] }[];
+  yards?: { k: string; x: number; z: number; a: number; l: number; w: number; o: [number, number][]; /** The outline is that of the playing lines. */ m?: 1 }[];
   stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
   places: { n: string; x: number; z: number; k: string }[];
   /** Parked cars: place, heading, and a number from 0 to 999 that decides make and colour. */
@@ -69,6 +69,10 @@ export interface World {
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };
   stairs?: Stairs[];
+  /** Other outdoor steps, as lines: width, what they are made of, how many there are if known, and whether they have a rail (see `steps.ts`). */
+  steps?: { p: [number, number][]; w: number; m: 'wood' | 'stone' | 'concrete'; n?: number; r?: 1 }[];
+  /** Outlines of artificial turf, and the white lines of tracks and football fields (see `mats.ts`). */
+  turf?: [number, number][][]; lines?: [number, number][][];
   /** Boarded terraces: outline, height, and round openings for trunks as [x, z, radius]. */
   floors?: Floor[];
   under?: Underpass[];

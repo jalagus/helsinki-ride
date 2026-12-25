@@ -36,12 +36,14 @@ def collect(areas):
         if not k or "playground" in t or g.is_empty or t.get("indoor") == "yes" or t.get("location") == "underground":
             continue
         g = max(getattr(g, "geoms", [g]), key=lambda q: q.area)
+        if field := t.get("name") in (sights.PLAYED if hasattr(sights, "PLAYED") else {}):
+            g = Polygon(sights.PLAYED[t["name"]])
         if g.area < 12 or not box(-HALF + 5, -HALF + 5, HALF - 5, HALF - 5).contains(g) or any(g.intersection(own).area > 0.4 * g.area for own in sights.OWN_YARDS):
             continue
-        found.append((k, g))
+        found.append((k, g, field))
     found.sort(key=lambda f: f[1].area)
     out, kept = [], []
-    for k, g in found:
+    for k, g, field in found:
         if any(j == k and g.intersection(q).area > 0.5 * q.area for j, q in kept):  # drawn twice, or a whole park round its parts
             continue
         kept.append((k, g))
@@ -49,7 +51,7 @@ def collect(areas):
         sides = [(math.dist(c[i], c[i + 1]), c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]) for i in (0, 1)]
         (long, dx, dz), (short, *_) = max(sides), min(sides)
         m = Polygon(c).centroid
-        out.append({"k": k, "x": round(m.x, 2), "z": round(m.y, 2), "a": round(math.atan2(dx, dz), 3), "l": round(long, 1), "w": round(short, 1), "o": [[round(x, 1), round(z, 1)] for x, z in g.simplify(0.2).exterior.coords[:-1]]})
+        out.append({"k": k, "x": round(m.x, 2), "z": round(m.y, 2), "a": round(math.atan2(dx, dz), 3), "l": round(long, 1), "w": round(short, 1), "o": [[round(x, 1), round(z, 1)] for x, z in g.simplify(0.2).exterior.coords[:-1]], **({"m": 1} if field else {})})
     return out
 
 

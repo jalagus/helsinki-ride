@@ -5,7 +5,7 @@ import { tileMeshes } from './ground';
 import { TOWER } from './perch';
 import type { Terrain } from './terrain';
 
-export type GroundData = Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'mesh'> & { world: Pick<MapData['world'], 'area' | 'half' | 'grid' | 'tile' | 'tiles' | 'bridges' | 'edges' | 'upper' | 'stairs' | 'under' | 'flush' | 'buildings'> };
+export type GroundData = Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'mesh'> & { world: Pick<MapData['world'], 'area' | 'half' | 'grid' | 'tile' | 'tiles' | 'bridges' | 'edges' | 'upper' | 'stairs' | 'steps' | 'under' | 'flush' | 'buildings'> };
 export interface GroundJob { data: GroundData; from: number; step: number }
 /** One mesh as numbers: attributes as [name, values, how many per point, whole numbers that stand for 0 to 1]. */
 export interface Packed { at: [string, THREE.TypedArray, number, boolean][]; index: THREE.TypedArray | null; cast: boolean; receive: boolean }
@@ -33,7 +33,7 @@ export class GroundAhead {
     // Only what the ground needs.
     const lean: GroundData = {
       heights: data.heights, size: data.size, surface: data.surface, fine: data.fine, rough: data.rough, cuts: data.cuts, mesh: data.mesh,
-      world: { area: w.area, half: w.half, grid: w.grid, tile: w.tile, tiles: w.tiles, bridges: w.bridges, edges: w.edges, upper: w.upper, stairs: w.stairs, under: w.under, flush: w.flush, buildings: w.buildings.filter((b) => b.n === TOWER) },
+      world: { area: w.area, half: w.half, grid: w.grid, tile: w.tile, tiles: w.tiles, bridges: w.bridges, edges: w.edges, upper: w.upper, stairs: w.stairs, steps: w.steps, under: w.under, flush: w.flush, buildings: w.buildings.filter((b) => b.n === TOWER) },
     };
     const step = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2) - 1));
     const fail = (why: unknown) => { if (this.alone) return; console.warn('Making the ground on the page instead:', why); this.alone = true; this.dismiss(); };

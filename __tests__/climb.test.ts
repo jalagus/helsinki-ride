@@ -3,7 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 import { Walker } from '../src/game/walker';
-import { FIRST } from '../src/world/church';
+import { COUNT, FIRST } from '../src/world/church';
 import { parseMap } from '../src/world/data';
 import { Obstacles } from '../src/world/obstacles';
 import { HIGH, LOWER, Perch, TOP, UPPER } from '../src/world/perch';
@@ -41,7 +41,7 @@ describe('the bird tower', () => {
 
 describe('the stairs of the church', () => {
   it('lie on the ground, in flights that can be walked', () => {
-    const all = terrain.flights.slice(FIRST);
+    const all = terrain.flights.slice(FIRST, FIRST + COUNT);
     expect(all.reduce((s, f) => s + f.n, 0)).toBeGreaterThan(80);
     for (const { a, b, w } of all) for (const k of [0.12, 0.5, 0.88]) for (const o of [-0.4, 0, 0.4]) {
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]), x = a[0] + (b[0] - a[0]) * k - ((b[1] - a[1]) / l) * w * o, z = a[1] + (b[1] - a[1]) * k + ((b[0] - a[0]) / l) * w * o;

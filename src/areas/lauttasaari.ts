@@ -4,6 +4,7 @@ import { bellTower } from '../world/church';
 import { Garden } from '../world/flowers';
 import { beachThings } from '../world/kasinonranta';
 import { LINES, Monuments, SOLID } from '../world/monuments';
+import { exerciseStairs, FLOODS, pyrkkaGlow, pyrkkaThings, stairLines } from '../world/pyrkka';
 import { Bridges } from '../world/north/bridges';
 import { panelLines } from '../world/north/spans';
 import type { Loop } from '../world/sailing';
@@ -92,8 +93,8 @@ export const LAUTTASAARI: Area = {
   picture: { eye: { x: -560, y: 1010, z: 2060 }, aim: { x: 250, y: 0, z: -330 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
-    things: () => [...beachThings(), ...cafeThings()], glow: cafeGlow, bells: [-544, -170.5], lines: [...LINES, ...panelLines('lauttasaari')], solid: SOLID, loops: LOOPS, swans: SWAN_HOMES, patches: PATCHES,
+    things: () => [...beachThings(), ...cafeThings(), ...pyrkkaThings()], glow: (t) => [...cafeGlow(t), ...pyrkkaGlow(t)], rails: stairLines, floods: FLOODS, bells: [-544, -170.5], lines: [...LINES, ...panelLines('lauttasaari')], solid: SOLID, loops: LOOPS, swans: SWAN_HOMES, patches: PATCHES,
     build: [{ at: [-543.95, -170.55], make: bellTower }], chimneys: [[1320, -785, '#8a5d4b'], [212, 364, '#9c6a52']], // both of brown brick
-    scenes: [({ terrain, facade, ground }) => new Monuments(terrain, facade, ground), ({ terrain, ground, time }) => new Garden(terrain, ground, time), (site) => new Bridges(site)],
+    scenes: [({ terrain, facade, ground }) => new Monuments(terrain, facade, ground), ({ terrain, ground, time }) => new Garden(terrain, ground, time), (site) => new Bridges(site), exerciseStairs],
   },
 };

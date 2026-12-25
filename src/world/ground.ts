@@ -128,7 +128,7 @@ function wallFaces(terrain: Terrain, x0: number, z0: number, tile: number): Buil
       const coping = KERB;
       // A wall of natural stone stands before this one (north/stonework.ts); where it has ended, a bank of earth is left.
       out.quad([a.x, top(a), a.z], [b.x, top(b), b.z], [b.x, foot(b), b.z], [a.x, foot(a), a.z], face, !c.stone ? PAVER : Math.max(Math.abs(tall(a)), Math.abs(tall(b))) < 0.35 ? FOREST : STONE);
-      if (c.mapped || c.stone) continue;
+      if (c.mapped || c.stone || terrain.stepped(mx, mz)) continue;
       // A coping, 25 cm wide, that comes up out of the ground where the wall gets high enough to need one.
       const rise = (v: typeof a) => top(v) - 0.05 + 0.17 * Math.min(1, Math.max(0, (Math.abs(tall(v)) - 0.2) / 0.3)), at = (v: typeof a, o: number, h: number) => [v.x + v.m[0] * high * o, h, v.z + v.m[1] * high * o], ra = rise(a), rb = rise(b);
       out.quad(at(a, -0.05, ra), at(b, -0.05, rb), at(b, 0.22, rb), at(a, 0.22, ra), [0, 1, 0], coping);
