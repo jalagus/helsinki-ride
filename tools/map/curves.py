@@ -8,6 +8,7 @@ from collections import defaultdict
 
 import numpy as np
 import shapely
+from scipy import ndimage
 from shapely.geometry import LineString, Polygon
 
 MOST = 1.3  # metres a rounded line may leave the drawn one
@@ -152,3 +153,25 @@ def ease_outline(g, radius, keep_out):
         q = np.array([p for p in shapely.get_parts(a.difference(b)) if p.geom_type == "Polygon" and 0.015 < p.area < 40])
         return list(q[~shapely.intersects(keep_out, q)]) if len(q) else []
     return pieces(eased, g), pieces(g, eased)
+
+
+def soft_shore(sea, sand, sigma=6.0):
+    """The sea with its outline drawn as waves leave it where it meets sand: one long curve, without the corners of the drawing. Elsewhere it stays as it was."""
+    shapely.prepare(sand)
+
+    def ring(r):
+        p = np.array(r.coords)[:-1]
+        if len(p) < 3 or not shapely.dwithin(sand, r, 1.5):
+            return r
+        q = shapely.get_coordinates(shapely.line_interpolate_point(r, np.arange(0, r.length, 1.0)))
+        on = shapely.dwithin(sand, shapely.points(q), 1.5).astype(float)
+        # Short gaps, as at a brook or a boulder, belong to the beach; its ends run into the shore beside it.
+        on = ndimage.binary_closing(np.r_[on, on, on] > 0, iterations=6)[len(on):2 * len(on)]
+        long = ndimage.binary_opening(np.r_[on, on, on], iterations=5)[len(on):2 * len(on)]
+        if not long.any():
+            return r
+        way = ndimage.gaussian_filter1d(ndimage.binary_erosion(np.r_[long, long, long], iterations=4)[len(on):2 * len(on)].astype(float), 2.5, mode="wrap")[:, None]
+        return q + (ndimage.gaussian_filter1d(q, sigma, axis=0, mode="wrap") - q) * way if way.max() > 0.05 else r
+
+    out = [shapely.make_valid(Polygon(ring(p.exterior), [ring(h) for h in p.interiors])) for p in shapely.get_parts(sea) if p.geom_type == "Polygon"]
+    return shapely.union_all(out).simplify(0.02)

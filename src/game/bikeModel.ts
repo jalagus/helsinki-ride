@@ -8,7 +8,7 @@ import { Pedestrian } from './pedestrian';
 import { Body, face, leg, OVER, posture, CRANK, CRANK_LEN, type Part } from './body';
 import { CREASE_GLSL, FACE_GLSL, hairField, hairMaterial, locks, NOISE_GLSL, SOFT_SKIN } from './head';
 import { laid } from './person';
-import { melt, rod, sculpt, type Vec } from './sculpt';
+import { ball, carve, melt, rod, sculpt, type Field, type Vec } from './sculpt';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -69,12 +69,12 @@ export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
           ${part === 'jersey' ? `
           // Dark side panels, a pale chest band with a thin stripe, and a zip line down the back seam.
           float along = (q.y - 1.085) * 0.73 + (q.z + 0.195) * 0.68;
-          float torso = step(1.0, q.y);
+          float torso = step(1.0, q.y), e = 0.7 * fwidth(along);
           float sides = smoothstep(0.128, 0.131, abs(q.x) + 0.04 * sin(along * 9.0)) * step(abs(q.x), 0.24);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, sides * torso * (1.0 - smoothstep(0.30, 0.31, along)));
-          float band = step(0.205, along) * step(along, 0.262) * torso, line = step(0.272, along) * step(along, 0.279) * torso;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, sides * torso * smoothstep(0.206 + e, 0.206 - e, along));
+          float band = smoothstep(0.205 - e, 0.205 + e, along) * smoothstep(0.262 + e, 0.262 - e, along) * torso, line = smoothstep(0.272 - e, 0.272 + e, along) * smoothstep(0.279 + e, 0.279 - e, along) * torso;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82), max(band, line) * step(abs(q.x), 0.24));
-          float hem = step(along, 0.016) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);
+          float hem = step(along, 0.004) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);
           float up = (q.y - 1.448) * 0.892 + (q.z - 0.180) * 0.452, ahead = (q.z + 0.195) * 0.73 - (q.y - 1.085) * 0.68, neck = step(0.0, up) * step(abs(q.x), 0.085);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, neck);
           float open_ = step(0.05, ahead) * torso * near; diffuseColor.rgb *= 1.0 - open_ * (0.55 * smoothstep(0.0045, 0.0030, abs(q.x)) + 0.35 * smoothstep(0.0016, 0.0, abs(abs(q.x) - 0.0085)));
@@ -89,7 +89,7 @@ export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
 
 /** Skin of face, arms and legs, painted by its place on the body. */
 function skinMaterial(who: Rides) {
-  const m = new THREE.MeshPhysicalMaterial({ color: who.skin ?? '#c0906f', roughness: 0.56, sheen: 0.12, sheenRoughness: 0.6, sheenColor: new THREE.Color('#ffc4a8') }), hair = { value: new THREE.Color(who.hair ?? '#2a1c12') }, beard = { value: who.beard ?? 0.35 };
+  const m = new THREE.MeshPhysicalMaterial({ color: who.skin ?? '#c29c8a', roughness: 0.56, sheen: 0.12, sheenRoughness: 0.6, sheenColor: new THREE.Color('#ffc4a8') }), hair = { value: new THREE.Color(who.hair ?? '#3a281b') }, beard = { value: who.beard ?? 0.45 };
   m.onBeforeCompile = (s) => {
     s.uniforms.uHair = hair; s.uniforms.uBeard = beard;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
@@ -112,38 +112,19 @@ function skinMaterial(who: Rides) {
   m.customProgramCacheKey = () => 'rider-skin'; return m;
 }
 
-/** Ribs running front to back over the head, open between them. */
-function helmetShell() {
-  const parts: THREE.BufferGeometry[] = [], at = (a: number, b: number, k: number) => {
-    // a: across, -1 to 1; b: front to back, 0 to 1.
-    const t = (b - 0.5) * Math.PI * 1.02, u = a * Math.PI * 0.5;
-    return V(Math.sin(u) * Math.cos(t * 0.55) * (0.099 + k), 1.612 + Math.cos(u) * Math.cos(t) * (0.112 + k) + 0.012 * Math.sin(-t), 0.222 + Math.sin(-t) * Math.cos(u * 0.72) * (0.142 + k));
-  };
-  const strip = (a0: number, a1: number, b0: number, b1: number) => {
-    const n = 22, m = 5, pos: number[] = [], idx: number[] = [];
-    for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
-      const e = Math.sin((j / m) * Math.PI) ** 0.5, f = Math.sin(Math.min(1, Math.max(0, i / n)) * Math.PI) ** 0.35, p = at(a0 + ((a1 - a0) * j) / m, b0 + ((b1 - b0) * i) / n, 0.004 + 0.009 * e * f - 0.012 * (1 - e * f));
-      pos.push(p.x, p.y, p.z);
-      if (i && j) { const q = i * (m + 1) + j, o = q - m - 1; idx.push(o - 1, o, q, o - 1, q, q - 1); }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-    parts.push(g);
-  };
-  for (const [a0, a1] of [[-0.10, 0.10], [0.17, 0.37], [-0.37, -0.17], [0.45, 0.66], [-0.66, -0.45]]) strip(a0, a1, 0.04, 0.97);
-  // Rim around the head and two bridges across the vents.
-  for (const s of [-1, 1]) strip(s * 0.72, s * 1.03, 0.02, 0.98);
-  for (const b of [0.02, 0.40, 0.70, 0.93]) strip(-0.72, 0.72, b, b + 0.055);
-  const g = mergeGeometries(parts)!;
-  // Strips face both ways depending on their direction; point every normal outwards.
-  const p = g.attributes.position, n = g.attributes.normal, index = g.index!;
-  for (let i = 0; i < p.count; i++) if (n.getX(i) * p.getX(i) + n.getY(i) * (p.getY(i) - 1.58) + n.getZ(i) * (p.getZ(i) - 0.222) < 0) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
-  for (let i = 0; i < index.count; i += 3) {
-    const [a, b, c] = [0, 1, 2].map((k) => V(p.getX(index.getX(i + k)), p.getY(index.getX(i + k)), p.getZ(index.getX(i + k))));
-    if (b.clone().sub(a).cross(c.clone().sub(a)).dot(a.clone().sub(V(0, 1.58, 0.222))) < 0) { const q = index.getX(i + 1); index.setX(i + 1, index.getX(i + 2)); index.setX(i + 2, q); }
-  }
-  return g;
-}
+/** A road helmet in one piece: a smooth shell, higher over the ears, cut through by long vents that run from the brow to the back. */
+const helmet: Field = (x, y, z) => {
+  const X = Math.abs(x), v = z - 0.216, w = v < 0 ? 0.150 : 0.142; let d = ball(x, y, z, [0, 1.612, 0.216], [0.1015, 0.1200, w]);
+  if (d > 0.02) return d;
+  const u = Math.atan2(X, y - 1.590), f = Math.atan2(v, Math.sqrt(x * x + (y - 1.590) ** 2)), R = 0.115;
+  // Five lanes of vents: short ones over the brow, long ones on top, open ends behind.
+  const slot = (lane: number, from: number, to: number, r: number) => { const m = (from + to) / 2, l = (to - from) / 2, a = (u - lane * (1 - 0.10 * f)) * R * Math.cos(f * 0.75), b = Math.max(0, Math.abs(f - m) - l) * R; return Math.sqrt(a * a + b * b) - r * (0.72 + 0.28 * Math.cos((f - m) / l)); };
+  const vents = Math.min(slot(0, 0.52, 0.86, 0.0105), slot(0, -0.92, 0.22, 0.0095), slot(0.46, 0.56, 0.84, 0.0100), slot(0.46, -0.88, 0.30, 0.0100), slot(0.92, 0.38, 0.72, 0.0090), slot(0.92, -0.80, 0.08, 0.0095));
+  d = carve(d, vents, 0.006);
+  d -= 0.0022 * Math.exp(-(((u - 1.42) / 0.035) ** 2)); // a crease in the shell above the rim
+  const edge = 1.6330 + 0.10 * v + 0.22 * Math.max(0, v - 0.08) ** 2 * 10 - 0.45 * Math.max(0, -v - 0.06) ** 2 * 10 + 0.010 * Math.exp(-(((v + 0.005) / 0.035) ** 2));
+  return -melt(-d, y - edge, 0.006);
+};
 
 /** One wrapped lens cut out for the nose, and the frame that holds it. */
 function glasses() {
@@ -181,7 +162,7 @@ export class BikeModel {
   private rider: THREE.Object3D[] = [];
   private light: THREE.Mesh;
   private stand: THREE.Mesh;
-  private hood: THREE.BufferGeometry; readonly straps: THREE.BufferGeometry;
+  private shell: THREE.BufferGeometry; private hood: THREE.BufferGeometry; readonly straps: THREE.BufferGeometry;
   private clock = 0;
   // Eased, so that the body never jumps when the numbers do.
   private effort = 0;
@@ -195,10 +176,10 @@ export class BikeModel {
   constructor(like?: BikeModel, coarse = 1, who: Rides = {}) {
     const mat = (color: string, roughness = 0.6, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
     const paint = new THREE.MeshPhysicalMaterial({ color: who.bike ?? '#15181e', roughness: 0.38, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 });
-    const shell = new THREE.MeshPhysicalMaterial({ color: who.helmet ?? '#f0f0ec', roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.12 });
+    const shell = new THREE.MeshPhysicalMaterial({ color: who.helmet ?? '#f0f0ec', roughness: 0.34, clearcoat: 0.6, clearcoatRoughness: 0.16 });
     const steel = mat('#4c5054', 0.34, 0.9), black2 = mat('#1d1f23', 0.36, 0.55), rubber = mat('#1b1c1e', 0.88), alloy = mat('#b4b8bc', 0.26, 0.95), carbon = mat('#1a1c20', 0.42, 0.2), black = cloth('#17191d', 'bib'), white = mat('#e9e9e6', 0.38), dark = mat('#101114', 0.25, 0.3), tape = cloth('#1c1e22', 'tape');
     const skin = skinMaterial(who);
-    const shoes = new THREE.MeshPhysicalMaterial({ color: '#1b1d22', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 });
+    const shoes = new THREE.MeshPhysicalMaterial({ color: '#dcdcd8', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 });
     const add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => {
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = mesh.receiveShadow = true;
@@ -285,15 +266,15 @@ export class BikeModel {
     // Head gear moves with the head; positions are the body's own.
     this.body.wear(this.upper);
     // Hair that shows below the helmet.
-    const style = who.tail ? 'tail' : 'crop', cut = hairField(style, true), hairs = [sculpt((x, y, z) => Math.max(cut(x, y, z), y - 1.625), [-0.11, who.tail ? 1.40 : 1.49, 0.02], [0.11, 1.65, 0.33], 0.0052 * coarse)], own = hairMaterial(who.hair ?? '#2a1c12');
-    if (coarse === 1) { const l = locks(style, cut, 500, `rider ${style}`), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(l.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(l.nor, 3)); hairs.push(g.setIndex(new THREE.BufferAttribute(l.idx, 1))); }
+    const style = who.tail ? 'tail' : 'crop', cut = hairField(style, true), hairs = [sculpt((x, y, z) => Math.max(cut(x, y, z), y - 1.625), [-0.11, who.tail ? 1.40 : 1.49, 0.02], [0.11, 1.65, 0.33], 0.0052 * coarse)], own = hairMaterial(who.hair ?? '#3a281b');
+    if (coarse === 1) { const l = locks(style, cut, 2600, `rider ${style}`), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(l.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(l.nor, 3)); hairs.push(g.setIndex(new THREE.BufferAttribute(l.idx, 1))); }
     for (const g of hairs) add(g, own, this.upper);
     const [glass, rim_] = glasses();
     add(glass, new THREE.MeshPhysicalMaterial({ color: '#3a2a22', roughness: 0.06, metalness: 0.85, clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 1, iridescenceIOR: 1.9, iridescenceThicknessMaximum: 420, side: THREE.DoubleSide }), this.upper);
     add(rim_, dark, this.upper);
     // Helmet: a shell with real vents between its ribs.
-    add(helmetShell(), shell, this.upper);
-    add(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.47).scale(0.089, 0.098, 0.121).rotateX(-0.17).translate(0, 1.614, 0.222), dark, this.upper);
+    this.shell = like?.shell ?? sculpt(helmet, [-0.112, 1.58, 0.055], [0.112, 1.745, 0.370], 0.0040 * coarse); add(this.shell, shell, this.upper);
+    add(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.47).scale(0.0885, 0.1045, 0.1205).rotateX(-0.17).translate(0, 1.614, 0.222), dark, this.upper);
     // The lamp sits on the brow of the helmet: a small case on a mount, with a lens in front.
     if (!like) {
       const lamp = new THREE.Group(), glow = this.lampGlow = new THREE.MeshStandardMaterial({ color: '#dfe3e6', roughness: 0.15, emissive: '#fff1d6', emissiveIntensity: 0 });
@@ -303,7 +284,7 @@ export class BikeModel {
     }
     // Straps run down the face in front of and behind the ear, and meet under the chin.
     const strap = (p: Vec[]) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(laid(p, face, 0.0016).map((q) => V(...q)), false, 'centripetal'), 26, 0.0021, 5);
-    this.straps = like?.straps ?? mergeGeometries([-1, 1].flatMap((e) => [strap([[e * 0.082, 1.612, 0.264], [e * 0.078, 1.575, 0.252], [e * 0.072, 1.535, 0.246]]), strap([[e * 0.082, 1.612, 0.190], [e * 0.078, 1.565, 0.205], [e * 0.072, 1.535, 0.246]]), strap([[e * 0.072, 1.535, 0.246], [e * 0.050, 1.505, 0.256], [e * 0.022, 1.490, 0.266], [0, 1.488, 0.268]])]))!;
+    this.straps = like?.straps ?? mergeGeometries([-1, 1].flatMap((e) => [strap([[e * 0.082, 1.612, 0.264], [e * 0.078, 1.575, 0.252], [e * 0.073, 1.522, 0.246]]), strap([[e * 0.082, 1.612, 0.190], [e * 0.078, 1.565, 0.205], [e * 0.073, 1.522, 0.246]]), strap([[e * 0.073, 1.522, 0.246], [e * 0.052, 1.487, 0.256], [e * 0.022, 1.468, 0.266], [0, 1.465, 0.268]])]))!;
     add(this.straps, dark, this.upper);
     this.rider = this.tilt.children.slice(before);
   }

@@ -28,6 +28,7 @@ export interface Bridge {
 }
 /** Outdoor stairs: middle of the foot and of the top as [x, z, height], width, number of steps. */
 export interface Stairs { a: [number, number, number]; b: [number, number, number]; w: number; n: number }
+export interface Floor { o: [number, number][]; y: number; holes: [number, number, number][] }
 /**
  * A straight passage below an embankment: middle of the floor at both mouths as [x, z, height], clear width, height of the ceiling,
  * floor surfaces as [class, from, to] across it, and heights of the ground above by node of the 1 m grid.
@@ -56,6 +57,8 @@ export interface World {
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };
   stairs?: Stairs[];
+  /** Boarded terraces: outline, height, and round openings for trunks as [x, z, radius]. */
+  floors?: Floor[];
   under?: Underpass[];
   /** Low walls and drops that stop people, as lines. */
   block?: [number, number][][];

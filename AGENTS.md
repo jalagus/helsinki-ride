@@ -112,6 +112,9 @@ Run lint, typecheck and tests before declaring any task done.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
   `walker.ts` is the player on foot (E gets off the bike), `pedestrian.ts` their body and gait; the head is left out of the picture but casts a shadow.
   `body.ts` sculpts the rider from distance functions (`sculpt.ts`) and bends it with bones; `posture()` there decides how hips, back and head move, `armOf()` and `leg()` keep hands and feet in place.
+- `anatomy.ts` holds the bare body as measured outlines (`LEG`, `ARM`, `MAN`, `SHOE`: distance from the bones to each side, by height). Skin and tight clothes on foot and the limbs on the bike (`bentLeg`, `bentArm`) come from it: change a shape there,
+  never by adding balls on top, and keep the seams (`melt`) narrow where two surfaces coincide, or hips and joints swell. `drawn()` in `head.ts` stretches the face below the eyes; the paint does the same.
+  Judge people in pictures at least 500 px wide each, from behind, the front and the side, on foot and on the bike, and through 12 moments of a stride.
 - People on foot (walkers and the rider off the bike): `head.ts` has the face and hair, shared with the rider; `person.ts` the clothes, bones and the one material that paints a whole person by the number in `aPart`;
   `passers.ts` who they are; `pedestrian.ts` the gait. `Pedestrian.distance()` swaps in a coarse mesh beyond 22 m. Three workers (`riders`, `people`, `tops`) sculpt them: the counts in `shapes.worker.ts` must match `COUNT` in `life.ts`.
 - `railings()` in `terrain.ts` both draws and blocks the rails of bridges: change it there only. On a deck pass `aloft` to `Obstacles.push()`. `Terrain.below()` is the height at which ground is drawn under bridges; `deckHeight()` takes the road's height just outside each end.
@@ -145,7 +148,12 @@ Run lint, typecheck and tests before declaring any task done.
 - `docs/modelling-an-area.md` is the process for making a place look right, with a table of rules. Follow it for any new place, and add a rule there whenever a fix could apply elsewhere: first look for the other cases, then fix them all in the build.
   `tools/map/empty.py` lists mapped places where nothing stands, `aerial.py` saves the city's photo with a grid in game metres, `tools/look.mjs` takes pictures of the running game.
 - `yards.py` lists playgrounds, courts and gyms (`world.yards`), `yards.ts` furnishes them by kind. `kasinonranta.ts` has the beach by hand (ship, gym, nets); `OWN_YARDS` and `OWN_FENCES` in `sights.py` keep the rules away from it.
+- Sandy shores: `soft_shore()` in `curves.py` rounds the outline, `beach_slope()` in `build.py` lays the sand at 1 in 12 from the shoreline itself, and `buildShore` must not add a step there (`beach.test.ts`). In `post.ts` `surfAt()` is the run of the waves
+  up the sand at any moment; the wet film is where it was up to 3 s before.
+- `cafe.ts` and `tools/map/cafe.py` hold the café at Kasinonranta (after the owner's photo): outline, terrace, openings for trunks, trees and furniture must match. `world.floors` are boarded terraces: `Terrain.ground()` includes them, the ground mesh lies below.
 - `boatKit.ts` has the pieces of boats, `motorboats.ts` those with engines (also moored: `moored`, and `fine` false from afar), `sailing.ts` the ones under sail and the routes. `boats()` in `props.ts` fills the piers: big yachts first, then a berth for each boat's size.
+- Hips and shoulders turn against each other in `walk()`, each shoulder slides with its arm (`slide`) and the head bobs 3-5 cm; `Pedestrian.bob` passes part of that to the player's eyes in `Game.place`.
+- `islandArt.ts` works out the lamplight of the loading picture (`lamplight()`): pools cut by walls, lit walls, and whatever stands nearer hides what is behind. The layer is a gain (`color-dodge` in `styles.css`), never paint over the picture; no glows round shores or streets.
 - The walk in `pedestrian.ts` swings the leg by measured angles (`SWING`: thigh, knee, sole); the run keeps its own curves and `run` blends them. The jersey is drawn twice, in `bikeModel.ts` and as `kit` in `person.ts`: change both.
 - The logo is `public/favicon.svg`, used for the tab, the main menu and the README.
 - `src/ui/`: menus, HUD, map and bike screens. `App.tsx` maps keys and pad.

@@ -6,6 +6,7 @@ import { bar, post } from './ground';
 import { fences, hang } from './hung';
 import { cruiser, grand, rib, skiff } from './motorboats';
 import { plant } from './obstacles';
+import { cafeThings } from './cafe';
 import { beachThings } from './kasinonranta';
 import { playthings } from './playground';
 import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wood, ZINC } from './propKit';
@@ -198,7 +199,7 @@ export class Props {
     for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
     const solid = [...signs.map((p) => [p.x, p.z, 0.05]), ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
     const patches = playthings(terrain); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
-    const beach = [...beachThings(), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
+    const beach = [...beachThings(), ...cafeThings(), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
     // Bins, benches and shelters stop people too.
     const line = ([x, z, a]: number[], u0: number, v0: number, u1: number, v1: number) => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u0 + s * v0, z - s * u0 + c * v0, x + c * u1 + s * v1, z - s * u1 + c * v1]; };
     for (const [x, z] of world.bins) solid.push([x, z, 0.2]);

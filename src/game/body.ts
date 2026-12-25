@@ -3,7 +3,8 @@
 // hold the bars, and hips, back and head that move with the effort.
 import * as THREE from 'three';
 import { headField, noise, ridge, S } from './head';
-import { ball, carve, melt, rod, sculpt, type Field, type Vec } from './sculpt';
+import { bentArm, bentLeg, soleOf, upperOf } from './anatomy';
+import { ball, melt, rod, sculpt, type Field, type Vec } from './sculpt';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const arr = (v: THREE.Vector3): Vec => [v.x, v.y, v.z];
@@ -47,39 +48,9 @@ const SHOULDER: Vec = [0.172, 1.362, 0.098], GRIP: Vec = [0.212, 0.985, 0.478];
 const HAND = GRIP, ELBOW = arr(joint(V(...SHOULDER), V(...HAND), 0.285, 0.265, V(0.75, -0.45, -0.45)));
 
 // Muscles, on the left side; the right is its mirror image.
-const upperLeg: Field = (x, y, z) => {
-  let d = rod(x, y, z, along(HIP, KNEE, 0.05), along(HIP, KNEE, 0.62), 0.080, 0.064, 1.02);
-  d = melt(d, rod(x, y, z, along(HIP, KNEE, 0.5), along(HIP, KNEE, 0.98), 0.063, 0.045), 0.05);
-  d = melt(d, rod(x, y, z, along(HIP, KNEE, 0.12, off(TF, 0.026)), along(HIP, KNEE, 0.80, off(TF, 0.014)), 0.056, 0.040), 0.04); // quadriceps
-  d = melt(d, rod(x, y, z, along(HIP, KNEE, 0.10, off(TF, -0.030)), along(HIP, KNEE, 0.86, off(TF, -0.016)), 0.054, 0.032), 0.04); // hamstrings
-  d = melt(d, ball(x, y, z, along(HIP, KNEE, 0.84, off(TF, 0.012, -0.026)), [0.026, 0.034, 0.045]), 0.035); // above the knee, inside
-  d = melt(d, ball(x, y, z, along(HIP, KNEE, 0.78, off(TF, 0.014, 0.026)), [0.026, 0.034, 0.055]), 0.035);
-  return d;
-};
-const lowerLeg: Field = (x, y, z) => {
-  let d = ball(x, y, z, along(HIP, KNEE, 1.0, off(TF, 0.004)), [0.040, 0.041, 0.041]);
-  d = melt(d, rod(x, y, z, along(KNEE, ANKLE, 0.02), along(KNEE, ANKLE, 0.45, off(SF, 0.004)), 0.041, 0.036), 0.022);
-  d = melt(d, rod(x, y, z, along(KNEE, ANKLE, 0.45, off(SF, 0.004)), along(KNEE, ANKLE, 1.0), 0.037, 0.028), 0.03);
-  d = melt(d, rod(x, y, z, along(KNEE, ANKLE, 0.13, off(SF, -0.024, -0.016)), along(KNEE, ANKLE, 0.42, off(SF, -0.024, -0.012)), 0.032, 0.027), 0.022); // calf, inner head
-  d = melt(d, rod(x, y, z, along(KNEE, ANKLE, 0.11, off(SF, -0.022, 0.018)), along(KNEE, ANKLE, 0.38, off(SF, -0.024, 0.014)), 0.031, 0.025), 0.022); // and outer head
-  d = melt(d, rod(x, y, z, along(KNEE, ANKLE, 0.45, off(SF, -0.024)), along(KNEE, ANKLE, 0.98, off(SF, -0.020)), 0.020, 0.012), 0.030); // tendon
-  d = melt(d, rod(x, y, z, along(KNEE, ANKLE, 0.10, off(SF, 0.020, 0.012)), along(KNEE, ANKLE, 0.60, off(SF, 0.010, 0.006)), 0.022, 0.018), 0.025); // shin
-  d = melt(d, ball(x, y, z, along(HIP, KNEE, 1.0, off(TF, 0.026)), [0.023, 0.026, 0.026]), 0.026); // kneecap
-  d = melt(d, ball(x, y, z, along(KNEE, ANKLE, 0.98, [0.026, 0, 0]), [0.012, 0.016, 0.014]), 0.014);
-  return melt(d, ball(x, y, z, along(KNEE, ANKLE, 0.96, [-0.026, 0, 0]), [0.012, 0.016, 0.014]), 0.014);
-};
-const arm: Field = (x, y, z) => {
-  let d = ball(x, y, z, SHOULDER, [0.053, 0.057, 0.059]);
-  d = melt(d, rod(x, y, z, along(SHOULDER, ELBOW, 0.1), along(SHOULDER, ELBOW, 1), 0.045, 0.034), 0.04);
-  d = melt(d, rod(x, y, z, along(SHOULDER, ELBOW, 0.30, [0, 0.013, 0.016]), along(SHOULDER, ELBOW, 0.74, [0, 0.010, 0.013]), 0.034, 0.028), 0.03); // biceps
-  d = melt(d, rod(x, y, z, along(SHOULDER, ELBOW, 0.22, [0.008, -0.014, -0.018]), along(SHOULDER, ELBOW, 0.72, [0.004, -0.010, -0.014]), 0.034, 0.024), 0.03); // triceps
-  d = melt(d, ball(x, y, z, ELBOW, [0.029, 0.030, 0.030]), 0.014);
-  d = melt(d, ball(x, y, z, along(SHOULDER, ELBOW, 1.02, [0.012, -0.006, -0.016]), [0.013, 0.014, 0.014]), 0.016); // point of the elbow
-  d = melt(d, rod(x, y, z, along(ELBOW, HAND, 0.06, [0.006, 0.006, 0]), along(ELBOW, HAND, 0.46, [0.002, 0.002, 0]), 0.0300, 0.0305), 0.016);
-  d = melt(d, rod(x, y, z, along(ELBOW, HAND, 0.10, [0.012, 0.009, 0.004]), along(ELBOW, HAND, 0.42, [0.010, 0.010, 0.004]), 0.021, 0.017), 0.022); // muscle over the outside of the forearm
-  d = melt(d, rod(x, y, z, along(ELBOW, HAND, 0.40), along(ELBOW, HAND, 0.90), 0.0305, 0.0225, 1.14), 0.035);
-  return d;
-};
+const upperLeg = bentLeg(HIP, KNEE, true, arr(TF)), shinLeg = bentLeg(KNEE, ANKLE, false, arr(SF));
+const lowerLeg: Field = (x, y, z) => melt(shinLeg(x, y, z), ball(x, y, z, along(HIP, KNEE, 1.0, off(TF, 0.016)), [0.034, 0.036, 0.036]), 0.03);
+const arm = bentArm(SHOULDER, ELBOW, HAND);
 const hand: Field = (x, y, z) => {
   let d = rod(x, y, z, along(ELBOW, HAND, 0.80), along(ELBOW, HAND, 0.98), 0.0235, 0.0225, 1.12);
   d = melt(d, rod(x, y, z, [HAND[0], HAND[1], HAND[2]], [HAND[0] + 0.004, HAND[1] - 0.004, HAND[2] + 0.050], 0.021, 0.022, 1.45), 0.02); // back of the hand
@@ -105,11 +76,10 @@ const trunk: Field = (x, y, z) => {
   d = melt(d, rod(X, y, z, [0.012, 1.10, -0.235], [0.016, 1.32, -0.02], 0.030, 0.034), 0.05); // either side of the spine
   return d;
 };
+/** One broad seat with only a shallow dip in the middle, as tight shorts span it; it runs on into the thighs. */
 const seat: Field = (x, y, z) => {
-  const X = Math.abs(x);
-  let d = rod(x, y, z, [0, 1.00, -0.225], [0, 1.09, -0.170], 0.092, 0.098, 1.42);
-  d = melt(d, ball(X, y, z, [0.074, 0.975, -0.268], [0.074, 0.078, 0.078]), 0.05);
-  return melt(d, ball(X, y, z, [0.095, 1.00, -0.205], [0.066, 0.075, 0.080]), 0.05);
+  const X = Math.abs(x), d = melt(rod(x, y, z, [0, 0.985, -0.238], [0, 1.09, -0.168], 0.086, 0.092, 1.36), ball(X, y, z, [0.062, 0.982, -0.248], [0.066, 0.074, 0.080]), 0.06);
+  return d + 0.006 * Math.exp(-((x / 0.017) ** 2)) * S(1.08, 1.02, y);
 };
 const neck: Field = (x, y, z) => rod(x, y, z, [0, 1.40, 0.150], [0, 1.55, 0.226], 0.060, 0.052);
 
@@ -149,7 +119,7 @@ const jersey: Field = (x, y, z) => {
 };
 const bibs: Field = (x, y, z) => {
   const X = Math.abs(x), t = ((X - HIP[0]) * (KNEE[0] - HIP[0]) + (y - HIP[1]) * (KNEE[1] - HIP[1]) + (z - HIP[2]) * (KNEE[2] - HIP[2])) / (THIGH * THIGH);
-  let d = melt(melt(seat(x, y, z), upperLeg(X, y, z), 0.045), trunk(x, y, z), 0.05) - 0.002;
+  let d = melt(melt(seat(x, y, z), upperLeg(X, y, z), 0.04), trunk(x, y, z), 0.05) - 0.002;
   const crease = Math.exp(-(((t - 0.10) / 0.10) ** 2));
   if (d < 0.02 && d > -0.02) d -= 0.0060 * crease * ridge(noise(t * 13, X * 14 + z * 9, x > 0 ? 3 : 8)) + 0.0022 * ridge(noise(X * 16, t * 7, z * 12 + 5)) * S(0.72, 0.5, t);
   // A raised gripper band at the hem.
@@ -171,16 +141,9 @@ const glove: Field = (x, y, z) => {
 const fingers: Field = (x, y, z) => hand(Math.abs(x), y, z);
 
 /** Shoe in its own space: sole at the bottom, toes towards +z. */
-export const upper: Field = (x, y, z) => {
-  let d = rod(x, y, z, [0, 0.006, -0.066], [0, 0.002, 0.010], 0.033, 0.032, 1.02);
-  d = melt(d, rod(x, y, z, [0.002, 0.000, 0.010], [-0.004, -0.008, 0.112], 0.033, 0.0215, 1.30), 0.03);
-  d = melt(d, rod(x, y, z, [0, 0.050, -0.048], [0, 0.020, 0.046], 0.034, 0.022, 1.02), 0.03);
-  d = carve(d, rod(x, y, z, [0, 0.050, -0.048], [0, 0.110, -0.050], 0.0285, 0.036), 0.004);
-  // Straps cross the instep.
-  const strap = Math.max(0, 1 - Math.abs(Math.abs(z - 0.030 + y * 0.35) - 0.016) * 130) * Math.max(0, Math.min(1, (y - 0.004) * 200));
-  return Math.max(d - 0.0016 * strap, y - 0.066, -0.030 - y);
-};
-export const sole: Field = (x, y, z) => Math.max(upper(x, Math.max(-0.028, Math.min(-0.012, y + 0.012)), z) - 0.0018, y + 0.0275, -0.0375 - 0.02 * Math.max(0, z - 0.06) * 2 - y);
+const shoeUpper = upperOf(true), shoeSole = soleOf(true);
+export const upper: Field = (x, y, z) => shoeUpper(x, y + 0.0385, z + 0.045);
+export const sole: Field = (x, y, z) => shoeSole(x, y + 0.0385, z + 0.045);
 
 export type Limb = ReturnType<typeof leg> & { /** Turn of the sole to lie flat beside a leaning bike, and of the toes outwards. */ roll?: number; yaw?: number };
 /** The left foot on its way to the ground: how far, where to, and the slant of the ground there. */
@@ -218,7 +181,7 @@ function weigh(g: THREE.BufferGeometry, of: Field) {
     if (y < 0.55) { foot = S(0.93, 1.04, s); shin = 1 - foot; thigh = 0; } }
     const fore = top ? 0 : bars ? 1 : S(-0.13, 0.13, low), hand_ = S(0.86, 1.0, low), down = HAND[1] - y;
     const pull = bars && z > HAND[2] + 0.0385 + down * 0.17 ? S(-0.002, 0.014, down) * (down > 0.026 ? S(0, 0.006, x - HAND[0]) : S(0.016, 0.026, x - HAND[0])) : 0;
-    const rest = 1 - thigh - shin - foot - reach, head = S(1.43, 1.525, y + 0.25 * (z - 0.17)) * (1 - S(0.10, 0.14, x)), chest = S(1.0, 1.27, y + 0.3 * (z + 0.1));
+    const rest = 1 - thigh - shin - foot - reach, head = S(1.43, 1.525, y + 0.45 * Math.max(-0.05, z - 0.17)) * (1 - S(0.10, 0.14, x)), chest = S(1.0, 1.27, y + 0.3 * (z + 0.1));
     const list = [[HIPS, rest * (1 - chest) * (1 - head)], [CHEST, rest * chest * (1 - head)], [HEAD, rest * head], [LEGS + right, thigh], [LEGS + 1 + right, shin], [LEGS + 2 + right, foot],
       [ARMS + right, reach * (1 - fore)], [ARMS + 1 + right, reach * fore * (1 - hand_)], [ARMS + 2 + right, reach * fore * hand_ * (1 - pull)], [FINGERS + (right ? 1 : 0), reach * fore * hand_ * pull]].filter((q) => q[1] > 0.001).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = list.reduce((a, q) => a + q[1], 0);
     list.forEach(([b, v], k) => { idx[i * 4 + k] = b; w[i * 4 + k] = v / sum; });
@@ -328,7 +291,7 @@ export class Body {
     };
     add(jersey, [-0.36, 1.03, -0.36], [0.36, 1.50, 0.31], 0.0058, 'jersey');
     add(bibs, [-0.22, KNEE[1] - 0.02, Math.min(-0.38, KNEE[2] - 0.12)], [0.22, 1.18, Math.max(-0.06, KNEE[2] + 0.02)], 0.0062, 'bib');
-    this.face = add(face, [-0.10, 1.42, 0.10], [0.10, 1.72, 0.37], 0.0030, 'skin');
+    this.face = add(face, [-0.10, 1.41, 0.10], [0.10, 1.72, 0.37], 0.0030, 'skin');
     const legLow = Math.min(KNEE[1], ANKLE[1]);
     add(skinLeg, [-0.20, legLow + 0.05, -0.16], [0.20, KNEE[1] + 0.12, KNEE[2] + 0.09], 0.0060, 'skin');
     add(sock, [-0.17, ANKLE[1] - 0.05, ANKLE[2] - 0.07], [0.17, KNEE[1], KNEE[2]], 0.0050, 'sock');
@@ -336,7 +299,7 @@ export class Body {
     add(skinArm, [-e, 0.94, 0.02], [e, 1.40, 0.50], 0.0058, 'skin');
     add(fingers, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'skin');
     add(glove, [-0.29, 0.90, 0.40], [0.29, 1.03, 0.58], 0.0034, 'glove');
-    const up = same?.shapes[this.shapes.length] ?? sculpt(upper, [-0.06, -0.04, -0.12], [0.06, 0.075, 0.15], 0.0034 * coarse), low = same?.shapes[this.shapes.length + 1] ?? sculpt(sole, [-0.06, -0.05, -0.12], [0.06, -0.02, 0.15], 0.0034 * coarse);
+    const up = same?.shapes[this.shapes.length] ?? sculpt(upper, [-0.06, -0.04, -0.12], [0.06, 0.080, 0.18], 0.0034 * coarse), low = same?.shapes[this.shapes.length + 1] ?? sculpt(sole, [-0.06, -0.05, -0.12], [0.06, 0.004, 0.18], 0.0034 * coarse);
     this.shapes.push(up, low);
     for (let i = 0; i < 2; i++) {
       const shoe = new THREE.Group();

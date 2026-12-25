@@ -1,5 +1,6 @@
 // The buildings people know Lauttasaari by, modelled one by one from how they
 // really look, on top of their true outlines from the map.
+import { kasino } from './cafe';
 import { addBuilding, area, box, rectangle, type Mesher } from './buildings';
 import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
@@ -7,7 +8,7 @@ import { lauttis, lauttisSign } from './lauttis';
 import { bjerges } from './bjerges';
 import { bellTower, church } from './church';
 import { airShaft, manor, redVilla, workshop } from './manor';
-import { birdTower, hut, kasino, mutteri, police, salin, sauna, tiirala } from './villas';
+import { birdTower, hut, mutteri, police, salin, sauna, tiirala } from './villas';
 import { bluePeter, exchange, fireStation, library, navy, pajalahti, radiator, scouts, ward, yellowBlock, yhteiskoulu } from './civic';
 import { cableFactory, courthouse } from './ruoholahti';
 import { baseOf, C, cap, ledge, outward, type P2, type Side, sidesOf, sign, walls } from './shapes';

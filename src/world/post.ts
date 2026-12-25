@@ -247,12 +247,13 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
     return textureLod(uLong, a * p * LAID1.z, lod).r + textureLod(uLong, b * p * LAID2.z, lod).r;
   }
   /** Waves that have turned towards the beach and rise before they run up it: height above still water. */
-  float surf(vec2 p, vec2 shore) {
+  float surfAt(vec2 p, vec2 shore, float time) {
     if (shore.x > 16.0 || shore.x < -4.5) return 0.0;
-    float n = textureLod(uNoise, p * 0.013, 0.0).r, m = textureLod(uNoise, p * 0.021 + uTime * 0.006, 0.0).r, s = max(shore.x, -1.0);
-    float c = 0.5 + 0.5 * cos(6.2831853 * (uTime / 3.7 + 1.15 * pow(s + 1.4, 0.72) * 0.42 + 2.6 * n));
+    float n = textureLod(uNoise, p * 0.013, 0.0).r, m = textureLod(uNoise, p * 0.021 + time * 0.006, 0.0).r, s = max(shore.x, -1.0);
+    float c = 0.5 + 0.5 * cos(6.2831853 * (time / 3.7 + 1.15 * pow(s + 1.4, 0.72) * 0.42 + 2.6 * n));
     return (0.012 + 0.078 * smoothstep(60.0, 3000.0, shore.y)) * (0.35 + 1.1 * smoothstep(0.35, 0.65, m)) * (c * c * mix(1.0, c, 0.7) - 0.18) * smoothstep(16.0, 2.5, s) * smoothstep(-4.5, -2.0, shore.x);
   }
+  float surf(vec2 p, vec2 shore) { return surfAt(p, shore, uTime); }
   /** What boats leave behind them: slopes, foam, and how much smaller waves are flattened. */
   vec4 wakes(vec2 p) {
     vec4 sum = vec4(0.0);
@@ -331,7 +332,19 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
     }
 
     // Stone and sand stay dark where the waves have just been.
-    if (!sky && dist < 400.0) { float wet = uEye.y + ray.y * dist; if (wet < 0.3) { vec3 at = uEye + ray * dist; c *= mix(0.66, 1.0, smoothstep(0.05, 0.13, wet + 0.09 * (texture2D(uNoise, at.xz * 0.23).b - 0.5))); } }
+    if (!sky && dist < 400.0) {
+      float wet = uEye.y + ray.y * dist;
+      if (wet < 0.3) {
+        vec3 at = uEye + ray * dist; c *= mix(0.72, 1.0, smoothstep(0.05, 0.17, wet + 0.05 * (texture2D(uNoise, at.xz * 0.23).b - 0.5)));
+        // Where a wave has just drawn back a film of water is left, which mirrors the sky until it has sunk in.
+        if (dist < 120.0 && wet > 0.0) {
+          vec2 land = shoreAt(at.xz); float film = 0.0;
+          for (int k = 0; k < 5; k++) { float ago = float(k) * 0.55; film = max(film, smoothstep(-0.004, 0.012, 0.022 + surfAt(at.xz, land, uTime - ago) - wet) * (1.0 - ago / 2.9)); }
+          film *= smoothstep(120.0, 70.0, dist); float f = 0.02 + 0.98 * pow(1.0 - max(-ray.y, 0.0), 5.0);
+          c = mix(c * (1.0 - 0.22 * film), skyAt(normalize(vec3(ray.x, abs(ray.y) + 0.02, ray.z)), 2.5), film * f * 0.85);
+        }
+      }
+    }
     float hit = ray.y < -0.0002 ? (0.02 - uEye.y) / ray.y : 1e9;
     // How fast the place looked at changes from pixel to pixel; taken on the flat sea, where it is smooth.
     vec2 flat_ = uEye.xz + ray.xz * min(hit, 60000.0), px = dFdx(flat_), py = dFdy(flat_);
@@ -416,8 +429,12 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
         float bold = 0.35 + 0.65 * smoothstep(80.0, 2000.0, shore.y);
         // Only where waves arrive, and only for as long as each lasts: a calm shore has none.
         float fine_ = texture(uNoise, p * 2.7 + uTime * 0.02).g, web = lace * 0.7 + fine_ * 0.3, some = smoothstep(0.44, 0.62, texture(uNoise, p * 0.047 + uTime * 0.004).r) * smoothstep(0.012, 0.05, run + 0.012);
-        foam = max(foam, smoothstep(0.035, 0.004, upright) * smoothstep(0.50, 0.66, web + 0.08 * bold) * bold * some * 0.9);
-        foam = max(foam, smoothstep(0.022, 0.070, run) * smoothstep(4.5, 0.8, shore.x) * smoothstep(0.50, 0.68, web) * 0.65 * bold);
+        foam = max(foam, smoothstep(0.035, 0.004, upright) * smoothstep(0.50, 0.66, web + 0.08 * bold) * bold * some * 0.6);
+        // The front of what runs up is a narrow line of bubbles; behind it the foam is torn into a net that thins out.
+        vec2 w = p + 0.35 * (texture(uNoise, p * 0.21 + uTime * 0.006).rg - 0.5); float n1 = abs(texture(uNoise, w * 0.61).r - 0.5), n2 = abs(texture(uNoise, w * 1.47 + 0.4).g - 0.5), px = clamp(hit * 0.012, 0.0, 1.0);
+        float net = max(smoothstep(0.050 + 0.05 * px, 0.006, n1), 0.75 * smoothstep(0.045 + 0.05 * px, 0.004, n2)) * mix(1.0, 0.6, px), piece = smoothstep(0.40, 0.58, texture(uNoise, p * 0.085 - uTime * 0.005).b);
+        foam = max(foam, smoothstep(0.019, 0.005, upright + 0.010 * (fine_ - 0.5)) * smoothstep(0.0, 0.003, upright) * (0.35 + 0.65 * piece) * smoothstep(0.004, 0.030, run + 0.014) * 0.8 * bold);
+        foam = max(foam, smoothstep(0.018, 0.070, run) * smoothstep(4.5, 0.8, shore.x) * net * (0.25 + 0.75 * piece) * 0.55 * bold);
       }
       if (uSeaFine > 0.0 && tall > 0.35 && hit < 900.0) {
         float crest = (a.x + a2.x) * tall + b.x * mid; vec2 q = vec2(dot(p, WIND) - uTime * 0.5, dot(p, vec2(-WIND.y, WIND.x)));
@@ -426,7 +443,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
         foam = max(foam, 0.16 * smoothstep(0.62, 0.74, texture(uNoise, q * vec2(0.0045, 0.075)).g) * smoothstep(0.50, 0.70, lace) * smoothstep(0.5, 1.0, tall) * smoothstep(300.0, 80.0, hit));
       }
       water = mix(water, light * 0.62, clamp(foam, 0.0, 1.0) * 0.85);
-      c = mix(c, water, smoothstep(0.0, 0.03, deep));
+      c = mix(c, water, smoothstep(0.0, 0.010, max(upright, deep * 0.12)));
       dist = hit; sky = false;
     }
 

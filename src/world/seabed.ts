@@ -28,7 +28,7 @@ export class SeaBed {
       for (let s = 0; s < steps; s++) {
         const x = ax + ((bx - ax) * (s + 0.5)) / steps, z = az + ((bz - az) * (s + 0.5)) / steps, y = terrain.ground(x, z); if (y > QUAY) continue;
         const [ox, oz] = [((bz - az) / len) * 1.2, (-(bx - ax) / len) * 1.2], a = terrain.surface(x - ox, z - oz) & 127, b = terrain.surface(x + ox, z + oz) & 127, under = a === (WATER & 127) ? b : a;
-        const id = this.pieces.push({ ax: ax + ((bx - ax) * s) / steps, az: az + ((bz - az) * s) / steps, bx: ax + ((bx - ax) * (s + 1)) / steps, bz: az + ((bz - az) * (s + 1)) / steps, foot: y > WALL ? -0.35 : Math.min(y, 0.02) - 0.03, k: under === SAND || under === ROCK ? under : GRAVEL }) - 1;
+        const id = this.pieces.push({ ax: ax + ((bx - ax) * s) / steps, az: az + ((bz - az) * s) / steps, bx: ax + ((bx - ax) * (s + 1)) / steps, bz: az + ((bz - az) * (s + 1)) / steps, foot: y > WALL ? -0.35 : Math.min(y, 0.02) - (under === SAND ? 0.006 : 0.03), k: under === SAND || under === ROCK ? under : GRAVEL }) - 1;
         const q = Math.round((z + half) / STEP) * n + Math.round((x + half) / STEP), d = this.off(id, (q % n) * STEP - half, Math.floor(q / n) * STEP - half);
         if (d < dist[q]) { dist[q] = d; near[q] = id; }
       }

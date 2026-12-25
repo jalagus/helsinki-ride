@@ -583,7 +583,7 @@ export class Game {
       const w = this.walker, flat = Math.cos(w.tilt);
       fov = 66;
       // Bending the neck moves the eyes forwards and down.
-      const s = Math.sin(w.heading), k = Math.cos(w.heading), on = 0.17 * Math.max(0, -Math.sin(w.tilt)), x = w.x + s * on, z = w.z + k * on, y = w.y + EYE - on * 0.3;
+      const s = Math.sin(w.heading), k = Math.cos(w.heading), on = 0.17 * Math.max(0, -Math.sin(w.tilt)), b = this.afoot.bob, x = w.x + s * on + k * b.x * 0.6, z = w.z + k * on - s * b.x * 0.6, y = w.y + EYE - on * 0.3 + Math.max(-0.05, Math.min(0.05, b.y * 0.7)); // the eyes even out part of the step
       eyes.set(x, y, z); c.position.copy(eyes);
       c.up.set(0, 1, 0);
       c.lookAt(x + s * flat, y + Math.sin(w.tilt), z + k * flat);

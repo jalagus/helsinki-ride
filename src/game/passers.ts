@@ -22,7 +22,7 @@ export function passer(k: number): [Look, Manner] {
 }
 
 /** The rider off the bike, still in their kit. */
-export const kit = (jersey: string): Look => ({ f: 0, top: 'kit', bottom: 'bibs', style: null, gloves: true, skin: '#b98a6c', hair: '#2a1c12', eyes: '#4a3424', topColour: jersey, second: '#ffffff', bottomColour: '#17191d', sock: '#e9e9e6', shoe: '#1b1d22', soleColour: '#1a1c20', pattern: 4, beard: 0.3, limb: 1.02 });
+export const kit = (jersey: string): Look => ({ f: 0, top: 'kit', bottom: 'bibs', style: null, gloves: true, skin: '#c29c8a', hair: '#3a281b', eyes: '#4a3424', topColour: jersey, second: '#ffffff', bottomColour: '#17191d', sock: '#e9e9e6', shoe: '#dcdcd8', soleColour: '#1a1c20', pattern: 4, beard: 0.45, limb: 1.02 });
 
 const RIDERS: Rides[] = [
   { helmet: '#23272d', hair: '#4a3120', beard: 0.2, bike: '#7d1f22' }, { skin: '#d9a98a', hair: '#8a5a33', helmet: '#c94f3d', tail: true, beard: 0, bike: '#e4e2da', socks: '#23262b' },

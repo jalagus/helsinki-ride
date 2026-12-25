@@ -144,26 +144,6 @@ export function tiirala(m: Mesher, b: Building, t: Terrain) {
   chimney(m, a, 7.4, W / 2 + 0.6, 0.9, 0.7, top - 1.4, top + 0.9, C('#b8b2a4'), false);
 }
 
-/** The café on the beach, with parasols on its terrace. */
-export function kasino(m: Mesher, b: Building, t: Terrain) {
-  const a = new Plan([-385.8, 171.1], [-377.6, 186.3]), L = 17.3, W = 4.4, ring = b.p as P2[], low = lowest(ring, t) - 0.8, y = highest(ring, t) + 0.15, eave = y + 2.7, l = look('#b9a276', TEXTURE.wood, '#e2ded2', '#e2ded2');
-  const s = a.sides(0, L, -W, 0); s.forEach((q) => { front(m, q, y, eave, q.len > 8 ? row(6, 0.5, q.len - 0.5, 1.9, y + 0.95, y + 2.25, 2, 1) : [[q.len / 2, 1.4, y + 0.95, y + 2.2, 2]], l, []); plinth(m, q, low, y, C('#8b8882'), TEXTURE.render); });
-  roof(m, a, 0, L, -W, 0, eave, { cover: 'sheet', c: '#4d5b4a', pitch: 0.5, over: 0.8, trim: C('#e2ded2'), gable: l });
-  parasols(m, t, a, [[2, 3.4], [5.5, 3], [9, 3.6], [12.6, 3.1], [3.6, 7], [7.4, 7.2], [11, 6.8]], '#d9d4c4');
-}
-
-/** Tables with benches under parasols, in the axes of a house. */
-export function parasols(m: Mesher, t: Terrain, a: Plan, spots: P2[], c: string) {
-  const wood = C('#7d6246');
-  for (const [u, v] of spots) {
-    const [x, z] = a.p(u, v), y = t.ground(x, z), eight = (k: number, r: number, h: number) => [x + Math.cos((k * Math.PI) / 4) * r, y + h, z + Math.sin((k * Math.PI) / 4) * r];
-    box(m, x, z, a.ux, a.uz, 0.8, 0.38, y + 0.7, y + 0.75, wood, 0.3); for (const o of [-0.62, 0.62]) { const [p, q] = a.p(u, v + o); box(m, p, q, a.ux, a.uz, 0.8, 0.13, y + 0.42, y + 0.46, wood, 0.3); }
-    for (const e of [-0.6, 0.6]) { const [p, q] = a.p(u + e, v); box(m, p, q, a.ux, a.uz, 0.03, 0.7, y + 0.34, y + 0.42, wood, 0.3); box(m, p, q, a.ux, a.uz, 0.04, 0.05, y, y + 0.7, wood, 0.3); }
-    box(m, x, z, 1, 0, 0.022, 0.022, y, y + 2.55, C('#8b9092'), 0.3, STYLE.metal);
-    for (let k = 0; k < 8; k++) { m.face([eight(k, 1.45, 2.15), eight(k + 1, 1.45, 2.15), [x, y + 2.6, z]], C(c), FLAT); m.face([eight(k, 1.45, 2.15), eight(k + 1, 1.45, 2.15), eight(k + 1, 1.45, 1.98), eight(k, 1.45, 1.98)], C(c).multiplyScalar(0.9), FLAT, false); m.face([eight(k + 1, 1.45, 2.14), eight(k, 1.45, 2.14), [x, y + 2.58, z]], C(c).multiplyScalar(0.75), FLAT, false); }
-  }
-}
-
 /** The bird tower on Myllykallio: four leaning legs of grey round timber with one great cross on each side, a boarded platform, and stairs outside the frame. */
 export function birdTower(m: Mesher, b: Building, t: Terrain) {
   const a = new Plan(CORNER, ALONG), W = WIDTH, H = HIGH, y = t.perch?.y ?? highest(b.p as P2[], t), grey = C('#837d73'), pale = C('#968f85'), dark = C('#6b6761'), seeds = { k: 0 }, hole = C('#1c1a17');

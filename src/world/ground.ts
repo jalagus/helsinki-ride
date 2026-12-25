@@ -348,7 +348,7 @@ export function buildShore(data: MapData, terrain: Terrain, material: THREE.Mate
       return ROWS.map((d) => {
         const [x, z] = on(Math.min(d, most)), low = p.y > WALL ? -0.35 : Math.min(p.y, 0.02);
         // The last row dives under the grid, which starts there.
-        return [x, d <= 0 ? low + (d < 0 ? -0.05 : -0.03) : (bed.at(x, z)?.y ?? -3) + (p.y <= WALL ? shoal(x, z, d) * (bed.at(x, z)?.k === SAND ? 0.2 : 1) : 0) - (d > 5 && most > 5 ? 0.15 : 0), z];
+        return [x, d <= 0 ? low + (d < 0 ? -0.05 : bed.at(x, z)?.k === SAND ? -0.006 : -0.03) : (bed.at(x, z)?.y ?? -3) + (p.y <= WALL ? shoal(x, z, d) * (bed.at(x, z)?.k === SAND ? 0.2 : 1) : 0) - (d > 5 && most > 5 ? 0.15 : 0), z];
       });
     });
     // Paving behind the edge. A gap of a few steps, as in the corner of a basin, is bridged.

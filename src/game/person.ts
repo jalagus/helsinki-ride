@@ -2,8 +2,9 @@
 // Shapes are shared between people; builds, colours, patterns and hair tell them apart.
 import * as THREE from 'three';
 import { BUMP } from '../world/surfaces';
-import { EYE, EYE_R, CREASE_GLSL, FACE_GLSL, feature, type Features, HAIR_BOX, hairField, headField, LOCK, locks, NOISE_GLSL, noise, ridge, S, SOFT_SKIN, type Style } from './head';
-import { ball, carve, melt, rod, sculpt, type Field, type Vec } from './sculpt';
+import { EYE, EYE_R, CREASE_GLSL, FACE_GLSL, feature, type Features, HAIR_BOX, HAIR_LIGHT, hairField, headField, LOCK, locks, NOISE_GLSL, noise, ridge, S, SOFT_SKIN, type Style } from './head';
+import { ball, melt, rod, sculpt, type Field, type Vec } from './sculpt';
+import { armOf, legOf, soleOf, trunkOf as bareTrunk, upperOf as shoeOf } from './anatomy';
 import { sole as bikeSole, upper as bikeUpper } from './body';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -17,7 +18,7 @@ export function joints(f: number) {
   const go = (a: Vec, l: number, x: number, y: number, z: number): Vec => arr(V(x, y, z).normalize().multiplyScalar(l).add(V(...a)));
   const hip: Vec = [0.090, 0.966, 0], knee = go(hip, THIGH, 0.018 - 0.022 * f, -1, 0.012), ankle = go(knee, SHIN, 0.012, -1, -0.062);
   const shoulder: Vec = [0.176 - 0.025 * f, 1.418 - 0.004 * f, -0.018], elbow = go(shoulder, UPPER, 0.40, -0.9, -0.04), wrist = go(elbow, FORE, 0.33, -0.92, 0.12);
-  return { grip: undefined as Vec | undefined, hip, knee, ankle, ball: [ankle[0] + 0.004, 0.014, ankle[2] + 0.125] as Vec, shoulder, elbow, wrist, waist: [0, 1.075, -0.004] as Vec, chest: [0, 1.215, -0.012] as Vec, neck: [0, 1.475, -0.026] as Vec, head: [0, 1.547, -0.008] as Vec };
+  return { grip: undefined as Vec | undefined, hip, knee, ankle, ball: [ankle[0] + 0.004, 0.014, ankle[2] + 0.135] as Vec, shoulder, elbow, wrist, waist: [0, 1.075, -0.004] as Vec, chest: [0, 1.215, -0.012] as Vec, neck: [0, 1.475, -0.026] as Vec, head: [0, 1.547, -0.008] as Vec };
 }
 export type Joints = ReturnType<typeof joints>;
 /** From the head's own coordinates, those of the rider on the bike, to someone standing. */
@@ -51,42 +52,11 @@ const mid = (a: Vec, b: Vec, t: number, o: Vec = [0, 0, 0]): Vec => [a[0] + (b[0
 const share = (x: number, y: number, z: number, a: Vec, b: Vec) => { const u = b[0] - a[0], v = b[1] - a[1], w = b[2] - a[2]; return ((x - a[0]) * u + (y - a[1]) * v + (z - a[2]) * w) / (u * u + v * v + w * w); };
 const cut = (a: number, b: number, k = 0.006) => -melt(-a, -b, k);
 
-/** Bare arm and leg, with the muscles that show. */
-const armField = (j: Joints, f: number): Field => {
-  const k = 1 - 0.17 * f, A = j.shoulder, E = j.elbow, W = j.wrist;
-  const p = [mid(A, E, 0.05), mid(A, E, 1), mid(A, E, 0.30, [0, 0, 0.012]), mid(A, E, 0.72, [0, 0, 0.012]), mid(A, E, 0.22, [0, 0, -0.014]), mid(A, E, 0.70, [0, 0, -0.012]), mid(E, W, 0), mid(E, W, 0.40, [0.004, 0, 0.004]), mid(E, W, 0.06, [0.012, 0, 0.006]), mid(E, W, 0.42, [0.007, 0, 0.004]), mid(E, W, 0.42, [0.003, 0, 0.003]), mid(E, W, 1.0), mid(A, E, 1.0, [0.004, 0, -0.026])];
-  return (x, y, z) => {
-    const X = Math.abs(x);
-  let d = rod(X, y, z, p[0], p[1], 0.047 * k, 0.036 * k);
-  d = melt(d, rod(X, y, z, p[2], p[3], 0.036 * k, 0.029 * k), 0.03);
-  d = melt(d, rod(X, y, z, p[4], p[5], 0.036 * k, 0.026 * k), 0.03);
-  d = melt(d, rod(X, y, z, p[6], p[7], 0.034 * k, 0.034 * k), 0.025);
-  d = melt(d, rod(X, y, z, p[8], p[9], 0.024 * k, 0.018 * k), 0.02);
-  d = melt(d, rod(X, y, z, p[10], p[11], 0.031 * k, 0.0225 * k), 0.03);
-  return melt(d, ball(X, y, z, p[12], [0.012, 0.015, 0.012]), 0.014);
-  };
-};
-const legField = (j: Joints, f: number): Field => {
-  const k = 1 - 0.07 * f, H = j.hip, K = j.knee, A = j.ankle;
-  const p = [mid(H, K, 0.1), mid(H, K, 0.92), mid(H, K, 1.0, [0, 0, 0.004]), mid(H, K, 0.985, [0, 0, 0.034]), mid(H, K, 0.86, [-0.026, 0, 0.018]), mid(K, A, 0.05), mid(K, A, 0.5), mid(K, A, 0.5), mid(K, A, 1), mid(K, A, 0.16, [-0.014, 0, -0.024]), mid(K, A, 0.42, [-0.010, 0, -0.024]), mid(K, A, 0.13, [0.016, 0, -0.022]), mid(K, A, 0.37, [0.013, 0, -0.024]), mid(K, A, 0.5, [0, 0, -0.022]), mid(K, A, 0.98, [0, 0, -0.022]), mid(K, A, 0.98, [0.026, 0, 0]), mid(K, A, 0.95, [-0.026, 0, 0.002])];
-  return (x, y, z) => {
-    const X = Math.abs(x);
-  let d = rod(X, y, z, p[0], p[1], 0.080 * (1 + 0.05 * f), 0.050 * k);
-  d = melt(d, ball(X, y, z, p[2], [0.046 * k, 0.052, 0.048 * k]), 0.03);
-  d = melt(d, ball(X, y, z, p[3], [0.024, 0.030, 0.020]), 0.018); // kneecap
-  d = melt(d, ball(X, y, z, p[4], [0.022, 0.040, 0.026]), 0.025);
-  d = melt(d, rod(X, y, z, p[5], p[6], 0.042 * k, 0.037 * k), 0.025);
-  d = melt(d, rod(X, y, z, p[7], p[8], 0.036 * k, 0.029 * k), 0.03);
-  d = melt(d, rod(X, y, z, p[9], p[10], 0.031 * k, 0.025 * k), 0.022);
-  d = melt(d, rod(X, y, z, p[11], p[12], 0.030 * k, 0.024 * k), 0.022);
-  d = melt(d, rod(X, y, z, p[13], p[14], 0.018, 0.011), 0.025);
-  d = melt(d, ball(X, y, z, p[15], [0.011, 0.015, 0.014]), 0.014);
-  return melt(d, ball(X, y, z, p[16], [0.011, 0.015, 0.014]), 0.014);
-  };
-};
+const armField = (j: Joints, f: number): Field => armOf(j.shoulder, j.elbow, j.wrist, f);
+const legField = (j: Joints, f: number): Field => legOf(j.hip, j.knee, j.ankle, f);
 const throat = (f: number): Field => (x, y, z) => {
   const X = Math.abs(x), k = 1 - 0.17 * f;
-  let d = rod(x, y, z, [0, 1.42, -0.040], [0, 1.585, -0.006], 0.060 * k, 0.053 * k, 1.04);
+  let d = rod(x, y, z, [0, 1.42, -0.040], [0, 1.585, -0.006], 0.058 * k, 0.051 * k, 1.04);
   d = melt(d, rod(X, y, z, [0.016, 1.452, 0.012], [0.050 * k, 1.590, -0.018], 0.012, 0.013), 0.025); // from the breastbone to behind the ear
   d = melt(d, rod(X, y, z, [0.02, 1.47, -0.050], [0.120 - 0.025 * f, 1.425, -0.032], 0.036 - 0.003 * f, 0.028 - 0.005 * f), 0.05);
   return f > 0.5 ? d : melt(d, ball(x, y, z, [0, 1.512, 0.034], [0.007, 0.011, 0.008]), 0.02);
@@ -101,29 +71,14 @@ const handOf = (curl: number): Field => (x, y, z) => {
   d = melt(d, ball(x, y, z, [-0.010, -0.040, 0.020], [0.012, 0.028, 0.014]), 0.012); // ball of the thumb
   // Fingers curl a little more from the first to the last.
   for (let i = 0; i < 4; i++) {
-    const z0 = 0.0255 - i * 0.0163, y0 = -0.086 + [0.002, -0.002, 0.001, 0.008][i], l = [0.96, 1.07, 1.0, 0.80][i], c = 0.30 + i * 0.10 * (1 - curl) + 0.60 * curl, r = [0.0086, 0.0088, 0.0084, 0.0073][i], lean = (1.5 - i) * 0.012;
-    let p: Vec = [0.002, y0, z0], a = c; for (let k = 0; k < 3; k++) { const s = [0.040, 0.025, 0.020][k] * l, q: Vec = [p[0] - Math.sin(a) * s, p[1] - Math.cos(a) * s, p[2] + lean * s]; d = melt(d, rod(x, y, z, p, q, r * (1 - k * 0.08), r * (0.93 - k * 0.09)), k ? 0.002 : 0.006); p = q; a += (0.42 + i * 0.08) * (1 - curl) + 1.25 * curl; }
+    const z0 = 0.0255 - i * 0.0163, y0 = -0.086 + [0.002, -0.002, 0.001, 0.008][i], l = [0.96, 1.07, 1.0, 0.80][i], c = 0.16 + i * 0.07 * (1 - curl) + 0.60 * curl, r = [0.0086, 0.0088, 0.0084, 0.0073][i], lean = (1.5 - i) * 0.012;
+    let p: Vec = [0.002, y0, z0], a = c; for (let k = 0; k < 3; k++) { const s = [0.040, 0.025, 0.020][k] * l, q: Vec = [p[0] - Math.sin(a) * s, p[1] - Math.cos(a) * s, p[2] + lean * s]; d = melt(d, rod(x, y, z, p, q, r * (1 - k * 0.08), r * (0.93 - k * 0.09)), k ? 0.002 : 0.006); p = q; a += (0.30 + i * 0.07) * (1 - curl) + 1.25 * curl; }
   }
   d = melt(d, rod(x, y, z, [-0.008, -0.030, 0.024], [-0.017, -0.064, 0.038], 0.0125, 0.0100), 0.012);
   return melt(d, rod(x, y, z, [-0.017, -0.064, 0.038], [-0.025, -0.092, 0.036], 0.0098, 0.0078), 0.004);
 };
 
-/** Trainer: ankle over the origin at the height of the ground. */
-const upperShoe: Field = (x, y, z) => {
-  let d = rod(x, y, z, [0, 0.052, -0.022], [0, 0.046, 0.030], 0.0370, 0.0355, 0.98);
-  d = melt(d, rod(x, y, z, [0.002, 0.044, 0.050], [0.000, 0.038, 0.140], 0.0370, 0.0270, 1.24), 0.035);
-  d = melt(d, rod(x, y, z, [0, 0.094, -0.012], [0, 0.066, 0.066], 0.0370, 0.0230, 1.0), 0.03);
-  d = carve(d, rod(x, y, z, [0, 0.088, -0.006], [0, 0.160, -0.012], 0.0320, 0.0400), 0.004);
-  // Laces over a tongue between two edges of stitched leather.
-  const lace = S(0.068, 0.074, y) * S(0.100, 0.090, z) * S(0.012, 0.024, z), rows = Math.abs((((z + y * 0.55) * 105) % 1) - 0.5) * 2;
-  d -= 0.0022 * lace * S(0.028, 0.020, Math.abs(x)) * S(0.35, 0.65, rows) - 0.0010 * S(0.0245, 0.0215, Math.abs(x)) * lace;
-  d -= 0.0012 * S(0.106, 0.112, z) * S(0.066, 0.058, y); // toe cap
-  return Math.max(cut(d, y - 0.112 - 0.5 * Math.max(0, -z - 0.03) + 0.10 * Math.max(0, z), 0.006), 0.022 - y);
-};
-const sole: Field = (x, y, z) => {
-  const s = upperShoe(x, 0.034, z), roll = 0.016 * S(0.105, 0.175, z) + 0.008 * S(-0.045, -0.075, z);
-  return cut(cut(s - 0.0055 + 0.0014 * S(0.6, 0.2, Math.abs((((y * 120) % 1) + 1) % 1 - 0.5) * 2), y - 0.0315 - 0.006 * S(0.11, 0.17, z), 0.004), roll + 0.001 - y, 0.006);
-};
+const upperShoe = shoeOf(false), sole = soleOf(false);
 
 export type Top = 'tee' | 'shirt' | 'jacket' | 'blouse' | 'coat' | 'kit' | 'hoodie';
 export type Bottom = 'jeans' | 'chinos' | 'shorts' | 'slim' | 'skirt' | 'bibs';
@@ -136,20 +91,20 @@ const CUT: Record<Top, { rows: Row[]; sleeve: number; r: [number, number, number
   shirt: { rows: [[0.87, 0.186, 0.128, 0.000], [0.96, 0.184, 0.128, -0.002], [1.06, 0.178, 0.124, 0.002], [1.16, 0.177, 0.124, 0.005], [1.26, 0.182, 0.128, 0.004], [1.34, 0.182, 0.123, -0.004], [1.41, 0.156, 0.102, -0.014], [1.46, 0.096, 0.080, -0.026], [1.52, 0.069, 0.066, -0.024]], sleeve: 1.30, r: [0.062, 0.053, 0.052], hem: 0.885, collar: 1.512, fold: 1.1 },
   blouse: { rows: [[0.90, 0.184, 0.130, -0.008], [0.96, 0.182, 0.128, -0.008], [1.04, 0.166, 0.114, 0.000], [1.12, 0.151, 0.107, 0.004], [1.20, 0.153, 0.112, 0.008], [1.28, 0.160, 0.123, 0.010], [1.34, 0.156, 0.117, -0.002], [1.40, 0.140, 0.104, -0.021], [1.45, 0.093, 0.084, -0.034], [1.49, 0.058, 0.057, -0.033]], sleeve: 0.66, r: [0.054, 0.054, 0.054], hem: 0.915, collar: 1.474, fold: 0.9 },
   coat: { rows: [[0.60, 0.232, 0.172, -0.004], [0.74, 0.218, 0.162, -0.006], [0.88, 0.202, 0.150, -0.008], [0.98, 0.186, 0.138, -0.006], [1.06, 0.166, 0.120, 0.000], [1.12, 0.161, 0.116, 0.004], [1.20, 0.166, 0.122, 0.008], [1.28, 0.170, 0.130, 0.008], [1.35, 0.164, 0.120, -0.004], [1.41, 0.140, 0.098, -0.016], [1.455, 0.090, 0.080, -0.026], [1.54, 0.072, 0.070, -0.022]], sleeve: 1.96, r: [0.062, 0.050, 0.039], hem: 0.625, collar: 1.530, fold: 0.7 },
-  kit: { rows: [[0.90, 0.172, 0.120, -0.006], [0.98, 0.171, 0.119, -0.006], [1.06, 0.158, 0.110, 0.002], [1.14, 0.156, 0.110, 0.006], [1.24, 0.168, 0.117, 0.004], [1.33, 0.170, 0.119, -0.006], [1.40, 0.150, 0.106, -0.022], [1.45, 0.098, 0.086, -0.036], [1.52, 0.068, 0.068, -0.030]], sleeve: 0.62, r: [0.052, 0.050, 0.046], hem: 0.935, collar: 1.500, fold: 0.35 },
+  kit: { rows: [[0.90, 0.172, 0.120, -0.006], [0.98, 0.171, 0.119, -0.006], [1.06, 0.158, 0.110, 0.002], [1.14, 0.156, 0.110, 0.006], [1.24, 0.168, 0.117, 0.004], [1.33, 0.170, 0.119, -0.006], [1.40, 0.150, 0.106, -0.022], [1.45, 0.098, 0.086, -0.036], [1.52, 0.068, 0.068, -0.030]], sleeve: 0.66, r: [0.052, 0.050, 0.046], hem: 0.928, collar: 1.505, fold: 0.6 },
 };
 
 /** `far` is for the coarse shape: openings are closed there, since cloth thinner than its cells comes out in rags. */
 const topField = (kind: Top, j: Joints, far_ = false): Field => {
-  const c = CUT[kind], trunk = tube(c.rows), A = j.shoulder, E = j.elbow, W = j.wrist, [r0, r1, r2] = c.r, wear = kind === 'coat' || kind === 'blouse' ? 1 : 0, end = c.sleeve;
+  const c = CUT[kind], kit = kind === 'kit', bare = bareTrunk(j.shoulder), arm = armField(j, 0), neck = throat(0), trunk: Field = kit ? (x, y, z) => { const d = bare(x, y, z) - 0.0045 - 0.004 * S(1.16, 1.00, y) - 0.0025 * S(1.00, 0.95, y); return y > 1.4 ? melt(d, neck(x, y, z) - 0.0050, 0.012) : d; } : tube(c.rows), A = j.shoulder, E = j.elbow, W = j.wrist, [r0, r1, r2] = c.r, wear = kind === 'coat' || kind === 'blouse' ? 1 : 0, end = c.sleeve;
   const rim = c.rows[c.rows.length - 1][1], stiff = kind === 'jacket' || kind === 'coat' || kind === 'shirt', inner = mid(A, E, 0.45), cuff = mid(E, W, end - 1), in0 = end > 1 ? mid(E, W, end - 1.14) : mid(A, E, end - 0.13), in1 = end > 1 ? mid(E, W, end - 0.8) : mid(A, E, end + 0.2);
   return (x, y, z) => {
     const X = Math.abs(x), side = x > 0 ? 1.7 : 5.3; let d = trunk(x, y, z);
-    if (y > 1.2) d = melt(d, rod(X, y, z, [0.030, 1.436, -0.030], [A[0] - 0.014, A[1] - (kind === 'kit' ? 0.014 : 0.010), A[2]], (kind === 'blouse' ? 0.050 : kind === 'kit' ? 0.049 : 0.045) + 0.005 * c.fold, r0 - (r0 > 0.06 ? 0.019 : 0.011)), 0.045);
+    if (y > 1.2 && !kit) d = melt(d, rod(X, y, z, [0.030, 1.436, -0.030], [A[0] - 0.014, A[1] - 0.010, A[2]], (kind === 'blouse' ? 0.050 : 0.045) + 0.005 * c.fold, r0 - (r0 > 0.06 ? 0.019 : 0.011)), 0.045);
     if (wear) d = melt(d, ball(X, y, z, [0.070, 1.285, 0.092], [0.060, 0.062, 0.050]), 0.05);
     const t = share(X, y, z, A, E), u = share(X, y, z, E, W), far = X > 0.12 && y < 1.52;
     if (far) {
-      let s = melt(rod(X, y, z, A, inner, r0 - 0.021, r0 - 0.002), rod(X, y, z, inner, E, r0, r1), 0.01);
+      let s = kit ? arm(X, y, z) - 0.0035 - 0.002 * S(0.3, 0.7, t) : melt(rod(X, y, z, A, inner, r0 - 0.021, r0 - 0.002), rod(X, y, z, inner, E, r0, r1), 0.01);
       if (end > 1) s = melt(s, rod(X, y, z, E, cuff, r1, r2), 0.02);
       // Folds and openings only matter near the surface.
       if (Math.abs(s) < 0.035) {
@@ -157,9 +112,9 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
       if (end > 1) s -= c.fold * (0.0100 * ridge(noise((t < 1 ? t : 1 + u) * 17 + 3 * noise(X * 30, y * 9, z * 30) + side, z * 16, side)) * (0.25 + Math.exp(-(((t < 1 ? t - 1 : u) / 0.28) ** 2)) + 0.8 * S(0.5, 1, u)) - 0.004);
       s -= c.fold * 0.0060 * ridge(noise(t * 6 + z * 26, z * 22 + side, X * 10)) * S(1.1, 0.4, t) * S(0.1, 0.35, t);
       s = cut(s, end > 1 ? (u - (end - 1)) * 0.265 : (t - end) * 0.285, 0.005);
-      if (!far_) s = Math.max(s, -(end > 1 ? rod(X, y, z, in0, in1, r2 - 0.012, r2 - 0.011) : rod(X, y, z, in0, in1, r1 - 0.013, r1 - 0.011)));
+      if (!far_ && !kit) s = Math.max(s, -(end > 1 ? rod(X, y, z, in0, in1, r2 - 0.012, r2 - 0.011) : rod(X, y, z, in0, in1, r1 - 0.013, r1 - 0.011)));
       } else s = Math.max(s, end > 1 ? (u - (end - 1)) * 0.265 : (t - end) * 0.285);
-      d = melt(d, s, 0.028);
+      d = melt(d, s, kit ? 0.040 : 0.028);
     }
     // The hood lies on the back, well outside the trunk.
     const hood = kind === 'hoodie' && z < 0.03 && y > 1.36 ? cut(ball(x, y, z, [0, 1.452, -0.108], [0.115, 0.078, 0.060]) - 0.006 * ridge(noise(x * 14, y * 30, 3)), -ball(x, y, z, [0, 1.538, -0.045], [0.070, 0.070, 0.070]), 0.018) : 1;
@@ -169,7 +124,7 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
     if (body) {
       d -= body * c.fold * (0.0160 * fan(X - 0.165, y - 1.35, side + (z > 0 ? 0 : 9), 3.4, 0.17) + 0.0090 * ridge(noise(a * 2.6 + 11, y * 6 + X * 6, 2 + side)) * low * (kind === 'coat' ? 0.4 : 1) + 0.0060 * ridge(noise(a * 1.2 + 4, y * 26 + 3 * noise(a * 2, 1, 1), 5)) * Math.exp(-(((y - 1.04) / 0.075) ** 2)) - 0.005 * low);
       if (kind === 'coat') d -= body * 0.012 * S(1.0, 0.7, y) * (ridge(noise(a * 2.4 + 5, y * 1.2, 8)) - 0.4);
-      else if (c.fold > 0.5) d -= body * 0.0035 * S(1.02, 0.92, y) * Math.sin(a * 6 + 2 * Math.sin(a * 2 + 1));
+      else if (c.fold > 0.5) d -= body * 0.0022 * S(1.02, 0.92, y) * Math.sin(a * 6 + 2 * Math.sin(a * 2 + 1));
     }
     if (kind === 'hoodie') { // ribbed cuffs and waist, a pocket in front, and the hood
       d += 0.0014 * S(0.955, 0.945, y) * (Math.sin(a * 110) > 0 ? 1 : 0);
@@ -177,7 +132,7 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
       d = melt(d, hood, 0.016);
     }
     // Neck opening: a collar that stands up, or a round neck cut lower in front.
-    if (z < 0 && kind !== 'coat') d -= (kind === 'kit' ? 0.012 : 0.018) * S(1.06, 0.95, y) * S(0, -0.06, z);
+    if (z < 0 && kind !== 'coat') d -= (kit ? 0 : 0.018) * S(1.06, 0.95, y) * S(0, -0.06, z);
     const up = y - c.collar - (z + 0.02) * (kind === 'blouse' ? -0.46 : kind === 'jacket' || kind === 'coat' ? -0.32 : -0.42);
     d = cut(d, up, 0.004);
     if (stiff && !far_) d = Math.max(d, -Math.max(rod(x, y, z, [0, 1.42, -0.036], [0, 1.585, -0.006], rim - 0.013, rim - 0.013, 1.02), 1.450 - y));
@@ -189,8 +144,8 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
     }
     if (kind === 'jacket') d -= 0.004 * S(0.935, 0.925, y);
     if (kind === 'coat') d -= 0.0045 * S(0.021, 0.017, Math.abs(y - 1.095 + 0.006 * Math.sin(a * 2))); // belt
-    if (kind === 'kit' && z < 0 && y < 1.10) d -= 0.0050 * S(0.112, 0.104, X) * S(1.082, 1.078, y) * (1 - 0.8 * Math.exp(-(((X - 0.037) / 0.003) ** 2)));
-    d = cut(d, c.hem + (kind === 'shirt' ? 0.018 * S(0.10, 0.19, X) : kind === 'kit' ? 0.022 * S(-0.02, 0.10, z) : 0) - y, 0.005);
+    if (kind === 'kit' && z < 0 && y < 1.10) d -= 0.0050 * S(0.124, 0.100, X) * S(1.082, 1.078, y) * (1 - 0.8 * Math.exp(-(((X - 0.037) / 0.003) ** 2)));
+    d = cut(d, c.hem + (kind === 'shirt' ? 0.018 * S(0.10, 0.19, X) : kit ? 0.016 * S(-0.06, 0.09, z) : 0) - y, 0.005);
     if (kind === 'coat' && !far_) d = Math.max(d, -Math.max(trunk(x, y, z) + 0.014, y - 0.74));
     return d;
   };
@@ -205,7 +160,7 @@ const PANTS: Record<Bottom, { rows: Row[]; r: [number, number, number]; end: num
   bibs: { rows: [[0.80, 0.170, 0.107, -0.010], [0.90, 0.173, 0.117, -0.016], [0.98, 0.166, 0.112, -0.008], [1.06, 0.152, 0.104, 0.000]], r: [0.083, 0.060, 0.05], end: -0.22, fold: 0.25 },
 };
 const pantsField = (kind: Bottom, j: Joints, far = false): Field => {
-  const c = PANTS[kind], trunk = tube(c.rows), H = j.hip, K = j.knee, A = j.ankle, [r0, r1, r2] = c.r, tight = kind === 'bibs', seam = tight ? 0.075 : 0.03;
+  const c = PANTS[kind], body = bareTrunk(j.shoulder), leg = legField(j, 0), trunk = tube(c.rows), H = j.hip, K = j.knee, A = j.ankle, [r0, r1, r2] = c.r, tight = kind === 'bibs', seam = 0.03;
   const h0 = mid(H, K, 0.08, [0.004, 0, -0.004]), h1 = mid(H, K, 1, [0, 0, 0.004]), k0 = mid(K, A, 0, [0, 0, 0.002]), k1 = mid(K, A, 1.12, [0, 0, 0.004]), in0 = c.end > 0 ? mid(K, A, c.end - 0.09) : mid(H, K, 1 + c.end - 0.09), in1 = c.end > 0 ? mid(K, A, c.end + 0.2) : mid(H, K, 1 + c.end + 0.2);
   return (x, y, z) => {
     const X = Math.abs(x), side = x > 0 ? 2.3 : 7.9, a = Math.atan2(x, z);
@@ -214,25 +169,30 @@ const pantsField = (kind: Bottom, j: Joints, far = false): Field => {
       return Math.max(cut(cut(s, y - 1.055), 0.515 + 0.008 * Math.sin(a * 3 + 1) - y, 0.007), far ? -1 : -Math.max(s + 0.014, y - 0.60));
     }
     const t = share(X, y, z, H, K), u = share(X, y, z, K, A);
-    // Tight shorts run on into the thighs; trousers hang from the seat.
-    let d = tight ? cut(trunk(x, y, z), 0.850 - y, 0.05) : Math.max(trunk(x, y, z), 0.862 - y);
+    if (tight) {
+      // Tight shorts are the body itself: seat and thighs are one surface, with a crease where they meet that only bending deepens.
+      let d = melt(cut(body(x, y, z), 0.845 - y, 0.03), Math.max(leg(X, y, z), y - 0.965), 0.006 + 0.064 * S(0.935, 0.850, y)) - 0.0028; if (d > 0.03 || d < -0.03) return Math.max(d, y - 1.045, (t - 1 - c.end) * THIGH);
+      d += -0.0022 * S(1 + c.end - 0.075, 1 + c.end - 0.068, t) + 0.006 * S(0.930, 0.985, y); // gripper at the hem; the top runs in under the jersey
+      return cut(cut(d, y - 1.045), (t - 1 - c.end) * THIGH, 0.004);
+    }
+    // Trousers hang from the seat.
+    let d = Math.max(trunk(x, y, z), 0.862 - y);
     d = melt(d, ball(X, y, z, [0.072, 0.930, -0.066], [0.080, 0.082, 0.066]), 0.035);
     let l = rod(X, y, z, h0, h1, r0, r1);
     l = melt(l, rod(X, y, z, k0, k1, r1, r2), 0.025);
     const plain_ = melt(d, l, seam); if (plain_ > 0.045 || plain_ < -0.045) return Math.max(plain_, y - 1.045, c.end > 0 ? (u - c.end) * SHIN : (t - 1 - c.end) * THIGH);
     // Tucked in under whatever hangs over it.
-    d += 0.018 * S(0.870, 0.940, y);
+    d += 0.020 * S(0.840, 0.920, y);
     // Creases behind the knee, across the front of the hip, and stacked over the shoe.
     const knee = Math.exp(-(((t < 1 ? t - 1 : u) / 0.2) ** 2)), way = t < 1 ? t : 1 + u;
     l -= c.fold * (0.0095 * ridge(noise(way * 15 + 2.5 * noise(X * 22, z * 22, side), Math.atan2(z, X - 0.1) * 0.9, side)) * (0.16 + knee * (z < K[2] ? 1 : 0.45) + (c.end > 0.9 ? 0.9 * S(0.72, 1, u) : 0)) + 0.0045 * ridge(noise(Math.atan2(X - K[0], z) * 2 + side, way * 3, 6)) - 0.0035);
     d = melt(d, l, seam);
     d -= c.fold * (0.0110 * fan(X - 0.012, y - 0.868, side + (z > 0 ? 0 : 5), 3.0, 0.13) * (z > 0 ? 1 : 0.7));
     if (kind === 'jeans' || kind === 'chinos' || kind === 'shorts') d -= 0.0016 * (z < 0 ? S(0.005, 0.002, Math.max(Math.abs(X - 0.078) - 0.052, Math.abs(y - 0.935) - 0.062)) : S(0.003, 0.001, Math.abs((X - 0.128) * 0.8 + (y - 0.985) * 0.6)) * (y > 0.94 ? 1 : 0)); // pockets
-    if (kind === 'bibs') d -= 0.0012 * S(0.708, 0.704, y);
     d = cut(d, y - 1.045);
     d = c.end > 0 ? cut(d, (u - c.end) * SHIN, 0.007) : cut(d, (t - 1 - c.end) * THIGH, 0.007);
     const hole = c.end > 0 ? rod(X, y, z, in0, in1, r2 - 0.012, r2 - 0.011) : rod(X, y, z, in0, in1, r1 + (r0 - r1) * -c.end - 0.013, r1 + (r0 - r1) * -c.end - 0.011);
-    return tight || far ? d : Math.max(d, -hole);
+    return far ? d : Math.max(d, -hole);
   };
 };
 
@@ -294,9 +254,9 @@ const mirrored = (g: ReturnType<typeof plain>) => { const pos = Float32Array.fro
 /** Bones of the trunk by height. */
 const trunkOf = (y: number): Shares => { const s = S(0.99, 1.13, y), c = S(1.13, 1.30, y), n = S(1.455, 1.505, y), h = S(1.512, 1.582, y); return [[PELVIS, 1 - s], [SPINE, s * (1 - c)], [CHEST, c * (1 - n)], [NECK, n * (1 - h)], [HEAD, h]]; };
 /** Bones of what hangs from the hips; `loose` for skirts and coats, that go with both legs at once. */
-function lowerOf(j: Joints, loose: boolean, worn = false, follow = 1) {
+function lowerOf(j: Joints, loose: boolean, worn = false, follow = 1, tight = false) {
   return (x: number, y: number, z: number): Shares => {
-    const thigh = S(1.03, 0.85, y) * (loose ? 0.95 : 1) * follow, wide = loose ? 0.09 : 0.012 + 0.045 * S(0.80, 0.88, y), left = S(-wide, wide, x), out: Shares = trunkOf(y).map(([b, w]) => [b, w * (1 - thigh)]);
+    const thigh = (tight ? S(0.985, 0.800, y + 0.10 * Math.max(0, z)) : S(1.03, 0.85, y)) * (loose ? 0.95 : 1) * follow, wide = loose ? 0.09 : 0.012 + 0.045 * S(0.80, 0.88, y), left = S(-wide, wide, x), out: Shares = trunkOf(y).map(([b, w]) => [b, w * (1 - thigh)]);
     for (const i of [0, 1]) {
       const w = thigh * (i ? 1 - left : left); if (w <= 0) continue;
       const u = share(Math.abs(x), y, z, j.knee, j.ankle), bend = loose ? 0 : S(-0.13, 0.15, u), foot = loose || worn ? 0 : S(0.90, 1.06, u);
@@ -325,20 +285,20 @@ function pieces(l: Look, coarse: number, only?: (key: string) => boolean): Piece
   keep(`head ${f}`, () => {
     const h = headField(f), n = throat(f), D = HEAD_SHIFT, whole: Field = (x, y, z) => melt(h(x, y - D.y, z - D.z), n(x, y, z), 0.022), of = (_x: number, y: number, z: number): Shares => trunkOf(y + 0.35 * Math.max(0, z - 0.02)), at = (g: ReturnType<typeof plain>) => piece(g, FACE, of);
     const eyes = both.map((s) => plain(new THREE.SphereGeometry(EYE_R, fine ? 20 : 8, fine ? 14 : 6), V(EYE[0] * s, EYE[1], EYE[2]).add(D)));
-    return [...(fine ? [at(lay(whole, [-0.070, 1.545, 0.043], [0.070, 1.702, 0.150], 0.0025)), at(lay(cutBox(whole), [-0.15, 1.42, -0.12], [0.15, 1.81, 0.150], 0.0065))] : [at(lay(whole, [-0.070, 1.545, 0.043], [0.070, 1.702, 0.150], 0.0019)), at(lay(cutBox(whole, false), [-0.15, 1.42, -0.12], [0.15, 1.81, 0.150], 0.0050))]), ...(fine ? both.map((s) => { const g = lay(whole, [0.057, 1.596, -0.041], [0.100, 1.695, 0.051], 0.0030); return at(s > 0 ? g : mirrored(g)); }) : []), ...eyes.map((e) => piece(e, EYES, headOnly))];
+    return [...(fine ? [at(lay(whole, [-0.070, 1.522, 0.043], [0.070, 1.702, 0.150], 0.0025)), at(lay(cutBox(whole), [-0.15, 1.42, -0.12], [0.15, 1.81, 0.150], 0.0065))] : [at(lay(whole, [-0.070, 1.522, 0.043], [0.070, 1.702, 0.150], 0.0019)), at(lay(cutBox(whole, false), [-0.15, 1.42, -0.12], [0.15, 1.81, 0.150], 0.0050))]), ...(fine ? both.map((s) => { const g = lay(whole, [0.057, 1.580, -0.041], [0.100, 1.695, 0.051], 0.0030); return at(s > 0 ? g : mirrored(g)); }) : []), ...eyes.map((e) => piece(e, EYES, headOnly))];
   });
   if (l.style) keep(`hair ${l.style} ${under}`, () => {
-    const h = hairField(l.style!, under), [lo, hi] = HAIR_BOX(l.style!), g = lay(h, lo, hi, 0.0052), n = fine ? { crop: 700, fringe: 260, swept: 520, bob: 460, long: 520, tail: 300, bun: 300, curls: 500 }[l.style!] : 0, r = n ? locks(l.style!, h, n, `${l.style} ${under}`) : null;
+    const h = hairField(l.style!, under), [lo, hi] = HAIR_BOX(l.style!), g = lay(h, lo, hi, 0.0052), n = fine ? { crop: 4200, fringe: 1700, swept: 4200, bob: 2600, long: 3000, tail: 1900, bun: 1900, curls: 3000 }[l.style!] : 0, r = n ? locks(l.style!, h, n, `${l.style} ${under}`) : null;
     const of = (_x: number, y: number): Shares => { const k = S(1.60, 1.50, y); return [[HEAD, 1 - k * 0.5], [CHEST, k * 0.5]]; }, shift = (p: ArrayLike<number>) => Float32Array.from(p, (v, i) => v + (i % 3 === 1 ? HEAD_SHIFT.y : i % 3 === 2 ? HEAD_SHIFT.z : 0)), strand = (x: number, y: number, z: number) => 0.2 + 0.5 * noise(Math.atan2(x, z - HEAD_SHIFT.z - 0.165) * 9 + 40, y * 9, 2);
     return [piece({ ...g, pos: shift(g.pos) }, HAIR, l.style === 'long' ? of : headOnly, strand), ...(r ? [piece({ pos: shift(r.pos), nor: r.nor, idx: r.idx }, HAIR, l.style === 'long' ? of : headOnly, (_x, _y, _z, i) => 0.15 + 0.7 * noise(Math.floor(i / LOCK) * 3.7 + 0.5, 1.5, 0.5))] : [])];
   });
   if (l.cap) keep('cap', () => [piece(plain(sculpt(capField, [-0.11, 1.60, 0.09], [0.11, 1.75, 0.45], 0.0055 * coarse), HEAD_SHIFT), CAP, headOnly)]);
   keep(`top ${l.top} ${f}`, () => {
-    const c = CUT[l.top], coat = l.top === 'coat', e = (c.sleeve > 1 ? mid(j.elbow, j.wrist, c.sleeve - 1) : mid(j.shoulder, j.elbow, c.sleeve))[0] + 0.075, field = topField(l.top, j, !fine), move = upperOf(j, false, lowerOf(j, coat, true, coat ? 1 : 0.85));
-    return [piece(lay(field, [-e, c.hem - 0.03, -0.21], [e, 1.60, 0.21], 0.0090), TOP, move, (x, y, z) => { const X = Math.abs(x), t = share(X, y, z, j.shoulder, j.elbow); const far = t < 1 ? t : 1 + Math.max(0, share(X, y, z, j.elbow, j.wrist)); return X > j.shoulder[0] + 0.02 && t > 0.05 && far < c.sleeve + 0.06 ? far : 0; })];
+    const c = CUT[l.top], coat = l.top === 'coat', e = (c.sleeve > 1 ? mid(j.elbow, j.wrist, c.sleeve - 1) : mid(j.shoulder, j.elbow, c.sleeve))[0] + 0.075, field = topField(l.top, j, !fine), move = upperOf(j, false, lowerOf(j, coat, true, coat ? 1 : l.top === 'kit' ? 0.35 : 0.85));
+    return [piece(lay(field, [-e, c.hem - 0.03, -0.21], [e, 1.60, 0.21], l.top === 'kit' ? 0.0065 : 0.0080), TOP, move, (x, y, z) => { const X = Math.abs(x), t = share(X, y, z, j.shoulder, j.elbow); const far = t < 1 ? t : 1 + Math.max(0, share(X, y, z, j.elbow, j.wrist)); return X > j.shoulder[0] + 0.02 && t > 0.05 && far < c.sleeve + 0.06 ? far : 0; })];
   });
   const sleeve = CUT[l.top].sleeve, reach = j.wrist[0] + 0.05;
-  if (sleeve < 1.9) keep(`arms ${f} ${sleeve}`, () => { const a = armField(j, f), from = sleeve - 0.12, field: Field = (x, y, z) => { const X = Math.abs(x), t = share(X, y, z, j.shoulder, j.elbow); return Math.max(a(x, y, z), from < 1 ? (from - t) * UPPER : t < 0.9 ? 1 : (from - 1 - share(X, y, z, j.elbow, j.wrist)) * FORE); }; return [piece(lay(field, [-reach, j.wrist[1] - 0.005, -0.09], [reach, 1.42, 0.10], 0.0080), SKIN, upperOf(j, true, null))]; });
+  if (sleeve < 1.9) keep(`arms ${f} ${sleeve}`, () => { const a = armField(j, f), from = sleeve - 0.12, field: Field = (x, y, z) => { const X = Math.abs(x), t = share(X, y, z, j.shoulder, j.elbow); return Math.max(a(x, y, z), from < 1 ? (from - t) * UPPER : t < 0.9 ? 1 : (from - 1 - share(X, y, z, j.elbow, j.wrist)) * FORE); }; return [piece(lay(field, [-reach, j.wrist[1] - 0.005, -0.09], [reach, 1.42, 0.10], 0.0065), SKIN, upperOf(j, true, null))]; });
   for (const grips of l.hold ? [0, 1] : [0]) keep(`hands ${f} ${grips} ${grips ? '' : (l.hold ?? '')}`, () => {
     // Shaped hanging straight down from the wrist, then turned to go on with the forearm.
     const k = 1 - 0.10 * f, g = lay(handOf(grips), [-0.075, -0.215, -0.055], [0.040, 0.030, 0.075], 0.0044), turn = new THREE.Quaternion().setFromUnitVectors(V(0, -1, 0), V(...j.wrist).sub(V(...j.elbow)).normalize()), pos = Float32Array.from(g.pos), nor = Float32Array.from(g.nor), t = Float32Array.from({ length: pos.length / 3 }, (_, i) => -g.pos[i * 3 + 1] / 0.2), v = V(0, 0, 0);
@@ -347,18 +307,18 @@ function pieces(l: Look, coarse: number, only?: (key: string) => boolean): Piece
   });
   keep(`bottom ${l.bottom} ${f}`, () => {
     const c = PANTS[l.bottom], low = l.bottom === 'skirt' ? 0.49 : c.end > 0 ? 0.030 : j.hip[1] - THIGH * (1 + c.end) - 0.03;
-    return [piece(lay(pantsField(l.bottom, j, !fine), [-0.25, low, -0.21], [0.25, 1.06, 0.21], 0.0095), BOTTOM, lowerOf(j, l.bottom === 'skirt', true), (x, y, z) => Math.max(0, share(Math.abs(x), y, z, j.hip, j.knee) < 1 ? share(Math.abs(x), y, z, j.hip, j.knee) : 1 + share(Math.abs(x), y, z, j.knee, j.ankle)))];
+    return [piece(lay(pantsField(l.bottom, j, !fine), [-0.25, low, -0.21], [0.25, 1.06, 0.21], 0.0095), BOTTOM, lowerOf(j, l.bottom === 'skirt', true, 1, l.bottom === 'bibs'), (x, y, z) => Math.max(0, share(Math.abs(x), y, z, j.hip, j.knee) < 1 ? share(Math.abs(x), y, z, j.hip, j.knee) : 1 + share(Math.abs(x), y, z, j.knee, j.ankle)))];
   });
   const bare = PANTS[l.bottom].end < 0, kit = l.top === 'kit';
-  if (bare) keep(`legs ${f} ${l.bottom}`, () => { const g = legField(j, f), top = j.hip[1] - THIGH * (1 + PANTS[l.bottom].end) + 0.05; return [piece(lay((x, y, z) => Math.max(g(x, y, z), y - top), [-0.19, 0.085, -0.12], [0.19, top + 0.01, 0.10], 0.0085), SKIN, lowerOf(j, false))]; });
+  if (bare) keep(`legs ${f} ${l.bottom}`, () => { const g = legField(j, f), top = j.hip[1] - THIGH * (1 + PANTS[l.bottom].end) + 0.05; return [piece(lay((x, y, z) => Math.max(g(x, y, z), y - top), [-0.19, 0.085, -0.12], [0.19, top + 0.01, 0.10], 0.0070), SKIN, lowerOf(j, false))]; });
   keep(`socks ${f} ${bare}${kit}`, () => { const g = legField(j, f), top = kit ? 0.235 : bare ? 0.150 : 0.135; return [piece(lay((x, y, z) => Math.max(g(x, y, z) - 0.0028, y - top), [-0.17, 0.07, -0.11], [0.17, top + 0.01, 0.06], 0.0070), SOCK, lowerOf(j, false))]; });
   // The rider walks in the shoes they ride in.
   const clip = (q: Field): Field => (x, y, z) => q(x, y - 0.0385, z - 0.045);
-  keep(`shoes ${f} ${kit}`, () => ([[kit ? clip(bikeUpper) : upperShoe, SHOE, [-0.06, 0.012, -0.075], [0.06, 0.125, 0.185]], [kit ? clip(bikeSole) : sole, SOLE, [-0.06, -0.006, -0.08], [0.06, 0.045, 0.185]]] as [Field, number, Vec, Vec][]).flatMap(([q, part, lo, hi]) => {
+  keep(`shoes ${f} ${kit}`, () => ([[kit ? clip(bikeUpper) : upperShoe, SHOE, [-0.06, 0.012, -0.075], [0.06, 0.125, 0.225]], [kit ? clip(bikeSole) : sole, SOLE, [-0.06, -0.006, -0.08], [0.06, 0.048, 0.225]]] as [Field, number, Vec, Vec][]).flatMap(([q, part, lo, hi]) => {
     // Toes turned out a little; the front of the shoe bends at the ball of the foot.
-    const g = lay(q, lo, hi, 0.0052), pos = Float32Array.from(g.pos), nor = Float32Array.from(g.nor), k = 1 - 0.07 * f, t = Float32Array.from({ length: pos.length / 3 }, (_, i) => g.pos[i * 3 + 2]), h = Float32Array.from({ length: pos.length / 3 }, (_, i) => g.pos[i * 3 + 1]);
+    const g = lay(q, lo, hi, 0.0044), pos = Float32Array.from(g.pos), nor = Float32Array.from(g.nor), k = 1 - 0.07 * f, t = Float32Array.from({ length: pos.length / 3 }, (_, i) => g.pos[i * 3 + 2]), h = Float32Array.from({ length: pos.length / 3 }, (_, i) => g.pos[i * 3 + 1]);
     for (let i = 0; i < pos.length; i += 3) { pos[i] = pos[i] * k + j.ankle[0]; pos[i + 1] *= k; pos[i + 2] = pos[i + 2] * k + j.ankle[2] + 0.004; }
-    const left = { pos, nor, idx: g.idx }; return [left, mirrored(left)].map((s, i) => piece(s, part, (_x, _y, _z, n) => { const w = S(0.085, 0.140, t[n]); return [[LEGS + i * 4 + 2, 1 - w], [LEGS + i * 4 + 3, w]]; }, (_x, _y, _z, n) => h[n] / 0.12));
+    const left = { pos, nor, idx: g.idx }; return [left, mirrored(left)].map((s, i) => piece(s, part, (_x, _y, _z, n) => { const w = S(0.095, 0.155, t[n]); return [[LEGS + i * 4 + 2, 1 - w], [LEGS + i * 4 + 3, w]]; }, (_x, _y, _z, n) => h[n] / 0.12));
   }));
   if (l.extra === 'pack') keep(`pack ${l.top} ${f}`, () => [piece(lay(packField(topField(l.top, j), !fine), [-0.24, 0.95, -0.33], [0.24, 1.50, 0.17], 0.0090), BAG, (_x, y) => { const c = S(1.05, 1.25, y); return [[CHEST, 0.3 + 0.7 * c], [SPINE, 0.7 * (1 - c)]]; })]);
   if (l.extra === 'tote') keep(`tote ${l.top} ${f}`, () => [piece(lay(toteField(topField(l.top, j), !fine), [0.12, 0.70, -0.23], [0.33, 1.51, 0.21], 0.0090), BAG, (_x, y) => { const c = S(0.95, 1.35, y); return [[CHEST, 0.35 + 0.65 * c], [PELVIS, 0.65 * (1 - c)]]; })]);
@@ -371,7 +331,7 @@ export function dress(looks: Look[], over: boolean) { for (const l of looks) for
 /** Leave out of the head what the finer front of it already shows. */
 const cutBox = (f: Field, ears = true): Field => (x, y, z) => {
   // Distance into the parts drawn finer, below 0 outside; where the two overlap the coarse one lies a hair deeper.
-  const X = Math.abs(x), a = Math.min(0.0585 - X, y - 1.5565, 1.6895 - y, z - 0.0555), b = ears ? Math.min(X - 0.0675, y - 1.6075, 1.6845 - y, z + 0.0305, 0.0405 - z) : -1, in_ = Math.max(a, b);
+  const X = Math.abs(x), a = Math.min(0.0585 - X, y - 1.5335, 1.6895 - y, z - 0.0555), b = ears ? Math.min(X - 0.0675, y - 1.5915, 1.6845 - y, z + 0.0305, 0.0405 - z) : -1, in_ = Math.max(a, b);
   return in_ > 0 ? 0.02 : f(x, y, z) + 0.0014 * S(-0.012, -0.003, in_);
 };
 
@@ -409,48 +369,51 @@ export function personMaterial(l: Look) {
   m.userData.own = own;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, own);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aPart; attribute vec3 aMoved; varying vec2 vPart; varying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position - aMoved; vPart = aPart;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aPart; attribute vec3 aMoved; varying vec2 vPart; varying vec3 vP; varying float vArm;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position - aMoved; vPart = aPart; vArm = dot(skinWeight, step(12.5, skinIndex));');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec2 vPart; varying vec3 vP; uniform vec3 uCol[13], uEye; uniform vec4 uKind, uFace; uniform vec2 uSeam; float gH, gSkin, gRough, gSheen;
+        uniform mat3 normalMatrix; varying vec2 vPart; varying vec3 vP; varying float vArm; uniform vec3 uCol[13], uEye; uniform vec4 uKind, uFace; uniform vec2 uSeam; float gH, gSkin, gRough, gSheen, gHair, gShift; vec3 gComb;
         ${NOISE_GLSL}
         ${FACE_GLSL}
         ${CREASE_GLSL}`)
-      .replace('#include <lights_physical_pars_fragment>', SOFT_SKIN(THREE.ShaderChunk.lights_physical_pars_fragment))
+      .replace('#include <lights_physical_pars_fragment>', HAIR_LIGHT(SOFT_SKIN(THREE.ShaderChunk.lights_physical_pars_fragment)))
       .replace('#include <color_fragment>', `#include <color_fragment>
-        { vec3 q = vP, c; int part = int(vPart.x + 0.5); float t = vPart.y, near = 1.0 - smoothstep(1.5, 5.0, length(vViewPosition)), X = abs(q.x); c = uCol[part]; gH = 0.0; gSkin = 0.0; gSheen = 0.0; gRough = 0.85;
+        { vec3 q = vP, c; int part = int(vPart.x + 0.5); float t = vPart.y, near = 1.0 - smoothstep(1.5, 5.0, length(vViewPosition)), X = abs(q.x); c = uCol[part]; gH = 0.0; gSkin = 0.0; gHair = 0.0; gShift = 0.0; gComb = vec3(0.0, 1.0, 0.0); gSheen = 0.0; gRough = 0.85;
           vec3 f = q - vec3(${HEAD_SHIFT.x.toFixed(3)}, ${HEAD_SHIFT.y.toFixed(3)}, ${HEAD_SHIFT.z.toFixed(3)});
           if (part == ${SKIN} || part == ${FACE} || part == ${HAND}) {
             gSkin = 1.0; gRough = 0.56; c = paintSkin(c, q, near, gH);
             if (part == ${FACE}) {
               c = paintFace(c, f, uCol[${HAIR}], uFace.x, uFace.y, uFace.z, near, gH);
               gRough += 0.10 * smoothstep(0.05, 0.02, abs(X - 0.045)) - 0.12 * smoothstep(0.03, 0.0, length(f.xy - vec2(0.0, 1.56))) ;
-              float s = uFace.w * scalp(f); c = mix(c, uCol[${HAIR}] * 0.7, s * 0.92); gSkin *= 1.0 - s; gRough = mix(gRough, 0.8, s);
+              float s = uFace.w * scalp(f); c = mix(c, uCol[${HAIR}] * 0.85, s * 0.94); gSkin *= 1.0 - s; gRough = mix(gRough, 0.8, s);
             } else if (part == ${HAND}) {
               // Knuckles are redder, nails paler; cyclists' gloves end half way down the fingers.
               c *= mix(vec3(1.0), vec3(1.05, 0.84, 0.80), 0.55 * smoothstep(0.36, 0.44, t) * smoothstep(0.56, 0.46, t) + 0.35 * smoothstep(0.8, 1.0, t));
               float glove = uKind.w * step(t, 0.62) * step(0.02, t); c = mix(c, vec3(0.012), glove); gSkin *= 1.0 - glove; gRough = mix(gRough, 0.75, glove);
-            } else { float hairs = smoothstep(0.80, 0.93, n3(vec3(q.x * 420.0, q.y * 70.0, q.z * 420.0))) * near * (1.0 - uFace.y); c *= 1.0 - 0.12 * hairs; }
+            } else { float hairs = smoothstep(0.72, 0.95, n3(vec3(q.x * 700.0 + q.y * 90.0, q.y * 150.0, q.z * 700.0))) * near * (1.0 - uFace.y);
+              // Limbs: knees and elbows redder and rougher, the shin paler, veins faint under the skin, everywhere uneven.
+              float knee = smoothstep(0.060, 0.015, abs(q.y - 0.520)) * smoothstep(0.02, 0.05, q.z), elbow = smoothstep(0.045, 0.010, abs(q.y - 1.165)) * smoothstep(-0.03, -0.055, q.z), big = n3(q * 11.0) - 0.5, vein = smoothstep(0.10, 0.0, abs(n3(vec3(q.x * 26.0, q.y * 9.0, q.z * 26.0)) - 0.5)) * near;
+              c *= mix(vec3(1.0), vec3(1.04, 0.84, 0.79), 0.55 * max(knee, elbow)) * (1.0 + 0.10 * big) * mix(vec3(1.0), vec3(0.95, 0.985, 1.0), 0.45 * vein); c *= 1.0 - 0.15 * hairs; gRough += 0.10 * max(knee, elbow) + 0.10 * big; gH += 0.0005 * vein + 0.0010 * n3(vec3(q.x * 30.0, q.y * 12.0, q.z * 30.0)); }
           } else if (part == ${EYES}) {
             vec3 e = normalize(vec3(X, f.yz) - vec3(${EYE.map((v) => v.toFixed(5)).join(', ')})); e.x *= sign(q.x); vec2 look = e.xy - uEye.yz - vec2(sign(q.x) * -0.03, 0.0); float r = length(look) * ${EYE_R.toFixed(4)};
-            vec3 white = vec3(0.62, 0.57, 0.53) * (0.75 + 0.25 * smoothstep(0.75, 0.3, abs(e.x))), iris = c * (0.40 + 0.75 * n3(vec3(atan(look.y, look.x) * 9.0, r * 300.0, 1.0))) * (0.7 + 0.6 * smoothstep(0.002, 0.005, r));
+            vec3 white = vec3(0.62, 0.57, 0.53) * (0.75 + 0.25 * smoothstep(0.75, 0.3, abs(e.x))), iris = mix(c, vec3(dot(c, vec3(0.33))), 0.35) * (0.35 + 0.75 * n3(vec3(atan(look.y, look.x) * 9.0, r * 300.0, 1.0))) * (0.7 + 0.6 * smoothstep(0.002, 0.005, r));
             c = mix(iris, white, smoothstep(0.0055, 0.0060, r)); c *= 1.0 - 0.75 * smoothstep(0.0008, 0.0, abs(r - 0.0056)); c = mix(vec3(0.004), c, smoothstep(0.0021, 0.0025, r));
             // The upper lid throws a shade on the eye, and comes down over it in a blink.
             c *= mix(1.0, 0.42, smoothstep(0.10, 0.42, e.y)); float lid = step(0.42 - 0.95 * uEye.x, e.y) * step(0.01, uEye.x); c = mix(c, uCol[${FACE}] * 0.85, lid); gRough = mix(0.08, 0.6, lid);
           } else if (part == ${HAIR}) {
-            float a = atan(f.x, f.z - 0.165), fine_ = n3(vec3(a * 60.0, f.y * 22.0, length(f.xz) * 30.0)), hair = n3(vec3(a * 210.0, f.y * 40.0, 7.0));
-            c *= (0.55 + 0.75 * t) * (0.75 + 0.5 * mix(0.5, fine_, near)) * (0.9 + 0.2 * hair * near); c = mix(c, vec3(0.36, 0.35, 0.34), uFace.z * 0.6 * smoothstep(0.45, 0.75, n3(vec3(a * 40.0, f.y * 9.0, 2.0))));
-            gH = 0.0011 * fine_ + 0.0006 * hair; gRough = 0.58; gSheen = 0.0;
+            gHair = 1.0; float a = atan(f.x, f.z - 0.165), fine_ = n3(vec3(a * 60.0, f.y * 22.0, length(f.xz) * 30.0)), hair = n3(vec3(a * 210.0, f.y * 40.0, 7.0));
+            c *= (0.62 + 0.62 * t) * (0.88 + 0.24 * mix(0.5, fine_, near)); c = mix(c, vec3(0.36, 0.35, 0.34), uFace.z * 0.6 * smoothstep(0.45, 0.75, n3(vec3(a * 40.0, f.y * 9.0, 2.0))));
+            gH = 0.0004 * fine_; gRough = 0.92; { vec3 away = f - vec3(0.0, 1.74, 0.165), nn = normalize(vNormal); away = normalMatrix * away; gComb = normalize(away - nn * dot(away, nn)); gShift = (t - 0.5) * 0.5 + 0.15 * (hair - 0.5); } gSheen = 0.0;
           } else if (part == ${TOP}) {
-            float armhole = X - max(uSeam.x + 0.014, uSeam.x + 0.444 * (uSeam.y - q.y) - 0.064), sleeve = step(0.0, armhole), weave = sin(q.x * 2400.0) * sin((q.y + q.z) * 2400.0) * near, fold = crease(q * 1.0); gSheen = 0.22; gRough = 0.86;
-            gH = 0.0034 * fold + 0.00005 * weave; c *= 0.93 + 0.10 * fold + 0.03 * weave;
+            float armhole = X - max(uSeam.x + 0.014, uSeam.x + 0.444 * (uSeam.y - q.y) - 0.064), sleeve = step(0.0, armhole), weave = sin(q.x * 2400.0) * sin((q.y + q.z) * 2400.0) * near * smoothstep(1.6, 0.5, fwidth(q.x + q.y + q.z) * 2400.0), fold = crease(q * 1.0); gSheen = 0.22; gRough = 0.86;
+            gH = (uKind.x == 4.0 ? 0.0028 : 0.0034) * fold + 0.00005 * weave; c *= 0.93 + 0.10 * fold + 0.03 * weave;
             float px = max(fwidth(q.x), max(fwidth(q.y), fwidth(q.z))), along_ = dot(vec2(X, q.y) - uSeam, vec2(0.406, -0.914)), down = sleeve > 0.5 ? along_ + 0.025 : 1.44 - q.y; c *= 1.0 - 0.22 * smoothstep(0.0022 + px, 0.0008, abs(armhole)) * smoothstep(0.02, 0.004, px);
             if (uKind.x == 1.0) c = mix(c, uCol[${UNDER}], mix(smoothstep(0.42 - px * 20.0, 0.48 + px * 20.0, abs(fract(down * 26.0) - 0.5) * 2.0 * 0.62 + 0.14), 0.5, smoothstep(0.008, 0.02, px)) * step(0.06, down));
             else if (uKind.x == 2.0) { vec2 g = vec2((sleeve > 0.5 ? q.z : q.x) * 13.0, down * 13.0), k = mix(smoothstep(vec2(0.46 - px * 13.0), vec2(0.54 + px * 13.0), abs(fract(g) - 0.5) * 2.0), vec2(0.5), smoothstep(0.015, 0.04, px)), n = smoothstep(0.93, 0.97, abs(fract(g + 0.25) - 0.5) * 2.0) * smoothstep(0.004, 0.0015, px); c = mix(c, uCol[${UNDER}], (k.x + k.y) * 0.42); c = mix(c, vec3(0.7), max(n.x, n.y) * 0.4); }
             else if (uKind.x == 3.0 && q.z > 0.0) { vec2 g = vec2(q.x, q.y - 1.275); float ring = smoothstep(0.004, 0.002, abs(length(g) - 0.055)), bars = step(length(g), 0.048) * step(0.5, fract(g.y * 55.0)) * step(abs(g.x), 0.05); c = mix(c, uCol[${UNDER}], max(ring, bars) * (0.75 + 0.25 * n3(q * 300.0))); }
             else if (uKind.x == 4.0) {
-              float e = px * 0.7, band = smoothstep(1.227 - e, 1.227 + e, q.y) * smoothstep(1.284 + e, 1.284 - e, q.y), line = smoothstep(1.294 - e, 1.294 + e, q.y) * smoothstep(1.301 + e, 1.301 - e, q.y), body = smoothstep(e, -e, armhole); c = mix(c, c * 0.16, body * smoothstep(0.1340 - e, 0.1340 + e, X + 0.03 * sin((q.y - 0.92) * 9.0) - 0.012) * smoothstep(1.32 + e, 1.32 - e, q.y)); c = mix(c, vec3(0.82), max(band, line) * body * smoothstep(0.166 + e, 0.166 - e, X)); // short of the armpit, whose cloth turns outwards when the arm is raised
+              float e = px * 0.7, band = smoothstep(1.227 - e, 1.227 + e, q.y) * smoothstep(1.284 + e, 1.284 - e, q.y), line = smoothstep(1.294 - e, 1.294 + e, q.y) * smoothstep(1.301 + e, 1.301 - e, q.y), body = smoothstep(e, -e, armhole); c = mix(c, c * 0.16, body * smoothstep(0.1340 - e, 0.1340 + e, X + 0.03 * sin((q.y - 0.92) * 9.0) - 0.012) * smoothstep(1.228 + e, 1.228 - e, q.y)); c = mix(c, vec3(0.82), max(band, line) * body * smoothstep(0.188 + e, 0.188 - e, X) * smoothstep(0.24 + fwidth(vArm), 0.24, vArm)); // ends where the cloth follows the arm, or it is drawn out into patches when the arm is raised
              
-              c = mix(c, vec3(0.03), smoothstep(0.957 + e, 0.957 - e, q.y) * body); c = mix(c, c * 0.16, smoothstep(1.484 - e, 1.484 + e, q.y + 0.42 * (q.z + 0.03))); gSheen = 0.5;
+              c = mix(c, vec3(0.03), smoothstep(0.941 + e, 0.941 - e, q.y - 0.016 * smoothstep(-0.06, 0.09, q.z)) * body); c = mix(c, c * 0.16, smoothstep(1.484 - e, 1.484 + e, q.y + 0.42 * (q.z + 0.03)) * smoothstep(0.084 + e, 0.084 - e, length(vec2(X, q.z + 0.036)))); gSheen = 0.5;
             }
             if (uKind.y == 1.0) { gRough = 0.55; gSheen = 0.1; float seam = sleeve < 0.5 ? smoothstep(0.0022, 0.0008, abs(fract(q.y * 11.0) - 0.5) / 11.0) : smoothstep(0.0022, 0.0008, abs(fract(t * 3.2) - 0.5) / 11.0); gH -= 0.0020 * seam; c *= 1.0 - 0.18 * seam; }
             if (uKind.y == 2.0) { gRough = 0.92; gSheen = 0.35; gH = gH * 0.5 + 0.00025 * n3(q * 700.0) * near; c *= 0.9 + 0.2 * n3(q * vec3(500.0, 700.0, 500.0)) * near; }
@@ -458,7 +421,7 @@ export function personMaterial(l: Look) {
               if (uKind.y == 1.0) { float zip = smoothstep(0.0040, 0.0025, abs(q.x)); c = mix(c, vec3(0.20) * (0.6 + 0.4 * sin(q.y * 2400.0)), zip * near); }
               if (uKind.y == 2.0) { vec2 b = vec2(q.x - 0.004, (fract(q.y * 7.0) - 0.5) / 7.0); c = mix(c, vec3(0.03), smoothstep(0.0095, 0.0080, length(b)) * step(0.8, q.y)); c *= 1.0 - 0.5 * smoothstep(0.0025, 0.001, abs(q.x - 0.022)); }
               if (uKind.y == 3.0 && uFace.y < 0.5) { vec2 b = vec2(q.x - 0.004, (fract(q.y * 11.0) - 0.5) / 11.0); c = mix(c, vec3(0.55), smoothstep(0.0058, 0.0048, length(b))); c *= 1.0 - 0.35 * smoothstep(0.0020, 0.0008, abs(q.x - 0.022)); }
-              if (uKind.y == 0.0 && uKind.x == 4.0) c *= 1.0 - 0.5 * smoothstep(0.004, 0.0025, X);
+              if (uKind.x == 4.0) { float flap = smoothstep(0.0095, 0.0080, X), zip = smoothstep(0.0030, 0.0022, X), pull = step(abs(q.y - 1.462), 0.011) * smoothstep(0.0036, 0.0028, X); c *= 1.0 - 0.10 * flap - 0.18 * near * smoothstep(0.0012, 0.0004, abs(X - 0.0088)); c = mix(c, vec3(0.03) * (1.0 + 1.2 * step(0.5, fract(q.y * 330.0)) * near), zip * 0.85); c = mix(c, vec3(0.35), pull); gH += 0.0006 * flap + 0.0010 * pull; }
             }
           } else if (part == ${BOTTOM}) {
             float fold = crease(q * 0.9 + 4.0), side = smoothstep(0.0035, 0.0015, abs(q.z + 0.004)) * step(0.05, X); gSheen = 0.12; gH = 0.0032 * fold; c *= 0.92 + 0.13 * fold;
@@ -469,9 +432,9 @@ export function personMaterial(l: Look) {
               gRough = 0.9;
             } else if (uKind.z == 2.0) { gSheen = 0.4; gRough = 0.7; gH *= 0.4; }
             gH -= 0.0012 * side; c *= 1.0 - 0.25 * side;
-          } else if (part == ${SOCK}) { gH = 0.0006 * abs(sin(atan(X - 0.108, q.z + 0.03) * 34.0)) * near; gRough = 0.95; }
+          } else if (part == ${SOCK}) { { float a = atan(X - 0.103, q.z + 0.045) * 26.0, w = smoothstep(1.2, 0.3, fwidth(a)); gH = 0.0005 * abs(sin(a)) * w; c *= 1.0 - 0.10 * w * smoothstep(0.35, 0.0, abs(sin(a))); } gRough = 0.95; }
           else if (part == ${SHOE}) {
-            float laces = smoothstep(0.56, 0.60, t) * smoothstep(0.90, 0.86, t) * step(0.0, q.z) * smoothstep(0.30, 0.55, abs(fract((q.z - 0.04 + q.y * 0.55) * 105.0) - 0.5) * 2.0) * smoothstep(0.024, 0.021, abs(X - 0.108)) * step(uKind.z, 1.5); c = mix(c, mix(c, vec3(0.75), 0.7), laces); c *= 0.9 + 0.2 * n3(q * 90.0); gH = 0.0002 * n3(q * 800.0) * near; gRough = uKind.z > 1.5 ? 0.42 : 0.68;
+            float laces = smoothstep(0.56, 0.60, t) * smoothstep(0.90, 0.86, t) * step(0.0, q.z) * smoothstep(0.30, 0.55, abs(fract((q.z - 0.04 + q.y * 0.55) * 105.0) - 0.5) * 2.0) * smoothstep(0.024, 0.021, abs(X - 0.108)) * step(uKind.z, 1.5); c = mix(c, mix(c, vec3(0.75), 0.7), laces); c *= 0.94 + 0.10 * n3(q * 60.0); gH = 0.0; gRough = uKind.z > 1.5 ? 0.46 : 0.68;
             c *= 1.0 - 0.45 * step(uKind.z, 1.5) * smoothstep(0.0020, 0.0008, abs(q.z + 0.032 - q.y * 0.6)) * step(t, 0.7);
           } else if (part == ${SOLE}) { gRough = 0.75; c *= mix(0.45, 1.0, smoothstep(0.0, 0.12, t)) * (0.85 + 0.15 * n3(q * 60.0)); }
           else if (part == ${BAG}) { gRough = 0.72; gH = 0.0022 * crease(q) + 0.00006 * sin(q.x * 1900.0) * sin(q.y * 1900.0) * near; c *= 0.93 + 0.12 * crease(q + 3.0); }
@@ -489,7 +452,7 @@ const UNSEEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: fals
 /** Where every joint is: the trunk as turns about its own joints, limbs by their joints, left first. */
 export interface Stance {
   trunk: { at: THREE.Vector3; turn: THREE.Quaternion }[];
-  legs: { hip: THREE.Vector3; knee: THREE.Vector3; ankle: THREE.Vector3; shoe: THREE.Vector3; toe: number; yaw: number }[];
+  legs: { hip: THREE.Vector3; knee: THREE.Vector3; ankle: THREE.Vector3; shoe: THREE.Vector3; toe: number; /** How far the toes themselves have rolled over their tips. */ tip?: number; yaw: number }[];
   arms: { shoulder: THREE.Vector3; elbow: THREE.Vector3; hand: THREE.Vector3; /** Bend of the wrist. */ wrist?: number }[];
 }
 /** Turn of a bone that runs along `d`, with the body's left at `side`. */
@@ -528,7 +491,7 @@ export class Person {
     [1, -1].forEach((s, i) => {
       const l = p.legs[i], a = p.arms[i], o = LEGS + i * 4, q = ARMS + i * 3, hips = V(1, 0, 0).applyQuaternion(p.trunk[PELVIS].turn), chest = V(1, 0, 0).applyQuaternion(p.trunk[CHEST].turn), out = V(Math.cos(l.yaw), 0, -Math.sin(l.yaw));
       bone(o, i * 4, l.hip, l.knee, j.hip, j.knee, s, hips.clone().lerp(out, 0.35)); bone(o + 1, i * 4 + 1, l.knee, l.ankle, j.knee, j.ankle, s, hips.lerp(out, 0.6));
-      b[o + 2].position.copy(l.ankle); b[o + 2].rotation.set(l.toe, l.yaw, 0, 'YXZ'); b[o + 3].position.copy(l.shoe); b[o + 3].rotation.set(Math.min(l.toe, 0.10), l.yaw, 0, 'YXZ');
+      b[o + 2].position.copy(l.ankle); b[o + 2].rotation.set(l.toe, l.yaw, 0, 'YXZ'); b[o + 3].position.copy(l.shoe); b[o + 3].rotation.set(Math.min(l.toe, 0.10 + (l.tip ?? 0)), l.yaw, 0, 'YXZ');
       bone(q, i * 4 + 2, a.shoulder, a.elbow, j.shoulder, j.elbow, s, chest); bone(q + 1, i * 4 + 3, a.elbow, a.hand, j.elbow, j.wrist, s, chest);
       b[q + 2].position.copy(a.hand); b[q + 2].quaternion.copy(b[q + 1].quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -(a.wrist ?? 0)));
       this.shoes[i].position.copy(l.shoe).multiplyScalar(this.size);

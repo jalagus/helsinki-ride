@@ -1,6 +1,6 @@
 // Where the ground is: terrain height, bridge decks and surface type at any point.
 import { Perch, TOWER } from './perch';
-import { UNIT, type Bridge, type Level, type MapData, type Stairs, type Underpass } from './data';
+import { UNIT, type Bridge, type Floor, type Level, type MapData, type Stairs, type Underpass } from './data';
 import { rockRise, rockRoom } from './rock';
 import { WATER } from './surfaces';
 
@@ -106,7 +106,7 @@ export class Terrain {
   readonly half: number;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'under' | 'buildings'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'edges' | 'upper' | 'stairs' | 'floors' | 'under' | 'buildings'>> }) {
     this.half = data.world.half;
     this.room = rockRoom(data.surface, 2 * this.half, ROCK);
     this.boxes = data.world.bridges.map((b) => {
@@ -117,6 +117,7 @@ export class Terrain {
     this.raised = new Map(upper?.h);
     this.upper = (upper?.o ?? []).map((o) => { const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]); return { o, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.flights = stairs;
+    this.floors = (data.world.floors ?? []).map((f) => { const xs = f.o.map((p) => p[0]), zs = f.o.map((p) => p[1]); return { f, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.bores = (data.world.under ?? []).map((u) => new Bore(u));
     const { cuts, size } = data, wide = (size - 1) * data.world.grid + 1;
     cuts?.cell.forEach((k, i) => {
@@ -136,6 +137,8 @@ export class Terrain {
   readonly bores: Bore[];
   /** Outdoor stairs. */
   readonly flights: Stairs[];
+  /** Boarded terraces. */
+  readonly floors: { f: Floor; x0: number; z0: number; x1: number; z1: number }[];
   /** The bird tower. */
   readonly perch?: Perch;
   private kerbs: Float32Array;
@@ -214,8 +217,14 @@ export class Terrain {
     return -Infinity;
   }
 
+  /** Height of a boarded terrace at this point, if there is one. */
+  private boards(x: number, z: number): number {
+    for (const { f, x0, z0, x1, z1 } of this.floors) if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inRing(x, z, f.o) && !f.holes.some(([u, v, r]) => Math.hypot(x - u, z - v) < r)) return f.y;
+    return -Infinity;
+  }
+
   /** Terrain height, with the shape of bare rock and the slope of stairs. */
-  ground(x: number, z: number): number { return Math.max(this.survey(x, z, this.level(x, z)) + this.rise(x, z), this.stair(x, z)); }
+  ground(x: number, z: number): number { return Math.max(this.survey(x, z, this.level(x, z)) + this.rise(x, z), this.stair(x, z), this.boards(x, z)); }
 
   /** Height of what wheels touch: roads lie a kerb lower than the ground around them. */
   street(x: number, z: number): number { return this.ground(x, z) - (isRoad(this.surface(x, z)) ? this.sunk(x, z) : 0); }

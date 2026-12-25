@@ -205,8 +205,8 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             // Grains of quartz and dark mica, seen close by.
             { float n_ = 1.0 - smoothstep(2.0, 9.0, away); vec4 g1 = texture2D(uNoise, p * 4.1), g2 = texture2D(uNoise, p * 11.3); c *= 1.0 + n_ * ((g1.b - 0.5) * 0.35 + (g2.a - 0.5) * 0.30); s.normal.xy += n_ * (vec2(g2.a, g1.a) - 0.5) * 0.22; }
             // By the water it is dark, smooth and firm; the highest waves leave a line of weed and twigs.
-            float up = vW.y + 0.30 * (mid.g - 0.5) + 0.10 * (fine.r - 0.5), damp = smoothstep(0.52, 0.20, up), weed = smoothstep(0.075, 0.0, abs(up - 0.56)) * smoothstep(0.50, 0.66, fine.g * 0.5 + grain.b * 0.5);
-            c *= mix(vec3(1.0), vec3(0.50, 0.47, 0.43), damp); rough = mix(rough, 0.55, damp); s.normal.xy *= 1.0 - 0.7 * damp; s.lit = mix(s.lit, 1.0, 0.7 * damp); c = mix(c, vec3(0.045, 0.038, 0.022) * (0.5 + grain.b), 0.75 * weed); press = 1.0;
+            float up = vW.y + 0.16 * (mid.g - 0.5) + 0.05 * (fine.r - 0.5), damp = smoothstep(0.34, 0.12, up), weed = smoothstep(0.035, 0.0, abs(up - 0.40)) * smoothstep(0.50, 0.66, fine.g * 0.5 + grain.b * 0.5);
+            c *= mix(vec3(1.0), vec3(0.56, 0.52, 0.47), damp); rough = mix(rough, 0.50, damp); s.normal.xy *= 1.0 - 0.85 * damp; s.lit = mix(s.lit, 1.0, 0.7 * damp); c = mix(c, vec3(0.045, 0.038, 0.022) * (0.5 + grain.b), 0.75 * weed); press = 1.0;
           }
           else { c *= 0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5); }
           if (kind == 3) c *= (1.0 - 0.55 * bumps.w) * (0.85 + 2.2 * bumps.z);

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { World } from './data';
 import type { Terrain } from './terrain';
 import type { SkyView } from './skyView';
+import { cafeGlow } from './cafe';
 import { hang } from './hung';
 import { LAMPS } from './underpass';
 
@@ -56,14 +57,15 @@ export class Lamplight {
 
   constructor(world: World, terrain: Terrain, private sky: SkyView) {
     const n = (2 * world.half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
-    const spots: [number, number, number, number][] = world.lamps.map(([lx, lz, a]) => { const x = lx + Math.sin(a) * 0.9, z = lz + Math.cos(a) * 0.9; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + HEIGHT, HEIGHT]; });
+    const spots: [number, number, number, number, number?][] = world.lamps.map(([lx, lz, a]) => { const x = lx + Math.sin(a) * 0.9, z = lz + Math.cos(a) * 0.9; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + HEIGHT, HEIGHT]; });
     for (const h of hang(world, terrain)) spots.push([h.x, h.z, h.y - 0.4, h.y - 0.4 - terrain.street(h.x, h.z)]);
-    for (const [x, z, y, up] of spots) {
+    spots.push(...cafeGlow(terrain));
+    for (const [x, z, y, up, share = 1] of spots) {
       const ci = Math.floor((x + world.half) / STEP), cj = Math.floor((z + world.half) / STEP);
       for (let j = Math.max(0, cj - r); j <= Math.min(n - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(n - 1, ci + r); i++) {
         const dx = x - ((i + 0.5) * STEP - world.half), dz = z - ((j + 0.5) * STEP - world.half), d = Math.hypot(dx, dz);
         if (d > REACH) continue;
-        const w = (1 - (d / REACH) ** 2) ** 2 / (1 + (d / up) ** 2), k = (j * n + i) * 4;
+        const w = (share * (1 - (d / REACH) ** 2) ** 2) / (1 + (d / up) ** 2), k = (j * n + i) * 4;
         sum[k] += dx * w; sum[k + 1] += dz * w; sum[k + 2] += w; sum[k + 3] += y * w;
       }
     }

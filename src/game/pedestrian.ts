@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { glance, joint } from './body';
 import { mounting, shifted } from './mount';
-import { CHEST, FORE, joints, type Joints, type Look, Person, SHIN, type Stance, THIGH, UPPER } from './person';
+import { CHEST, FORE, HEAD, joints, type Joints, type Look, Person, SHIN, type Stance, THIGH, UPPER } from './person';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t, step = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); }, TAU = Math.PI * 2;
@@ -40,7 +40,7 @@ const curve = (v: readonly number[], t: number) => { const n = v.length - 1, x =
  * The usual course of these in walking adults: the knee bends most just after the toes leave and the shin swings out ahead before the heel lands.
  */
 const SWING = { thigh: [-14, -7, 2, 11, 18, 23, 26, 27, 26, 25, 23], knee: [40, 51, 59, 62, 59, 51, 39, 26, 14, 7, 5], sole: [58, 67, 64, 53, 38, 21, 5, -8, -16, -20, -19.5] };
-const HIP = 0.944, SOLE_BACK = 0.125, SOLE_UP = 0.076, REACH = 0.42, MIDDLE = -0.012; // height of the hip; ankle behind and above the ball of the foot; half the ground covered in a step at an ordinary pace, and its middle
+const HIP = 0.944, SOLE_BACK = 0.135, SOLE_UP = 0.076, REACH = 0.42, MIDDLE = -0.012; // height of the hip; ankle behind and above the ball of the foot; half the ground covered in a step at an ordinary pace, and its middle
 const SWUNG = (() => {
   const N = 24, raw = Array.from({ length: N + 1 }, (_, k) => {
     const t = k / N, d = Math.PI / 180, a = curve(SWING.thigh, t) * d, b = a - curve(SWING.knee, t) * d, r = curve(SWING.sole, t) * d;
@@ -80,39 +80,40 @@ export function walk(g: Gait, ground: (x: number, z: number) => number = () => 0
     // Toes up, the shoe rests on its heel; toes down, on its ball.
     const tip = Math.max(0, roll - 0.5) * (1 - run); // at the very end it rolls over the tip of the toes, and the ball leaves the ground too
     const shoe = V(x, y + BALL.y + f.lift * a + (g.raise?.[i] ?? 0) + 0.180 * Math.max(0, Math.sin(-roll)) + 0.07 * Math.sin(tip), z + 0.07 * (1 - Math.cos(tip)));
-    return { side, toe, yaw, y, shoe, ankle: HEEL.clone().setX(HEEL.x * side).applyEuler(new THREE.Euler(toe, yaw, 0, 'YXZ')).add(shoe) };
+    return { side, toe, tip, yaw, y, shoe, ankle: HEEL.clone().setX(HEEL.x * side).applyEuler(new THREE.Euler(toe, yaw, 0, 'YXZ')).add(shoe) };
   });
   // Standing, the weight rests on one leg for a while and then on the other.
   const weight = (1 - a) * Math.tanh(4 * Math.sin((g.time + m.from) * 0.42)), low = Math.min(feet[0].y, feet[1].y), reach = Math.max(0.1, ((g.stride ?? strideLength(1.5)) * stance(run)) / 2 - 0.16);
   // The body is lowest with both feet on the ground and highest over the straight leg; running, highest in the air.
-  const down = 0.100 + Math.sqrt(Math.max(0.5, 0.877 ** 2 - reach * reach)), top = Math.max(down, 0.962), amble = (top + down) / 2 - ((top - down) / 2) * Math.min(1.1, m.bounce) * wave(0.035, 2), jog = 0.900 - 0.032 * wave(0.17, 2);
+  const down = Math.min(0.916, 0.086 + Math.sqrt(Math.max(0.5, 0.877 ** 2 - reach * reach))), top = 0.970, amble = (top + down) / 2 - ((top - down) / 2) * Math.min(1.1, m.bounce) * wave(0.035, 2), jog = 0.900 - 0.032 * wave(0.17, 2);
   let height = mix(0.957 - 0.004 * Math.abs(weight), mix(amble, jog, run), a) + low * 0.9;
-  const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), lean = a * (mix(0.035, 0.15, run) * g.dir.z + m.lean);
+  const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), lean = a * (mix(0.050, 0.15, run) * g.dir.z + m.lean);
   // Over the standing leg goes the weight, while the other hip drops a little and swings ahead with its leg.
-  const sway = a * m.sway * (1 - 0.5 * run), pelvis = q(lean * 0.45 + 0.02, -0.085 * a * wave(0.01) * mix(1, 0.8, run) * g.dir.z, 0.060 * sway * wave(0.20) + 0.055 * weight), hipsAt = () => V(0.021 * sway * wave(0.29) + 0.030 * weight, height, -0.006 * a * wave(0.08, 2));
+  const sway = a * m.sway * (1 - 0.5 * run), pelvis = q(lean * 0.45 + 0.02, -0.120 * a * m.swing * wave(0.01) * mix(1, 0.8, run) * g.dir.z, 0.074 * sway * wave(0.20) + 0.055 * weight), hipsAt = () => V(0.025 * sway * wave(0.29) + 0.030 * weight, height, -0.006 * a * wave(0.08, 2));
   const stand = (hips: THREE.Vector3) => feet.map((f) => {
     const hip = V(j.hip[0] * f.side, 0, j.hip[2]).applyQuaternion(pelvis).add(hips), pole = V(f.side * 0.05 + 0.6 * Math.sin(f.yaw), 0.05, 1);
-    return { hip, knee: joint(hip, f.ankle, THIGH, SHIN, pole), ankle: f.ankle, shoe: f.shoe, toe: f.toe, yaw: f.yaw, side: f.side };
+    return { hip, knee: joint(hip, f.ankle, THIGH, SHIN, pole), ankle: f.ankle, shoe: f.shoe, toe: f.toe, tip: f.tip, yaw: f.yaw, side: f.side };
   });
   let hips = hipsAt(), legs = stand(hips);
   // On steep ground the knees bend until both feet reach.
   for (let i = 0; i < 6; i++) { const over = Math.max(...legs.map((l) => l.hip.distanceTo(l.ankle))) - 0.8785; if (over <= 0) break; height -= over * 1.12 + 0.0005; hips = hipsAt(); legs = stand(hips); }
-  // Shoulders turn against the hips; the head stays level and looks where they go, or about.
-  const turn = 0.095 * a * m.swing * wave(0.03) * mix(1, 1.5, run) * g.dir.z, tip = -0.022 * sway * wave(0.22) - 0.035 * weight, chest = q(lean + 0.010 * breath, turn, tip), spine = pelvis.clone().slerp(chest, 0.5);
-  const look = glance(g.time + m.from), idle = 1 - 0.45 * a, gaze = run > 0.3 || g.down > 0 ? 0 : 1, nod = 0.010 * a * wave(0.10, 2), head = q(0.03 + g.down * 0.7 + look.down * 0.55 * gaze + nod, look.turn * (0.8 + idle * 0.5) * gaze, -0.07 * look.turn * gaze + 0.25 * tip), neck = chest.clone().slerp(head, 0.45);
+  // Shoulders turn against the hips. The head nods a little with each step and follows the shoulders slightly, but looks where they go, or about.
+  const turn = 0.140 * a * m.swing * wave(0.03) * mix(1, 1.15, run) * g.dir.z, tip = -0.042 * sway * wave(0.22) - 0.035 * weight, chest = q(lean + 0.010 * breath + 0.018 * a * wave(0.06, 2), turn, tip), spine = pelvis.clone().slerp(chest, 0.5);
+  const look = glance(g.time + m.from), idle = 1 - 0.45 * a, gaze = run > 0.3 || g.down > 0 ? 0 : 1, nod = 0.024 * a * wave(0.12, 2), head = q(0.03 + g.down * 0.7 + look.down * 0.55 * gaze + nod, look.turn * (0.8 + idle * 0.5) * gaze + 0.13 * turn, -0.07 * look.turn * gaze + 0.45 * tip), neck = chest.clone().slerp(head, 0.45);
   const chain: Stance['trunk'] = [{ at: hips, turn: pelvis }], P = [at(j.hip, 0), at(j.waist), at(j.chest), at(j.neck), at(j.head)];
   [spine, chest, neck, head].forEach((turn, i) => { const o = chain[i]; chain.push({ at: P[i + 1].clone().sub(P[i]).applyQuaternion(o.turn).add(o.at), turn }); });
   const body = chain[CHEST], arms = [1, -1].map((side) => {
     // Each arm goes with the opposite leg, bends as it comes forward and trails a little behind the shoulder; running bends the elbows.
-    const shoulder = at(j.shoulder, side).sub(P[CHEST]).applyQuaternion(body.turn).add(body.at), s = -side * wave(0.03) * g.dir.z, late = -side * wave(0.09) * g.dir.z, calm = m.quiet === (side > 0 ? 'left' : 'right') ? 1 - run : 0, w = a * m.swing * (1 - 0.7 * calm);
+    // The shoulder itself slides forward and up on the ribs with its arm.
+    const s = -side * wave(0.03) * g.dir.z, slide = V(0, 0.007 * Math.abs(s) - 0.003, 0.020 * s).multiplyScalar(a * m.swing * (m.quiet === (side > 0 ? 'left' : 'right') ? 0.4 : 1)), shoulder = at(j.shoulder, side).sub(P[CHEST]).add(slide).applyQuaternion(body.turn).add(body.at), late = -side * wave(0.09) * g.dir.z, calm = m.quiet === (side > 0 ? 'left' : 'right') ? 1 - run : 0, w = a * m.swing * (1 - 0.7 * calm);
     if (j.grip && m.hold === (side > 0 ? 'left' : 'right')) {
       // The strap lies across the palm, so the wrist stays behind and outside it.
       const strap = at(j.grip, side).sub(P[CHEST]), from = at(j.shoulder, side).sub(P[CHEST]), u = V(-side * 0.5, 0.35, 0.8).normalize(); let hand = strap, elbow = from;
       for (let k = 0; k < 4; k++) { hand = strap.clone().addScaledVector(u, -0.088).addScaledVector(V(1, 0, 0).addScaledVector(u, -u.x).normalize(), side * 0.024); elbow = joint(from, hand, UPPER, FORE, V(side, -0.9, -0.1)); u.copy(hand).sub(elbow).normalize(); }
       return { shoulder, elbow: elbow.applyQuaternion(body.turn).add(body.at), hand: hand.applyQuaternion(body.turn).add(body.at) };
     }
-    const fore = mix(0.02 + 0.015 * breath * (1 - a) + w * (0.33 * s - 0.07), -0.10 + 0.62 * s, run * a), bend = mix(0.20 + w * (0.13 + 0.17 * late), 1.62 + 0.25 * late, run * a), out = side * mix(0.115 + 0.02 * weight * side, 0.16, run * a);
-    const across = -side * 0.02 - side * 0.10 * Math.max(0, late) * a * (1 - calm) - side * 0.30 * run * a * (0.5 + 0.5 * late);
+    const fore = mix(0.02 + 0.015 * breath * (1 - a) + w * (0.27 * s - 0.075), -0.10 + 0.62 * s, run * a), bend = mix(0.20 + w * (0.12 + 0.20 * late), 1.62 + 0.25 * late, run * a), out = side * mix(0.115 + 0.02 * weight * side, 0.16, run * a);
+    const across = -side * 0.02 - side * 0.05 * Math.max(0, late) * a * (1 - calm) - side * 0.30 * run * a * (0.5 + 0.5 * late);
     const elbow = V(Math.sin(out + side * 0.07 * calm), -Math.cos(fore), Math.sin(fore)).normalize().multiplyScalar(UPPER).applyQuaternion(body.turn).add(shoulder), hand = V(out * 0.35 + across, -Math.cos(fore + bend), Math.sin(fore + bend)).normalize().multiplyScalar(FORE).applyQuaternion(body.turn).add(elbow);
     return { shoulder, elbow, hand, wrist: 0.10 * late * a * (1 - run) };
   });
@@ -138,6 +139,9 @@ export class Pedestrian {
   }
 
   get strides() { return this.gait.strides; }
+  /** How far the head is from its middle place in the stride, in metres to the left and up: what the eyes feel of the walk. */
+  readonly bob = { x: 0, y: 0 };
+  private level = 0;
   private planted: ({ x: number; z: number; heading: number } | null)[] = [null, null];
   private moving = false;
   /** Standing, the one step being taken to bring a foot under the body: which foot, how far along, and from where. */
@@ -225,7 +229,9 @@ export class Pedestrian {
       const a = t.x + h.x, b = t.z + h.z, y = under(a, b), air = this.moving ? phase >= long : lifted > 0, reach = 0.15 * Math.min(1, Math.max(0, (0.97 - phase) * 6)), next = air ? Math.max(y, under(a + g.dir.x * reach, b + g.dir.z * reach)) : y, now = g.floor[i], limit = (q: number) => Math.max(-0.42, Math.min(0.42, q));
       if (now == null ? next - y > 0.09 || Math.abs(under(a, b - 0.17) - y) > 0.09 : air || Math.abs(now - y) > 0.004 || Math.abs(under(a, b - 0.17) - y) > 0.09) g.floor[i] = limit((now ?? y) + (next - (now ?? y)) * (1 - Math.exp(-dt * (air ? 20 : 45)))); else g.floor[i] = null;
     }
-    this.body.set(walk(g, under, this.body.rest, this.manner));
+    const pose = walk(g, under, this.body.rest, this.manner), head = pose.trunk[HEAD].at; this.body.set(pose);
+    // Its slow part is the ground and the pace, not the stride.
+    this.level = this.level ? near(this.level, head.y, 2.5) : head.y; this.bob.x = near(this.bob.x, head.x * g.going, 25); this.bob.y = near(this.bob.y, (head.y - this.level) * g.going, 25);
     // Eyes go ahead of the head when it turns, and blink now and then.
     const now = glance(g.time + this.manner.from), next = glance(g.time + this.manner.from + 0.16), lids = ((g.time + this.manner.from) * 0.27 + 0.13 * Math.sin(g.time * 0.61)) % 1, eye = this.body.material.userData.own.uEye.value as THREE.Vector3, most = (v: number) => Math.max(-0.42, Math.min(0.42, v));
     eye.set(Math.max(0, 1 - Math.abs(lids - 0.5) / 0.022), most((next.turn - now.turn) * 3.5), most((now.down - next.down) * 2.5));

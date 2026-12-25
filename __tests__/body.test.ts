@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { legOf, trunkOf } from '../src/game/anatomy';
 import { ARM, armOf, CRANK, CRANK_LEN, leg, posture, type Doing } from '../src/game/body';
 import { passer } from '../src/game/passers';
 import { strideLength, walk } from '../src/game/pedestrian';
@@ -93,6 +94,13 @@ describe('someone on foot', () => {
     const turn = (k: number) => { const a = Array.from({ length: 50 }, (_, i) => { const p = walk({ strides: i / 50, going: 1, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0 }); return p.trunk[k].turn.y; }); return Math.max(...a) - Math.min(...a); };
     expect(turn(4)).toBeLessThan(turn(0) * 0.3);
   });
+  it('is not stiff: head bobs, hips and shoulders turn against each other, and the shoulders move', () => {
+    const all = Array.from({ length: 40 }, (_, i) => walk({ strides: i / 40, going: 1, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0, stride: strideLength(1.4) })), range = (f: (p: (typeof all)[number]) => number) => { const v = all.map(f); return Math.max(...v) - Math.min(...v); };
+    const yaw = (q: THREE.Quaternion) => new THREE.Euler().setFromQuaternion(q, 'YXZ').y * 180 / Math.PI;
+    expect(range((p) => p.trunk[4].at.y)).toBeGreaterThan(0.03); expect(range((p) => p.trunk[4].at.y)).toBeLessThan(0.06);
+    expect(range((p) => yaw(p.trunk[0].turn))).toBeGreaterThan(10); expect(range((p) => yaw(p.trunk[2].turn) - yaw(p.trunk[0].turn))).toBeGreaterThan(22);
+    expect(range((p) => p.arms[0].shoulder.z)).toBeGreaterThan(0.06);
+  });
   it('stands still when not going anywhere', () => {
     const a = at(0.1, 0, 0), b = at(0.6, 0, 0); a.legs.forEach((l, i) => expect(l.shoe.distanceTo(b.legs[i].shoe)).toBeLessThan(0.001));
   });
@@ -141,4 +149,22 @@ describe('someone\'s body', () => {
     }
   });
   it('gives the walkers different looks', () => { expect(new Set(Array.from({ length: 9 }, (_, k) => JSON.stringify(passer(k)[0]))).size).toBe(9); });
+});
+
+describe('shape of the body', () => {
+  const j = joints(0), leg = legOf(j.hip, j.knee, j.ankle, 0), trunk = trunkOf(j.shoulder);
+  /** How far out the surface lies at a height, going out from the middle of the thigh. */
+  const edge = (y: number, dir: 1 | -1, axis: 'x' | 'z') => { let r = 0.03; while (r < 0.3) { const x = 0.09 + (axis === 'x' ? r * dir : 0), z = axis === 'z' ? r * dir : 0; if (Math.min(leg(x, y, z), trunk(x, y, z)) > 0) return r; r += 0.0005; } return r; };
+  it('runs from hips to thighs without a bulge or a pinch', () => {
+    for (const [dir, axis] of [[1, 'x'], [1, 'z'], [-1, 'z']] as const) {
+      const w: number[] = []; for (let y = 0.94; y > 0.66; y -= 0.02) w.push(edge(y, dir, axis));
+      for (let i = 1; i < w.length; i++) expect(Math.abs(w[i] - w[i - 1]), `${axis}${dir} at ${(0.94 - i * 0.02).toFixed(2)}`).toBeLessThan(0.012);
+      // Once it narrows down the thigh it does not widen again.
+      const most = w.indexOf(Math.max(...w)); for (let i = most + 1; i < w.length; i++) expect(w[i]).toBeLessThan(w[i - 1] + 0.001);
+    }
+  });
+  it('has the proportions of an adult', () => {
+    const width = 2 * (0.09 + edge(0.92, 1, 'x')); expect(width).toBeGreaterThan(0.32); expect(width).toBeLessThan(0.37);
+    expect(edge(0.70, 1, 'x')).toBeGreaterThan(edge(0.38, 1, 'x')); // thigh wider than calf
+  });
 });

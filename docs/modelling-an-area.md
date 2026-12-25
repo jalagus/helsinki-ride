@@ -21,8 +21,8 @@ uv run tools/map/build.py    # about 6 min
 ```
 
 **What does not move with the area.** Places modelled by hand are written in metres from Lauttasaari's origin, both in `tools/map/`
-(`lauttis`, `manor`, `bjerges`, `church`, `brook`, `underpass`, `sights`, and `REDRAWN` and `MOVED` in `build.py`) and in `src/`
-(`landmarks.ts` and what it calls, `monuments.ts`, `kasinonranta.ts`, `PATCHES` in `playground.ts`, `LOOPS` in `sailing.ts`, `SWAN_HOMES` in `waterfowl.ts`,
+(`lauttis`, `manor`, `bjerges`, `church`, `brook`, `cafe`, `underpass`, `sights`, and `REDRAWN` and `MOVED` in `build.py`) and in `src/`
+(`landmarks.ts` and what it calls, `monuments.ts`, `kasinonranta.ts`, `cafe.ts`, `PATCHES` in `playground.ts`, `LOOPS` in `sailing.ts`, `SWAN_HOMES` in `waterfowl.ts`,
 `starts.ts`, `sights.ts`). The game holds one area at a time. Before a second one is built, these must be gathered per area and the build told which to use. That has not been done.
 `facades.py` reads a survey that covers Lauttasaari only, so elsewhere walls get their colour from the register and OpenStreetMap.
 
@@ -79,17 +79,23 @@ Then walk and ride through the place in the game, by day and by night, and on Lo
 | A street drawn beside its road, or bent wrongly | Compare lanes with the city's carriageway | `lanes.test.ts` finds them; correct in `MOVED` and `REDRAWN` |
 | Forests too thin or of the wrong trees | Plant from the measured canopy, not from outlines | In the build: `woods.py` |
 | Stairs drawn as painted slopes | Model stairs at any landmark as steps | Check every landmark |
+| Beaches ended in a step of half a metre and an angular outline | Where sand meets the sea, round the shoreline and lay the sand at about 1 in 12, measured from the shoreline itself: on so gentle a slope 4 cm of height moves the water by half a metre | In the build: `curves.soft_shore()`, `beach_slope()`; `beach.test.ts` |
+| A building in the map covered only half of the real one, and its wing stood beside it as a shed | Compare the outline with the roof in the aerial photo. One roof is one building | Check buildings modelled by hand; `cafe.py` shows how to join them |
+| A path ran across a terrace built later | Paths go round it | In the build: `round_decks()`, for the terraces in `cafe.FLOORS` |
 | A stream under a bridge was missing | Small water is often not mapped. Look where paths have bridges on land | Check |
 
 ### What makes it look real
 
 - **No two alike side by side.** A row of the same boat, car, playground or walker is what the eye notices first. Use several shapes, not just colours, vary the size by ±15 %, and leave some places empty.
   About one kind in ten should be rare and large (`MAKES` and `BIG` in `props.ts`, `SETS` in `yards.ts`).
+- **Terraces are floors, not painted ground.** Give the outline, height and openings for trunks to `floors` in the map, lay real boards on it, and place furniture where the aerial photo shows it, turned a little from the straight.
+- **Water's edge is never a line.** It needs wet sand that dries upwards, a thin film where the last wave drew back, and the bed seen through the shallows.
 - **Everything has a back and an inside.** Look at each model from behind, from above and into its openings. Blank rear walls, lids on open boats and rails that end in the air were all found this way.
 - **Everything meets the ground.** Posts go below the surface, fences follow the slope, things on roads use `Terrain.street()`.
 - **Nothing is quite new or quite one colour.** Tone colours down from the first guess: painted wood and plastic that look right alone are too bright in sunlight.
 - **Thin things need thickness from afar.** Wires, nets and meshes break up into dots. Leave them out or simplify them with distance.
 - **Judge at full size** on a Retina-size picture. Shrunken pictures hide flicker and flat textures.
+- Build people, statues and animals from measured outlines, not from balls and tubes put together: those swell at every joint. Look at them large and in motion, since small stills hide it.
 
 ### What must work
 

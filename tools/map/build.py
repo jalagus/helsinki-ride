@@ -31,6 +31,7 @@ from shapely.ops import linemerge, polygonize, substring, unary_union
 import curves
 import bjerges
 import brook
+import cafe
 import cars as car_parks
 import church
 import sights
@@ -98,6 +99,26 @@ REDRAWN = {529191398: ([(-666.8, -477), (-671.4, -460), (-675, -445), (-678.4, -
 MOVED = {8598281: (-0.46, -2.45, 0.5, 1), 23079506: (-0.5, -2.15, 1, 0.85), 411777888: (-0.35, -1.6, 1, 0.4)}  # Kaakkurikuja, Viklakuja
 
 
+def round_decks(pts, nodes, name, t):
+    """A path mapped across a terrace that was built later goes round it."""
+    keep = cafe.DECK.union(Polygon(cafe.OUTLINE)).buffer(1.5)
+    if t.get("highway") is None or not LineString(pts).intersects(keep):
+        return pts, nodes
+    out, ids = [], []
+    for k, p in enumerate(pts):
+        n = max(1, math.ceil(math.dist(p, pts[k + 1]))) if k + 1 < len(pts) else 1
+        for i in range(n):
+            q = Point(p) if i == 0 else Point(np.asarray(p) + (np.asarray(pts[k + 1]) - p) * i / n)
+            inside = keep.contains(q)
+            if i and not inside:
+                continue
+            if inside:
+                q = keep.exterior.interpolate(keep.exterior.project(q))
+            out.append((q.x, q.y))
+            ids.append(nodes[k] if i == 0 else -name * 10 - 1000 * k - i)
+    return np.array(out), ids
+
+
 class Osm:
     def __init__(self):
         self.ways, self.areas, self.nodes = [], [], []
@@ -111,6 +132,7 @@ class Osm:
                 if e["id"] in REDRAWN:
                     line, width = REDRAWN[e["id"]]
                     pts, nodes, t = np.vstack([pts[:-2], line, pts[-2:]]), nodes[:-2] + [-e["id"] * 10 - k for k in range(len(line))] + nodes[-2:], {**t, "width": str(width)}
+                pts, nodes = round_decks(pts, nodes, e["id"], t)
                 self.ways.append({"id": e["id"], "t": t, "pts": pts, "nodes": nodes})
                 if e["nodes"][0] == e["nodes"][-1] and len(pts) > 3:
                     self.areas.append((t, clean(Polygon(pts))))
@@ -588,7 +610,7 @@ def abutments(H, decks, wet):
             part += (want - part) * w * ~wet[z0 + HALF:z0 + HALF + 41, x0 + HALF:x0 + HALF + 41]
 
 
-def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surface, mapped, decks):
+def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surface, mapped, decks, sea, sandy):
     """The ground as the 1 m survey has it, as a 4 m grid and, wherever that misses the shape by more than NEAR, the differences from it every metre.
 
     Paving is evened out along itself only (`paved`), so that it stays smooth to ride and the bank or wall beside it stays steep right up to its edge.
@@ -667,6 +689,14 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
     free = np.clip((at(dist(~(built & ~wet))) - 0.9) / 1.6, 0, 1)
     slope = np.where(inland > 0, np.minimum(H, 1.3 * inland), np.maximum(-0.9, 0.18 * inland))
     H = np.where(inland > -6, H + (slope - H) * free * free * (3 - 2 * free), before)
+    beach_slope(H, sea, sandy, free)
+    # The ground just under the boards of a terrace, level, so that the grass left open round the trunks lies flush with them.
+    for f in cafe.FLOORS:
+        inner = Polygon(f["o"]).buffer(-0.9)
+        x0, z0, x1, z1 = (int(math.floor(v)) for v in inner.bounds)
+        px, pz = np.meshgrid(np.arange(x0, x1 + 2), np.arange(z0, z1 + 2))
+        part = H[z0 + HALF:z1 + 2 + HALF, x0 + HALF:x1 + 2 + HALF]
+        part[shapely.contains_xy(inner, px, pz)] = f["y"] - 0.05
     cut.shape(raw, H)
     level_quays(H, raw, paved, wet)
     H += (before - H) * at(by_hand)
@@ -725,6 +755,41 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
                 p = [walls.spot(*chain[s][:3])] + [walls.spot(c[0], c[1], c[3]) for c in chain[s:t]]
                 drops.append(np.round(shapely.get_coordinates(LineString(p).simplify(0.05)) - HALF, 2).tolist())
     return h, cells, blocks, cuts, packed, drops, mapped, H
+
+
+def beach_slope(H, sea, sandy, free):
+    """Waves lay sand at a gentle slope that goes on under the water: about 1 in 12, a little steeper higher up. The survey and the drawing of the shore are not from the same day, so between them stood a step.
+
+    Taken from the shoreline itself, not from square metres: on so gentle a slope an error of 4 cm moves the edge of the water by half a metre."""
+    rim = sea.boundary.intersection(AREA.buffer(-1)).intersection(sandy.buffer(12))
+    if rim.is_empty:
+        return
+    done = 0
+    for g in polys(rim.buffer(17)):
+        x0, z0, x1, z1 = (int(math.floor(v)) + HALF for v in g.bounds)
+        x0, z0, x1, z1 = max(x0, 0), max(z0, 0), min(x1 + 2, H.shape[1]), min(z1 + 2, H.shape[0])
+        px, pz = np.meshgrid(np.arange(x0, x1) - HALF, np.arange(z0, z1) - HALF)
+        shapely.prepare(g)
+        inside = shapely.contains_xy(g, px, pz)
+        px, pz = px[inside], pz[inside]
+        at = shapely.points(px, pz)
+        # Only the shore and the sand round here are asked, in short pieces: the whole island's would take minutes.
+        near = shapely.segmentize(rim.intersection(g), 20)
+        lines = shapely.get_parts(near)
+        d = STRtree(lines).query_nearest(at, return_distance=True, all_matches=False)[1]
+        d *= np.where(shapely.contains_xy(shapely.clip_by_rect(sea, *g.buffer(30).bounds), px, pz), -1, 1)
+        beach = polys(clean(shapely.clip_by_rect(sandy, *g.buffer(30).bounds)))
+        off = STRtree(beach).query_nearest(at, return_distance=True, all_matches=False)[1]
+        part = H[z0:z1, x0:x1]
+        old = part[inside]
+        up = 0.02 + 0.080 * d + 0.0032 * d * d
+        face = np.where(d > 0, np.clip(old, 0.02 + 0.045 * d, up), np.maximum(-0.9, 0.02 + 0.080 * d))
+        # Only where the shore here is sand; it fades into the banks at both ends.
+        w = np.clip(1 - off / np.where(d > 0, 2.5, 9), 0, 1) * np.clip((16 - np.abs(d)) / 4, 0, 1) * free[z0:z1, x0:x1][inside]
+        part[inside] = old + (face - old) * w * w * (3 - 2 * w)
+        done += int((w > 0.5).sum())
+    say("beach m2", done)
+    assert done < 3 * sandy.area + 2000, "beach laid where there is no sand"
 
 
 def height_at(h, x, z):
@@ -1123,6 +1188,7 @@ def building_list(osm, land):
     out.append({"p": lauttis.PYLON, "h": 8, "f": 1, "u": "shed", "r": "flat", "y": 2016, "m": "metal", "n": "Lauttis sign"})
     out = [b for b in out if not any(Polygon(b["p"]).convex_hull.contains(Point(p)) for p in sights.PITS)]
     more = [b for b in more if not any(Polygon(b["p"]).convex_hull.contains(Point(p)) for p in sights.PITS)]
+    out, more = ([b for b in part if not Polygon(b["p"]).contains(Point(cafe.WING))] for part in (out, more))
     for b in out:
         if any(Polygon(b["p"]).contains(Point(p)) for p in manor.SHAFTS):
             b["n"] = "Länsimetron pystykuilu"
@@ -1132,6 +1198,8 @@ def building_list(osm, land):
         for name, x, z in sights.NAMES:
             if Polygon(b["p"]).contains(Point(x, z)):
                 b["n"] = name
+        if b.get("n") == cafe.NAME:
+            b["p"], b["r"] = [list(p) for p in cafe.OUTLINE], "flat"
         if b.get("n") == sights.TOWER_NAME:
             b["p"] = [[round(x, 2), round(z, 2)] for x, z in sights.FEET.exterior.coords[:-1]]
     return out + more, union([g.difference(sights.TOWER) for g in covered] + [lauttis.MALL_AREA, sights.FEET])
@@ -1316,7 +1384,12 @@ def say(*a):
 def main():
     osm = Osm()
     sea = union([g for _, g in load("Merialue_kantakartasta")]).intersection(AREA)
+    # Sand meets the sea in one long curve.
+    beach = union([g for t, g in osm.areas if osm_area_class(t) == SAND] + [clean(g) for p, g in load("YLRE_Katu_ja_viherosat_kaikki_alue") if ylre_class(p) == SAND])
+    drawn_sea, sea = sea, curves.soft_shore(sea, beach).intersection(AREA)
     land = AREA.difference(sea)
+    new_sand = polys(union([g for g in polys(land.intersection(drawn_sea).intersection(beach.buffer(25))) if g.area > 0.2]).buffer(0.4).intersection(land))  # areas only: where nothing moved the two share a line, which is no sand
+    say("soft shore: land won m2", round(land.difference(AREA.difference(drawn_sea)).area), "lost", round(sea.difference(drawn_sea).area))
     h, upper, stairs, survey, raw = terrain(sea, osm)
     bores = underpass.bores(osm, survey)
     say("terrain", h.shape, round(float(h.max()), 1), "m; land km2", round(land.area / 1e6, 2))
@@ -1332,6 +1405,7 @@ def main():
         if c is not None and t.get("natural") not in ("coastline", "water"):
             low.append((c, g))
     low.sort(key=lambda e: (e[0] in HARD, -e[1].area))
+    low += [(SAND, p) for p in new_sand]
     courts_ = union([g for t, g in osm.areas if t.get("leisure") == "pitch" and osm_area_class(t) != GRAVEL])
     carriageway, bays, register = [], [], load("YLRE_Katu_ja_viherosat_kaikki_alue")
     # Cycle lanes painted on the carriageway are part of it: no kerb runs between them and the cars.
@@ -1454,7 +1528,7 @@ def main():
     stony, strand = stony_shore(sea, wild, union([all_ways.buffer(3.5), solid_all.buffer(4), sandy.buffer(4), bare.buffer(0.5), deck_all.buffer(3)]))
     strand = strand.intersection(wild).difference(union([all_ways.buffer(1), bare]))
     say("stony shore m", round(sum(LineString(q).length for q in stony)), "m2", round(strand.intersection(land).area))
-    layers = [(YARD, AREA)] + low + green + street_green + [(GRAVEL, p) for p in polys(strand)] + [(PAVER, g) for g in lauttis.PAVED] + ways + hard + bends + [(PAVER, g) for g in lauttis.SQUARE] + [(GRAVEL, manor.GARDEN), (PAVER, manor.SLABS)] + bjerges.GROUND + church.GROUND + sights.GROUND + brook.GROUND + mouths + landings(decks) + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
+    layers = [(YARD, AREA)] + low + green + street_green + [(GRAVEL, p) for p in polys(strand)] + [(PAVER, g) for g in lauttis.PAVED] + ways + hard + bends + [(PAVER, g) for g in lauttis.SQUARE] + [(GRAVEL, manor.GARDEN), (PAVER, manor.SLABS)] + bjerges.GROUND + church.GROUND + sights.GROUND + cafe.GROUND + brook.GROUND + mouths + landings(decks) + [(KERB, g) for g in polys(kerb)] + [(PAINT, p) for p in paint]
     geoms = np.array([g for _, g in layers], dtype=object)
     tree = STRtree(geoms)
     covers = union([b.cover for b in bores])
@@ -1513,6 +1587,7 @@ def main():
     shaped = union([b.rect(-underpass.REACH, b.len + underpass.REACH, b.w / 2 + 1.2) for b in bores])
     trees = [t for t in trees if not shaped.contains(Point(t[0], t[1]))]
     trees = [t for t in trees if brook.LINE.distance(Point(t[0], t[1])) > 1.7 and brook.DECK.distance(Point(t[0], t[1])) > 1.6] + [[*t] for t in brook.TREES]
+    trees = [t for t in trees if cafe.DECK.distance(Point(t[0], t[1])) > 0.6 and not Polygon(cafe.OUTLINE).buffer(0.6).contains(Point(t[0], t[1]))] + [[*t] for t in cafe.TREES]
     say("trees and bushes", len(trees))
 
     centres = np.arange(2 * HALF) - HALF + 0.5
@@ -1531,7 +1606,7 @@ def main():
             np.maximum(part, t * t * (3 - 2 * t), out=part)
             built[z0 + HALF:z1 + HALF, x0 + HALF:x1 + HALF] |= t >= 1
     drawn_walls = [w for w in osm.ways if w["t"].get("barrier") in ("wall", "retaining_wall") and np.all(np.abs(w["pts"]) < HALF - 6) and not LineString(w["pts"]).within(MAPPED_WALLS)]
-    h, cells, blocks, cuts, cut_cells, drops, moved, fine = fine_heights(raw, survey, h, paved_, built, by_hand, bores, surface == WATER, edges, surface, [w["pts"] for w in drawn_walls], decks)
+    h, cells, blocks, cuts, cut_cells, drops, moved, fine = fine_heights(raw, survey, h, paved_, built, by_hand, bores, surface == WATER, edges, surface, [w["pts"] for w in drawn_walls], decks, sea, sandy)
     for w, p in zip(drawn_walls, moved):
         w["pts"] = p
     faces = STRtree([LineString(p) for p in [*drops, *moved] if len(p) > 1])
@@ -1687,14 +1762,14 @@ def main():
               for t, p in osm.nodes if t.get("name") and AREA.contains(p) and (t.get("place") or t.get("natural") or t.get("railway") in ("station", "tram_stop"))]
 
     shore = [ring_ for p in polys(land) for ring_ in [p.exterior, *p.interiors]]
-    shore = [np.round(np.array(r.simplify(0.15).coords), 2).tolist() for r in shore if r.length > 8]
+    shore = [np.round(np.array(r.simplify(0.04 if sandy.dwithin(r, 1) else 0.15).coords), 2).tolist() for r in shore if r.length > 8]
     world = {
         "half": HALF, "grid": GRID, "tile": TILE, "tiles": rows, "origin": [E0, N0],
         "buildings": bldg, "bridges": deck_out, "nodes": nodes, "edges": edges, "trees": trees,
         "piers": [ring(p) for p in piers], "lamps": [facing(p) for p in lamps], "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p, street_tree, streets) for p in shelters], "hung": [facing(p, street_tree, streets)[:2] for p in hung],
         "cars": parked, "barriers": barriers, "yards": courts, "stacks": stacks, "places": places, "shore": shore, "stony": stony, "brook": brook.COURSE,
-        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "under": under, "far": far.build(say), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK, "drops": drops,
+        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS, "under": under, "far": far.build(say), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK, "drops": drops,
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "ground.bin.gz").write_bytes(gzip.compress(struct.pack("<II", *heights.shape) + heights.tobytes() + b"\0" * (-heights.nbytes % 4) + surface.tobytes() + struct.pack("<I", len(cells)) + cells.tobytes() + blocks.astype("<i2").tobytes() + cut_cells + bytes(blob), 9))

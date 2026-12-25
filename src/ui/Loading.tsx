@@ -44,7 +44,7 @@ export function Loading({ world, stage, done, error, leaving }: { world: World |
   return (
     <div className={leaving ? 'loading leaving' : 'loading'}>
       <div className="island" aria-hidden>
-        {(['land', 'streets', 'trees', 'houses', 'lights'] as Layer[]).map((l) => (
+        {(['land', 'streets', 'houses', 'trees', 'lights'] as Layer[]).map((l) => (
           <canvas key={l} ref={(e) => { canvases.current[l] = e; }} className={`layer ${l}${LAYERS.indexOf(l) < drawn && at >= ORDER.indexOf(FROM[l]) ? ' on' : ''}`} />
         ))}
       </div>
