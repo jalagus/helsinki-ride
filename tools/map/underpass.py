@@ -9,12 +9,12 @@ import math
 
 import numpy as np
 from scipy import ndimage
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 
 from area import HOME
 from hand import given
 
-# OSM ways through each bore, the first one leading; clear width in metres.
+# OSM ways through each bore, the first one leading; clear width in metres. Ways that follow each other in one passage go in a tuple: [(1, 2, 3)].
 BORES = [
     ([86957352], 3.8),  # shore path at the island end of Lauttasaaren silta
     ([23817885, 659304202], 8.6),  # Lahnalahdentie and its pavement, below Länsiväylä
@@ -89,9 +89,55 @@ class Bore:
         return self.rect(-REACH, self.len + REACH, self.w / 2 + 4)
 
 
-def bores(osm, survey):
+def bores(osm, survey, width=None):
     by_id = {w["id"]: w for w in osm.ways}
-    return [Bore([by_id[i] for i in ids], w, survey) for ids, w in BORES]
+    out = []
+    for ids, w in BORES:
+        b = Bore([joined([by_id[i] for i in q]) if isinstance(q, tuple) else by_id[q] for q in ids], w, survey)
+        b.ids = own([(ids, w)])
+        if width and not HOME:
+            _reach(b, osm, width)
+        out.append(b)
+    return out
+
+
+def _reach(b, osm, width):
+    """A path that crosses right above a mouth needs the whole of its width carried: lengthen the bore up to 2 m for it."""
+    line, more = LineString([b.at(-3), b.at(b.len + 3)]), [0.0, 0.0]
+    for w in osm.ways:
+        t = w["t"]
+        if w["id"] in b.ids or not t.get("highway") or t.get("tunnel") not in (None, "no") or not (over := LineString(w["pts"])).intersects(line):
+            continue
+        s = b.local(*np.array(over.intersection(line).representative_point().coords[0]))[0]
+        p, q = (np.array(over.interpolate(over.project(over.intersection(line).representative_point()) + k).coords[0]) for k in (-1, 1))
+        across = abs(np.dot((q - p) / max(np.linalg.norm(q - p), 1e-6), b.n))
+        if across < 0.5 or not 1 < s < b.len - 1 or width(t) > 4.5:  # streets rest on the bank as the survey has it
+            continue
+        half = (width(t) / 2 + (1.6 if width(t) < 3.5 else 3.2)) / across  # and the metre to the next point of the ground; a street is wider as drawn than as mapped
+        more = [max(more[0], min(2.0, half - s)), max(more[1], min(2.0, half - (b.len - s)))]
+    if max(more) > 0.05:
+        print("underpass made longer for a path above its mouth", b.at(0).round(1).tolist(), "m", [round(float(v), 1) for v in more])
+        b.a, b.len = b.a - b.d * more[0], b.len + sum(more)
+
+
+def own(listed=None):
+    """The numbers of all ways through bores."""
+    return {i for ids, _ in (BORES if listed is None else listed) for q in ids for i in (q if isinstance(q, tuple) else (q,))}
+
+
+def joined(ways):
+    """Ways that follow each other, in any order and direction, as one: it takes its kind from the longest."""
+    left, pts = [list(map(tuple, w["pts"])) for w in ways], []
+    pts = left.pop(0)
+    while left:
+        ends = [(math.dist(pts[a], q[b]), a, k, b) for k, q in enumerate(left) for a in (0, -1) for b in (0, -1)]
+        gap, a, k, b = min(ends)
+        assert gap < 1, f"ways {[w['id'] for w in ways]} do not follow each other: {gap:.1f} m between them"
+        q = left.pop(k)
+        q = q if b == 0 else q[::-1]  # so that it starts at the join
+        pts = pts + q[1:] if a == -1 else q[:0:-1] + pts
+    long = max(ways, key=lambda w: sum(math.dist(p, q) for p, q in zip(w["pts"], w["pts"][1:])))
+    return {**long, "pts": pts}
 
 
 def carve(b, H, half):

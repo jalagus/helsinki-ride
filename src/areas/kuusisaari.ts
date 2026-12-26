@@ -1,7 +1,5 @@
 // Kuusisaari, Lehtisaari and Kaskisaari: where rides begin, what is worth stopping at, and everything that is modelled by hand at a place of its own.
 // Positions are in metres from the middle of this map; a point of Lauttasaari's map is at x + 1300, z + 2650 here. This is the place to register things: see `Hand` in area.ts.
-import { Bridges } from '../world/north/bridges';
-import { Jetties } from '../world/north/jetties';
 import { panelLines } from '../world/north/spans';
 import { court, didrichsenGlow, DRY, didrichsenLines, didrichsenThings, Pool } from '../world/north/didrichsen';
 import { gyllenbergGlow, gyllenbergGround, gyllenbergLines, gyllenbergThings } from '../world/north/gyllenberg';
@@ -11,18 +9,19 @@ import { atriumLines } from '../world/north/atrium';
 import { bellTower, chapelLines, chapelSteps, yardFence } from '../world/north/lehtisaari';
 import { embassyFront, embassyLines } from '../world/north/kuusisaari';
 import { lot, NET } from '../world/north/lot';
+import { neptune, neptuneCover } from '../world/north/planet';
 import { sculptures } from '../world/north/sculptures';
-import { stonework } from '../world/north/stonework';
+import { squareThings } from '../world/north/square';
 import { boatCovers, capeSteps, shoreLines, Shores } from '../world/north/shores';
-import { stoneStrips } from '../world/north/villa';
 import type { Loop } from '../world/sailing';
 import type { Area, Sight, Start } from './area';
+import { usualCovers, usualScenes } from './usual';
 
 const STARTS: Start[] = [
-  { id: 'lehtisaari', name: 'Lehtisaari', about: 'Homes among pines', x: -250, z: -60, heading: 180 },
-  { id: 'kuusisaari', name: 'Kuusisaari', about: 'Villas and embassies', x: 300, z: -640, heading: 270 },
-  { id: 'kaskisaari', name: 'Kaskisaari', about: 'By the cycle bridge', x: 215, z: 900, heading: 180 },
-  { id: 'cape', name: 'Lehtisaari shore', about: 'A quiet walk by the sea', path: true, x: 33, z: 743, heading: 200,
+  { id: 'lehtisaari', name: 'Lehtisaari', about: 'Homes among pines', x: -261, z: -89, heading: 255 },
+  { id: 'kuusisaari', name: 'Kuusisaari', about: 'Villas and embassies', x: 304, z: -637, heading: 232 },
+  { id: 'kaskisaari', name: 'Kaskisaari', about: 'By the cycle bridge', x: 249, z: 875, heading: 145 },
+  { id: 'cape', name: 'Lehtisaari shore', about: 'A quiet walk by the sea', path: true, x: 33, z: 743, heading: 20,
     walk: { way: [[3, 766], [8, 773], [13, 778], [20, 780.6], [28, 782.6], [36, 784], [44, 785.1], [53, 786]], bike: [29, 780.4, -1.75] } },
   { id: 'didrichsen', name: 'Didrichsen', about: 'Art among tall pines', x: 51, z: -413, heading: 326 },
   { id: 'otaniemensilta', name: 'Otaniemi bridge', about: 'Out over the water', x: -700, z: 22, heading: 280 },
@@ -34,17 +33,17 @@ const SIGHTS: Sight[] = [
   { id: 'atom-piece', name: 'Atom Piece', x: 27, z: -457, near: 16, fact: 'Henry Moore made this in 1964 as a study for Nuclear Energy, his large sculpture at the University of Chicago.', from: 'https://www.hamhelsinki.fi/veistos/atom-piece-tyoskentelymalli-ydinvoima-teosta-varten/' },
   { id: 'crescendo', name: 'Crescendo', x: 56, z: -417, near: 18, fact: 'A plant of steel by Eila Hiltunen, who also made the Sibelius Monument.', from: 'https://www.hamhelsinki.fi/veistos/crescendo/' },
   { id: 'turbulenssi', name: 'Turbulenssi', x: 80, z: -443, near: 45, fact: 'This sculpture stood by the artist’s studio in Munkkiniemi until it was moved here in 2005.', from: 'https://www.hamhelsinki.fi/veistos/turbulenssi/' },
-  { id: 'gyllenberg', name: 'Villa Gyllenberg', x: -203, z: -349, near: 40, fact: 'A home drawn by the architect Matti Finell in 1938, open as a museum since 1980. Its collection has more than 350 works.', from: 'https://fi.wikipedia.org/wiki/Villa_Gyllenberg' },
+  { id: 'gyllenberg', name: 'Villa Gyllenberg', x: -203, z: -349, near: 52, fact: 'A home drawn by the architect Matti Finell in 1938, open as a museum since 1980. Its collection has more than 350 works.', from: 'https://fi.wikipedia.org/wiki/Villa_Gyllenberg' },
   { id: 'german-embassy', name: 'German embassy', x: 588, z: -563, near: 35, fact: 'During the Winter War, President Kyösti Kallio lived in a villa that stood here.', from: 'https://fi.wikipedia.org/wiki/Kuusisaari' },
   { id: 'lehtisaari-island', name: 'Lehtisaari', x: -287, z: -30, near: 25, fact: 'For centuries the island was part of the pay of the vicar of Helsinge. Parishes still own most of it.', from: 'https://fi.wikipedia.org/wiki/Lehtisaari' },
   { id: 'cannon-road', name: 'Cannon road', x: -206, z: -262, near: 25, fact: 'In the Crimean War a road for cannons ran over these islands from Munkkiniemi to Lauttasaari. Bats nest in what is left of its stone bridge.', from: 'https://www.hel.fi/static/hkr/julkaisut/2013/LehtiKuusisaari_alsu_netti_2013.pdf' },
-  { id: 'neptune', name: 'Neptune', x: -660, z: -33, near: 20, fact: 'Here Neptune is 5 cm wide. The Sun of the same model stands almost 4.5 km away.', from: 'https://www.ursa.fi/aurinkokuntamalli/neptunus.html' },
+  { id: 'neptune', name: 'Neptune', x: -658, z: -33, near: 20, fact: 'Here Neptune is 5 cm wide. The Sun of the same model stands almost 4.5 km away.', from: 'https://www.ursa.fi/aurinkokuntamalli/neptunus.html' },
   { id: 'strait-wreck', name: 'Wreck in the strait', x: 102, z: 780, near: 25, fact: 'The scattered wreck of a wooden ship lies in this strait. Nobody knows how old it is.', from: 'https://www.hel.fi/static/hkr/julkaisut/2013/LehtiKuusisaari_alsu_netti_2013.pdf' },
   { id: 'kylanlahti', name: 'Kylänlahti', x: -110, z: 452, near: 35, fact: 'The oldest settlement in the area, a farm, stood at the head of this bay.', from: 'https://www.hel.fi/static/hkr/julkaisut/2013/LehtiKuusisaari_alsu_netti_2013.pdf' },
   { id: 'mustasaari', name: 'View to Mustasaari', x: 350, z: 936, near: 25, fact: 'The island in the east belongs to the parishes of Helsinki. People go there to swim and to spend the day outdoors.', from: 'https://www.hel.fi/fi/kulttuuri-ja-vapaa-aika/ulkoilu-puistot-ja-luontokohteet/uimarannat/helsingin-uimarannat/mustasaaren-uimaranta' },
   { id: 'lehtisaari-chapel', name: 'Lehtisaari chapel', x: -204, z: 0, near: 24, fact: 'A chapel by the architect Olli Kivinen, finished in 1983. The parish left in 2018, and it is now a day nursery.', from: 'https://commons.wikimedia.org/wiki/File:Lehtisaari_chapel_Helsinki_a.jpg' },
   { id: 'lehtisaari-shops', name: 'Site of the shopping centre', x: -297, z: 10, near: 22, fact: 'A shopping centre from 1967 stood here until it was pulled down in 2025.', from: 'https://en.wikipedia.org/wiki/Lehtisaari_shopping_centre' },
-  { id: 'lehtisaari-grave', name: 'Bronze Age grave', x: -304, z: 183, near: 20, fact: 'One of two protected Bronze Age graves on the rocks of Lehtisaari.', from: 'https://www.hel.fi/static/hkr/julkaisut/2013/LehtiKuusisaari_alsu_netti_2013.pdf' },
+  { id: 'lehtisaari-grave', name: 'Bronze Age grave', x: -304, z: 183, near: 56, fact: 'One of two protected Bronze Age graves on the rocks of Lehtisaari.', from: 'https://www.hel.fi/static/hkr/julkaisut/2013/LehtiKuusisaari_alsu_netti_2013.pdf' },
 ];
 
 /** Boats under way. With this wind, legs under sail can go anywhere but between south and west. */
@@ -72,12 +71,12 @@ export const KUUSISAARI: Area = {
   picture: { eye: { x: -420, y: 760, z: 1560 }, aim: { x: 190, y: 0, z: -250 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
-    things: () => [...didrichsenThings(), ...gyllenbergThings(), ...sculptures(), ...kenttaThings(), cairnSign()],
+    things: () => [...didrichsenThings(), ...gyllenbergThings(), ...sculptures(), ...kenttaThings(), cairnSign(), neptune(), ...squareThings()],
     build: [{ at: [588, -563], make: embassyFront }, { at: [37, -466], make: court }, { at: [-211, -361], make: gyllenbergGround }, { at: [-206, -7], make: bellTower }, { at: [-215, -6], make: yardFence }, { at: [-210, -14], make: chapelSteps }, { at: [32, 745], make: capeSteps }],
     lines: [...embassyLines(), ...didrichsenLines(), DRY, ...gyllenbergLines(), ...chapelLines(), ...atriumLines(), ...NET.slice(1).map((q, i): [number, number][] => [NET[i], q]), ...panelLines('kuusisaari'), ...shoreLines()],
-    loops: LOOPS, swans: SWANS, covers: (world, t) => [...boatCovers(), ...stoneStrips(world, t)],
+    loops: LOOPS, swans: SWANS, covers: (world, t) => [...boatCovers(), neptuneCover(), ...usualCovers(world, t)],
     solid: cairnSolid(),
     glow: (t) => [...didrichsenGlow(), ...gyllenbergGlow(), ...kenttaGlow(t)],
-    scenes: [stonework, ({ terrain, time }) => new Pool(terrain, time), sportsGround, lot, cairn, mound, (site) => new Bridges(site), (site) => new Jetties(site), ({ terrain }) => new Shores(terrain)],
+    scenes: [...usualScenes, ({ terrain, time }) => new Pool(terrain, time), sportsGround, lot, cairn, mound, ({ terrain }) => new Shores(terrain)],
   },
 };

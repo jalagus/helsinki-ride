@@ -1,6 +1,6 @@
 // Walls, ledges and letters shared by the buildings modelled by hand.
 import * as THREE from 'three';
-import { area, box, type Mesher } from './buildings';
+import { area, box, type Mesher, ownStone } from './buildings';
 import { STYLE, TEXTURE } from './styles';
 import type { Building, Stairs } from './data';
 import type { Terrain } from './terrain';
@@ -18,13 +18,13 @@ export function walls(m: Mesher, ring: P2[], y0: number, y1: number | ((x: numbe
     if (len < 0.05) return;
     const nx = (bz - az) / len, nz = -(bx - ax) / len;
     if (skip?.({ nx, nz, len })) return;
-    const b = bay ? len / Math.max(1, Math.round(len / bay)) : 0, steps = typeof y1 === 'number' ? 1 : Math.ceil(len / 1.5);
+    const own = ownStone(style, tex, seed, ax, az), b = bay ? len / Math.max(1, Math.round(len / bay)) : 0, steps = typeof y1 === 'number' ? 1 : Math.ceil(len / 1.5);
     const top = (x: number, z: number) => (typeof y1 === 'number' ? y1 : y1(x, z));
     for (let s = 0; s < steps; s++) {
       const u0 = (len * s) / steps, u1 = (len * (s + 1)) / steps, p = (u: number): P2 => [ax + ((bx - ax) * u) / len, az + ((bz - az) * u) / len];
       const [p0, p1] = [p(u0), p(u1)], h0 = top(...p0), h1 = top(...p1);
       m.quad([[p0[0], y0, p0[1]], [p0[0], h0, p0[1]], [p1[0], h1, p1[1]], [p1[0], y0, p1[1]]], [nx, 0, nz], c,
-        [[u0, 0.001, b, floor], [u0, h0 - y0, b, floor], [u1, h1 - y0, b, floor], [u1, 0.001, b, floor]], [style, tex, seed]);
+        [[u0, 0.001, b, floor], [u0, h0 - y0, b, floor], [u1, h1 - y0, b, floor], [u1, 0.001, b, floor]], [style, tex, own]);
     }
   });
 }
@@ -57,9 +57,9 @@ export function ledge(m: Mesher, ring: P2[], o: number, y0: number, y1: number, 
 
 /** Letters made of strokes on a grid 4 wide and 6 high. */
 const STROKES: Record<string, string> = {
-  '/': '00-46', '2': '05-16-36-45-44-00-40', '3': '05-16-36-45-44-33-23 33-42-41-30-10-01', P: '00-06-36-45-44-33-03',
-  A: '00-26-40 12-32', B: '00-06-36-44-33-03 33-42-30-00', E: '40-00-06-46 03-33', I: '20-26', J: '46-41-30-10-01', K: '00-06 03-46 13-40', L: '06-00-40', M: '00-06-23-46-40', N: '00-06-40-46', O: '10-01-05-16-36-45-41-30-10',
-  R: '00-06-36-45-44-33-03 23-40', S: '01-10-30-41-42-33-13-04-05-16-36-45', T: '06-46 26-20', U: '06-01-10-30-41-46', V: '06-20-46',
+  '/': '00-46', '2': '05-16-36-45-44-00-40', '3': '05-16-36-45-44-33-23 33-42-41-30-10-01', '5': '46-06-03-33-42-41-30-00', P: '00-06-36-45-44-33-03',
+  A: '00-26-40 12-32', B: '00-06-36-44-33-03 33-42-30-00', D: '00-06-26-45-41-20-00', E: '40-00-06-46 03-33', F: '00-06-46 03-33', G: '45-36-16-05-01-10-30-41-43-23', I: '20-26', J: '46-41-30-10-01', K: '00-06 03-46 13-40', L: '06-00-40', M: '00-06-23-46-40', N: '00-06-40-46', O: '10-01-05-16-36-45-41-30-10',
+  R: '00-06-36-45-44-33-03 23-40', S: '01-10-30-41-42-33-13-04-05-16-36-45', T: '06-46 26-20', C: '45-36-16-05-01-10-30-41', U: '06-01-10-30-41-46', W: '06-10-23-30-46', V: '06-20-46',
 };
 /** Raised letters that read along dx, dz for someone facing the wall. */
 export function sign(m: Mesher, text: string, x: number, y: number, z: number, dx: number, dz: number, size: number, c: THREE.Color) {
@@ -103,6 +103,7 @@ export const glass = (m: Mesher, s: Side, u0: number, u1: number, y0: number, y1
 export function beam(m: Mesher, s: Side, u0: number, u1: number, o0: number, o1: number, y0: number, y1: number, c: THREE.Color, style = FLAT) {
   // What stands on the wall reaches a little into it: a back in the wall's own plane would flicker through it.
   if (o0 === 0) o0 = -0.03;
+  if (style[1] === TEXTURE.rock) { const [x, , z] = s.at(u0, o1, y0); style = [style[0], style[1], ownStone(style[0], style[1], style[2], x, z, y0)]; }
   const p = (u: number, o: number, y: number) => s.at(u, o, y), L = u1 - u0, H = y1 - y0, D = o1 - o0;
   m.face([p(u0, o1, y0), p(u0, o1, y1), p(u1, o1, y1), p(u1, o1, y0)], c, style, false, [[0, 0], [0, H], [L, H], [L, 0]]);
   m.face([p(u1, o0, y0), p(u1, o0, y1), p(u0, o0, y1), p(u0, o0, y0)], c, style, false, [[0, 0], [0, H], [L, H], [L, 0]]);

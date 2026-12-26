@@ -20,7 +20,7 @@ WALLS = [
     ("roiskerapp", "render", "#d3c6ab"), ("terastirapp", "render", "#a8957d"), ("kivimurskerapp", "pebble", "#b9b2a6"), ("kvartsi", "pebble", "#d9d6cc"), ("rapat", "plaster", "#ddd3bd"), ("rappau", "plaster", "#ddd3bd"),
     ("beton", "concrete", "#c4c0b6"), ("elementti", "concrete", "#c4c0b6"), ("siporex", "plaster", "#ddd9ce"), ("minerit", "concrete", "#d3d2cb"), ("mineriit", "concrete", "#d3d2cb"),
     ("laud", "wood", "#c9b27c"), ("panee", "wood", "#c9b27c"), ("panel", "wood", "#c9b27c"), ("hir", "wood", "#7d4a33"), ("puu", "wood", "#a08260"),
-    ("kupar", "copper", "#83998b"), ("pelt", "metal", "#a9adae"), ("pelli", "metal", "#a9adae"), ("alumiini", "metal", "#b9bcbc"), ("lasi", "glass", "#6f8a94"), ("sement", "concrete", "#cbc6b8"),
+    ("kupar", "copper", "#83998b"), ("pelt", "metal", "#a9adae"), ("pelli", "metal", "#a9adae"), ("alumiini", "metal", "#b9bcbc"), ("lasi", "glass", "#6f8a94"), ("sement", "concrete", "#cbc6b8"), ("klinkker", "brick", "#b98a66"), ("slammat", "brick", "#ddd3bd"),
 ]
 ROOFS = [("kupar", "copper", "#83998b"), ("savitiil", "tile", "#84503f"), ("sementtitiil", "tile", "#6b6059"), ("tiil", "tile", "#74493c"), ("huova", "felt", "#4a4a4b"), ("huopa", "felt", "#4a4a4b"), ("minerit", "sheet", "#8c8d89"), ("mineriit", "sheet", "#8c8d89"), ("pell", "sheet", "#55585a"), ("pelt", "sheet", "#55585a"), ("levy", "sheet", "#6b6e70")]
 
@@ -58,8 +58,15 @@ def parse(page):
             out["roof"] = material(low.split("katettu", 1)[1], ROOFS)
         elif low.startswith(("rakennuksen julkisivu", "julkisivu", "ulkosein")) and "wall" not in out:
             out["wall"] = material(re.sub(r"^.*?(julkisivu\w*|ulkosein\w*)", "", low), WALLS)
+        elif "aside" not in out and (part := re.match(r"(?:[\w-]+ ){0,3}?(?:[\w-]*julkisivu\w*|ulkosein\w*|päädyt|päädyissä)\b", low)):
+            out["aside"] = material(low[part.end():], WALLS)  # of the ends or the long sides only, or worded otherwise: used if nothing is said of the whole
         elif low.startswith("parvekkei") and "balcony" not in out:
             out["balcony"] = material(low, WALLS)
+    # The long sides are most of a house: they come before its ends.
+    long_ = re.search(r"pitk\w+ julkisivu\w*([^.]*)", said.lower())
+    aside = long_ and material(long_[1], WALLS) or out.get("aside")
+    out.pop("aside", None)
+    out["wall"] = out.get("wall") or aside
     return {k: v for k, v in out.items() if v}
 
 

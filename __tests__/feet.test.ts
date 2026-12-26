@@ -42,7 +42,7 @@ describe('tracks', () => {
 });
 
 it('has moving cars push people clear, the shortest way', () => {
-  const car = { kind: 'car', trip: {}, x: 10, z: 5, heading: 0.7 }, out = { x: 0, z: 0 }, bump = (x: number, z: number, r: number) => Life.prototype.bump.call({ movers: [car] } as never, x, z, r, out);
+  const car = { kind: 'car', trip: {}, x: 10, z: 5, heading: 0.7 }, out = { x: 0, z: 0 }, bump = (x: number, z: number, r: number) => Life.prototype.bump.call({ movers: [car], heavy: [] } as never, x, z, r, out);
   for (const [on, side] of [[0, 0.3], [2.3, 0.1], [-1, -0.8]]) {
     const x = 10 + Math.sin(0.7) * on + Math.cos(0.7) * side, z = 5 + Math.cos(0.7) * on - Math.sin(0.7) * side;
     expect(bump(x, z, 0.28)).toBe(true); expect(Math.hypot(out.x, out.z)).toBeLessThan(1.3); expect(bump(x + out.x * 1.001, z + out.z * 1.001, 0.28)).toBe(false);

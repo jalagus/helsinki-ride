@@ -2,12 +2,13 @@
 
     uv run tools/map/aerial.py -474 220 40            # 40 x 40 m around x -474, z 220
     uv run tools/map/aerial.py -474 220 40 out.jpg
+    uv run tools/map/aerial.py -474 220 40 out.jpg 2023    # an earlier year: colours, and what has come or gone since
 
-City of Helsinki, orthophoto 2026, 5 cm (CC BY 4.0). For measuring only: nothing from the photo goes into the game.
+City of Helsinki, orthophotos, 5 cm, and in Espoo the City of Espoo, 10 cm (both CC BY 4.0). For measuring only: nothing from the photo goes into the game.
 """
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pillow"]
+# dependencies = ["pillow", "numpy", "scipy", "shapely>=2.1"]
 # ///
 import io
 import sys
@@ -15,13 +16,23 @@ import urllib.request
 
 from PIL import Image, ImageDraw
 
-from area import CACHE, E0, N0
+from area import CACHE, E0, HERE, N0
 
+# Years the city serves, and what their layers are called.
+YEARS = {"2017": "2017_8cm", "2018": "2018", **{y: f"{y}_5cm" for y in ("2019", "2021", "2022", "2023", "2024", "2025", "2026")}}
+if "espoo" in HERE.sources:  # Helsinki's photo ends at the border; Espoo has its own, 10 cm
+    import espoo
+    YEARS = espoo.PHOTOS
+year = sys.argv[5] if len(sys.argv) > 5 else max(YEARS)
+if year not in YEARS:
+    sys.exit(f"No photo of {year}. There are: {', '.join(YEARS)}")
 x, z, size = (float(a) for a in sys.argv[1:4])
 px = min(2000, int(size * 20))  # no finer than the photo
 e, n, r = E0 + x, N0 - z, size / 2
-url = ("https://kartta.hel.fi/ws/geoserver/avoindata/wms?service=WMS&version=1.3.0&request=GetMap&layers=avoindata:Ortoilmakuva_2026_5cm&styles=&format=image/jpeg"
+url = (f"https://kartta.hel.fi/ws/geoserver/avoindata/wms?service=WMS&version=1.3.0&request=GetMap&layers=avoindata:Ortoilmakuva_{YEARS[year]}&styles=&format=image/jpeg"
        f"&crs=EPSG:3879&bbox={n - r},{e - r},{n + r},{e + r}&width={px}&height={px}")
+if "espoo" in HERE.sources:
+    url = espoo.photo_url(e - r, n - r, size, px, year)
 body = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "helsinki-map-build/1.0"}), timeout=60).read()
 image = Image.open(io.BytesIO(body)).convert("RGB")
 image = image.resize((1600, 1600)) if px < 1600 else image

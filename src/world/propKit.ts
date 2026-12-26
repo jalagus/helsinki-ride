@@ -20,6 +20,8 @@ export const join = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!;
 export const soft = (w: number, h: number, d: number, x: number, y: number, z: number, s: Stuff, r = 0.012) => dress(new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w * 0.45, h * 0.45, d * 0.45)).translate(x, y, z), s);
 export const rod = (points: number[][], r: number, s: Stuff, sides = 8, tight = 0.2) =>
   dress(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', tight), points.length === 2 ? 1 : points.length * 5, r, sides), s);
+/** A wire: a thin rod that notes how far it is from its own middle, for `thinMeshes`. */
+export const wire = (points: number[][], r: number, s: Stuff) => { const g = rod(points, r, s, 4), n = g.getAttribute('normal'); return g.setAttribute('aThin', new THREE.Float32BufferAttribute(Float32Array.from(n.array, (v) => v * r), 3)); };
 export const turned = (profile: number[][], s: Stuff, x = 0, z = 0, sides = 20) => dress(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), sides).translate(x, 0, z), s);
 /** A disc or a bolt's head facing along an axis. */
 export const disc = (r: number, thick: number, x: number, y: number, z: number, axis: 'x' | 'y' | 'z', s: Stuff, sides = 8) => { const g = new THREE.CylinderGeometry(r, r, thick, sides); if (axis === 'x') g.rotateZ(Math.PI / 2); if (axis === 'z') g.rotateX(Math.PI / 2); return dress(g.translate(x, y, z), s); };

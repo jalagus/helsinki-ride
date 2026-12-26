@@ -15,7 +15,7 @@ const ROUND = 6, SHAPES = 14, ROCK = SURFACES.indexOf('rock'), WILD = new Set([R
 export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
   let seed = 77;
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const out: Boulder[] = [];
+  const out: Boulder[] = [], banked: Boulder[] = [];
   const add = (x: number, z: number, r: number, split = rand() < 0.3) => out.push({ x, z, r, turn: rand() * 6.283, shape: split ? ROUND + Math.floor(rand() * (SHAPES - ROUND)) : Math.floor(rand() * ROUND) });
   const wild = (x: number, z: number, r: number) => [0, 1, 2, 3, 4, 5].every((k) => { const s = terrain.surface(x + Math.cos(k * 1.047) * r, z + Math.sin(k * 1.047) * r); return s === WATER || WILD.has(s); });
   // Natural shores: a broken line of stones, some of them in the water.
@@ -34,6 +34,15 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
     for (let k = 0; k < most; k++) {
       const t = rand(), off = (rand() + rand() - 1) * 4.2, x = ax + (bx - ax) * t + ((bz - az) / len) * off, z = az + (bz - az) * t - ((bx - ax) / len) * off, wet = terrain.surface(x, z) === WATER;
       if (bed.has(terrain.surface(x, z)) && terrain.ground(x, z) < 2.4) add(x, z, (wet ? 0.16 : 0.07) + (wet ? 0.8 : 0.65) * rand() ** 5, false);
+    }
+  }
+  // Banks of blasted stone, laid by lorry: split blocks of one size, so close that no ground shows between them, down into the water.
+  for (const ring of world.rubble ?? []) {
+    const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]), step = 0.72, x1 = Math.max(...xs), z1 = Math.max(...zs), laid = new Set([...bed, SURFACES.indexOf('yard')]);
+    for (let u = Math.min(...xs); u < x1; u += step) for (let v = Math.min(...zs); v < z1; v += step) {
+      const x = u + (rand() - 0.5) * 0.5, z = v + (rand() - 0.5) * 0.5, r = 0.36 + 0.30 * rand() ** 2; if (!inRing(x, z, ring) || !laid.has(terrain.surface(x, z))) continue;
+      if (terrain.surface(x, z) === WATER ? (SeaBed.of(terrain)?.at(x, z)?.y ?? -1) < -0.9 : ![0, 1.57, 3.14, 4.71].every((k) => laid.has(terrain.surface(x + Math.cos(k) * 0.45, z + Math.sin(k) * 0.45)))) continue;
+      banked.push({ x, z, r, turn: rand() * 6.283, shape: rand() < 0.85 ? ROUND + Math.floor(rand() * (SHAPES - ROUND)) : Math.floor(rand() * ROUND) });
     }
   }
   // Left behind by the ice, in small groups.
@@ -72,7 +81,7 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
     const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 1.5);
     for (let k = 0; k <= n; k++) for (const [u, w] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) taken.add(key(ax + ((bx - ax) * k) / n + u, az + ((bz - az) * k) / n + w));
   }
-  return [...brookStones(world), ...laneStones(world, terrain), ...out.filter((b) => !taken.has(key(b.x, b.z)) && lowest(terrain, b).drop < 0.7 * b.r + 0.12)];
+  return [...brookStones(world), ...laneStones(world, terrain), ...banked, ...out.filter((b) => !taken.has(key(b.x, b.z)) && lowest(terrain, b).drop < 0.7 * b.r + 0.12)];
 }
 
 /** Where lanes have no kerbs, people set boulders along the edge to keep cars off the grass. */
@@ -104,7 +113,7 @@ function lowest(terrain: Terrain, b: Pick<Boulder, 'x' | 'z' | 'r'>): { y: numbe
   return { y: low, drop: y - low };
 }
 
-/** A ball cut by planes and roughened: split faces with worn edges. One metre in radius. */
+/** A ball cut by planes and roughened: split faces with worn edges. One metre in radius. Fineness 11, 5, 3, 2 and 1 share their corners, so a coarse one can wear the normals of the finest. */
 export function stone(variant: number, detail = variant >= ROUND ? 11 : 6): THREE.BufferGeometry {
   let seed = 991 * (variant + 1);
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
@@ -134,32 +143,71 @@ export function stone(variant: number, detail = variant >= ROUND ? 11 : 6): THRE
   return g;
 }
 
-const CHUNK = 120;
+/** The same stone with fewer triangles, lit as the fine one is: its corners are among those of the fine one. */
+function plainer(variant: number, detail: number): THREE.BufferGeometry {
+  const g = stone(variant, detail), p = g.attributes.position, fine = stone(variant, 11), q = fine.attributes.position, n = fine.attributes.normal, at = new Map<string, number>(), key = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => [a.getX(i), a.getY(i), a.getZ(i)].map((v) => Math.round(v * 2000)).join();
+  for (let i = 0; i < q.count; i++) at.set(key(q, i), i);
+  for (let i = 0; i < p.count; i++) { const o = at.get(key(p, i)); if (o != null) g.attributes.normal.setXYZ(i, n.getX(o), n.getY(o), n.getZ(o)); }
+  return g;
+}
+
+/** How finely a stone is drawn: fineness for blocks, for rounded ones and for pebbles, and up to how many times its own radius away. */
+const LEVELS = [{ block: 11, round: 6, pebble: 2, to: 30 }, { block: 5, round: 5, pebble: 1, to: 80 }, { block: 3, round: 3, pebble: 1, to: 180 }, { block: 1, round: 1, pebble: 0, to: Infinity }];
+const PEBBLE = 0.26, CELL = 40, MOVED = 2.5;
+/** Seen from further than this many radii a stone is a pixel or two. */
+const GONE = 1000;
+/** Whether a stone this large, this far away, casts a shadow anyone could see. */
+const casts = (r: number, d: number) => d < 40 || (d < 130 ? r > 0.3 : r > 0.6);
+
+/** One shape at one fineness: a list that is filled again as the viewer moves. */
+interface Pile { mesh: THREE.InstancedMesh; list: number[]; far: number[]; cast: number }
 export class Boulders {
   readonly group = new THREE.Group();
-  private chunks: { x: number; z: number; mesh: THREE.InstancedMesh; far: number }[] = [];
   /** How far away they are drawn. */
   reach = 260;
+  private cells = new Map<string, number[]>();
+  private piles: Pile[][] = []; // by shape, then by fineness
+  private places: Float32Array; private tints: Float32Array;
+  private last = { x: 1e9, z: 0, reach: 0 };
 
-  constructor(list: Boulder[], terrain: Terrain, material: THREE.Material) {
-    const shapes = [...Array.from({ length: SHAPES }, (_, i) => stone(i)), ...Array.from({ length: ROUND }, (_, i) => stone(i, 2))], // the last ones are for pebbles
-      cells = new Map<string, Boulder[]>();
-    for (const b of list) { const k = `${Math.floor(b.x / CHUNK)},${Math.floor(b.z / CHUNK)},${b.r < 0.26 && b.shape < ROUND ? SHAPES + b.shape : b.shape}`, l = cells.get(k); if (l) l.push(b); else cells.set(k, [b]); }
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    for (const [k, l] of cells) {
-      const [i, j, shape] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(shapes[shape], material, l.length);
-      l.forEach((b, n) => {
-        const low = terrain.surface(b.x, b.z) === WATER ? Math.max(-0.6, SeaBed.of(terrain)?.at(b.x, b.z)?.y ?? -0.15) : lowest(terrain, b).y, wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1));
-        mesh.setMatrixAt(n, m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)));
-      });
-      const grey = new THREE.Color();
-      l.forEach((b, n) => { const k = 0.80 + 0.3 * Math.abs(Math.sin(b.z * 5.3)); mesh.setColorAt(n, grey.setRGB(k, k * 0.97, k * 0.94)); });
-      mesh.computeBoundingSphere();
-      mesh.castShadow = mesh.receiveShadow = true;
-      this.chunks.push({ x: (i + 0.5) * CHUNK, z: (j + 0.5) * CHUNK, mesh, far: shape < SHAPES ? 1 : 0.6 });
+  constructor(private stones: Boulder[], terrain: Terrain, material: THREE.Material) {
+    const n = stones.length, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), many = new Map<number, number>();
+    this.places = new Float32Array(n * 16); this.tints = new Float32Array(n * 3);
+    stones.forEach((b, i) => {
+      const k = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`, l = this.cells.get(k), s = this.shape(b); if (l) l.push(i); else this.cells.set(k, [i]); many.set(s, (many.get(s) ?? 0) + 1);
+      const low = terrain.surface(b.x, b.z) === WATER ? Math.max(-0.6, SeaBed.of(terrain)?.at(b.x, b.z)?.y ?? -0.15) : lowest(terrain, b).y, wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1)), grey = 0.80 + 0.3 * Math.abs(Math.sin(b.z * 5.3));
+      m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)).toArray(this.places, i * 16);
+      this.tints.set([grey, grey * 0.97, grey * 0.94], i * 3);
+    });
+    for (const [s, count] of many) this.piles[s] = LEVELS.map((level) => {
+      const variant = s % SHAPES, detail = s >= SHAPES ? level.pebble : variant >= ROUND ? level.block : level.round, mesh = new THREE.InstancedMesh(level === LEVELS[0] ? stone(variant, detail) : plainer(variant, detail), material, count);
+      const pile: Pile = { mesh, list: [], far: [], cast: 0 }; let seen = 0;
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.count = 0; mesh.visible = false;
+      mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; // they stand all round the viewer
+      // Those that cast come first, by distance: a ring of shadows asks only for those it can reach.
+      mesh.onBeforeShadow = (_r, _o, _c, light) => { const c = light as THREE.OrthographicCamera, wide = c.right - c.left + 10; seen = mesh.count; let k = pile.cast; while (k && pile.far[k - 1] > wide) k--; mesh.count = k; };
+      mesh.onAfterShadow = () => { mesh.count = seen; };
       this.group.add(mesh);
-    }
+      return pile;
+    });
   }
 
-  update(x: number, z: number) { for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - x, c.z - z) < this.reach * c.far; }
+  private shape(b: Boulder) { return b.r < PEBBLE && b.shape < ROUND ? SHAPES + b.shape : b.shape; }
+
+  update(x: number, z: number) {
+    const { last, reach, stones } = this; if (Math.hypot(x - last.x, z - last.z) < MOVED && reach === last.reach) return;
+    this.last = { x, z, reach };
+    const here: { i: number; d: number; casts: boolean }[] = [];
+    for (let j = Math.floor((z - reach) / CELL); j <= (z + reach) / CELL; j++) for (let i = Math.floor((x - reach) / CELL); i <= (x + reach) / CELL; i++) for (const s of this.cells.get(`${i},${j}`) ?? []) {
+      const b = stones[s], d = Math.hypot(b.x - x, b.z - z); if (d < Math.min(reach, b.r * GONE)) here.push({ i: s, d, casts: casts(b.r, d) });
+    }
+    here.sort((a, b) => (a.casts === b.casts ? a.d - b.d : a.casts ? -1 : 1));
+    for (const shape of this.piles) for (const p of shape ?? []) { p.list.length = p.far.length = p.cast = 0; }
+    for (const { i, d, casts: c } of here) { const b = stones[i], p = this.piles[this.shape(b)][LEVELS.findIndex((l) => d < l.to * b.r)]; p.list.push(i); p.far.push(d); if (c) p.cast++; }
+    for (const shape of this.piles) for (const { mesh, list } of shape ?? []) {
+      mesh.count = list.length; mesh.visible = list.length > 0; if (!list.length) continue;
+      list.forEach((from, to) => { mesh.instanceMatrix.array.set(this.places.subarray(from * 16, from * 16 + 16), to * 16); mesh.instanceColor!.array.set(this.tints.subarray(from * 3, from * 3 + 3), to * 3); });
+      for (const [a, n] of [[mesh.instanceMatrix, 16], [mesh.instanceColor!, 3]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, list.length * n); a.needsUpdate = true; }
+    }
+  }
 }

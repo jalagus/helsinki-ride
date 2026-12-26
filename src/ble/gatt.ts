@@ -3,6 +3,13 @@
 import { sameUuid } from './bytes';
 
 const CONNECT_TIMEOUT_MS = 10000;
+/** An answer takes well under a second; without a limit one that never comes would hold up the queue for good. */
+const ANSWER_TIMEOUT_MS = 10000;
+
+/** The link was up, but the device left an operation without an answer. */
+export class NoAnswerError extends Error {
+  constructor() { super('the device stopped answering'); }
+}
 
 export class GattLink {
   private services: BluetoothRemoteGATTService[] = [];
@@ -10,18 +17,26 @@ export class GattLink {
   private queue: Promise<unknown> = Promise.resolve();
   private subs = new Set<() => void>();
   private open = false;
+  /** Ends the operation that is under way, if any. */
+  private halt?: (e: Error) => void;
+  /** Why the link is gone. */
+  why?: Error;
 
   private constructor(private device: BluetoothDevice, private onDrop: () => void) {}
 
-  /** Connect and discover services. `onDrop` fires only when the link is lost, not after `close()`. */
-  static async connect(device: BluetoothDevice, onDrop: () => void): Promise<GattLink> {
+  /** Connect and discover services. `onDrop` fires only when the link is lost, not after `close()`. `stop` gives up at once. */
+  static async connect(device: BluetoothDevice, onDrop: () => void, stop?: AbortSignal): Promise<GattLink> {
     const gatt = device.gatt;
     if (!gatt) throw new Error('Device has no GATT server');
+    if (stop?.aborted) throw new Error('cancelled');
     const link = new GattLink(device, onDrop);
+    let cancel = () => {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('timed out; is it awake and free?')), CONNECT_TIMEOUT_MS);
+      cancel = () => reject(new Error('cancelled'));
     });
+    stop?.addEventListener('abort', cancel);
     try {
       const connecting = gatt.connect().then(() => gatt.getPrimaryServices());
       connecting.catch(() => {}); // rejects after a timeout, when nobody is listening
@@ -31,6 +46,7 @@ export class GattLink {
       throw e;
     } finally {
       clearTimeout(timer);
+      stop?.removeEventListener('abort', cancel);
     }
     link.open = true;
     device.addEventListener('gattserverdisconnected', link.handleDrop);
@@ -87,7 +103,7 @@ export class GattLink {
 
   close() {
     if (!this.open) return;
-    this.cleanup();
+    this.cleanup(new Error('closed'));
     this.device.gatt?.disconnect();
   }
 
@@ -99,20 +115,34 @@ export class GattLink {
 
   private run<T>(op: () => Promise<T>): Promise<T> {
     const p = this.queue.then(() => {
-      if (!this.open) throw new Error('Not connected');
-      return op();
+      if (!this.open) throw this.why ?? new Error('Not connected');
+      return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => this.giveUp(), ANSWER_TIMEOUT_MS);
+        const end = () => { clearTimeout(timer); this.halt = undefined; };
+        this.halt = (e) => { end(); reject(e); };
+        op().then((v) => { end(); resolve(v); }, (e) => { end(); reject(e); });
+      });
     });
     this.queue = p.catch(() => {});
     return p;
   }
 
   private handleDrop = () => {
-    this.cleanup();
+    this.cleanup(new Error('link lost'));
     this.onDrop();
   };
 
-  private cleanup() {
+  /** The browser takes no further operation while one is waiting, so only a new link helps. */
+  private giveUp() {
+    this.cleanup(new NoAnswerError());
+    this.device.gatt?.disconnect();
+    this.onDrop();
+  }
+
+  private cleanup(why: Error) {
     this.open = false;
+    this.why = why;
+    this.halt?.(why);
     this.device.removeEventListener('gattserverdisconnected', this.handleDrop);
     this.subs.forEach((off) => off());
   }

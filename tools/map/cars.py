@@ -18,8 +18,8 @@ def box(x, z, a, grow=0.0):
     return [(x + s * u + c * v, z + c * u - s * v) for u, v in ((l, w), (l, -w), (-l, -w), (-l, w))]
 
 
-def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, walls, houses, height):
-    """[x, z, heading, number] for each car. `aisles` are lines, `surface` the class of each square metre, `houses` outlines of what none may stand on and `height` that of the ground."""
+def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, walls, houses, height, marks=None):
+    """[x, z, heading, number] for each car. `aisles` are lines, `surface` the class of each square metre, `houses` outlines of what none may stand on and `height` that of the ground. Lines between the bays along the aisles are added to `marks`."""
     houses = STRtree(houses)
 
     def chance(*at):
@@ -66,10 +66,17 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
 
     for line in aisles:
         for side in (-1, 1):
+            drawn = set()
             for s in np.arange(1.6, line.length - 1.2, 2.65):
                 x, z, dx, dz = along(line, s)
                 rng = chance(x, z, side)
                 px, pz = x - dz * side * 5.3, z + dx * side * 5.3
+                if marks is not None and cls(px, pz) in (1, 13) and fits(px, pz, math.atan2(-dz * side, dx * side), {1, 13}, 2.0):
+                    for k in (round(s / 2.65 * 2) - 1, round(s / 2.65 * 2) + 1):
+                        if k not in drawn:
+                            drawn.add(k)
+                            o = 1.325 * (1 if k > round(s / 2.65 * 2) else -1)
+                            marks.append([[round(x + dx * o - dz * side * d, 2), round(z + dz * o + dx * side * d, 2)] for d in (3.0, 7.7)])
                 a = math.atan2(-dz * side, dx * side) + (math.pi if rng.random() < 0.35 else 0) + rng.normal(0, 0.02)
                 if rng.random() < 0.66 and fits(px + rng.normal(0, 0.12), pz, a, HARD, 2.0):
                     add(px, pz, a)
@@ -79,7 +86,7 @@ def parked(aisles, edges, degree, surface, half, trees, solid_things, fences, wa
             streets[n] = streets.get(n, 0) + (e["k"] in STREETS)
     for e in edges:
         main = e["k"] == "tertiary"
-        if e["k"] not in ("residential", "unclassified", "living_street", "tertiary") or "d" in e or e.get("t"):
+        if e["k"] not in ("residential", "unclassified", "living_street", "tertiary") or "d" in e or e.get("t") or main and e.get("o"):  # nor along one half of a divided main street
             continue
         line = LineString(e["p"])
         d0, d1 = (11 if streets[n] > 2 else 3 if degree[n] > 2 else -1 for n in (e["a"], e["b"]))  # clear of corners, and of drives and crossings

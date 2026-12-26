@@ -9,6 +9,8 @@ from shapely import STRtree
 from shapely.geometry import LineString, box
 from shapely.ops import unary_union
 
+from area import HOME
+
 STREETS = {"secondary", "secondary_link", "tertiary", "tertiary_link", "residential", "unclassified", "living_street"}
 SHUT = {"no", "private", "destination", "permit", "delivery", "agricultural", "forestry"}  # nobody drives through
 CAR, BIKE = 1.17, 0.55  # half the width that each needs clear, metres
@@ -174,6 +176,13 @@ def lay(edges, road, painted, stand, say=print):
             head, tail, own = before(i, True, kind)[::-1], before(i, False, kind), measured[i][kind]
             ways += [lane(e, head + own + tail, back, need, bike)[len(head):len(head) + len(own)] for back in (False, True)]
         length = LineString(e["p"]).length
+        if not HOME:
+            # Paving measured too far from the line belongs to something else, a yard or the street beside it. Where the line has no carriageway under it for most of its length, the line is all there is.
+            under = np.mean([any(q[0] - 0.4 < 0 < q[1] + 0.4 for q in c) for c in measured[i][0]])
+            most = e["w"] / 2 + 1
+            if under < 0.25 and length > 25:  # drawn as a walkway or a yard from end to end: cars would drive on that
+                e["x"] = 1
+            ways = [np.where(np.isnan(w), w, 0.0 if under < 0.5 else np.clip(w, -most, most)) for w in ways]
         bare = np.isnan(ways[0]).mean()
         if bare > 0.5 and (length > 9 or min(degree[e["a"]], degree[e["b"]]) < 2):
             e["x"] = 1

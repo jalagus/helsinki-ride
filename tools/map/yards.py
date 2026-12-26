@@ -4,7 +4,7 @@
 """
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["shapely", "numpy", "pyproj"]
+# dependencies = ["shapely>=2.1", "numpy", "scipy", "pyproj"]
 # ///
 import math
 
@@ -35,12 +35,13 @@ def collect(areas):
         k = kind(t)
         if not k or "playground" in t or g.is_empty or t.get("indoor") == "yes" or t.get("location") == "underground":
             continue
-        g = max(getattr(g, "geoms", [g]), key=lambda q: q.area)
+        # One relation may hold several courts side by side: each is a yard of its own.
         if field := t.get("name") in (sights.PLAYED if hasattr(sights, "PLAYED") else {}):
             g = Polygon(sights.PLAYED[t["name"]])
-        if g.area < 12 or not box(-HALF + 5, -HALF + 5, HALF - 5, HALF - 5).contains(g) or any(g.intersection(own).area > 0.4 * g.area for own in sights.OWN_YARDS):
-            continue
-        found.append((k, g, field))
+        for q in getattr(g, "geoms", [g]):
+            if q.geom_type != "Polygon" or q.area < 12 or not box(-HALF + 5, -HALF + 5, HALF - 5, HALF - 5).contains(q) or any(q.intersection(own).area > 0.4 * q.area for own in sights.OWN_YARDS):
+                continue
+            found.append((k, q, field))
     found.sort(key=lambda f: f[1].area)
     out, kept = [], []
     for k, g, field in found:
@@ -61,6 +62,15 @@ def off_cars(cars, yards):
     return [c for c in cars if not len(tree.query(Point(c[0], c[1]), predicate="within"))]
 
 
+def bare(trees, yards, say=print):
+    """Nothing grows on a court or a pitch: the canopy may have been measured before it was laid. Playgrounds and gyms have trees among their things."""
+    laid = [Polygon(y["o"]).buffer(-0.4) for y in yards if y["k"] not in ("play", "fitness", "parkour")]
+    tree = STRtree(laid)
+    out = [t for t in trees if not len(tree.query(Point(t[0], t[1]), predicate="within"))]
+    say("plants taken off courts and pitches", len(trees) - len(out))
+    return out
+
+
 def main():
     import gzip
     import json
@@ -70,7 +80,7 @@ def main():
     from shapely.geometry import LineString
     from shapely.ops import polygonize, unary_union
 
-    from area import CACHE, E0, N0, OUT
+    from area import CACHE, E0, KNOWN, N0, OUT
     to, areas = Transformer.from_crs(4326, 3879, always_xy=True).transform, []
 
     def xy(g):
@@ -84,6 +94,8 @@ def main():
             areas.append((t, Polygon(xy(e["geometry"])).buffer(0)))
         elif e["type"] == "relation":
             areas.append((t, unary_union(list(polygonize(unary_union([LineString(xy(m["geometry"])) for m in e["members"] if m["role"] == "outer" and len(m.get("geometry") or []) > 1]))))))
+    if KNOWN:  # nothing beyond the edge of what is drawn in full, as in build.py
+        areas = [(t, g) for t, g in areas if g.intersects(Polygon(KNOWN))]
     path = OUT / "world.json.gz"
     world = json.loads(gzip.decompress(path.read_bytes()))
     world["yards"], n = collect(areas), len(world["cars"])

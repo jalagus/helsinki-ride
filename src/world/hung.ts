@@ -1,5 +1,5 @@
 // Lamps that hang on wires over the middle of the street, as along Isokaari. The city says where the lamps are; what holds
-// the wires is not surveyed: a house wall where one stands near, or else a post behind the kerb.
+// the wires is not surveyed: a house wall where one stands near, or else a post behind the kerb. Every lamp of the map must hang: see `hung.test.ts`.
 import { barrierLines } from './barriers';
 import type { World } from './data';
 import { SOLID, WATER } from './surfaces';
@@ -35,20 +35,37 @@ export function fences(world: Sided) {
 }
 
 export function hang(world: World, t: Terrain): Hung[] {
-  const known = DONE.get(world); if (known) return known;
-  const fence = fences(world), streets = world.edges.filter((e) => ['secondary', 'tertiary', 'residential', 'unclassified', 'living_street'].includes(e.k) && !e.t), list: Hung[] = [];
-  const spots = world.hung ?? [], near = (l: readonly (readonly [number, number, ...unknown[]])[], x: number, z: number, r: number) => l.some((p) => Math.abs(p[0] - x) < r && Math.abs(p[1] - z) < r);
+  const known = DONE.get(world); if (known) return known; // each lamp is drawn, however hard it is to find it a hold
+  const list = spans(world, t, world.hung ?? [], UP, TOP); DONE.set(world, list); return list;
+}
+
+/** Wires across the street at given points (with the way across as a third number, or else square to the nearest street), and what holds them. Posts keep clear of `taken`; with it, spans are only proposals and share none. */
+export function spans(world: World, t: Terrain, spots: readonly (readonly [number, number, number?])[], up: number, top: number, taken?: readonly [number, number][]): Hung[] {
+  const fence = fences(world), streets = world.edges.filter((e) => ['trunk', 'primary', 'secondary', 'secondary_link', 'tertiary', 'residential', 'unclassified', 'living_street'].includes(e.k) && !e.t), list: Hung[] = [];
+  const near = (l: readonly (readonly [number, number, ...unknown[]])[], x: number, z: number, r: number) => l.some((p) => Math.abs(p[0] - x) < r && Math.abs(p[1] - z) < r);
   const trees = spots.length ? world.trees.filter((q) => q[2] !== 'bush' && near(spots, q[0], q[1], 24)) : [];
-  // Nobody rides or walks into a post: they keep off the lines of cycle ways and paths.
-  const lines = spots.length ? world.edges.flatMap((e) => e.p.slice(1).map((b, i) => [...e.p[i], ...b])).filter(([ax, az, bx, bz]) => near(spots, (ax + bx) / 2, (az + bz) / 2, 30 + Math.hypot(bx - ax, bz - az) / 2)) : [];
-  const ridden = (x: number, z: number) => lines.some(([ax, az, bx, bz]) => { const ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); return Math.hypot(x - ax - ux * k, z - az - uz * k) < 1.1; });
+  // Nobody rides or walks into a post: they stand beside cycle ways and paths, and where there is no room for that at least off their middle.
+  const lines = spots.length ? world.edges.flatMap((e) => e.p.slice(1).map((b, i) => [...e.p[i], ...b, Math.min(2, e.w / 2) + 0.35])).filter(([ax, az, bx, bz]) => near(spots, (ax + bx) / 2, (az + bz) / 2, 30 + Math.hypot(bx - ax, bz - az) / 2)) : [];
+  const ridden = (x: number, z: number, wide = false) => lines.some(([ax, az, bx, bz, half]) => { const ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); return Math.hypot(x - ax - ux * k, z - az - uz * k) < (wide ? Math.max(1.1, half) : 1.1); });
   const free = (x: number, z: number) => [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].every(([i, j]) => { const c = t.surface(x + i, z + j); return c < SOLID && c !== WATER && !ROAD.has(c) && c !== KERB; })
-    && !fence(x, z, 0.2) && !ridden(x, z) && !near(trees, x, z, 0.8) && !near(world.lamps, x, z, 1) && !near(world.cars ?? [], x, z, 2.4) && !near(world.shelters, x, z, 3);
-  for (const [x, z] of spots) {
-    let best = 1e9, a = 0;
-    for (const e of streets) for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))), d = Math.hypot(x - ax - ux * k, z - az - uz * k); if (d < best) { best = d; a = Math.atan2(uz, -ux); } }
-    if (best > 14) continue;
-    const y = (t.deck(x, z) ?? t.street(x, z)) + UP, ends: Hung['ends'] = [], poles: Hung['poles'] = [];
+    && !fence(x, z, 0.2) && !ridden(x, z, true) && !near(trees, x, z, 0.8) && !near(world.lamps, x, z, 1) && !near(world.cars ?? [], x, z, 2.4) && !near(world.shelters, x, z, 3) && !near(taken ?? [], x, z, 1.9);
+  // For lamps: no post in the tram bed, no wire through a house, and none through the thick of a crown if there is another way.
+  const rails = taken || !spots.length ? [] : (world.rails ?? []).flatMap((q) => q.p.slice(1).map((b, i) => [...q.p[i], ...b])).filter(([ax, az]) => near(spots, ax, az, 60));
+  const onTrack = (x: number, z: number) => rails.some(([ax, az, bx, bz]) => { const ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); return Math.hypot(x - ax - ux * k, z - az - uz * k) < 1.9; });
+  const housed = (x: number, z: number, u: number, v: number, y: number) => { const l = Math.hypot(u - x, v - z); for (let d = 0.5; d < l; d += 0.5) { const p = x + ((u - x) * d) / l, q = z + ((v - z) * d) / l; if (t.surface(p, q) >= SOLID && t.surface(p, q) !== WATER) { const h = world.buildings.find((b) => Math.abs(b.p[0][0] - p) < 120 && Math.abs(b.p[0][1] - q) < 120 && inRing(p, q, b.p)); if (h && Math.min(...h.p.map(([i, j]) => t.ground(i, j))) + h.h > y - 0.5) return true; } } return false; };
+  const crowned = (x: number, z: number, u: number, v: number, y: number) => { const ux = u - x, uz = v - z, l = ux * ux + uz * uz || 1; return trees.some((q) => { const k = ((q[0] - x) * ux + (q[1] - z) * uz) / l; return k > 0 && k < 1 && Math.hypot(q[0] - x - ux * k, q[1] - z - uz * k) < 0.4 * (q[4] ?? 2) && t.ground(q[0], q[1]) + (q[3] ?? 8) > y; }); };
+  /** The nearest place for a post on one side: first close behind the kerb, then as far off as it takes. */
+  const hold = (x: number, z: number, sx: number, sz: number, edge: number, y: number): [number, number] | null => {
+    const spot = (o: number, w: number): [number, number] => [x + sx * o + sz * w, z + sz * o - sx * w], bare = (u: number, v: number) => { const c = t.surface(u, v); return c < SOLID && c !== WATER && !ROAD.has(c) && c !== KERB && !ridden(u, v); };
+    for (const [from, to, along, crowns, strict] of [[edge + 0.7, edge + 4.5, 3, false, true], [edge + 0.7, edge + 4.5, 3, true, true], [1.8, 24, 8, false, true], [1.8, 24, 8, true, true], [1.8, 30, 12, true, false]] as const)
+      for (let o = from; o < to; o += 0.4) for (let w = 0; w <= along; w += 0.8) for (const e of w ? [w, -w] : [0]) { const [u, v] = spot(o, e); if ((strict ? free(u, v) : bare(u, v)) && !onTrack(u, v) && !housed(x, z, u, v, y) && (crowns || !crowned(x, z, u, v, y))) return [u, v]; }
+    return null;
+  };
+  for (const [x, z, given] of spots) {
+    let best = given == null ? 1e9 : 0, a = given ?? 0;
+    if (given == null) for (const e of streets) for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))), d = Math.hypot(x - ax - ux * k, z - az - uz * k); if (d < best) { best = d; a = Math.atan2(uz, -ux); } }
+    if (best > 14 && taken) continue;
+    const y = (t.deck(x, z) ?? t.street(x, z)) + up, ends: Hung['ends'] = [], poles: Hung['poles'] = [];
     for (const side of [-1, 1]) {
       const sx = Math.sin(a) * side, sz = Math.cos(a) * side; let edge = 1.8, wall: [number, number, number] | null = null, post: [number, number] | null = null;
       for (let d = 0.5; d < 17 && !wall; d += 0.25) {
@@ -57,15 +74,15 @@ export function hang(world: World, t: Terrain): Hung[] {
         const h = world.buildings.find((b) => !b.lo && Math.abs(b.p[0][0] - u) < 120 && Math.abs(b.p[0][1] - v) < 120 && inRing(u, v, b.p)); if (!h) continue;
         // Back to the face of the wall, high up but below the eaves.
         let back = d; while (back > 0 && inRing(x + sx * back, z + sz * back, h.p)) back -= 0.02;
-        const top = Math.min(...h.p.map(([i, j]) => t.ground(i, j))) + h.h - 0.7; if (top > y - 0.2) wall = [x + sx * back, Math.min(top, y + 0.9), z + sz * back]; else break;
+        const eave = Math.min(...h.p.map(([i, j]) => t.ground(i, j))) + h.h - 0.7; if (eave > y - 0.2) wall = [x + sx * back, Math.min(eave, y + 0.9), z + sz * back]; else break;
       }
       // Straight across if there is room, or else a little along the street.
-      find: for (let o = 0.7; o < 4.5; o += 0.3) for (const w of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3, -3]) { const u = x + sx * (edge + o) + sz * w, v = z + sz * (edge + o) - sx * w; if (free(u, v)) { post = [u, v]; break find; } }
+      if (!taken) { if (!wall) post = hold(x, z, sx, sz, edge, y); } else find: for (let o = 0.7; o < 4.5; o += 0.3) for (const w of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3, -3]) { const u = x + sx * (edge + o) + sz * w, v = z + sz * (edge + o) - sx * w; if (free(u, v)) { post = [u, v]; break find; } }
       // Lamps hung side by side over a wide street share their posts.
-      const shared = !wall && post && list.flatMap((h) => h.poles).find((p) => Math.hypot(p[0] - post![0], p[1] - post![1]) < 6 && (p[0] - x) * sx + (p[1] - z) * sz > 2);
-      if (wall) ends.push(wall); else if (shared) ends.push([shared[0], t.ground(...shared) + TOP, shared[1]]); else if (post) { poles.push(post); ends.push([post[0], t.ground(...post) + TOP, post[1]]); }
+      const shared = !taken && !wall && post && list.flatMap((h) => h.poles).find((p) => Math.hypot(p[0] - post![0], p[1] - post![1]) < 6 && (p[0] - x) * sx + (p[1] - z) * sz > 2 && !housed(x, z, p[0], p[1], y));
+      if (wall) ends.push(wall); else if (shared) ends.push([shared[0], t.ground(...shared) + top, shared[1]]); else if (post) { poles.push(post); const eye = t.ground(...post) + top; ends.push([post[0], taken ? Math.max(eye, y + 0.2) : eye, post[1]]); } // a tram's span never sags below its middle, however low the post stands
     }
     if (ends.length === 2) list.push({ x, z, y, a, ends, poles });
   }
-  DONE.set(world, list); return list;
+  return list;
 }

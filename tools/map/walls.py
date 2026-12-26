@@ -13,7 +13,6 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import LineString
 
-from area import HOME
 
 LEAST = 1.0  # metres a wall found in the survey is high
 STEP = 0.5  # metres between the places where a line is examined
@@ -206,7 +205,7 @@ def seams(raw, mapped, may, solid, half):
             found.append((float(np.median(step[i:j])) * (j - i), q[i:j]))
     for _, q in sorted(found, key=lambda f: -f[0]):
         out.append(cornered(grown(straighten(q), raw, solid, half)))
-    return out if HOME else joined(out, len(out) - len(found)), len(out) - len(found)
+    return joined(out, len(out) - len(found)), len(out) - len(found)
 
 
 def trace(p, half):

@@ -12,9 +12,10 @@ import shapely
 import tifffile
 from pyproj import Transformer
 from scipy import ndimage
+from scipy.spatial import cKDTree
 from shapely.geometry import shape
 
-from area import CACHE, E0, FOREST_GRID, HALF, N0
+from area import CACHE, E0, FOREST_GRID, HALF, HOME, N0
 from hand import given
 
 ROAD, PATH, COBBLE, PAVER, GRAVEL, LAWN, MEADOW, FOREST, ROCK, SAND, PLANTS, KERB, YARD_ASPHALT, REED, WOOD, PAINT, RUBBER = range(1, 18)
@@ -22,10 +23,11 @@ WATER, SOLID = 255, 128
 FINE = 2  # canopy cells per metre
 SIDE = 2 * HALF * FINE
 KINDS = ["pine", "spruce", "birch", "alder", "leaf"]
+CONIFERS, LEAFY = (0, 1), (2, 4)
 # Crown radius by height for trees in a closed stand and for those that stand alone.
 STAND = np.array([0.165, 0.140, 0.155, 0.160, 0.200])
 ALONE = np.array([0.235, 0.17, 0.20, 0.19, 0.30])
-GENERA = {"Pinus": "pine", "Picea": "spruce", "Abies": "spruce", "Larix": "spruce", "Betula": "birch", "Alnus": "alder"}
+GENERA = {"Pinus": "pine", "Picea": "spruce", "Abies": "spruce", "Larix": "spruce", **dict.fromkeys(("Tsuga", "Pseudotsuga", "Thuja", "Taxus", "Juniperus", "Chamaecyparis"), "spruce"), "Betula": "birch", "Alnus": "alder"}
 SIZE = {"0 - 10 cm": 5, "10 - 20 cm": 8, "20 - 30 cm": 11, "30 - 50 cm": 14, "50 - 70 cm": 17, "70 cm -": 20}
 SMALL = ("Malus", "Sorbus", "Prunus", "Crataegus")
 # Height classes of the canopy: file, lowest, highest.
@@ -124,7 +126,27 @@ def shade(cover, x, z, r):
     cover[j0:j1, i0:i1] |= u[None] ** 2 + v[:, None] ** 2 < r * r
 
 
-def grow(register, surface, heights, grid, hard, buildings, points, say=print):
+def groves(within):
+    """Outlines in an area of the places where crowns close over the ground, and of the ground at the foot of every tree or clump."""
+    wide = within.buffer(12, quad_segs=2)
+    shapely.prepare(wide)
+    found = [local(f["geometry"]) for name, *_ in CLASSES for f in json.loads((CACHE / "woods" / f"canopy_{name}.json").read_text())["features"]]
+    crowns = shapely.union_all([g.buffer(0) for g in found if wide.intersects(g)])
+    few = crowns.buffer(1, quad_segs=3).buffer(-3, quad_segs=3).buffer(1.2, quad_segs=3).simplify(0.2)
+    return crowns.buffer(2, quad_segs=3).buffer(-6, quad_segs=3).buffer(4.5, quad_segs=3).simplify(0.4), few
+
+
+def away(on):
+    """For each cell the distance to the nearest that is not `on`, in cells: scipy's own answer takes twelve times the room."""
+    j, i = ndimage.distance_transform_edt(on, return_distances=False, return_indices=True)
+    out = np.empty(on.shape, np.float32)
+    at = np.arange(on.shape[1])
+    for k in range(0, len(out), 256):
+        out[k:k + 256] = np.hypot(j[k:k + 256] - np.arange(k, min(k + 256, len(out)))[:, None], i[k:k + 256] - at)
+    return out
+
+
+def grow(register, surface, heights, grid, hard, buildings, points, say=print, photo=None):
     """All trees and bushes as x, z, kind, height, crown radius. `surface` holds the class of every square metre."""
     rng = np.random.default_rng(11)
     tall = canopy()
@@ -144,10 +166,10 @@ def grow(register, surface, heights, grid, hard, buildings, points, say=print):
         if hit:
             bad[hit[0]] |= hit[1]
     bad |= wide((surface >= SOLID) | np.isin(kind_of, [ROAD, PATH, COBBLE, PAVER, SAND, KERB, WOOD, PAINT, RUBBER, REED]))
-    house = ndimage.distance_transform_edt(~wide((surface >= SOLID) & (surface < WATER))) / FINE
-    shore = ndimage.distance_transform_edt(wide(surface != WATER)) / FINE
+    house = away(~wide((surface >= SOLID) & (surface < WATER))) / FINE
+    shore = away(wide(surface != WATER)) / FINE
     share = ndimage.uniform_filter((tall > 0).astype(np.float32), 15 * FINE)
-    edge = ndimage.distance_transform_edt(tall > 0) / FINE
+    edge = away(tall > 0) / FINE
     ground = lambda x, z: ndimage.map_coordinates(heights, [(np.asarray(z) + HALF) / grid, (np.asarray(x) + HALF) / grid], order=1, mode="nearest")
     say("canopy m2", round(float((tall > 0).sum()) / FINE ** 2))
 
@@ -202,6 +224,8 @@ def grow(register, surface, heights, grid, hard, buildings, points, say=print):
         seen = float(pick(tall, g.x, g.y))
         if seen and genus not in SMALL:
             h = min(max(h, seen * 0.8), seen * 1.08)  # measured from the air
+        elif not seen and not HOME and not p.get("kokoluokka"):
+            h = rng.uniform(3.0, 4.2)  # nobody has its size and nothing that high was there: planted since
         elif genus in SMALL:
             h = min(h, 7)
         k = KINDS.index(kind)
@@ -210,17 +234,45 @@ def grow(register, surface, heights, grid, hard, buildings, points, say=print):
         stand.add(g.x, g.y, kind, h, r)
         shade(cover, g.x, g.y, r)
     planted = len(stand.all)
+    # Canopy among planted trees that are all of one kind is theirs: no pines in an avenue of lindens.
+    named = cKDTree([t[:2] for t in stand.all]) if planted >= 4 else None
+    number = np.array([KINDS.index(t[2]) for t in stand.all])
+
+    def among(x, z, k):
+        if named is None or not len(x):
+            return k
+        d, i = named.query(np.column_stack([x, z]), k=4)
+        own = number[np.minimum(i, planted - 1)]
+        return np.where((d[:, 3] < 18) & (own == own[:, :1]).all(1), own[:, 0], k)
+
+    luck, turned = np.random.default_rng(12), [0, 0]
+    disc = np.array([(a, b) for a in np.arange(-2, 2.1, 0.5) for b in np.arange(-2, 2.1, 0.5) if a * a + b * b < 4.1])
+
+    def evergreen(x, z, k):
+        """Outside the woods the photo tells conifers from the rest: it is taken before leaves come out, so what is green then is a pine or a spruce."""
+        if photo is None or not len(x):
+            return k
+        open_, k = np.flatnonzero(~np.isin(pick(kind_of, x, z, 1), [FOREST, ROCK])), k.copy()
+        for at in np.array_split(open_, len(open_) // 20000 + 1):
+            c = photo(x[at][:, None] + disc[:, 0], z[at][:, None] + disc[:, 1])
+            # Of trees in the city's register, nine in ten conifers lie above 0.024 and nine in ten others below 0.020.
+            green = np.percentile(c[..., 1] - c[..., 0], 65, axis=1)
+            fir, u = np.isin(k[at], CONIFERS), luck.random(len(at))
+            for on, kinds_, share_, n in ((~fir & (green > 0.030), CONIFERS, 0.6, 0), (fir & (green < 0.020), LEAFY, 0.35, 1)):
+                k[at[on]] = np.where(u[on] < share_, *kinds_)
+                turned[n] += int(on.sum())
+        return k
 
     # From the air: the tallest and those in the middle of their crowns first, then what fits between them.
     for turn, (step, least, close, size) in enumerate(((1.5, 1.2, 0.84, 1.0), (1.2, 1.2, 0.76, 0.85), (1.0, 1.1, 0.70, 0.72))):
         room = (tall > 0) & ~cover
-        gap = ndimage.distance_transform_edt(room) / FINE
+        gap = away(room) / FINE
         n = int(2 * HALF / step)
         i, j = np.meshgrid(np.arange(n), np.arange(n))
         x, z = ((k.ravel() + rng.uniform(0, 1, n * n)) * step - HALF for k in (i, j))
         ok = (pick(gap, x, z) > (0.7 if turn else 0.2)) & ~pick(bad, x, z)
         x, z = x[ok], z[ok]
-        k, t, c = kinds(x, z), pick(tall, x, z), pick(share, x, z)
+        k, t, c = among(x, z, evergreen(x, z, kinds(x, z))), pick(tall, x, z), pick(share, x, z)
         h = t * rng.uniform(0.90, 1.08, len(x)) * (1 - 0.10 * turn * rng.uniform(0, 1, len(x)))
         full = ALONE[k] + (STAND[k] - ALONE[k]) * np.clip((c - 0.35) / 0.5, 0, 1)
         r = np.minimum((h * full + 0.85) * rng.uniform(0.82, 1.2, len(x)) * size, np.minimum(pick(edge, x, z) + 1.1, pick(house, x, z) + 0.7))
@@ -251,7 +303,7 @@ def grow(register, surface, heights, grid, hard, buildings, points, say=print):
     bush, young, log, snag = (640 * rich ** 1.3 + 14) * clump, (70 + 190 * light) * np.where(s == ROCK, 0.35, 0.8) * clump, 4 + 26 * rich, np.full(len(x), 3.0)
     k = kinds(x, z)
     count = dict.fromkeys(("bush", "young", "log", "snag"), 0)
-    clear = np.asarray(pick(ndimage.distance_transform_edt(~bad) / FINE, x, z))
+    clear = np.asarray(pick(away(~bad) / FINE, x, z))
     for m in rng.permutation(len(x)):
         d, a, b = dice[m], float(x[m]), float(z[m])
         if d < bush[m]:
@@ -277,5 +329,6 @@ def grow(register, surface, heights, grid, hard, buildings, points, say=print):
             stand.add(a, b, "snag", 5, 0.4)
             trees.append([a, b, "snag", float(rng.uniform(3, 9)), 0])
             count["snag"] += 1
+    say("told by the photo: conifers", turned[0], "broadleaved", turned[1])
     say("undergrowth", count)
     return trees

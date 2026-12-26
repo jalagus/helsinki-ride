@@ -1,4 +1,7 @@
-"""Download the open data the map is built from into tools/map/cache. Existing files are kept.
+"""Download the open data the map is built from into tools/map/cache. Existing files are kept, but what was asked for is
+remembered (requests.json): if the question has changed since, as when an area is moved or made larger, nothing is fetched until the old files are gone.
+
+    uv run tools/map/fetch.py --again     # fetch those anew
 
     uv run tools/map/fetch.py
 
@@ -10,20 +13,24 @@ Helsinki region canopy cover dataset 2024 (HSY, CC BY 4.0), habitats from the ci
 """
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "scipy", "shapely>=2.1"]
+# dependencies = ["numpy", "scipy", "shapely>=2.1", "pyproj"]
 # ///
 import json
+import re
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
+from threading import Lock
 
 import facades
 import far
 import plots
-from area import BBOX, CACHE, FOREST_GRID, HOME, E0, N0, OSM_BBOX
+from area import BBOX, CACHE, FOREST_GRID, HERE, HOME, E0, N0, OSM_BBOX
 
 GEO = "https://kartta.hel.fi/ws/geoserver/avoindata"
 LAYERS = [
@@ -37,10 +44,48 @@ way["barrier"];way["bridge"];way["area:highway"];);
 out geom;"""
 
 
+NOTES = CACHE / "requests.json"
+asked = json.loads(NOTES.read_text()) if NOTES.exists() else {}
+noting = Lock()
+
+
+def key(path):
+    return str(path.relative_to(CACHE)) if path.is_relative_to(CACHE) else path.name
+
+
+def question(job):
+    return job[1] + ("?" + urllib.parse.unquote_plus(job[2].decode()) if job[2] else "")
+
+
+def broken(path, body):
+    """What is wrong with an answer, if anything: servers send errors, and halves of lists, as if all were well."""
+    if path.suffix == ".json":
+        try:
+            d = json.loads(body)
+        except ValueError:
+            return f"no JSON but {body[:200]!r}"
+        if "remark" in d:
+            return f"the server gave up: {d['remark']}"
+        if "elements" in d and not d["elements"]:
+            return "an empty map"
+        if isinstance(d.get("numberMatched"), int) and "features" in d and len(d["features"]) < d["numberMatched"]:
+            return f"{len(d['features'])} of {d['numberMatched']} features"
+    if path.suffix == ".tif" and body[:2] not in (b"II", b"MM") or path.suffix == ".png" and body[:4] != b"\x89PNG":
+        return f"no picture but {body[:200]!r}"
+    if path.suffix == ".xml":
+        head = body[:2000].decode("utf8", "replace")
+        if "Exception" in head or body[-200:].rstrip()[-1:] != b">":
+            return f"no list but {head[:200]!r}"
+        n = [int(m[1]) for k in ("numberMatched", "numberReturned") if (m := re.search(k + r'="(\d+)"', head))]
+        if len(n) == 2 and n[1] < n[0]:
+            return f"{n[1]} of {n[0]} features"
+    return None
+
+
 def get(job):
     path, url, data = job
     if path.exists():
-        return f"kept {path.name}"
+        return f"kept {path.name}" + ("" if path.parent == facades.DIR or key(path) in asked else ": nobody noted what was asked for it")
     path.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, data=data, headers={"User-Agent": "helsinki-map-build/1.0", "Accept": "*/*"})
     for wait in (5, 20, 60, None):  # the servers are busy at times
@@ -51,7 +96,19 @@ def get(job):
             if e.code not in (429, 502, 503, 504) or wait is None:
                 raise
             time.sleep(wait)
-    path.write_bytes(body)
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if wait is None:
+                raise
+            time.sleep(wait)
+    if fault := broken(path, body):
+        raise SystemExit(f"{path.name}: {fault}. Nothing is kept of it; try again. Asked: {url}")
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(body)
+    part.replace(path)
+    if path.parent != facades.DIR:
+        with noting:
+            asked[key(path)] = question(job)
+            NOTES.write_text(json.dumps(asked, indent=1, sort_keys=True))
     return f"got  {path.name} {len(body) // 1024} kB"
 
 
@@ -86,6 +143,13 @@ jobs += [(CACHE / "woods" / f"{c}.tif", "https://kartta.luke.fi/geoserver/MVMI/o
 jobs += far.JOBS
 if not HOME:  # Lauttasaari was made without them: fetch these and build again to give its villas hedges and gates too
     jobs += plots.JOBS
+for source in HERE.sources:
+    jobs += import_module(source).jobs()
+other = [j for j in jobs if j[0].exists() and asked.get(key(j[0]), question(j)) != question(j)]
+if other and "--again" not in sys.argv:
+    raise SystemExit("These files answer another question than the one asked now, for example about another square:\n  " + "\n  ".join(str(j[0]) for j in other) + "\nRun this again with --again to fetch them anew.")
+for j in other:
+    j[0].unlink()
 with ThreadPoolExecutor(4) as pool:
     for line in pool.map(get, jobs):
         print(line)

@@ -10,6 +10,8 @@ export class FakeDevice extends EventTarget {
   onWrite?: (char: string, hex: string) => void;
   connects = 0;
   failConnects = 0;
+  /** How many of the next links leave their first subscription without an answer. */
+  mute = 0;
   private busy = false;
   private chars = new Map<string, EventTarget & { value?: DataView; on?: boolean }>();
   gatt: { connected: boolean; connect: () => Promise<unknown>; disconnect: () => void; getPrimaryServices: () => Promise<unknown> };
@@ -37,6 +39,7 @@ export class FakeDevice extends EventTarget {
     if (!this.gatt.connected) return;
     this.gatt.connected = false;
     this.chars.forEach((c) => { c.on = false; });
+    this.busy = false;
     this.dispatchEvent(new Event('gattserverdisconnected'));
   }
 
@@ -71,7 +74,10 @@ export class FakeDevice extends EventTarget {
       properties: { write: false, ...properties },
       value: undefined as DataView | undefined,
       on: false,
-      startNotifications: () => this.op(() => { c.on = true; return c; }),
+      startNotifications: () => {
+        if (this.mute > 0) { this.mute--; this.busy = true; return new Promise(() => {}); }
+        return this.op(() => { c.on = true; return c; });
+      },
       writeValueWithResponse: write,
       writeValueWithoutResponse: write,
     });

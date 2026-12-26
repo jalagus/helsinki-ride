@@ -186,12 +186,13 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           }
           else if (wall) {
             // Upright: coursed granite blocks where it stands in the sea, cast concrete higher up.
-            float sea = step(p.y, 2.6), lum = dot(c, vec3(0.3, 0.6, 0.1)); vec4 run = texture2D(uNoise, vec2(p.x * 0.13, p.y * 0.025) + 0.4);
+            // Below a deck 'p' is a place on the map, not a height: always cast concrete there, and nothing runs down it.
+            float side = step(-0.5, N.y), sea = side * step(p.y, 2.6), lum = dot(c, vec3(0.3, 0.6, 0.1)); vec4 run = texture2D(uNoise, vec2(p.x * 0.13, p.y * 0.025) + 0.4);
             vec2 q = vec2(p.x / 1.45, p.y / 0.52); q.x += 0.5 * mod(floor(q.y), 2.0) + 0.35 * lot(vec2(floor(q.y), 2.0)); vec2 id = floor(q), f = abs(fract(q) - 0.5), gap = (0.5 - f) * vec2(1.45, 0.52); float joint = smoothstep(0.016, 0.005, min(gap.x, gap.y) + 0.010 * (fine.g - 0.5)), one = lot(id + 3.0);
             vec3 poured = mix(vec3(lum), vec3(0.31, 0.305, 0.29), 0.72) * (0.80 + 0.30 * mid.r);
             c = mix(poured, mix(c * (0.66 + 0.40 * one), vec3(0.085, 0.080, 0.070) * (0.6 + grain.b), joint), sea); s.open *= 1.0 - 0.6 * joint * sea;
             vec2 lean = sign(fract(q) - 0.5) * smoothstep(0.045, 0.012, gap) * 0.35; s.normal.xy += sea * (lean + 0.10 * vec2(one - 0.5, lot(id + 8.0) - 0.5));
-            c *= 1.0 - 0.32 * smoothstep(0.42, 0.78, run.g * 0.6 + run.b * 0.4);
+            c *= 1.0 - side * 0.32 * smoothstep(0.42, 0.78, run.g * 0.6 + run.b * 0.4);
           }
           else if (k == 18) {
             // Walls of natural stone, laid stone by stone (north/stonework.ts): 'vBed' tells the kind of stone and its shade, or that this is mortar or the dark behind a dry wall.

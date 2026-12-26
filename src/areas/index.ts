@@ -3,11 +3,13 @@ import { type AreaId, areaOf } from '../world/crossings';
 import type { Area, Start } from './area';
 import { KUUSISAARI } from './kuusisaari';
 import { LAUTTASAARI } from './lauttasaari';
+import { MUNKKINIEMI } from './munkkiniemi';
+import { OTANIEMI } from './otaniemi';
 
 export type { Area, Hand, Scene, Sight, Site, Start } from './area';
 export type { AreaId } from '../world/crossings';
 
-export const AREAS: Area[] = [LAUTTASAARI, KUUSISAARI];
+export const AREAS: Area[] = [LAUTTASAARI, KUUSISAARI, MUNKKINIEMI, OTANIEMI];
 export const areaBy = (id: AreaId): Area => AREAS.find((a) => a.id === id)!;
 /** The area a loaded map belongs to. */
 export const areaHere = (world: { area?: string }): Area => areaBy(areaOf(world));

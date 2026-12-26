@@ -13,30 +13,35 @@ from scipy import ndimage
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 
-from area import CACHE, E0, HALF, N0
+import wings
+from area import CACHE, E0, HALF, HERE, N0
 
 PER = 4  # pixels to the metre
-SPAN = 600  # metres across one picture
+SPAN = 600 if HALF % 300 == 0 else 400  # metres across one picture
 URL = ("https://kartta.hel.fi/ws/geoserver/avoindata/wms?service=WMS&version=1.3.0&request=GetMap&layers=avoindata:Ortoilmakuva_2026_5cm&styles=&format=image/jpeg"
        "&crs=EPSG:3879&bbox={},{},{},{}&width={}&height={}")
 SQUARES = [(x, z, CACHE / "photo" / f"{x}_{z}.jpg") for x in range(-HALF, HALF, SPAN) for z in range(-HALF, HALF, SPAN) if x + SPAN <= HALF and z + SPAN <= HALF]
-JOBS = [(path, URL.format(N0 - z - SPAN, E0 + x, N0 - z, E0 + x + SPAN, SPAN * PER, SPAN * PER), None) for x, z, path in SQUARES]
+if "espoo" in HERE.sources:  # Helsinki's photo ends at the border
+    import espoo
+    URL = None
+JOBS = [(path, espoo.photo_url(E0 + x, N0 - z - SPAN, SPAN, SPAN * PER) if URL is None else URL.format(N0 - z - SPAN, E0 + x, N0 - z, E0 + x + SPAN, SPAN * PER, SPAN * PER), None) for x, z, path in SQUARES]
 
 
 def photo():
-    """The whole area as red, green and blue from 0 to 1, or None where it has not been fetched."""
+    """The whole area as red, green and blue, or None where it has not been fetched. Kept as bytes, which take a quarter of the room: `pick` gives 0 to 1."""
     from PIL import Image
     if not all(path.exists() for *_, path in SQUARES):
         return None
-    out = np.zeros((2 * HALF * PER, 2 * HALF * PER, 3), np.float32)
+    out = np.zeros((2 * HALF * PER, 2 * HALF * PER, 3), np.uint8)
     for x, z, path in SQUARES:
         i, j = (x + HALF) * PER, (z + HALF) * PER
-        out[j:j + SPAN * PER, i:i + SPAN * PER] = np.asarray(Image.open(io.BytesIO(path.read_bytes())).convert("RGB"), np.float32) / 255
+        out[j:j + SPAN * PER, i:i + SPAN * PER] = np.asarray(Image.open(io.BytesIO(path.read_bytes())).convert("RGB"))
     return out
 
 
 def pick(a, x, z):
-    return a[np.clip(((np.asarray(z) + HALF) * PER).astype(int), 0, a.shape[0] - 1), np.clip(((np.asarray(x) + HALF) * PER).astype(int), 0, a.shape[1] - 1)]
+    got = a[np.clip(((np.asarray(z) + HALF) * PER).astype(int), 0, a.shape[0] - 1), np.clip(((np.asarray(x) + HALF) * PER).astype(int), 0, a.shape[1] - 1)]
+    return got.astype(np.float32) / 255 if a.dtype == np.uint8 else got
 
 
 def dwelling(b):
@@ -85,13 +90,40 @@ class Villas:
         return "brick" if b["m"] == "brick" and b["y"] >= 1960 and r < 0.25 else "stone"
 
 
+def tone_of(r, g, bl):
+    """Paint of a sheet roof that is neither red nor green."""
+    tone = (r + g + bl) / 3
+    return "#c4c6c4" if tone > 0.74 else "#8f9290" if tone > 0.56 else "#7a6f62" if r > 1.08 * bl else "#5f6365" if tone > 0.38 else "#3f4346"
+
+
+def blocks(buildings, eaves, image):
+    """The colour of every larger roof as the photo has it. Its shape is told by the map and the year, not by its colour."""
+    for b in buildings:
+        if dwelling(b) or b["u"] == "shed" or b.get("lo") or b.get("k"):
+            continue
+        p = Polygon(b["p"], b.get("i", []))
+        x0, z0, x1, z1 = p.bounds
+        gx, gz = np.meshgrid(np.arange(x0, x1, 0.75), np.arange(z0, z1, 0.75))
+        inside = shapely.contains_xy(p.buffer(-1.5), gx, gz)
+        if inside.sum() < 40:
+            continue
+        c = pick(image, gx[inside], gz[inside])
+        r, g, bl = np.median(c[c.sum(1) >= np.median(c.sum(1))], 0)
+        if b["r"] != "flat":
+            b["k"] = ["tile", "#96553c" if r > 0.55 else "#6e463a"] if r > 1.22 * bl and r > 1.1 * g else ["copper", "#6f8c7c"] if g > 1.04 * r and g > 1.02 * bl else ["sheet", tone_of(r, g, bl)]
+        else:
+            tone = (r + g + bl) / 3
+            b["k"] = ["felt", "#b9b8b2" if tone > 0.72 else "#7c5a4c" if r > 1.3 * bl and r > 1.12 * g else "#8b857a" if r > 1.05 * bl and tone > 0.40 else "#6d6f70" if tone > 0.45 else "#45474a"]
+
+
 def roofs(buildings, eaves, image, villas):
     """Correct the guessed roofs of houses by the photo: tiles are red or brown, and since 1955 a dark or pale rectangle is a flat roof whatever its outline."""
     count = [0, 0]
+    blocks(buildings, eaves, image)
     paint = ["#4a4038", "#6b6257", "#cfcabd", "#857d6d", "#3d4144", "#76593f"]
     for b in buildings:
         old = b["u"] == "shed" and 0 < b["y"] < 1955
-        if not (dwelling(b) or b["u"] == "shed" and villas.here(*b["p"][0]) and not old) or b.get("lo") or b.get("k"):
+        if b.get("said") and b["r"] == "flat" or not (dwelling(b) or b["u"] == "shed" and villas.here(*b["p"][0]) and not old) or b.get("lo") or b.get("k"):
             continue
         if b["u"] == "shed" and not b.get("c") and not b.get("n") and b["m"] in ("", "wood"):
             b.update(c=paint[int(chance(*b["p"][0], 6) * len(paint))], m="wood")
@@ -109,14 +141,20 @@ def roofs(buildings, eaves, image, villas):
         sides = sorted(np.linalg.norm(np.diff(np.array(rect.exterior.coords)[:3], axis=0), axis=1))
         flat = lambda k: (b.update(r="flat", k=k), b.pop("e", None))
         if r > 1.22 * bl and r > 1.12 * g:
-            if fill > 0.62 and sides[0] < 22 and not b.get("i"):
-                b.update(r="hipped" if fill < 0.8 or b["f"] == 1 else "gabled", k=["tile", "#96553c" if r > 0.55 else "#6e463a"])
+            if b.get("said") or fill >= 0.8 and sides[0] < 22 and not b.get("i") or wings.fits(b["p"], b.get("i", [])):
+                b.update(r=b["r"] if b.get("said") else "hipped" if fill < 0.8 or b["f"] == 1 else "gabled", k=["tile", "#96553c" if r > 0.55 else "#6e463a"])
                 b.pop("e", None)
                 edge = eaves(p, 0.45)
                 b.update({"e": edge} if edge else {})
                 count[0] += 1
         elif g > 1.04 * r and g > 1.02 * bl and r > 0.35:
-            flat(["copper", "#6f8c7c"])
+            # Green sheet metal is nearly always pitched: the colour says nothing about the shape.
+            if b["r"] != "flat" or b["y"] < 1955 and (fill >= 0.8 and not b.get("i") or wings.fits(b["p"], b.get("i", []))):
+                b.update(r=b["r"] if b["r"] != "flat" else "hipped", k=["copper", "#6f8c7c"])
+            else:
+                flat(["copper", "#6f8c7c"])
+        elif b.get("said"):
+            b["k"] = ["sheet", tone_of(r, g, bl)]
         elif b["y"] >= 1955 or b["r"] == "flat" or b["u"] == "shed":
             tone = (r + g + bl) / 3
             count[1] += b["r"] != "flat"
@@ -237,15 +275,23 @@ def opening_near(a, b, fences, through, reach=8.0):
     return best and best[1:]
 
 
+def joined(hard, least=250):
+    """What is paved and joined to a street, over a kerb at most. A scrap of slabs by itself leads nobody home."""
+    nets = [g for g in shapely.get_parts(hard.buffer(0.35, quad_segs=2)) if g.area >= least]
+    tree = shapely.STRtree(nets)
+    return unary_union([g for g in shapely.get_parts(hard) if g.geom_type == "Polygon" and len(tree.query(g.representative_point(), predicate="intersects"))])
+
+
 def front_paths(buildings, hard, solid, sea, barriers, height, kinds):
     """A path from each front door of the villas and row houses to the street or the nearest drive or path, where nothing leads there yet and there is room.
 
-    `hard` is everything paved, `height` gives the ground at arrays of x and z, `kinds` the surfaces for slabs, gravel and asphalt. Each house gets `w`, the places of its
+    `hard` is everything paved (only what is joined to a street counts), `height` gives the ground at arrays of x and z, `kinds` the surfaces for slabs, gravel and asphalt. Each house gets `w`, the places of its
     doors: villa.ts puts them there. Returns [surface, outline, line, width]."""
     walls = shapely.STRtree([line for k, line in barriers if k == "wall"])
     soft = shapely.STRtree([line for k, line in barriers if k != "wall"])
     houses = shapely.STRtree(solid)
     shapely.prepare(sea)
+    hard = joined(hard)
     out, count = [], {"doors": 0, "laid": 0, "there already": 0, "no room": 0}
     for b in buildings:
         if "v" not in b or b["r"] != "flat" or b.get("i") or b.get("lo") or "g" in b or b["f"] > 3 or b["h"] <= 2.6:

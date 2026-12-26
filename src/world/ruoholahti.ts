@@ -4,7 +4,7 @@ import { addBuilding, type Mesher } from './buildings';
 import type { Building } from './data';
 import { DARK, Plan, portal } from './kit';
 import { area, box } from './buildings';
-import { baseOf, beam, C, cap, clockwise, FLAT, glass, ledge, METAL, outward, type P2, pane, side, sidesOf, sign, walls } from './shapes';
+import { baseOf, beam, C, cap, clockwise, FLAT, glass, ledge, METAL, outward, type P2, pane, type Side, side, sidesOf, sign, walls } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 import type { Terrain } from './terrain';
 
@@ -72,6 +72,33 @@ function danceHouse(m: Mesher, base: number) {
   walls(m, foyer, base - 1.5, LOW - 0.6, C('#33393b'), STYLE.glazed, 0, 2.1, 4.2, 0.6); cap(m, foyer, LOW - 0.6, C('#5c6440')); ledge(m, foyer, 0.12, LOW - 1, LOW - 0.55, DARK, STYLE.metal);
 }
 
+const onFront = (s: Side) => { const [x, , z] = s.at(NECTAR, 0, 0), [u, , v] = s.at(s.len - NECTAR, 0, 0); return Math.min(Math.hypot(x - 1165, z + 656), Math.hypot(u - 1165, v + 656)) < 3; };
+const NECTAR = 65.3;
+/** Nectar of Life by Gunnar Finne, 1938: five panels of dark clay in a row on bare brick, above four round windows and between two flagpoles (after the photo at hamhelsinki.fi). An impression, not a copy. */
+function nectar(m: Mesher, s: Side, y: number) {
+  const back = Math.hypot(s.at(NECTAR, 0, 0)[0] - 1165, s.at(NECTAR, 0, 0)[2] + 656) < 3, mid = back ? NECTAR : s.len - NECTAR, clay = C('#5d4a42'), dark = C('#4b3b35'), k = 1.05, foot = y + 7.3;
+  beam(m, s, mid - 5.6, mid + 6.75, 0, 0.12, y + 4.05, y + 11.55, C('#ab7f70'), BRICKS);
+  const disc = (u: number, v: number, r: number, o0: number, o1: number, c: THREE.Color, style = FLAT, wide = 1) => {
+    const p = (i: number, o: number, q = r) => { const a = (i / 16) * Math.PI * 2; return s.at(u + Math.cos(a) * q * wide, o, v + Math.sin(a) * q); };
+    m.face(Array.from({ length: 16 }, (_, i) => p(i, o1)), c, style, false); for (let i = 0; i < 16; i++) m.face([p(i, o0), p(i + 1, o0), p(i + 1, o1), p(i, o1)], c, style, false);
+  };
+  // A figure: legs or a long skirt, a leaning trunk, a head and two arms reaching to one side.
+  const figure = (u: number, h: number, way: number, skirt: boolean) => {
+    const body = (pts: [number, number][], o: number, c = clay) => { const at = pts.map(([a, b]) => s.at(u + a * way * h, 0.12 + o, foot + b * h)); m.face(way > 0 ? at : [...at].reverse(), c, FLAT, false); pts.forEach((q, i) => { const n = pts[(i + 1) % pts.length], e = (r: [number, number], d: number) => s.at(u + r[0] * way * h, 0.12 + d, foot + r[1] * h), side4 = [e(q, 0), e(n, 0), e(n, o), e(q, o)]; m.face(way > 0 ? side4 : side4.reverse(), dark, FLAT, false); }); };
+    body(skirt ? [[-0.16, 0], [0.17, 0], [0.1, 0.52], [-0.1, 0.52]] : [[-0.13, 0], [0.13, 0], [0.09, 0.5], [-0.1, 0.5]], 0.1); body([[-0.1, 0.48], [0.1, 0.48], [0.14, 0.8], [0.02, 0.86], [-0.12, 0.8]], 0.13);
+    body([[0.05, 0.7], [0.36, 0.56], [0.38, 0.62], [0.08, 0.79]], 0.17); body([[-0.02, 0.62], [0.32, 0.44], [0.34, 0.5], [0.02, 0.7]], 0.15, dark); disc(u + 0.05 * way * h, foot + 0.93 * h, 0.065 * h, 0.12, 0.27, clay);
+  };
+  const slab = (u0: number, u1: number, h0: number, h1: number, o: number, c = dark) => beam(m, s, mid + u0 * k, mid + u1 * k, 0.12, 0.12 + o, foot + h0, foot + h1, c, FLAT), at = (u: number) => mid + u * k;
+  // One with a globe, two at a press, two at a vat, two under a vine, two with baskets.
+  figure(at(-4.75), 1.75, 1, false); disc(at(-4.1), foot + 0.32, 0.32, 0.12, 0.28, dark);
+  slab(-3.25, -1.45, 0, 1.55, 0.05); for (const u of [-3.1, -2.75, -2.4]) disc(at(u), foot + 0.75, 0.15, 0.17, 0.27, clay, FLAT, 0.7); figure(at(-2.0), 1.7, -1, false); figure(at(-1.6), 1.6, -1, false);
+  slab(-0.9, 0.95, 0, 0.42, 0.14); figure(at(-0.5), 1.8, 1, true); figure(at(0.45), 1.8, -1, true); for (let i = 0; i < 4; i++) slab(0.7, 1.15, 0.05 + i * 0.12, 0.12 + i * 0.12, 0.18, clay);
+  slab(1.6, 2.7, 0, 1.8, 0.05); figure(at(1.95), 1.75, 1, true); figure(at(2.45), 1.7, -1, true); for (let i = 0; i < 6; i++) disc(at(1.75 + 0.16 * i), foot + 1.72 - 0.06 * (i % 2), 0.08, 0.12, 0.26, clay);
+  figure(at(3.65), 1.75, 1, true); figure(at(4.6), 1.75, -1, false); slab(3.85, 4.4, 0, 0.5, 0.2); disc(at(4.12), foot + 0.55, 0.25, 0.12, 0.3, clay, FLAT, 1.1);
+  for (const u of [-3.9, -1.3, 1.3, 3.9]) { disc(at(u), y + 5.4, 0.42, 0.12, 0.16, C('#c9c4b6')); disc(at(u), y + 5.4, 0.33, 0.16, 0.165, C('#23292c'), [STYLE.metal, 0, 0.1]); }
+  for (const u of [-3.0, 2.9]) { beam(m, s, at(u) - 0.04, at(u) + 0.04, 0.55, 0.63, y + 4.9, y + 11.4, C('#e6e4dd'), METAL); for (const v of [5.1, 7.6]) beam(m, s, at(u) - 0.03, at(u) + 0.03, 0.12, 0.6, y + v, y + v + 0.06, DARK, METAL); }
+}
+
 /** Courthouse, built 1937-40 for Alko: dark red brick in long rows of windows, a tower with a ladder of glass, copper lanterns on the roofs. */
 export function courthouse(m: Mesher, b: Building, t: Terrain) {
   addBuilding(m, { ...b, m: 'brick', c: '#6d4c40', y: 1940, k: ['felt', b.h < 25 ? '#8f8674' : '#5b5954'] }, t, true);
@@ -82,6 +109,7 @@ export function courthouse(m: Mesher, b: Building, t: Terrain) {
     const u0 = s.len / 2 - 1.5; glass(m, s, u0, u0 + 3, y + 14, y + b.h - 4, 0.06, 0.6, 0.9, 0.35); for (const e of [u0 - 0.14, u0 + 3]) beam(m, s, e, e + 0.14, 0, 0.14, y + 14, y + b.h - 4, C('#c9c4b6'), FLAT);
     for (let k = 0; k <= 7; k++) { const h = y + 14 + ((b.h - 18) * k) / 7; beam(m, s, u0, u0 + 3, 0, 0.12, h - 0.06, h + 0.06, C('#c9c4b6'), FLAT); }
   }
+  for (const s of sidesOf(ring)) if (s.len > 60 && onFront(s)) nectar(m, s, y);
   const lantern = (ax: number, az: number, bx: number, bz: number, w: number) => {
     const p = new Plan([ax, az], [bx, bz]), L = Math.hypot(bx - ax, bz - az), h = y + b.h, c = C('#6f9a88'), g = (u: number, v: number, q: number) => p.at(u, v, h + q);
     for (const s of p.sides(0, L, -w, w)) glass(m, s, 0, s.len, h, h + 1.1, 0, 1.2, 1.1, 0.5);

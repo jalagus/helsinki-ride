@@ -2,6 +2,9 @@
 import { type AreaId, bridged } from './crossings';
 import type { Far } from './farShore';
 
+export type RoofLine = [number, number, number, number, number, number];
+/** A straight way through a house: its ends at the outer walls, width, and the clear height above the higher end. */
+export type Passage = [ax: number, az: number, bx: number, bz: number, width: number, clear: number];
 export interface Building {
   /** Outline and holes, [x, z] in metres. */
   p: [number, number][]; i?: [number, number][][];
@@ -14,15 +17,21 @@ export interface Building {
   g?: number; e?: [number, number][];
   /** Heading from a house in a garden to its street: such houses are drawn by `villa.ts` if their roof is flat. */
   v?: number;
+  /** A pitched roof over an outline made of wings, as wings.py lays it: faces (x, z, metres above `h`), the walls between the eaves and the roof, and the edge of the roof (x, z, height, x, z, height). Draw these instead of a roof over the smallest rectangle. */
+  o?: { t: [number, number, number][][]; g: RoofLine[]; e: RoofLine[] };
   /** Places on its walls where the front doors are, each with a path that leads to it. */
   w?: [number, number][];
   /** Number shared by neighbouring houses built alike. */
   s?: number;
+  /** Ways through it. */
+  t?: Passage[];
 }
 export interface Edge {
   a: number; b: number; p: [number, number][];
   /** OSM road kind, width, street name, bridge index, one-way for cars. */
   k: string; w: number; n?: string; d?: number; o?: 1;
+  /** One-way for cars only: bikes may go both ways. */
+  c?: 1;
   /** Runs through an underpass. */
   t?: 1;
   /** No street for cars, whatever its kind: closed to those who pass through, or really a walkway. */
@@ -47,15 +56,19 @@ export interface World {
   half: number; grid: number; tile: number;
   tiles: [number, number, [number, number, number, number, 0 | 1, Level][]][];
   buildings: Building[]; bridges: Bridge[]; nodes: [number, number][]; edges: Edge[];
+  /** Roads for cars only, as motorways and what is signed so: like `edges` and on the same nodes, but nobody rides there. */
+  drives?: Edge[];
   /** x, z, kind, height (length of a fallen `log`), and the radius of the crown where it is known. */
   trees: [number, number, 'pine' | 'spruce' | 'birch' | 'alder' | 'leaf' | 'apple' | 'bush' | 'log' | 'snag', number, number?][];
-  piers: [number, number][][]; lamps: [number, number, number][]; /** Lamps on wires over the street. */ hung?: [number, number][]; benches: [number, number, number][];
+  piers: [number, number][][]; /** x, z, heading, and 1 for a tall mast with several heads on a square, 2 for a bollard. */ lamps: [number, number, number, (1 | 2)?][]; /** Lamps on wires over the street. */ hung?: [number, number][]; benches: [number, number, number][];
   bins: [number, number][]; shelters: [number, number, number][];
   /** `m` is what a wall or the posts of a gate are made of, none for concrete; `o` the side on which an open gate's leaves stand (1 or -1, seen along `p`), 0 when shut, ±2 or ±3 when it is slid aside past its second or first post, ±4 when half to each; `y` the year of the house a gate belongs to. */
   barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail' | 'gate'; p: [number, number][]; h?: number; m?: 'stone' | 'render' | 'brick'; o?: number; y?: number }[];
   /** Outlines within which streets have no kerbs. */
   flush?: [number, number][][];
   /** Playgrounds, courts and gyms: kind, middle, turn that points +z along the longer side, both sides in metres, and the outline. */
+  /** Roofs without walls: outline, height of the eaves above the ground, shape, kind (as the map names it) and posts. See tools/map/roofs.py. */
+  roofs?: { p: [number, number][]; h: number; r: 'gabled' | 'flat'; k: string; s: [number, number][] }[];
   yards?: { k: string; x: number; z: number; a: number; l: number; w: number; o: [number, number][]; /** The outline is that of the playing lines. */ m?: 1 }[];
   stacks: [number, number, number, number, 'chimney' | 'storage_tank' | 'tower'][];
   places: { n: string; x: number; z: number; k: string }[];
@@ -64,8 +77,12 @@ export interface World {
   shore: [number, number][][];
   /** Stretches of shore strewn with stones. */
   stony?: [number, number][][];
+  /** Banks of blasted stone: outlines within which stone lies upon stone. */
+  rubble?: [number, number][][];
   /** The stream at Kasinonranta, from its spring to the sea: x, z and the level of the water. */
   brook?: [number, number, number][];
+  /** Ponds, pools and slow streams above the sea: outline and islands, half a metre wider than the water so that the banks cut it off, the level of the water, and the name. The ground below is the bed; `surface` says WATER there. */
+  ponds?: { o: [number, number][]; i?: [number, number][][]; y: number; k: 'pond' | 'stream' | 'pool'; n?: string; /** outer edge of the paving round a pool */ r?: [number, number][]; /** beds of reeds in the water, each its outline and the gaps in it */ w?: [number, number][][][] }[];
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };
   stairs?: Stairs[];
@@ -73,6 +90,10 @@ export interface World {
   steps?: { p: [number, number][]; w: number; m: 'wood' | 'stone' | 'concrete'; n?: number; r?: 1 }[];
   /** Outlines of artificial turf, and the white lines of tracks and football fields (see `mats.ts`). */
   turf?: [number, number][][]; lines?: [number, number][][];
+  /** Tram tracks, each a line in the direction it is run, with its stops as metres along it and their names (see `rails.ts`). */
+  rails?: { p: [number, number][]; s: [number, string][] }[];
+  /** Traffic lights as mapped: x, z, kind (0 before a junction, 1 a crossing, 2 where the roads meet), where the road leads, and 1 or -1 if only for one way along it (see `signals.ts`). */
+  signals?: [number, number, number, number, number, number][];
   /** Boarded terraces: outline, height, and round openings for trunks as [x, z, radius]. */
   floors?: Floor[];
   under?: Underpass[];
@@ -139,6 +160,15 @@ export function fetchAhead(path: string) {
   a.files.catch(() => { if (ahead === a) ahead = null; }); // so that the next one to ask tries again
   return (ahead = a);
 }
+
+/** The same for someone who only might go there: after a failure it waits before asking again. */
+export function askAhead(path: string) {
+  if (ahead?.path === path || performance.now() < rest) return;
+  fetchAhead(path).files.catch(() => { rest = performance.now() + REST_MS; });
+}
+const REST_MS = 20_000; let rest = 0;
+/** They turned back: a map takes up to 50 MB, and the browser still has the files if they come again. */
+export function dropAhead() { ahead = null; }
 
 /** `onWorld` gets the drawing of the place first; the ground is a much longer download. */
 export async function loadMap({ id, path }: { id: AreaId; path: string }, onProgress: (fraction: number) => void, onWorld: (w: World) => void = () => {}): Promise<MapData> {

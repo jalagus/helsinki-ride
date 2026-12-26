@@ -68,7 +68,12 @@ function villa(m: Mesher) {
   front(m, east, 3.6, EAVE, [[2.4, 1.2, G + 4.0, G + 5.4, 2, 1], [7.6, 1.2, G + 4.0, G + 5.4, 2, 1], [7.6, 1.2, G + 0.8, G + 2.3, 2, 1]], OCHRE);
   front(m, back, 3.6, EAVE, [[1.6, 1.3, G + 3.9, G + 5.4, 2, 1], [5.2, 1.8, G + 3.6, G + 5.5, 3, 1], [9.2, 1.3, G + 3.9, G + 5.4, 2, 1], [13.2, 1.3, G + 3.9, G + 5.4, 2, 1], [1.8, 1.4, G + 0.7, G + 2.3, 2, 1], [13.6, 1.8, G + 0.7, G + 2.3, 3, 1]], OCHRE);
   for (const q of [s, west, step, nook, east, back]) plinth(m, q, 3.6, G + 0.32, STONE, TEXTURE.pebble);
-  roof(m, V, -0.6, 14.3, -10.2, 0, EAVE, { cover: 'tile', c: '#a4553a', pitch: 0.38, over: 0.42, hip: [5.1, 5.1], trim: C('#5a4a3e') });
+  // Tiles over the back, hipped; over the front three metres a flatter roof of grey sheet, so that from the lawn the tiles are seen behind the gutter.
+  roof(m, V, -0.6, 14.3, -10.2, -2.05, EAVE, { cover: 'tile', c: '#a4553a', pitch: 0.38, over: 0.42, hip: [4.1, 4.1], trim: C('#5a4a3e') });
+  const flat = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number) => m.face([V.at(u0, v1, y1), V.at(u1, v1, y1), V.at(u1, v0, y0), V.at(u0, v0, y0)], C('#8d9598'), [STYLE.sheet, 0, 0.3], true, [[u0, 3.6], [u1, 3.6], [u1, 0], [u0, 0]]);
+  flat(-0.45, 14.75, 0.45, -3.2, EAVE + 0.12, EAVE + 0.62); m.face([V.at(-0.45, 0.45, EAVE - 0.02), V.at(14.75, 0.45, EAVE - 0.02), V.at(14.75, -3.2, EAVE - 0.02), V.at(-0.45, -3.2, EAVE - 0.02)].reverse(), C('#5a4a3e'), [STYLE.plain, TEXTURE.wood, 0.3], false);
+  for (const u of [-0.45, 14.75]) m.face([V.at(u, 0.45, EAVE - 0.02), V.at(u, 0.45, EAVE + 0.12), V.at(u, -3.2, EAVE + 0.62), V.at(u, -3.2, EAVE - 0.02)], C('#6d7679'), METAL, false);
+  V.box(m, 7.15, 0.5, 7.65, 0.07, EAVE, EAVE + 0.13, C('#77838a'), STYLE.metal);
   for (const [u, v] of [[8.6, -7.0], [11.35, -5.9]]) chimney(m, V, u, v, 1.0, 0.75, EAVE + 0.5, EAVE + 3.0, C('#3a3432'));
   // Pipes down from the gutter.
   for (const u of [0.08, 10.72]) beam(small, u < 3.4 ? stretch(0, 0, 3.4, 0, 2, -4) : s, u < 3.4 ? u : at(u) - 0.05, u < 3.4 ? u + 0.1 : at(u) + 0.05, 0.02, 0.13, u < 3.4 ? G + 3.8 : G - 0.1, EAVE, C('#b9a277'), METAL);

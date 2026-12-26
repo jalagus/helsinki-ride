@@ -9,6 +9,8 @@ import type { Thing } from '../world/kasinonranta';
 import type { Floods } from '../world/mats';
 import type { Loop } from '../world/sailing';
 import type { Terrain } from '../world/terrain';
+import type { Toilet } from '../world/toilets';
+import type { TramLine } from '../world/trams';
 
 /** A place to start from: metres on the map and the compass bearing to set off in. */
 export interface Start {
@@ -55,6 +57,10 @@ export interface Hand {
   floods?: Floods;
   /** What lies on the ground so that nothing grows up through it, such as boats drawn up on land or crushed stone along a wall. */
   covers?: (world: World, t: Terrain) => Cover[];
+  /** The trams that run on the map's tracks. */
+  trams?: TramLine[];
+  /** Public and private toilets, as the map has them: huts by a point inside, and cabins that stand by themselves. */
+  toilets?: Toilet[];
   /** Where a church strikes the hours. */
   bells?: [number, number];
   /** Boats under way (checked by `sailing.test.ts`). */

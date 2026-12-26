@@ -87,25 +87,13 @@ export function fireStation(m: Mesher, b: Building, t: Terrain) {
   const [x, z] = a.p(-3.5, 2.5); flagpole(m, x, z, t.ground(x, z), 10);
 }
 
-/** The library and youth house of 1986: one floor of dark red brick with its name on the wall. */
-export function library(m: Mesher, b: Building, t: Terrain) {
-  addBuilding(m, { ...b, c: '#74402f', m: 'brick', y: 1986, k: ['felt', '#56534f'] }, t, true);
-  const ring = outward(b), y = baseOf(ring, t) + b.h;
-  ledge(m, ring, 0.12, y - 0.55, y + 0.05, C('#59443a'), STYLE.sheet);
-  for (const [x, z] of [[228, -146], [207, -171]]) { const s = facing(ring, x, z, 5); letters(m, s, 'KIRJASTO', s.len / 2, y - 1.12, 0.5, C('#e6e3da')); }
-  // Lanterns of glass on the flat roof.
-  for (const [x, z] of [[216, -158], [224, -132], [228, -104]]) { box(m, x, z, 0.98, 0.2, 3.2, 1.6, y, y + 0.5, C('#59443a'), 0.3, STYLE.metal); for (const k of [-1, 1]) { const p = (u: number, v: number, h: number) => [x + 0.98 * u - 0.2 * v, y + h, z + 0.2 * u + 0.98 * v]; m.face([p(-3.2, k * 1.6, 0.5), p(3.2, k * 1.6, 0.5), p(3.2, 0, 1.6), p(-3.2, 0, 1.6)], C('#8fa3a6'), [STYLE.balcony, 8, 0.3]); } }
-}
-
-/** The big school of 1968: brick between ribbons of glass in reddish frames, and beside it the swimming hall. */
-export function yhteiskoulu(m: Mesher, b: Building, t: Terrain) {
-  const hall = b.h < 10;
-  addBuilding(m, { ...b, c: hall ? '#8a4e3a' : '#935540', m: 'brick', y: 1968, k: ['felt', '#4d4b49'] }, t, true);
-  const ring = outward(b), y = baseOf(ring, t);
-  for (const s of sidesOf(ring)) if (s.len > 6) {
-    beam(m, s, 0, s.len, 0, 0.06, y + b.h - 0.55, y + b.h - 0.12, C('#4a3029'), METAL);
-    if (!hall) for (let f = 0; f < b.f; f++) beam(m, s, 0.05, s.len - 0.05, 0, 0.05, y + 0.4 + (f + 0.86) * floorOf(b), y + 0.4 + (f + 0.92) * floorOf(b), C('#6e3425'), FLAT);
-  }
+/** The round white beacon at the end of the breakwater, 2.6 m across in the city's aerial photo; its height is an estimate. */
+export function beacon(m: Mesher, b: Building, t: Terrain) {
+  const xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2, y = t.ground(x, z), white = C('#e6e5df');
+  const N = 20, ring = (r: number): P2[] => Array.from({ length: N }, (_, k): P2 => [x + Math.cos((k / N) * Math.PI * 2) * r, z + Math.sin((k / N) * Math.PI * 2) * r]);
+  walls(m, ring(1.45), y - 0.6, y + 0.25, C('#8f8c85'), STYLE.plain, TEXTURE.concrete); cap(m, ring(1.45), y + 0.25, C('#8f8c85'), STYLE.plain); walls(m, ring(1.2), y + 0.25, y + 2.7, white, STYLE.metal, 0);
+  const eave = ring(1.32), low = ring(1.2); eave.forEach((p, i) => { const q = eave[(i + 1) % N], a = low[i], c = low[(i + 1) % N]; m.face([[p[0], y + 2.7, p[1]], [q[0], y + 2.7, q[1]], [x, y + 3.35, z]], white, [STYLE.metal, 0, 0.3]); m.face([[a[0], y + 2.7, a[1]], [c[0], y + 2.7, c[1]], [q[0], y + 2.7, q[1]], [p[0], y + 2.7, p[1]]], white, [STYLE.metal, 0, 0.3], false); });
+  walls(m, ring(0.14), y + 3.2, y + 3.62, C('#b8d8c0'), STYLE.metal, 0); cap(m, ring(0.16), y + 3.62, C('#3a3f42'), STYLE.metal);
 }
 
 /** The navy's headquarters of 1952: yellow roughcast on slate, two roofs of tile meeting at an angle, anchors at the door. */

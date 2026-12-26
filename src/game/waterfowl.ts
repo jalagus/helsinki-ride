@@ -51,13 +51,18 @@ const GOOSE: Build = {
   bend: (_x, y, z) => { const n = ease(0.12, 0.30, y) * ease(0.08, 0.16, z); return [n, n * ease(0.305, 0.34, y)]; },
 };
 const SPINE: Vec[] = [[0, 0.13, 0.25], [0, 0.22, 0.375], [0, 0.32, 0.440], [0, 0.43, 0.450], [0, 0.54, 0.415], [0, 0.64, 0.372], [0, 0.73, 0.352], [0, 0.795, 0.370], [0, 0.830, 0.415]], THICK = [0.120, 0.086, 0.066, 0.055, 0.049, 0.045, 0.042, 0.040, 0.039];
+/** The neck as one smooth tube: many short pieces along a curve through SPINE, joined without rounding, which would leave a ring at every joint. */
+const CURVE: [Vec, number][] = Array.from({ length: (SPINE.length - 1) * 4 + 1 }, (_, n) => {
+  const i = Math.min(SPINE.length - 2, n >> 2), t = n / 4 - i, pick = <T,>(l: T[], k: number) => l[Math.max(0, Math.min(l.length - 1, k))], bend = (a: number, b: number, c: number, d: number) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+  return [[0, 1, 2].map((q) => bend(pick(SPINE, i - 1)[q], SPINE[i][q], SPINE[i + 1][q], pick(SPINE, i + 2)[q])) as unknown as Vec, bend(pick(THICK, i - 1), THICK[i], THICK[i + 1], pick(THICK, i + 2))];
+});
 const SWAN: Build = {
   f: (x, y, z) => {
     let d = melt(ball(x, y, z, [0, 0.085, -0.07], [0.215, 0.185, 0.43]), ball(x, y, z, [0, 0.10, 0.20], [0.172, 0.180, 0.20]), 0.14);
     d = melt(d, ball(x, y, z, [0, 0.185, -0.50], [0.085, 0.030, 0.19]), 0.10);
     d = melt(d, mirror((u) => ball(u, y, z, [0.120, 0.225, -0.13], [0.094, 0.150, 0.335]), x), 0.035); // wings held a little up
     d = melt(d, mirror((u) => rod(u, y, z, [0.085, 0.275, -0.36], [0.022, 0.262, -0.62], 0.048, 0.012), x), 0.04);
-    for (let i = 1; i < SPINE.length; i++) d = melt(d, rod(x, y, z, SPINE[i - 1], SPINE[i], THICK[i - 1], THICK[i]), i < 3 ? 0.10 : 0.03);
+    let neck = 9; for (let i = 1; i < CURVE.length; i++) neck = Math.min(neck, rod(x, y, z, CURVE[i - 1][0], CURVE[i][0], CURVE[i - 1][1], CURVE[i][1])); d = melt(d, neck, 0.10);
     d = melt(d, ball(x, y, z, [0, 0.836, 0.440], [0.040, 0.043, 0.066]), 0.025); d = melt(d, rod(x, y, z, [0, 0.826, 0.478], [0, 0.779, 0.590], 0.024, 0.013, 1.25), 0.016);
     return melt(d, ball(x, y, z, [0, 0.855, 0.503], [0.013, 0.014, 0.016]), 0.010);
   }, lo: [-0.26, -0.13, -0.72], hi: [0.26, 0.92, 0.64], cell: [0.0165, 0.034], neck: [0, 0.16, 0.33], head: [0, 0.805, 0.380], eye: [0.036, 0.846, 0.470], span: 0, chord: 0, leg: 0,
@@ -227,7 +232,7 @@ export class Waterfowl {
   /** Can one swim here? Known for a square round each home: water, clear of piers and of the boats moored along the longer ones. */
   private free(f: Flock, x: number, z: number) { const i = Math.floor(x - f.home.x + R), j = Math.floor(z - f.home.z + R); return i >= 0 && j >= 0 && i < 2 * R && j < 2 * R && f.free[j * 2 * R + i] === 1; }
   private know(h: Home): Uint8Array {
-    const n = 2 * R, out = new Uint8Array(n * n), near = this.piers.filter((p) => p.x1 > h.x - R - 12 && p.x0 < h.x + R + 12 && p.z1 > h.z - R - 12 && p.z0 < h.z + R + 12), wet = (x: number, z: number) => this.t.surface(x, z) === WATER;
+    const n = 2 * R, out = new Uint8Array(n * n), near = this.piers.filter((p) => p.x1 > h.x - R - 12 && p.x0 < h.x + R + 12 && p.z1 > h.z - R - 12 && p.z0 < h.z + R + 12), wet = (x: number, z: number) => this.t.surface(x, z) === WATER && this.t.pond(x, z) == null;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = h.x - R + i + 0.5, z = h.z - R + j + 0.5; if (!wet(x, z) || !wet(x + 1, z) || !wet(x - 1, z) || !wet(x, z + 1) || !wet(x, z - 1) || this.t.deck(x, z) != null || this.hits(x, z, 0.4)) continue;
       if (h.kind === 'mallard') { let land = false; for (let r = 4; r <= SHORE && !land; r += 4.3) for (let k = 0; k < 8 && !land; k++) land = !wet(x + Math.cos(k * 0.785 + r) * r, z + Math.sin(k * 0.785 + r) * r); if (!land) continue; }
@@ -313,7 +318,7 @@ export class Waterfowl {
     b.v += (pace - b.v) * Math.min(1, dt * (land ? 6 : 1.4));
     const nx = b.x + Math.sin(b.a) * b.v * dt, nz = b.z + Math.cos(b.a) * b.v * dt, wet = this.t.surface(nx, nz) === WATER, ok = goose ? this.t.surface(nx, nz) === LAWN && !this.hits(nx, nz, 0.2) : wet ? this.free(f, nx, nz) || !this.free(f, b.x, b.z) : (land || b.state === 'walk') && (!this.hits(nx, nz, 0.2) || this.hits(b.x, b.z, 0.2));
     if (ok) { b.x = nx; b.z = nz; } else { b.v *= 1 - Math.min(1, dt * 4); b.a += dt * 0.9 * (b.own % 2 > 1 ? 1 : -1); if (b.left > 2) b.left = 2; if (b.state === 'swim') { b.tx = f.x; b.tz = f.z; } }
-    const g = land ? this.t.ground(b.x, b.z) : 0, build = goose ? GOOSE : DUCK, up = land ? g + (b.state === 'sleep' ? 0.045 : build.leg) * b.size : sea.lift(b.x, b.z) + (b.state === 'dabble' && !swan ? -0.03 : -0.006) + 0.005 * bob;
+    const lies = b.state === 'sleep', g = !land ? 0 : lies ? Math.min(...[[0, 0], [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]].map(([u, w]) => this.t.ground(b.x + u, b.z + w))) : this.t.ground(b.x, b.z), build = goose ? GOOSE : DUCK, up = land ? g + (lies ? 0.03 : build.leg) * b.size : sea.lift(b.x, b.z) + (b.state === 'dabble' && !swan ? -0.03 : -0.006) + 0.005 * bob;
     b.y += (up - b.y) * (b.y === 0 ? 1 : Math.min(1, dt * (land ? 9 : 14))); if (land && b.v > 0.03) b.move[3] += b.v * dt * (goose ? 13 : 24); else if (land) b.move[3] *= 1 - Math.min(1, dt * 6); if (!land && b.move[2] > 0.5) b.stir = 0.6;
     const go = Math.min(1, dt * quick); for (let k = 0; k < 4; k++) b.pose[k] += (pose[k] - b.pose[k]) * go; b.tip += (tip - b.tip) * go; b.roll += ((land && b.v > 0.05 ? 0.11 * Math.sin(b.move[3]) : 0.02 * bob) - b.roll) * Math.min(1, dt * 8); b.move[0] -= b.move[0] * Math.min(1, dt * 5); b.move[2] += (legs - b.move[2]) * Math.min(1, dt * 5);
   }

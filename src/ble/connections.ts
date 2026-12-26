@@ -65,15 +65,24 @@ export async function pickDevice(role: DeviceRole): Promise<BluetoothDevice | nu
  */
 export type TrainerMode = 'zwift' | 'ftms' | 'wahoo' | 'readonly';
 
+const TRIES = 5; // in a row for one state that cannot be sent
+const CRANK_STILL_MS = 3000;
+
+/** Some steps of connecting go on after a failure: this ends it when the link itself is gone. */
+const needLink = (link: GattLink) => { if (!link.connected) throw link.why ?? new Error('link lost'); };
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class TrainerConnection {
   mode: TrainerMode = 'readonly';
   private link?: GattLink;
+  private stop = new AbortController();
   private lastPm?: PowerMeasurement;
   private debugCount = 0;
   private zwift?: { service: string; withResponse: boolean };
-  private zSent = { sim: '', phys: '' };
+  /** What was sent last of each kind, and how many times in a row it failed. */
+  private sent = new Map<'sim' | 'phys' | 'ftms', { key: string; fails: number }>();
+  private crankAt = 0;
 
   constructor(
     private onData: (d: BikeData) => void,
@@ -86,7 +95,7 @@ export class TrainerConnection {
   }
 
   async connect(device: BluetoothDevice) {
-    const link = await GattLink.connect(device, () => this.onDisconnect());
+    const link = await GattLink.connect(device, () => this.onDisconnect(), this.stop.signal);
     this.link = link;
     console.log(`TRAINER services ${link.serviceUuids.join(' ')}`);
 
@@ -105,7 +114,9 @@ export class TrainerConnection {
 
     // Prefer Zwift's protocol: the trainer then does virtual shifting itself, as with Zwift.
     // FTMS data notifications stay on; FTMS control is NOT requested so the two don't conflict.
-    if (await this.tryZwiftProtocol(link)) {
+    const zwift = await this.tryZwiftProtocol(link);
+    needLink(link);
+    if (zwift) {
       this.mode = 'zwift';
       this.log('Trainer connected (Zwift virtual shifting)');
       return;
@@ -115,20 +126,27 @@ export class TrainerConnection {
       this.mode = 'ftms';
       await this.write(FTMS_SERVICE, FTMS_CONTROL_POINT, requestControl());
       await this.write(FTMS_SERVICE, FTMS_CONTROL_POINT, startOrResume());
+      needLink(link);
       this.log('Trainer connected (FTMS)');
     } else if (link.hasService(CPS_SERVICE)) {
       await link.subscribe(CPS_SERVICE, CPS_MEASUREMENT, (bytes) => {
         if (this.debugCount++ % 4 === 0) console.log(`TRAINER cps ${toHex(bytes)}`);
         const pm = parsePowerMeasurement(bytes);
         const cadence = this.lastPm ? cadenceFromCrank(this.lastPm, pm) : undefined;
-        if (pm.crankRevs != null) this.lastPm = pm;
-        this.onData({ powerW: pm.powerW, cadenceRpm: cadence });
+        if (pm.crankRevs != null) {
+          if (pm.crankEventTime !== this.lastPm?.crankEventTime) this.crankAt = Date.now();
+          this.lastPm = pm;
+        }
+        // The same crank event again and again means the feet stand still.
+        const still = pm.crankRevs != null && cadence == null && Date.now() - this.crankAt >= CRANK_STILL_MS;
+        this.onData({ powerW: pm.powerW, cadenceRpm: still ? 0 : cadence });
       });
       if (await link.characteristic(CPS_SERVICE, WAHOO_TRAINER_CONTROL)) {
         this.mode = 'wahoo';
         await link.subscribe(CPS_SERVICE, WAHOO_TRAINER_CONTROL, () => {})
           .catch((e) => this.log(`Wahoo control subscribe error: ${message(e)}`));
         await this.write(CPS_SERVICE, WAHOO_TRAINER_CONTROL, wahooUnlock());
+        needLink(link);
         this.log('Trainer connected (Wahoo legacy control)');
       } else {
         this.log('Trainer connected (power only; no resistance control)');
@@ -147,7 +165,7 @@ export class TrainerConnection {
       const offs: (() => void)[] = [];
       try {
         let replied: () => void = () => {};
-        const reply = new Promise<boolean>((resolve) => { replied = () => resolve(true); });
+        const reply = new Promise<boolean>((resolve) => { replied = () => resolve(true); this.stop.signal.addEventListener('abort', () => resolve(false)); });
         offs.push(await link.subscribe(service, ZWIFT_ASYNC, (bytes) => {
           const data = parseRidingData(bytes);
           if (data) {
@@ -181,7 +199,27 @@ export class TrainerConnection {
 
   private writeZwift(bytes: Uint8Array) {
     const z = this.zwift;
-    return z ? this.write(z.service, ZWIFT_SYNC_RX, bytes, z.withResponse) : Promise.resolve();
+    return z ? this.write(z.service, ZWIFT_SYNC_RX, bytes, z.withResponse) : Promise.resolve(true);
+  }
+
+  /**
+   * Send a state unless it is what was sent last. One that fails counts as not
+   * sent, so the next call tries again, up to `TRIES` times in a row. Returns
+   * whether a write was started.
+   */
+  private sendState(kind: 'sim' | 'phys' | 'ftms', bytes: Uint8Array, write: (b: Uint8Array) => Promise<boolean>, onFail?: () => void) {
+    const key = toHex(bytes), last = this.sent.get(kind);
+    if (last?.key === key) return false;
+    const now = { key, fails: last?.fails ?? 0 };
+    this.sent.set(kind, now);
+    void write(bytes).then((ok) => {
+      if (ok) { now.fails = 0; return; }
+      now.fails++;
+      if (this.sent.get(kind) !== now) return; // something newer is on its way
+      if (now.fails < TRIES) { now.key = ''; onFail?.(); }
+      else now.fails = 0; // enough for this state; the next change starts afresh
+    });
+    return true;
   }
 
   /**
@@ -191,45 +229,41 @@ export class TrainerConnection {
    */
   setZwiftState(sim: ZwiftSim, phys: ZwiftPhysical) {
     if (this.mode !== 'zwift') return;
-    const simMsg = encodeSimulation(sim);
-    const simKey = toHex(simMsg);
-    if (simKey !== this.zSent.sim) {
-      this.zSent.sim = simKey;
-      console.log(`ZSIM grade=${sim.gradePct.toFixed(2)}% cwa=${sim.cwa} crr=${sim.crr}`);
-      this.writeZwift(simMsg);
-    }
-    const physMsg = encodePhysical(phys);
-    const physKey = toHex(physMsg);
-    if (physKey !== this.zSent.phys) {
-      this.zSent.phys = physKey;
+    const send = (b: Uint8Array) => this.writeZwift(b);
+    // A gear that follows a lost gradient may have been ignored: send it again too.
+    const again = () => { const p = this.sent.get('phys'); if (p) p.key = ''; };
+    if (this.sendState('sim', encodeSimulation(sim), send, again)) console.log(`ZSIM grade=${sim.gradePct.toFixed(2)}% cwa=${sim.cwa} crr=${sim.crr}`);
+    if (this.sendState('phys', encodePhysical(phys), send)) {
       console.log(`ZGEAR ratio=${phys.gearRatio}`);
-      this.writeZwift(physMsg);
-      this.writeZwift(GET_GEAR); // Zwift confirms each gear change this way
+      void this.writeZwift(GET_GEAR); // Zwift confirms each gear change this way
     }
   }
 
-  /** Writes run one at a time (GattLink queues them), which FTMS also requires. Failures are logged. */
-  private write(service: string, char: string, bytes: Uint8Array, withResponse = true): Promise<void> {
-    if (!this.link?.connected) return Promise.resolve();
-    return this.link.write(service, char, bytes, withResponse).catch((e) => this.log(`Write failed: ${message(e)}`));
+  /** Writes run one at a time (GattLink queues them), which FTMS also requires. Failures are logged; false if it failed. */
+  private write(service: string, char: string, bytes: Uint8Array, withResponse = true): Promise<boolean> {
+    if (!this.link?.connected) return Promise.resolve(true); // a new link starts with nothing sent
+    return this.link.write(service, char, bytes, withResponse).then(() => true, (e) => { this.log(`Write failed: ${message(e)}`); return false; });
   }
 
   get supportsSimulation() {
     return this.mode === 'ftms';
   }
 
+  /** Only sends what changed. Returns whether a write was started. */
   setSimulation(gradePct: number, crr: number, cwKgM: number) {
-    if (this.mode !== 'ftms') return Promise.resolve();
-    return this.write(FTMS_SERVICE, FTMS_CONTROL_POINT, setSimulation(gradePct, crr, cwKgM));
+    if (this.mode !== 'ftms') return false;
+    return this.sendState('ftms', setSimulation(gradePct, crr, cwKgM), (b) => this.write(FTMS_SERVICE, FTMS_CONTROL_POINT, b));
   }
 
   setTargetPower(watts: number) {
     if (this.mode === 'ftms') return this.write(FTMS_SERVICE, FTMS_CONTROL_POINT, setTargetPower(watts));
     if (this.mode === 'wahoo') return this.write(CPS_SERVICE, WAHOO_TRAINER_CONTROL, wahooSetErg(watts));
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
 
+  /** Also gives up an attempt to connect that is under way. */
   disconnect() {
+    this.stop.abort();
     this.link?.close();
   }
 }
@@ -238,6 +272,7 @@ export class TrainerConnection {
 
 export class ControllerConnection {
   private link?: GattLink;
+  private stop = new AbortController();
   private edges = new ShiftEdgeDetector();
   private padEdges = new PadEdgeDetector();
   /** Game input: every button press and release (Zwift Ride / Click v2 only). */
@@ -270,7 +305,7 @@ export class ControllerConnection {
     const link = await GattLink.connect(device, () => {
       this.releaseAll();
       this.onDisconnect();
-    });
+    }, this.stop.signal);
     this.link = link;
     this.hasMotor = canVibrate(kindFromName(device.name));
     const service = ZWIFT_SERVICES.find((s) => link.hasService(s));
@@ -284,7 +319,8 @@ export class ControllerConnection {
       if (ev.type === 'buttons') {
         if (ev.pad) this.updatePad(ev.pad);
         for (const b of this.edges.update(ev.pressed)) {
-          this.log({ shiftUp: 'Shift up', shiftDown: 'Shift down', gradeUp: 'Grade up', gradeDown: 'Grade down' }[b]);
+          if (b !== 'shiftUp' && b !== 'shiftDown') continue; // the arrow pad belongs to the game
+          this.log(b === 'shiftUp' ? 'Shift up' : 'Shift down');
           this.vibrate();
           this.onShift(b);
         }
@@ -313,7 +349,9 @@ export class ControllerConnection {
     this.updatePad(new Set());
   }
 
+  /** Also gives up an attempt to connect that is under way. */
   disconnect() {
+    this.stop.abort();
     this.link?.close();
     this.releaseAll();
   }

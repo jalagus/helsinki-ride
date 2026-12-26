@@ -3,7 +3,7 @@ import type { Edge } from '../world/data';
 
 export type Kind = 'car' | 'bike' | 'foot';
 export const WAYS: Record<Kind, Set<string>> = {
-  car: new Set(['secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street']),
+  car: new Set(['motorway', 'motorway_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street']),
   bike: new Set(['cycleway', 'tertiary', 'residential', 'unclassified', 'living_street', 'pedestrian']),
   foot: new Set(['path', 'footway', 'cycleway', 'pedestrian', 'track']),
 };
@@ -13,6 +13,8 @@ export interface At { x: number; z: number; dx: number; dz: number }
 /** How far to the right of the line each keeps where the map has not measured the lane. */
 const SIDE: Record<Kind, (e: Edge) => number> = { car: (e) => (e.o ? 0 : e.k === 'residential' || e.k === 'unclassified' ? Math.min(1.3, e.w * 0.22) : Math.min(3.2, e.w * 0.25)), bike: (e) => (WAYS.car.has(e.k) ? Math.min(2.8, e.w * 0.3) : e.w * 0.22), foot: (e) => e.w * 0.5 + 0.1 };
 export const footSide = SIDE.foot;
+/** Ways that link two of one's own, and the most metres one goes along them: across a street to the next path, or down a main road to the next quiet one. */
+const LINKS: Record<Kind, Record<string, number>> = { car: {}, foot: { residential: 80, living_street: 120, unclassified: 80, tertiary: 40, service: 90 }, bike: { secondary: 400, service: 110, track: 110, footway: 60, path: 60 } };
 /** Cars that come this near the edge of the map, metres, drive on out of it. */
 const RIM = 60;
 
@@ -23,19 +25,41 @@ export class Ways {
   readonly length: number[];
   /** Legs from which one can go on. Nobody drives a car into a street that they could only vanish in. */
   private open: Set<number> | null = null;
+  private links = new Set<number>();
+  /** Legs on which someone got stuck: nobody is sent there again. */
+  private bad = new Set<number>();
+  /** Places along the ways, 12 m apart, by squares of 60 m. */
+  private places = new Map<string, [number, number][]>();
   /** `closed` leaves out ways that nobody could really get through. */
   constructor(readonly edges: Edge[], readonly kind: Kind, closed: (e: Edge) => boolean = () => false) {
     this.length = edges.map((e) => e.p.reduce((s, p, i) => s + (i ? Math.hypot(p[0] - e.p[i - 1][0], p[1] - e.p[i - 1][1]) : 0), 0));
     this.list = edges.flatMap((e, i) => ((WAYS[kind].has(e.k) || (kind === 'foot' && e.x)) && !(kind === 'car' && e.x) && !e.t && !closed(e) ? [i] : []));
     for (const i of this.list) for (const [n, dir] of [[edges[i].a, 1], [edges[i].b, -1]] as const) if (!(kind === 'car' && edges[i].o && dir < 0)) this.near.set(n, [...(this.near.get(n) ?? []), { e: i, dir }]);
-    if (kind !== 'car') return;
+    if (kind !== 'car') { this.link(closed); this.mark(); return; }
     const rim = Math.max(...this.list.flatMap((i) => edges[i].p.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z))))) - RIM, legs = [...this.near.values()].flat(), open = (this.open = new Set(legs.map((l) => this.key(l))));
     for (let gone = 1; gone;) { gone = 0; for (const l of legs) if (open.has(this.key(l)) && !this.onwards(l).length) { const p = this.pose(l, 1e9); if (Math.max(Math.abs(p.x), Math.abs(p.z)) < rim) { open.delete(this.key(l)); gone++; } } }
-    this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1));
+    this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1)); this.mark();
   }
+  /** Finds the stretches of other ways, up to three long, that lead from one of their own to another. */
+  private link(closed: (e: Edge) => boolean) {
+    const most = LINKS[this.kind], at = new Map<number, Leg[]>();
+    this.edges.forEach((e, i) => { if (most[e.k] && this.length[i] <= most[e.k] && !e.t && !(this.kind === 'foot' && e.x) && !WAYS[this.kind].has(e.k)) for (const [n, dir] of [[e.a, 1], [e.b, -1]] as const) if (!(this.kind === 'bike' && e.o && dir < 0)) at.set(n, [...(at.get(n) ?? []), { e: i, dir }]); });
+    const go = (from: number, n: number, gone: Leg[], long: number): void => { for (const l of at.get(n) ?? []) {
+      const e = this.edges[l.e], to = l.dir > 0 ? e.b : e.a, far = long + this.length[l.e]; if (far > most[e.k] || gone.some((q) => q.e === l.e) || to === from) continue; const all = [...gone, l];
+      if (this.near.has(to)) for (const q of all) this.links.add(this.key(q)); else if (all.length < 3) go(from, to, all, far);
+    } };
+    for (const n of [...this.near.keys()]) if (at.has(n)) go(n, n, [], 0);
+    for (const k of this.links) { const e = k >> 1; if (closed(this.edges[e])) this.links.delete(k); }
+    for (const [n, legs] of at) for (const l of legs) if (this.links.has(this.key(l))) this.near.set(n, [...(this.near.get(n) ?? []), l]);
+  }
+  private mark() { for (const e of this.list) for (let s = 3; s < this.length[e] - 2; s += 12) { const p = this.pose({ e, dir: 1 }, s), k = `${Math.floor(p.x / 60)},${Math.floor(p.z / 60)}`; const l = this.places.get(k); if (l) l.push([e, s]); else this.places.set(k, [[e, s]]); } }
+  /** Some place on the ways near x, z, if there is one; `s` counts from the start of the way. */
+  some(x: number, z: number): { e: number; s: number } | null { const l = this.places.get(`${Math.floor(x / 60)},${Math.floor(z / 60)}`); if (!l) return null; const [e, s] = l[Math.floor(Math.random() * l.length)]; return { e, s: Math.min(this.length[e], s + Math.random() * 12) }; }
+  /** Nobody gets through here. */
+  shut(l: Leg) { this.bad.add(this.key(l)); }
   private key(l: Leg) { return 2 * l.e + (l.dir > 0 ? 0 : 1); }
   /** May this way be used in this direction? */
-  may(l: Leg) { return this.open ? this.open.has(this.key(l)) : true; }
+  may(l: Leg) { return !this.bad.has(this.key(l)) && (this.open ? this.open.has(this.key(l)) : true); }
   pose(l: Leg, s: number): At {
     const p = this.edges[l.e].p; let d = Math.max(0, Math.min(this.length[l.e], l.dir > 0 ? s : this.length[l.e] - s));
     for (let i = 1; ; i++) { const [ax, az] = p[i - 1], [bx, bz] = p[i], n = Math.hypot(bx - ax, bz - az) || 1e-6; if (d <= n || i === p.length - 1) { const t = Math.min(1, d / n); return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, dx: ((bx - ax) / n) * l.dir, dz: ((bz - az) / n) * l.dir }; } d -= n; }
@@ -47,12 +71,13 @@ export class Ways {
   }
   private onwards(l: Leg): { q: Leg; w: number }[] {
     const e = this.edges[l.e], end = this.pose(l, 1e9);
-    return (this.near.get(l.dir > 0 ? e.b : e.a) ?? []).filter((q) => q.e !== l.e && this.may(q)).map((q) => { const p = this.pose(q, 0), c = p.dx * end.dx + p.dz * end.dz; return { q, w: c < -0.6 ? 0 : (0.25 + Math.max(0, c)) ** 2 * (this.edges[q.e].k === e.k ? 2 : 1) }; }).filter((q) => q.w > 0);
+    return (this.near.get(l.dir > 0 ? e.b : e.a) ?? []).filter((q) => q.e !== l.e && this.may(q)).map((q) => { const p = this.pose(q, 0), c = p.dx * end.dx + p.dz * end.dz; return { q, w: c < -0.6 ? 0 : (0.25 + Math.max(0, c)) ** 2 * (this.edges[q.e].k === e.k ? 2 : 1) * (this.links.has(this.key(q)) && !this.links.has(this.key(l)) ? 0.15 : 1) }; }).filter((q) => q.w > 0);
   }
-  /** Where to go at the end of a leg: any way that is not back, straight on more often than not. */
+  /** Where to go at the end of a leg: any way that is not back, straight on more often than not. Where the way ends people turn round, and only cars have nowhere to go: off the map. */
   next(l: Leg, random: () => number): Leg | null {
     const ways = this.onwards(l); let r = random() * ways.reduce((s, w) => s + w.w, 0); for (const w of ways) if ((r -= w.w) <= 0) return w.q;
-    return ways[0]?.q ?? null;
+    if (ways[0]) return ways[0].q; if (this.kind === 'car') return null;
+    const sharp = (this.near.get(l.dir > 0 ? this.edges[l.e].b : this.edges[l.e].a) ?? []).filter((q) => q.e !== l.e && this.may(q)); return sharp[Math.floor(random() * sharp.length)] ?? { e: l.e, dir: l.dir > 0 ? -1 : 1 };
   }
 }
 
@@ -61,6 +86,8 @@ export class Trip {
   private legs: Leg[]; private i = 0; s: number;
   constructor(private ways: Ways, leg: Leg, s: number, private random: () => number = Math.random) { this.legs = [leg]; this.s = s; }
   get edge() { return this.ways.edges[this.legs[this.i].e]; }
+  /** Turns round, because nobody gets through here. */
+  back() { const l = this.legs[this.i]; this.ways.shut(l); this.legs = [{ e: l.e, dir: l.dir > 0 ? -1 : 1 }]; this.i = 0; this.s = this.ways.length[l.e] - this.s; }
   /** False when the way has come to an end. */
   go(d: number): boolean {
     this.s += d;
@@ -105,6 +132,11 @@ export class Drive {
     return !this.ended || this.s < (this.raw.length - 3) * GAP;
   }
 
+  /** Metres that they could go backwards along their line. */
+  get room() { return Math.max(0, this.s - 3); }
+  /** Backwards, for someone who gives way. */
+  reverse(d: number) { this.s = Math.max(3, this.s - d); }
+
   private put(x: number, z: number, e: number) {
     const last = this.raw[this.raw.length - 1]; if (!last) { this.raw.push({ x, z, e }); return; }
     const d = Math.hypot(x - last.x, z - last.z), n = Math.floor(d / GAP); for (let k = 1; k <= n; k++) this.raw.push({ x: last.x + ((x - last.x) * k * GAP) / d, z: last.z + ((z - last.z) * k * GAP) / d, e });
@@ -127,10 +159,20 @@ export class Drive {
     }
     for (let k = head; k <= n; k++) this.put(pts[k].x, pts[k].z, leg.e);
   }
+  /** Turn where the way ends: swing out to the right and round in half a circle, before the end. False if there is no room. */
+  private round(n: Leg): boolean {
+    const long = this.ways.length[n.e], r = this.raw, OUT = 8, wide = 1.25, s = wide + 0.3, p = this.ways.pose(n, s), o = this.ways.lane(n, s), more = Math.max(0, wide - o), tail = Math.round(s / GAP); if (long < 9 || r.length - this.fine.length < OUT + tail + 6) return false;
+    r.length -= tail; const move = (i: number, by: number) => { const a = r[i - 1], b = r[i], l = Math.hypot(b.x - a.x, b.z - a.z) || 1; return { x: b.x - ((b.z - a.z) / l) * by, z: b.z + ((b.x - a.x) / l) * by, e: b.e }; }, S = (u: number) => u * u * (3 - 2 * u);
+    const from = r.length - OUT, shifted = r.slice(from).map((_, k) => move(from + k, more * S((k + 1) / OUT))); r.splice(from, OUT, ...shifted);
+    // `p` looks back along the way: the circle goes from its left side round the far side to its right.
+    for (let k = 1; k < 8; k++) { const a = (k / 8) * Math.PI, side = -Math.cos(a) * (o + more), on = -Math.sin(a) * (o + more); this.put(p.x - p.dz * side + p.dx * on, p.z + p.dx * side + p.dz * on, n.e); }
+    const m = Math.ceil((long - s) / GAP); for (let k = 0; k <= m; k++) { const w = s + ((long - s) * k) / m, q = this.ways.pose(n, w), l = this.ways.lane(n, w) + more * (1 - S(Math.min(1, k / OUT))); this.put(q.x - q.dz * l, q.z + q.dx * l, n.e); }
+    return true;
+  }
   /** Have the line ready to `ahead` metres from here. */
   private grow(ahead: number) {
     const [bend, corner] = EVEN[this.ways.kind === 'bike' ? 'bike' : 'car'], want = Math.ceil((this.s + ahead) / GAP) + 4, more = Math.ceil(corner / GAP) + 26;
-    for (let k = 0; !this.ended && this.raw.length < want + more + CUT && k < 60; k++) { const n = this.ways.next(this.leg, this.random); if (!n) { this.ended = true; break; } this.leg = n; this.lay(n); }
+    for (let k = 0; !this.ended && this.raw.length < want + more + CUT && k < 60; k++) { const n = this.ways.next(this.leg, this.random); if (!n) { this.ended = true; break; } const back = n.e === this.leg.e && n.dir !== this.leg.dir; if (!back || !this.round(n)) this.lay(n); this.leg = n; }
     const r = this.raw, at = (i: number) => r[Math.max(0, Math.min(r.length - 1, i))], end = Math.min(want, r.length);
     for (let i = this.fine.length; i < end; i++) {
       // Evened out over a longer stretch near a sharp corner than in a gentle bend, which it would cut.

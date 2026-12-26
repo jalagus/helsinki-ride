@@ -19,6 +19,9 @@ const FENCE: P2[] = [[31.5, 785.4], [36, 785.9], [41, 786.2], [46, 786.7], [51, 
 /** The raised edge of the deck, which is also a seat. */
 const SEAT: P2[] = [[58.6, 791.0], [65.4, 792.1], [66.4, 786.2]];
 
+/** The rails on both sides of the steps at the cape. */
+const STEP_RAILS: P2[][] = [[[34.3, 742.9], [33.55, 745.2], [32.8, 747.5]], [[32.5, 742.5], [31.75, 744.8], [31.0, 747.1]]];
+
 /** Boats on land: x, z, turn, length, width, colour, and whether it lies keel up. */
 const BOATS: [number, number, number, number, number, string, boolean][] = [
   [-637.1, 111.3, 0.1, 4.2, 1.45, '#8f9698', false], [-632.5, 112.1, -0.35, 3.7, 1.4, '#a8492f', true], [-629.9, 111.7, -0.45, 3.6, 1.35, '#b39a3e', true],
@@ -85,7 +88,7 @@ export class Shores implements Scene {
   constructor(terrain: Terrain) {
     const mat = propMaterial(true), own = propMaterial();
     const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, z: number) => { const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.places.push({ x, z, mesh }); return mesh; };
-    add(join([...fence(terrain, FENCE), ...seat(SEAT)]), mat, 50, 788);
+    add(join([...fence(terrain, FENCE), ...seat(SEAT)]), mat, 50, 788); add(join(STEP_RAILS.flatMap((l) => fence(terrain, l))), mat, 32.7, 745);
     for (const [x, z, turn, long, wide, colour, over] of BOATS) {
       // They lie as the bank does.
       const dx = Math.sin(turn), dz = Math.cos(turn), l = long * 0.35, w = wide * 0.35, y = (u: number, v: number) => terrain.ground(x + dx * u + dz * v, z + dz * u - dx * v);
@@ -108,7 +111,7 @@ export const boatCovers = (): Cover[] => BOATS.map(([x, z, a, l, w]) => {
 
 const along = (p: P2[]) => p.slice(1).map((q, i): P2[] => [p[i], q]);
 /** What stops people: the fence, the seat, and each boat along its middle. */
-export const shoreLines = (): P2[][] => [...along(FENCE), ...along(SEAT), ...BOATS.map(([x, z, a, l]): P2[] => [[x - Math.sin(a) * l * 0.4, z - Math.cos(a) * l * 0.4], [x + Math.sin(a) * l * 0.4, z + Math.cos(a) * l * 0.4]])];
+export const shoreLines = (): P2[][] => [...along(FENCE), ...STEP_RAILS.flatMap(along), ...along(SEAT), ...BOATS.map(([x, z, a, l]): P2[] => [[x - Math.sin(a) * l * 0.4, z - Math.cos(a) * l * 0.4], [x + Math.sin(a) * l * 0.4, z + Math.cos(a) * l * 0.4]])];
 
 /** Steps down the slope to the shore path at the southern cape: sleepers with gravel behind them, held by a sleeper on each side. */
 export function capeSteps(m: Mesher, t: Terrain) {
@@ -119,7 +122,8 @@ export function capeSteps(m: Mesher, t: Terrain) {
     // The way up runs from a to b or back, whichever is the higher end.
     for (let k = 0; k < n; k++) {
       const f = back ? n - 1 - k : k, y = a[2] + ((b[2] - a[2]) * (b[2] > a[2] ? f + 1 : f)) / n, u0 = k * run, front = (b[2] > a[2]) !== back ? u0 : u0 + run - 0.14;
-      beam(m, s, u0, u0 + run, -w / 2 + 0.06, w / 2 - 0.06, y - 0.4, y - 0.025, C('#8f8a80'), gravel); beam(m, s, front, front + 0.14, -w / 2 - 0.06, w / 2 + 0.06, y - 0.2, y, OLDWOOD[k % 3], wood);
+      const at0 = front === u0 ? u0 + 0.13 : u0, at1 = front === u0 ? u0 + run : front + 0.01; // the filling begins behind the board, or the two flicker through each other
+      beam(m, s, at0, at1, -w / 2 + 0.06, w / 2 - 0.06, y - 0.4, y - 0.025, C('#8f8a80'), gravel); beam(m, s, front, front + 0.14, -w / 2 - 0.06, w / 2 + 0.06, y - 0.2, y, OLDWOOD[k % 3], wood);
       for (const o of [-1, 1]) beam(m, s, u0 - 0.03, u0 + run + 0.03, o * (w / 2 + 0.01) - 0.06, o * (w / 2 + 0.01) + 0.06, y - 0.5, y - 0.07, OLDWOOD[(k + 1) % 3], wood);
     }
   }

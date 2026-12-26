@@ -23,7 +23,10 @@ import bjerges
 import church
 import lauttis
 import manor
-from area import CACHE, E0, HALF, N0, OUT
+from area import CACHE, E0, HALF, HOME, N0, OUT
+
+if not HOME:
+    raise SystemExit("Only for Lauttasaari: the places left out and __tests__/heights.json are its own. Run it without AREA.")
 
 n = 2 * HALF
 model = np.zeros((n, n), np.float32)

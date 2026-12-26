@@ -12,19 +12,46 @@ const ICONS: Icon[] = ['crossing', 'yield', 'closed', 'shared'];
 /** A pole and what it carries; `a` is where a plate looks. */
 export interface Pole { x: number; z: number; plates: { a: number; y: number; icon?: Icon; name?: string }[] }
 
-export function poles(world: World, t: Terrain): Pole[] {
-  const out: Pole[] = [], cell = (x: number, z: number) => `${Math.floor(x / 20)},${Math.floor(z / 20)}`, soft = new Map<string, number[][]>(), things = new Map<string, number[][]>();
+/** Metres to keep free either side of the middle of a tram track. */
+export const TRAM_ROOM = 1.75;
+/** Is somewhere within `r` metres of a line, or of the room `wide` gives each? Kept in squares of 8 m, for up to 8 m in all. */
+function lineNear(lines: [number, number][][], wide?: number[]) {
+  const all = new Map<string, [number, number, number, number, number][]>(), at = (x: number, z: number) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
+  lines.forEach((p, own) => { for (let i = 1; i < p.length; i++) { const [ax, az] = p[i - 1], [bx, bz] = p[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4)); for (let k = 0; k < n; k++) { const c = [ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n, ax + ((bx - ax) * (k + 1)) / n, az + ((bz - az) * (k + 1)) / n, wide?.[own] ?? 0] as [number, number, number, number, number], key = at(c[0], c[1]); all.set(key, [...(all.get(key) ?? []), c]); } } });
+  return (x: number, z: number, r: number) => { for (const i of [-8, 0, 8]) for (const j of [-8, 0, 8]) for (const [ax, az, bx, bz, w] of all.get(at(x + i, z + j)) ?? []) { const ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < r + w) return true; } return false; };
+}
+/** Is somewhere within `r` metres of the middle of a tram track? */
+export const railsNear = (world: World) => lineNear((world.rails ?? []).map((q) => q.p as [number, number][]));
+/** Is somewhere in the room of a rider or a car on any way? The same room as `settle()` in `props.ts` and `riding_room()` in `build.py` keep. */
+export function waysNear(world: World) {
+  const all = world.edges.filter((e) => e.d == null && !e.t), near = lineNear(all.map((e) => e.p as [number, number][]), all.map((e) => (SOFT.has(e.k) ? Math.min(2, e.w * 0.28) + 0.55 : e.k === 'service' ? 1.7 : 2.6)));
+  return (x: number, z: number, more = 0) => near(x, z, more);
+}
+/** Is somewhere in the way of cars that keep to their lanes? */
+export function lanesNear(world: World) {
+  const lines: [number, number][][] = [];
+  for (const e of world.edges) if (e.l && !e.x && !e.t && e.d == null && (BIG.has(e.k) || SMALL.has(e.k))) for (const way of e.o ? [1] : [1, -1]) {
+    const m = e.l[way > 0 ? 0 : 1], at = e.p.reduce<number[]>((s, q, i) => [...s, i ? s[i - 1] + Math.hypot(q[0] - e.p[i - 1][0], q[1] - e.p[i - 1][1]) : 0], []), long = at[at.length - 1] || 1, line: [number, number][] = []; if (!m?.length) continue;
+    for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], l = at[i] - at[i - 1] || 1, n = Math.max(1, Math.ceil(l / 2)); for (let k = 0; k <= n; k++) { const u = ((at[i - 1] + (l * k) / n) / long) * (m.length - 1), j = Math.min(m.length - 1, Math.floor(u)), o = ((m[j] + (m[Math.min(m.length - 1, j + 1)] - m[j]) * (u - j)) / 100) * way; line.push([ax + ((bx - ax) * k) / n - ((bz - az) / l) * o, az + ((bz - az) * k) / n + ((bx - ax) / l) * o]); } }
+    lines.push(line);
+  }
+  const near = lineNear(lines); return (x: number, z: number) => near(x, z, 1.2);
+}
+
+/** `taken` are masts that stand already: x, z. */
+export function poles(world: World, t: Terrain, taken: number[][] = []): Pole[] {
+  const out: Pole[] = [], cell = (x: number, z: number) => `${Math.floor(x / 20)},${Math.floor(z / 20)}`, things = new Map<string, number[][]>();
   const put = (m: Map<string, number[][]>, k: string, v: number[]) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
   const around = (m: Map<string, number[][]>, x: number, z: number) => [-20, 0, 20].flatMap((i) => [-20, 0, 20].flatMap((j) => m.get(cell(x + i, z + j)) ?? []));
-  for (const e of world.edges) if (SOFT.has(e.k)) for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 1)); for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n; put(soft, cell(x, z), [x, z, Math.min(1.2, e.w * 0.4)]); } }
   for (const [x, z, k] of world.trees) put(things, cell(x, z), [x, z, k === 'bush' ? 1.1 : 0.7]); for (const [x, z] of world.lamps) put(things, cell(x, z), [x, z, 0.7]); for (const [x, z] of world.shelters) put(things, cell(x, z), [x, z, 3.4]); for (const [x, z] of world.benches) put(things, cell(x, z), [x, z, 1.4]); for (const [x, z] of world.cars ?? []) put(things, cell(x, z), [x, z, 2.6]);
   for (const h of hang(world, t)) for (const [x, z] of h.poles) put(things, cell(x, z), [x, z, 0.8]);
-  const fence = fences(world);
+  for (const [x, z] of taken) put(things, cell(x, z), [x, z, 0.8]);
+  const fence = fences(world), rail = railsNear(world), lane = lanesNear(world), way = waysNear(world);
   const hard = (x: number, z: number) => { const c = t.surface(x, z); return c === ROAD || c === PAINT; };
   const free = (x: number, z: number) => [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].every(([i, j]) => { const c = t.surface(x + i, z + j); return c < SOLID && c !== WATER && c !== ROAD && c !== PAINT && c !== KERB && c !== RUBBER; })
-    && !fence(x, z, 0.2) && t.deck(x, z) == null && !t.bores.some((b) => b.covers(x, z)) && around(soft, x, z).every(([u, v, r]) => Math.hypot(u - x, v - z) > r) && around(things, x, z).every(([u, v, r]) => Math.hypot(u - x, v - z) > r) && out.every((p) => Math.hypot(p.x - x, p.z - z) > 1.5);
+    && !fence(x, z, 0.2) && !rail(x, z, TRAM_ROOM + 0.3) && t.deck(x, z) == null && !t.bores.some((b) => b.covers(x, z)) && !lane(x, z) && !way(x, z, 0.1) && around(things, x, z).every(([u, v, r]) => Math.hypot(u - x, v - z) > r) && out.every((p) => Math.hypot(p.x - x, p.z - z) > 1.5);
   /** From the middle of a road out to its side, to the first free spot behind the kerb. */
-  const beside = (x: number, z: number, nx: number, nz: number) => { let w = 1; while (w < 11 && hard(x + nx * w, z + nz * w)) w += 0.25; if (w >= 11 || w < 1.5) return null; for (let o = w + 0.55; o < w + 2.4; o += 0.2) if (free(x + nx * o, z + nz * o)) return [x + nx * o, z + nz * o]; return null; };
+  const beside = (x: number, z: number, nx: number, nz: number) => { let w = 1; while (w < 11 && hard(x + nx * w, z + nz * w)) w += 0.25; if (w >= 11 || w < 1.5) return null; for (let o = w + 0.55; o < w + 4; o += 0.2) if (free(x + nx * o, z + nz * o)) return [x + nx * o, z + nz * o]; return null; };
   const seen = (icon: Icon, a: number, x: number, z: number, r: number) => out.some((p) => Math.hypot(p.x - x, p.z - z) < r && p.plates.some((q) => q.icon === icon && Math.cos(q.a - a) > 0.5));
   const add = (spot: number[] | null, icon: Icon, a: number, r: number) => { if (spot && !seen(icon, a, spot[0], spot[1], r)) out.push({ x: spot[0], z: spot[1], plates: [{ a, y: 2.45, icon }] }); };
 
@@ -44,7 +71,7 @@ export function poles(world: World, t: Terrain): Pole[] {
     }
     if (big.length >= 2) for (const l of small) for (const s of [7, 9, 11]) { const n = out.length; coming(l, s, 'yield', 16); if (out.length > n) break; }
     for (const l of small) if (l.e.o && !l.start && cars.length > 1 && l.len > 20) { const [px, pz, dx, dz] = l.at(7); add(beside(px, pz, -dz, dx), 'closed', Math.atan2(-dx, -dz), 20); }
-    if (cars.length) for (const l of walk) if (l.e.k === 'cycleway' && l.e.w >= 2 && l.len > 25) { const [px, pz, dx, dz] = l.at(4.5); for (let o = l.e.w / 2 + 0.45; o < l.e.w / 2 + 2.6; o += 0.3) { const q = [px - dz * o, pz + dx * o], c = t.surface(q[0], q[1]); if (c > 0 && c < 6 || !free(q[0], q[1])) continue; add(q, 'shared', Math.atan2(-dx, -dz), 130); break; } }
+    if (cars.length) for (const l of walk) if (l.e.k === 'cycleway' && l.e.w >= 2 && l.len > 25) { const [px, pz, dx, dz] = l.at(4.5); for (let o = l.e.w / 2 + 0.45; o < l.e.w / 2 + 3.5; o += 0.3) { const q = [px - dz * o, pz + dx * o], c = t.surface(q[0], q[1]); if (c > 0 && c < 6 || !free(q[0], q[1])) continue; add(q, 'shared', Math.atan2(-dx, -dz), 130); break; } }
     // Names of two streets that meet, on one pole at a corner, each along its street.
     const named = cars.filter((l) => l.e.n && l.len > 8);
     find: for (const a of named) for (const b of named) if (a.e.n! < b.e.n! && !out.some((p) => Math.hypot(p.x - x, p.z - z) < 60 && [a, b].every((l) => p.plates.some((q) => q.name === l.e.n)))) {

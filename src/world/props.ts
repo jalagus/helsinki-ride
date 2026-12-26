@@ -3,16 +3,21 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { areaOf } from './crossings';
 import type { World } from './data';
-import { bar, post } from './ground';
+import { axes, bar, post } from './ground';
 import { fences, hang } from './hung';
+import { overhead, railPieces } from './rails';
 import { cruiser, grand, rib, skiff } from './motorboats';
 import { plant } from './obstacles';
+import { Pile } from './pile';
 import type { Thing } from './kasinonranta';
 import { playthings } from './playground';
-import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wood, ZINC } from './propKit';
-import { plates, poles } from './signs';
+import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wire, wood, ZINC } from './propKit';
+import { Signals } from './signals';
+import { plates, poles, lanesNear, railsNear, TRAM_ROOM } from './signs';
 import { SOLID, WATER } from './surfaces';
+import { THIN, thinMeshes, wireMaterial } from './thin';
 import { inRing, type Terrain } from './terrain';
+import { openRoofs } from './roofs';
 import { furnish } from './yards';
 
 const ring = (n: number, r: number, f: (x: number, z: number) => THREE.BufferGeometry, turn = 0) => Array.from({ length: n }, (_, k) => { const a = turn + (k / n) * Math.PI * 2; return f(Math.cos(a) * r, Math.sin(a) * r); });
@@ -34,6 +39,13 @@ function lamp() {
 /** The same from afar, with a fiftieth of the triangles. */
 const farLamp = () => join([turned([[0.09, 0], [0.088, 1.17], [0.062, 1.25], [0.043, 6.3]], ZINC, 0, 0, 5), dress(new THREE.BoxGeometry(0.05, 0.05, 0.76).translate(0, 6.38, 0.36), ZINC), dress(new THREE.BoxGeometry(0.28, 0.055, 0.56).translate(0, 6.45, 1.02), painted('#4c5255'))]);
 const lens = () => join([soft(0.21, 0.014, 0.40, 0, 6.42, 1.04, plastic('#ffffff'), 0.006)]);
+/** A mast on a square, 9 m tall, with three floodlights round its top. */
+const HEADS = [0, 2.2, 4.1];
+const tallLamp = () => join([turned([[0.16, 0], [0.155, 0.5], [0.11, 0.62], [0.06, 9]], ZINC, 0, 0, 10), ...HEADS.flatMap((a) => [dress(new THREE.BoxGeometry(0.05, 0.05, 0.34).translate(0, 8.72, 0.18).rotateY(a), ZINC), soft(0.34, 0.09, 0.26, 0, 0, 0, painted('#4c5255'), 0.03).rotateX(0.45).translate(0, 8.68, 0.46).rotateY(a)])]);
+const tallLens = () => join(HEADS.map((a) => soft(0.28, 0.012, 0.20, 0, -0.05, 0, plastic('#ffffff'), 0.005).rotateX(0.45).translate(0, 8.68, 0.46).rotateY(a)));
+/** A bollard with light under its cap, for the edge of a path. */
+const bollard = () => join([turned([[0.075, 0], [0.075, 0.78]], painted('#3d4346'), 0, 0, 12), turned([[0.03, 0.78], [0.03, 0.92]], ZINC, 0, 0, 8), turned([[0.085, 0.92], [0.085, 0.985], [0.06, 1.0], [0, 1.0]], painted('#3d4346'), 0, 0, 12)]);
+const bollardLens = () => join([turned([[0.066, 0.785], [0.066, 0.915]], plastic('#ffffff'), 0, 0, 12)]);
 /** A lamp that hangs from a wire at height 0: a clamp, a short stem and a flat bowl; and the post that holds a wire where there is no wall. */
 const hanging = () => join([soft(0.16, 0.05, 0.05, 0, 0, 0, ZINC, 0.01), rod([[0, 0, 0], [0, -0.2, 0]], 0.016, ZINC, 8), turned([[0.001, -0.16], [0.06, -0.17], [0.15, -0.21], [0.24, -0.29], [0.262, -0.35], [0.25, -0.365], [0.20, -0.36]], painted('#4c5255'), 0, 0, 24), turned([[0.268, -0.335], [0.268, -0.36]], ZINC, 0, 0, 24)]);
 const bowl = () => join([turned([[0.225, -0.355], [0.19, -0.40], [0.10, -0.43], [0.001, -0.44]], plastic('#ffffff'), 0, 0, 20)]);
@@ -167,12 +179,15 @@ function scattered(group: THREE.Group, geometry: THREE.BufferGeometry, spots: nu
     group.add(mesh);
   }
 }
-interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE.Object3D }
+interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE.Object3D; /** Seen only where plants have no leaves any more. */ leaves?: boolean }
 
 export class Props {
   readonly group = new THREE.Group();
   readonly time = { value: 0 };
+  readonly signals: Signals;
   private chunks: Chunk[] = [];
+  /** How far hedges have leaves, m; set by the game. */
+  leaves = 240;
 
   private bulbs = new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 });
 
@@ -181,24 +196,29 @@ export class Props {
     settle(world, terrain);
     const mat = propMaterial(), glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
-    scattered(this.group, lamp(), world.lamps, mat, y, 75, this.chunks, 0, 50);
-    scattered(this.group, farLamp(), world.lamps, mat, y, 700, this.chunks, 75, 50);
-    scattered(this.group, lens(), world.lamps, this.bulbs, y, 700, this.chunks);
+    const kindOf = (k: number) => (world.lamps as number[][]).filter((l) => (l[3] ?? 0) === k), lamps = kindOf(0), tall = kindOf(1), low = kindOf(2);
+    scattered(this.group, lamp(), lamps, mat, y, 75, this.chunks, 0, 50);
+    scattered(this.group, farLamp(), lamps, mat, y, 700, this.chunks, 75, 50);
+    scattered(this.group, lens(), lamps, this.bulbs, y, 700, this.chunks);
+    for (const [spots, post, light, far] of [[tall, tallLamp, tallLens, 800], [low, bollard, bollardLens, 200]] as const) if (spots.length) { scattered(this.group, post(), spots, mat, y, far, this.chunks, 0, 60); scattered(this.group, light(), spots, this.bulbs, y, far, this.chunks); }
     const hung = hang(world, terrain), head = new Map(hung.map((h) => [`${h.x},${h.z}`, h.y])), at = (x: number, z: number) => head.get(`${x},${z}`)!, spots = hung.map((h) => [h.x, h.z, h.a]);
     scattered(this.group, hanging(), spots, mat, at, 260, this.chunks, 0, 100); scattered(this.group, bowl(), spots, this.bulbs, at, 700, this.chunks); scattered(this.group, mast(), hung.flatMap((h) => h.poles.map((p) => [...p, h.a])), mat, y, 500, this.chunks, 0, 100);
     // The wires sag towards the lamp; each is one thin mesh for a square of the map.
-    const wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(rod([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'), 5)); }
-    for (const [k, l] of wires) { const [i, j] = k.split(',').map(Number), mesh = new THREE.Mesh(join(l), mat); mesh.castShadow = false; this.group.add(mesh); this.chunks.push({ x: (i + 0.5) * 100, z: (j + 0.5) * 100, range: 200, from: 0, mesh }); }
+    const strung = thinMeshes(() => propMaterial(true)), wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(wire([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'))); }
+    for (const [k, l] of wires) { const [i, j] = k.split(',').map(Number), mesh = strung(join(l)); mesh.castShadow = false; this.group.add(mesh); this.chunks.push({ x: (i + 0.5) * 100, z: (j + 0.5) * 100, range: 420, from: 0, mesh }); }
     scattered(this.group, panes(), world.shelters, glass, y, 300, this.chunks);
     scattered(this.group, marks(), world.shelters, mat, y, 60, this.chunks, 0, 60);
     scattered(this.group, bench(), world.benches, mat, y, 130, this.chunks, 0, 60);
     scattered(this.group, bin(), world.bins, mat, y, 150, this.chunks, 0, 60);
     scattered(this.group, shelter(), world.shelters, mat, y, 130, this.chunks, 0, 60);
     scattered(this.group, farShelter(), world.shelters, mat, y, 700, this.chunks, 130, 60);
-    const signs = poles(world, terrain), flat = plates(signs, y, 100);
+    this.signals = new Signals(world, terrain, propMaterial(true)); this.group.add(this.signals.group);
+    const signs = poles(world, terrain, this.signals.solid), flat = plates(signs, y, 100);
     scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
     for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
-    const solid = [...signs.map((p) => [p.x, p.z, 0.05]), ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
+    if (world.rails?.length) { const iron = propMaterial(true); for (const q of railPieces(world, terrain)) { const mesh = q.thin ? strung(q.geometry) : new THREE.Mesh(q.geometry, iron); mesh.position.set(q.x, 0, q.z); mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: q.range, from: 0, mesh }); } }
+    const solid = [...(world.rails?.length ? overhead(world, terrain).flatMap((h) => h.poles.map((p) => [...p, 0.14])) : []), ...signs.map((p) => [p.x, p.z, 0.05]), ...this.signals.solid, ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
+    if (world.roofs?.length) { const stuff = propMaterial(true), { pieces, solid: posts } = openRoofs(world, terrain); solid.push(...posts); for (const q of pieces) { const mesh = new THREE.Mesh(q.geometry, stuff); mesh.position.set(q.x, 0, q.z); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 900, from: 0, mesh }); } }
     const patches = playthings(terrain, own.patches); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
     const beach = [...(own.things?.() ?? []), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
     // Bins, benches and shelters stop people too.
@@ -211,18 +231,20 @@ export class Props {
   }
 
   /** Street lamps, 0 to 1. */
-  light(on: number) { this.bulbs.emissiveIntensity = on * 7; }
+  light(on: number) { this.bulbs.emissiveIntensity = on * 7; this.signals.night = on; }
 
   update(x: number, z: number) {
-    for (const c of this.chunks) { const d = Math.hypot(c.x - x, c.z - z); c.mesh.visible = d < c.range && d >= c.from; }
+    for (const c of this.chunks) { const d = Math.hypot(c.x - x, c.z - z); c.mesh.visible = d < c.range && d >= (c.leaves ? this.leaves - 70 : c.from); }
   }
 
   private barriers(world: World, terrain: Terrain, noise: THREE.Texture) {
-    const solid = { hedge: [] as number[], wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, SIZE = 100, steel = propMaterial(true), wire = wireMaterial();
+    const solid = { wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, SIZE = 100, steel = propMaterial(true), woven = wireMaterial(), leafy = speckled('#3a4c22', noise, 1.3), slight = thinMeshes(() => propMaterial(true));
     // Every square keeps its own middle as origin, so that the finest wear has numbers fine enough.
-    interface Square { x: number; z: number; y: number; stuff: Map<Stuff, number[]>; mesh: number[]; along: number[] }
-    const squares = new Map<string, Square>(), squareAt = (x: number, z: number) => { const i = Math.floor(x / SIZE), j = Math.floor(z / SIZE), k = `${i},${j}`; let l = squares.get(k); if (!l) squares.set(k, (l = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, y: 0, stuff: new Map(), mesh: [], along: [] })); return l; };
-    const of = (q: Square, m: Stuff) => { let l = q.stuff.get(m); if (!l) q.stuff.set(m, (l = [])); return l; };
+    interface Square { x: number; z: number; y: number; stuff: Map<Stuff, Pile>; /** Fences of thin bars, and how far each corner is from the middle of its bar. */ bars: Map<Stuff, { p: Pile; thin: Pile }>; mesh: number[]; along: number[]; /** What a hedge is where its leaves are no longer drawn. */ hedge: number[] }
+    const squares = new Map<string, Square>(), squareAt = (x: number, z: number) => { const i = Math.floor(x / SIZE), j = Math.floor(z / SIZE), k = `${i},${j}`; let l = squares.get(k); if (!l) squares.set(k, (l = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, y: 0, stuff: new Map(), bars: new Map(), mesh: [], along: [], hedge: [] })); return l; };
+    const of = (q: Square, m: Stuff) => { let l = q.stuff.get(m); if (!l) q.stuff.set(m, (l = new Pile())); return l.open(); };
+    /** Along a retaining wall a fence stands on top of it, whichever side of the cut its line happens to fall on; on a slope its foot is halfway between the two sides. (nx, nz) points across the fence. */
+    const foot = (x: number, z: number, nx: number, nz: number) => { const a = terrain.ground(x + nx * 0.6, z + nz * 0.6), b = terrain.ground(x - nx * 0.6, z - nz * 0.6); const y = terrain.ground(x, z); return Math.abs(a - b) > 0.5 && Math.abs(y - (a + b) / 2) > 0.35 * Math.abs(a - b) ? Math.max(a, b) : y; };
     const GREY = painted('#4a5054', 0.5), BLACK = painted('#1d2123', 0.45), GREEN = painted('#2c4436', 0.5), BOARD = ['#d9d5c8', '#7b5b41', '#8f8a80', areaOf(world) === 'lauttasaari' ? '#a2372b' : '#4a3a30'].map((c) => wood(c, 2)), homes = world.buildings.filter((b) => b.u === 'house').map((b) => b.p[0]);
     const first = areaOf(world) === 'lauttasaari';
     world.barriers.forEach((b, nth) => {
@@ -234,35 +256,38 @@ export class Props {
       for (let i = 1; i < b.p.length; i++) {
         const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az), step = kind === 'hedge' ? 3 : 2.4, n = Math.max(1, Math.round(len / step));
         for (let s = 0; s < n; s++) {
-          const mid = squareAt(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n), at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return kind === 'hedge' ? [x, terrain.ground(x, z), z] : [x - mid.x, terrain.ground(x, z), z - mid.z]; };
+          const mid = squareAt(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n), at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; const y = foot(x, z, (bz - az) / (len || 1), (ax - bx) / (len || 1)); return [x - mid.x, y, z - mid.z]; };
           const p = at(s / n), q = at((s + 1) / n), far = Math.hypot(q[0] - p[0], q[2] - p[2]), u = [(q[0] - p[0]) / (far || 1), (q[2] - p[2]) / (far || 1)], between = (t: number) => p.map((v, d) => v + (q[d] - v) * t), last = i === b.p.length - 1 && s === n - 1;
           const stand = (o: Stuff, h: number, r: number) => { for (const e of last ? [p, q] : [p]) { post(of(mid, o), [e[0], e[1] - 0.2, e[2]], h + 0.2, r); block(of(mid, o), [e[0], e[1] + h, e[2]], u, r * 1.25, r * 1.25, 0, 0.012); } };
-          // The dark inside ends short of the leaves, or its bare end shows.
-          if (kind === 'hedge') { const cut = Math.min(0.45, far * 0.4) / (far || 1); slab(solid.hedge, i === 1 && s === 0 ? between(cut) : p, last ? between(1 - cut) : q, Math.min(2, b.h ?? 1.1) * 0.60, 0.24); }
+          if (kind === 'hedge') slab(mid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.9, 0.3);
           else if (kind === 'rail') { stand(ZINC, 1, 0.03); bar(of(mid, ZINC), p, q, 0.98, 0.024); bar(of(mid, ZINC), p, q, 0.5, 0.016); }
           else if (kind === 'bars') {
-            const h = Math.min(2, b.h ?? 1.2), m = of(mid, coat), many = Math.max(2, Math.round(far / 0.13)); stand(coat, h + 0.04, 0.03); bar(m, p, q, h - 0.03, 0.02); bar(m, p, q, h * 0.13, 0.016);
-            for (let k = 1; k < many; k++) { const c = between(k / many); post(m, [c[0], c[1] + h * 0.13, c[2]], h * 0.87 - 0.03, 0.0075); }
+            const h = Math.min(2, b.h ?? 1.2), many = Math.max(2, Math.round(far / 0.13)); let m = mid.bars.get(coat); if (!m) mid.bars.set(coat, (m = { p: new Pile(), thin: new Pile() }));
+            const o = m.p.open(), thin = m.thin.open(), up = (e: number[], y: number) => [e[0], e[1] + y, e[2]], stake = (e: number[], y: number, tall: number, r: number) => { const from = o.length, foot = up(e, y); post(o, foot, tall, r); axes(o, thin, from, foot, up(foot, tall)); }, level = (y: number, r: number) => { const from = o.length; bar(o, p, q, y, r); axes(o, thin, from, up(p, y), up(q, y)); };
+            for (const e of last ? [p, q] : [p]) { stake(e, -0.2, h + 0.24, 0.03); block(of(mid, coat), up(e, h + 0.04), u, 0.0375, 0.0375, 0, 0.012); } level(h - 0.03, 0.02); level(h * 0.13, 0.016);
+            for (let k = 1; k < many; k++) { const c = between(k / many); stake(c, h * 0.13, h * 0.87 - 0.03, 0.0075); }
           } else if (kind === 'mesh') {
             const h = Math.min(3, Math.max(1.2, b.h ?? 1.3)), c = index % 3 ? GREEN : ZINC; stand(c, h + 0.05, 0.028); for (const y of [0.35, h * 0.62, h - 0.1]) block(of(mid, BOLT), [p[0], p[1] + y, p[2]], u, 0.05, 0.036, 0, 0.03);
             const g = mid.mesh, a0 = gone, a1 = gone + far; g.push(p[0], p[1] + 0.05, p[2], q[0], q[1] + 0.05, q[2], q[0], q[1] + h, q[2], p[0], p[1] + 0.05, p[2], q[0], q[1] + h, q[2], p[0], p[1] + h, p[2]); mid.along.push(a0, 0, a1, 0, a1, h - 0.05, a0, 0, a1, h - 0.05, a0, h - 0.05); gone = a1;
           } else {
             // Boards nailed on two rails, none quite like the next.
-            const h = Math.min(1.5, b.h ?? 1.1), o = of(mid, board), many = Math.max(2, Math.round(far / 0.125)); stand(board, h - 0.06, 0.045); for (const y of [0.24, h - 0.28]) block(o, [p[0], p[1] + y, p[2]], u, far, 0.022, 0, 0.07, q[1] - p[1], 0);
+            const h = Math.min(1.5, b.h ?? 1.1), many = Math.max(2, Math.round(far / 0.125)); stand(board, h - 0.06, 0.045); const o = of(mid, board); for (const y of [0.24, h - 0.28]) block(o, [p[0], p[1] + y, p[2]], u, far, 0.022, 0, 0.07, q[1] - p[1], 0);
             for (let k = 0; k < many; k++) { const c = between((k + 0.5) / many), v = Math.sin(k * 7.3 + index * 3.1 + s * 1.7); block(o, [c[0] + -u[1] * 0.034, c[1] + 0.05, c[2] + u[0] * 0.034], [u[0], u[1]], 0.046, 0.010, 0, h - 0.05 + 0.012 * v); }
           }
         }
       }
     });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material, q?: Square) => { const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; if (q) mesh.position.set(q.x, 0, q.z); this.group.add(mesh); return mesh; };
-    const flat = (p: number[], kind = 0) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1)); return g; };
-    for (const q of squares.values()) {
+    const add = (mesh: THREE.Mesh, q?: Square) => { mesh.castShadow = mesh.receiveShadow = true; if (q) mesh.position.set(q.x, 0, q.z); this.group.add(mesh); return mesh; };
+    const flat = (p: number[] | Float32Array, kind = 0) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1)); return g; };
+    for (const [key, q] of squares) {
+      squares.delete(key);
       const list = (mesh: THREE.Object3D, range: number) => this.chunks.push({ x: q.x, z: q.z, range, from: 0, mesh });
-      if (q.stuff.size) list(add(join([...q.stuff].map(([m, p]) => dress(flat(p), m))), steel, q), 420);
-      if (q.mesh.length) { const g = flat(q.mesh); g.setAttribute('uv', new THREE.Float32BufferAttribute(q.along, 2)); const o = add(g, wire, q); o.castShadow = false; list(o, 260); }
+      if (q.stuff.size) list(add(new THREE.Mesh(join([...q.stuff].map(([m, p]) => dress(flat(p.all()), m))), steel), q), 420);
+      if (q.bars.size) { list(add(slight(join([...q.bars].map(([m, { p, thin }]) => dress(flat(p.all()), m).setAttribute('aThin', new THREE.BufferAttribute(thin.all(), 3))))), q), 420); }
+      if (q.mesh.length) { const g = flat(q.mesh); g.setAttribute('uv', new THREE.Float32BufferAttribute(q.along, 2)); const o = add(new THREE.Mesh(g, woven), q); o.castShadow = false; o.layers.set(THIN); list(o, 420); }
+      if (q.hedge.length) { const mesh = add(new THREE.Mesh(flat(q.hedge), leafy), q); mesh.castShadow = false; this.chunks.push({ x: q.x, z: q.z, range: 1500, from: 0, mesh, leaves: true }); }
     }
-    add(flat(solid.hedge), speckled('#1d2c12', noise, 1.3));
-    for (const [list, kind] of [[solid.wall, 12], [solid.render, 19], [solid.brick, 20], [solid.cope, 12]] as const) if (list.length) add(flat(list, kind), this.stone);
+    for (const [list, kind] of [[solid.wall, 12], [solid.render, 19], [solid.brick, 20], [solid.cope, 12]] as const) if (list.length) add(new THREE.Mesh(flat(list, kind), this.stone));
   }
 
   private piers(world: World, terrain: Terrain, mat: THREE.Material) {
@@ -336,12 +361,15 @@ export class Props {
   }
 }
 
+/** Where a shelter may slide to, metres towards the kerb and along it, the nearest first. */
+const SLIDES = Array.from({ length: 41 * 41 }, (_, k): [number, number] => [(k % 41 - 20) * 0.25, (Math.floor(k / 41) - 20) * 0.25]).filter(([a, b]) => a || b).sort((p, q) => Math.hypot(p[0], p[1] * 1.5) - (p[0] > 0 ? 0.3 : 0) - Math.hypot(q[0], q[1] * 1.5) + (q[0] > 0 ? 0.3 : 0));
 /** Puts right what the map has in impossible places: lamps and bins in the roadway, in houses or in the sea, and shelters with their back to the street. */
 export function settle(world: World, t: Terrain) {
   const bad = (x: number, z: number) => { const c = t.surface(x, z); return t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
-  const north = areaOf(world) !== 'lauttasaari', ways = world.edges.filter((e) => (north || e.k !== 'service') && e.d == null && !e.t).map((e) => ({ p: e.p, k: e.k, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
-  /** Is a lamp here in the way of someone who follows the middle of a street or path? */
-  const blocks = (x: number, z: number) => ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? (north ? Math.min(2, e.w * 0.28) + 0.55 : Math.min(0.9, e.w * 0.32)) : e.k === 'service' ? 1.7 : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
+  const ways = world.edges.filter((e) => e.d == null && !e.t).map((e) => ({ p: e.p, k: e.k, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
+  const rail = railsNear(world), lane = lanesNear(world);
+  /** Is a lamp here in the way of a tram, a car in its lane, or someone who follows the middle of a street or path? */
+  const blocks = (x: number, z: number) => rail(x, z, TRAM_ROOM) || lane(x, z) || ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? Math.min(2, e.w * 0.28) + 0.55 : e.k === 'service' ? 1.7 : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
   for (const s of world.lamps) if (t.deck(s[0], s[1]) == null && blocks(s[0], s[1])) find: for (let r = 0.4; r < 9; r += 0.4) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = s[0] + Math.cos(a) * r, v = s[1] + Math.sin(a) * r; if (!bad(u, v) && t.surface(u, v) !== 12 && !blocks(u, v)) { s[0] = u; s[1] = v; break find; } }
   // Bins and benches stand beside the way, not on it: a step to the nearest free place, or gone.
   for (const list of [world.bins, world.benches] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
@@ -351,40 +379,39 @@ export function settle(world: World, t: Terrain) {
   }
   for (const list of [world.lamps, world.bins] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
     const s = list[i], [x, z] = s; if (!bad(x, z)) continue;
-    let found = false; for (let r = 0.5; r < 3.6 && !found; r += 0.5) for (let k = 0; k < 16 && !found; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (!bad(u, v) && !bad(u + Math.cos(a) * 0.4, v + Math.sin(a) * 0.4)) { s[0] = u; s[1] = v; found = true; } }
+    let found = false; for (let r = 0.5; r < 3.6 && !found; r += 0.5) for (let k = 0; k < 16 && !found; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (!bad(u, v) && !blocks(u, v) && !bad(u + Math.cos(a) * 0.4, v + Math.sin(a) * 0.4)) { s[0] = u; s[1] = v; found = true; } }
     // In the middle of a wide yard a lamp may stay; not in a house or in the water.
     if (!found && t.surface(x, z) >= SOLID) list.splice(i, 1);
   }
   // Out of hedges and off fences and walls, to the side of the street if that is free. On bridges the posts belong at the railing.
   const fence = fences(world), good = (x: number, z: number, r: number) => !bad(x, z) && t.surface(x, z) !== 12 && !blocks(x, z) && !fence(x, z, r - 0.02);
-  for (const [list, r] of [[world.lamps, 0.2], [world.bins, 0.4]] as [number[][], number][]) for (const s of list) {
+  for (const [list, r] of [[world.lamps, 0.36], [world.bins, 0.4]] as [number[][], number][]) for (const s of list) {
     const f = t.deck(s[0], s[1]) == null && fence(s[0], s[1], r); if (!f) continue; const { x, z, d, need } = f, open = (k: number) => { for (let q = 1; q < 6; q += 0.5) { const c = t.surface(s[0] + x * k * q, s[1] + z * k * q); if (c > 0 && c < 6 || c === 13 || c === 16) return q; } return 9; };
     // Metres to go on this side of it, and across to the other.
     const ways = [[1, need - d], [-1, need + d]].sort((p, q) => open(p[0]) - open(q[0]));
     for (const [k, by] of ways) { const u = s[0] + x * k * by, v = s[1] + z * k * by; if (good(u, v, r)) { s[0] = u; s[1] = v; break; } }
   }
+  // Whatever found no other place is left out rather than run down by a tram.
+  for (const list of [world.lamps, world.bins, world.benches, world.shelters] as number[][][]) for (let i = list.length - 1; i >= 0; i--) if (rail(list[i][0], list[i][1], TRAM_ROOM)) list.splice(i, 1);
   // The arm reaches out over what is paved, not over the lawn behind.
   const paved = (s: number[], k: number) => [1, 2, 3].some((d) => { const c = t.surface(s[0] + Math.sin(s[2]) * d * k, s[1] + Math.cos(s[2]) * d * k); return c > 0 && c < 6 || c === 13 || c === 16; });
-  for (const s of world.lamps) if (!paved(s, 1) && paved(s, -1)) s[2] += Math.PI;
+  for (const s of world.lamps) if (!paved(s as number[], 1) && paved(s as number[], -1)) s[2] += Math.PI;
   const road = (s: number[], k: number) => { for (let d = 1; d < 9; d += 0.5) { const c = t.surface(s[0] + Math.sin(s[2]) * d * k, s[1] + Math.cos(s[2]) * d * k); if (c === 1 || c === 16) return d; } return 99; };
   for (let i = world.shelters.length - 1; i >= 0; i--) { const s = world.shelters[i]; if (t.surface(s[0], s[1]) >= SOLID) world.shelters.splice(i, 1); else if (road(s, 1) === 99 && road(s, -1) < 99) s[2] += Math.PI; }
+  // Nobody rides through its glass: every wall stays out of the ways, or the whole shelter slides: a short way first, and towards the kerb rather than along it.
+  for (let i = world.shelters.length - 1; i >= 0; i--) {
+    const s = world.shelters[i], c = Math.cos(s[2]), n = Math.sin(s[2]), trunk = (x: number, z: number) => world.trees.some((o) => o[2] !== 'bush' && Math.abs(o[0] - x) < 2.1 && Math.abs(o[1] - z) < 0.9);
+    const free = (by: number, along: number) => { for (let u = -1.95; u <= 1.96; u += 0.39) for (const v of [-0.72, 0, 0.55]) { if (v > -0.7 && Math.abs(u) < 1.9) continue; const x = s[0] + c * (u + along) + n * (v + by), z = s[1] - n * (u + along) + c * (v + by); if (blocks(x, z) || ((by || along) && (bad(x, z) || t.surface(x, z) === 12 || fence(x, z, 0.1)))) return false; } return !(by || along) || !trunk(s[0] + n * by + c * along, s[1] + c * by - n * along); };
+    // On a wide street it may stand on the asphalt and yet outside every lane: then it moves back to the pavement, if there is room.
+    const stands = free(0, 0), off = ![-1.95, 0, 1.95].some((u) => [-0.72, 0.55].some((v) => { const k = t.surface(s[0] + c * u + n * v, s[1] - n * u + c * v); return k === 1 || k === 16; }));
+    if (stands && off) continue; const place = SLIDES.find(([by, along]) => free(by, along));
+    if (place) { s[0] += n * place[0] + c * place[1]; s[1] += c * place[0] - n * place[1]; } else if (!stands) world.shelters.splice(i, 1);
+  }
   // Bins at a stop stand beside the shelter, not in it or in front of the bench: at the end without the sign, or beyond the sign.
   for (const [x, z, a] of world.shelters) for (const b of world.bins) {
     const s = Math.sin(a), c = Math.cos(a), u = (b[0] - x) * c - (b[1] - z) * s, v = (b[0] - x) * s + (b[1] - z) * c; if (Math.abs(u) > 2.4 || v < -1.2 || v > 2.2) continue;
     for (const [e, f] of [[-2.55, -0.3], [-2.55, 0.4], [3.4, -0.3], [-3.2, -0.3], [2.6, -0.5]]) { const i = x + c * e + s * f, j = z - s * e + c * f; if (!bad(i, j) && t.surface(i, j) !== 12 && !fence(i, j, 0.3) && !world.bins.some((o) => o !== b && Math.hypot(o[0] - i, o[1] - j) < 0.7)) { b[0] = i; b[1] = j; break; } }
   }
-}
-
-/** Welded wire: upright wires close together, level ones further apart, cut out of a plain sheet. */
-function wireMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: '#4c5a52', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
-  m.defines = { USE_UV: '' };
-  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-    { // Wires thinner than a pixel cover their share of it.
-      vec2 step_ = vec2(0.05, 0.20), d = abs(fract(vUv / step_) - 0.5) * step_, w = fwidth(vUv), thick = vec2(0.0028, 0.0034); d = step_ * 0.5 - d;
-      vec2 c = clamp((thick - d) / max(w, vec2(1e-5)) + 0.5, 0.0, 1.0) * min(vec2(1.0), 2.0 * thick / max(w, vec2(1e-5))); vec2 far = 2.0 * thick / step_; c = mix(c, far, smoothstep(0.3, 0.8, w / step_));
-      float cover = 1.0 - (1.0 - c.x) * (1.0 - c.y); if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + 0.004) discard; }`); };
-  m.customProgramCacheKey = () => 'wire fence'; return m;
 }
 
 /** A wall with a straight top: it clears the higher ground beside it, runs evenly along a slope, and reaches down to the lower side. */

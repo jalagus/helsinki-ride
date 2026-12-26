@@ -2,10 +2,10 @@
 // whoever rides over the line drawn across a joining bridge goes on at the same spot in the other map. No names of things here, only geometry: see src/areas/.
 import type { World } from './data';
 
-export const AREA_IDS = ['lauttasaari', 'kuusisaari'] as const;
+export const AREA_IDS = ['lauttasaari', 'kuusisaari', 'munkkiniemi', 'otaniemi'] as const;
 export type AreaId = (typeof AREA_IDS)[number];
 /** What to add to a point of Lauttasaari to have it in this area, metres. */
-export const OFFSET: Record<AreaId, readonly [number, number]> = { lauttasaari: [0, 0], kuusisaari: [1300, 2650] };
+export const OFFSET: Record<AreaId, readonly [number, number]> = { lauttasaari: [0, 0], kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700] };
 /** Which area a map is of. The first one says nothing about it. */
 export const areaOf = (world: { area?: string }): AreaId => AREA_IDS.find((id) => id === world.area) ?? 'lauttasaari';
 /** A point of one area as a point of another. */
@@ -17,23 +17,27 @@ export interface Crossing {
   name: string;
   /** Middle of the line that is crossed, and the way out over it. */
   at: [number, number]; out: [number, number];
+  /** Metres to each side that still count: enough for the carriageway and the paths beside it. */
+  beside: number;
   /** The bridge itself. */
   way: [[number, number], [number, number]];
 }
 /** Bridges by their ends in Lauttasaari's metres. `line` is how far from the first end the map changes, going out and coming back: the two are apart, so that nobody who has just arrived is sent back. */
 const BRIDGES = [
-  { name: 'Laukkaluodonpolku', a: [-1004.71, -1544.74], b: [-991.88, -1627.86], from: 'lauttasaari', to: 'kuusisaari', line: [40, 20], leads: ['Kaskisaari and Lehtisaari', 'Lauttasaari'] },
+  { name: 'Laukkaluodonpolku', a: [-1004.71, -1544.74], b: [-991.88, -1627.86], from: 'lauttasaari', to: 'kuusisaari', line: [40, 20], beside: 6, leads: ['Kaskisaari and Lehtisaari', 'Lauttasaari'] },
+  { name: 'Kuusisaarentie, Otaniemi', a: [-2090, -2608.5], b: [-2020, -2626.3], from: 'otaniemi', to: 'kuusisaari', line: [54, 27], beside: 11, leads: ['Lehtisaari and Kuusisaari', 'Otaniemi and Keilaniemi'] },
+  { name: 'Kuusisaarentie', a: [-397.2, -3377.6], b: [-316.8, -3404.2], from: 'kuusisaari', to: 'munkkiniemi', line: [55, 30], beside: 11, leads: ['Munkkiniemi', 'Kuusisaari'] },
 ] as const;
 
 export const CROSSINGS = Object.fromEntries(AREA_IDS.map((id) => [id, BRIDGES.flatMap((q): Crossing[] => {
   if (q.from !== id && q.to !== id) return [];
   const back = q.to === id, l = Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1]), u = [(q.b[0] - q.a[0]) / l, (q.b[1] - q.a[1]) / l], s = q.line[back ? 1 : 0], k = back ? -1 : 1, here = (x: number, z: number) => carried('lauttasaari', id, x, z);
-  return [{ to: back ? q.from : q.to, name: q.leads[back ? 1 : 0], at: here(q.a[0] + u[0] * s, q.a[1] + u[1] * s), out: [u[0] * k, u[1] * k], way: [here(...q.a), here(...q.b)] }];
+  return [{ to: back ? q.from : q.to, name: q.leads[back ? 1 : 0], beside: q.beside, at: here(q.a[0] + u[0] * s, q.a[1] + u[1] * s), out: [u[0] * k, u[1] * k], way: [here(q.a[0], q.a[1]), here(q.b[0], q.b[1])] }];
 })])) as Record<AreaId, Crossing[]>;
 
-const BESIDE = 6, PAST = 80; // metres off the middle of the bridge, and beyond the line, that still count
+const PAST = 80; // metres beyond the line that still count
 /** The crossing whose line someone at this point is over, if any. */
-export const crossed = (area: AreaId, x: number, z: number) => CROSSINGS[area].find(({ at, out }) => { const dx = x - at[0], dz = z - at[1], on = dx * out[0] + dz * out[1]; return on > 0 && on < PAST && Math.abs(dx * out[1] - dz * out[0]) < BESIDE; });
+export const crossed = (area: AreaId, x: number, z: number) => CROSSINGS[area].find(({ at, out, beside }) => { const dx = x - at[0], dz = z - at[1], on = dx * out[0] + dz * out[1]; return on > 0 && on < PAST && Math.abs(dx * out[1] - dz * out[0]) < beside; });
 /** The nearest crossing within `reach` metres. */
 export const nearing = (area: AreaId, x: number, z: number, reach = 400) => CROSSINGS[area].map((c) => ({ c, d: Math.hypot(c.at[0] - x, c.at[1] - z) })).filter((q) => q.d < reach).sort((a, b) => a.d - b.d)[0]?.c;
 

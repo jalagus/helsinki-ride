@@ -31,7 +31,7 @@ TOWER, TOWER_NAME, FEET = Polygon(), None, Polygon()
 FACTS = [         # what a building really is, by a point in it: (x, z, {field: value})
     (615, -532, {"n": "Saksan suurlähetystö, etelä", "h": 7.4}), (622, -572, {"n": "Saksan suurlähetystö, pohjoinen", "h": 7.4}),
     (607, -593, {"n": "Saksan suurlähetystö, portti", "h": 3.2, "r": "flat"}), (596, -575, {"n": "Saksan suurlähetystö, portti", "h": 2.9, "r": "flat"}),
-    (675, -698, {"u": "house", "h": 3.9}), (163, -385, {"u": "house", "h": 3.9}),
+    (675, -698, {"u": "house", "h": 3.9}), (154, -394, {"u": "house", "h": 3.9}),
     # Two sites under a weather cover when the photo was taken: finished houses here, in the outline the city has.
     (229, -628, {"y": 2026, "m": "plaster", "k": ["felt", "#6d6f70"]}), (358, 818, {"u": "house", "h": 6.6, "y": 2026, "m": "brick", "k": ["felt", "#45474a"]}),
 ]
@@ -42,7 +42,11 @@ OWN_PLOTS = [     # plots whose edge to the street is drawn by hand
 KERBLESS = [      # streets whose asphalt runs straight into the grass
     [(150, 600), (460, 600), (460, 1062), (150, 1062)],
 ]
-NO_CUTS = [[(562, -546), (580, -565), (590, -582), (604, -600), (612, -600), (606, -580), (592, -562), (566, -538)]]  # where steps in the survey are not walls: the embassy's own stand there
+NO_CUTS = [[(562, -546), (580, -565), (590, -582), (604, -600), (612, -600), (606, -580), (592, -562), (566, -538)],  # where steps in the survey are not walls: the embassy's own stand there;
+           # banks of rock and wood along Lehtisaarentie and Lehdesniityntie, natural in the photo
+           [(-256, 66), (-256, 71), (-266, 77), (-292, 77), (-292, 69), (-277, 67.4)], [(-355, 88), (-354, 91.5), (-367, 102), (-370, 99.5)], [(-350, 87.5), (-344, 87.5), (-337, 82), (-336.5, 78.5), (-334.5, 79), (-335, 84), (-343.5, 91.5), (-350, 91)]]
+CLOSED = ['Lehtisaaren atriumtalo']  # ways through them stay shut: their model has no opening
+
 SHUT = {645757531, 646092618, 646092619, 646092604, 646092608}  # ways behind gates that stay shut, and the glass link between two houses at Lehtisaari: not to be ridden, by their number in OpenStreetMap
 
 # The court of the German embassy and the stone slabs before its gates; its oak.
@@ -53,7 +57,8 @@ CLEAR = CLEAR + [(-67, 305, 4.5), (601, -563, 5), (589, -565, 6), (585, -558, 3)
 TREES = TREES + [(601, -563, "leaf", 13.5, 5.2), (590.5, -575.5, "leaf", 14, 5), (577.5, -556.5, "leaf", 13, 5)]
 
 # The two museums (museums.py).
-for _name in ("NAMES", "PITS", "CLEAR", "TREES", "GROUND", "STAIRS"):
+BAYS = []         # car parks as painted: see bays.py
+for _name in ("NAMES", "PITS", "CLEAR", "TREES", "GROUND", "STAIRS", "BAYS"):
     globals()[_name] = globals()[_name] + getattr(museums, _name)
 OUTLINES = OUTLINES | museums.OUTLINES
 BASE = museums.BASE  # ground that lies under the paths and above the areas of the map: (surface class, outline)
@@ -68,7 +73,7 @@ BARRIERS = BARRIERS + [{"k": "rail", "p": [list(p) for p in line]} for line in (
 WIDTHS = {4223740: 5.0}
 
 # The built part of Lehtisaari (lehtisaari.py).
-for _name in ("FACTS", "DUG", "OWN_YARDS", "CLEAR", "TREES", "GROUND", "STAIRS", "FLOORS", "BARRIERS"):
+for _name in ("FACTS", "DUG", "OWN_YARDS", "CLEAR", "TREES", "GROUND", "STAIRS", "FLOORS", "BARRIERS", "BAYS"):
     globals()[_name] = globals()[_name] + getattr(lehtisaari, _name)
 MAPPED_WALLS = MAPPED_WALLS.union(lehtisaari.MAPPED_WALLS)
 
@@ -79,18 +84,24 @@ GROUND = GROUND + [(7, _cape)]
 # The promenade falls to the boards of the deck: the survey took the deck for ground, a metre too high.
 DUG = DUG + [([(33, 779), (45, 779.3), (52, 780.5), (59, 782), (60, 790), (50, 789.2), (40, 788), (33, 787)],
               [(33, 783, 1.75), (38, 784.5, 1.5), (44, 785.4, 1.2), (50, 786.2, 0.98), (55, 787, 0.84), (59, 787, 0.78), (58, 784, 0.7), (45, 780.5, 1.1), (52, 782.5, 0.85), (40, 780, 1.25)])]
+# Dry wood-ground under the birches and alders between the road and the water, not lawn.
+BASE = BASE + [(8, Polygon([(-20, 716), (22, 716), (33, 733), (47, 742.5), (60, 748), (57, 757), (36, 749.6), (20, 743.6), (0, 736), (-20, 726)])), (8, Polygon([(8, 748), (24, 755), (34, 759.6), (55, 768.2), (52, 777), (20, 778), (10, 770)]))]
 # Steps of timber from the end of the bridge down to the shore path; drawn by `capeSteps` in shores.ts.
 STAIRS = STAIRS + [((33.4, 742.8), (31.9, 747.2), 1.5, 9)]
-CLEAR = CLEAR + [(32.7, 745, 2.2)]
+CLEAR = CLEAR + [(32.7, 745, 2.2), (-658.4, -32.7, 2.6)]  # the seat on the cape; Neptune's board (north/planet.ts)
 # Kuusisaarentie climbs to Otaniemensilta where the city's survey has ended: heights guessed from photos of the bridge. (line with heights, half its width)
 BANKS = [([(-700, 20.2, 2.4), (-750, 32.2, 2.9), (-800, 44.3, 3.5)], 7.5)]
 # Banks of blasted stone: south of the road at the outer end of the causeway to Otaniemi.
 MADE = [[(-790, 10), (-690, -12), (-690, 45), (-745, 60), (-790, 60)], [(22, 726), (64, 745), (64, 756), (40, 756), (22, 750)], [(46, 768), (60, 768), (60, 785), (46, 785)]]  # ground made by people: no bare rock under it
 RUBBLE = [[(-790, 24), (-770, 20), (-745, 13.5), (-720, 6), (-720, 11), (-745, 19), (-770, 26), (-790, 31)], [(-790, 48), (-765, 45.5), (-745, 42.5), (-745, 52), (-770, 52), (-780, 57), (-790, 57)], [(885, 322), (905, 326), (920, 320), (925, 328), (905, 335), (893, 331)],
           [(22, 727), (28, 731), (34, 735.5), (40, 739), (49, 744.5), (62, 747), (62, 750), (49, 747.5), (40, 742.5), (35.6, 740), (31, 739), (24, 733)], [(49.5, 779), (52.5, 771), (57, 768), (58, 776), (60, 782), (57, 783.4), (50, 782.4)],
-          [(38, 776.5), (42.5, 777), (42.5, 780), (38, 779.6)], [(36, 786.6), (48, 787.5), (57, 788.4), (57, 791), (36, 791)]]
+          [(38, 776.5), (42.5, 777), (42.5, 780), (38, 779.6)], [(36, 786.6), (48, 787.5), (57, 788.4), (57, 791), (36, 791)],
+          # The north bank of the causeway goes on eastwards; the bank beside the bridge to Laukkaluoto.
+          [(-721, 6.5), (-709, 7.5), (-703, 6.5), (-692, 2.8), (-687, 1.5), (-687, 4.5), (-699, 8.8), (-706, 11), (-721, 13)], [(297.4, 1098.5), (299.6, 1100), (301.2, 1106), (301.6, 1116), (299.6, 1116), (298.6, 1110), (297, 1106)]]
 # Bare rock on the islets, which the survey of the ground is too coarse or too old to show (city's photo of 2026).
 ROCKS = [
+    [(-285, 70.4), (-277, 69.6), (-269.5, 69.4), (-269, 71.6), (-277, 72.2), (-285, 73)], [(-363.5, 95.5), (-360.5, 95), (-360.8, 98.6), (-362.6, 101), (-365, 100)],  # beside the streets of Lehtisaari
+    [(279, 1097), (286, 1095.4), (287.4, 1099.6), (289, 1100), (290, 1096.6), (292.4, 1096.4), (292, 1102), (287, 1103.5), (280, 1102.5)],  # and west of the bridge to Laukkaluoto
     [(-548, 738), (-520, 738), (-520, 766), (-548, 766)],
     [(866, 285), (870, 272), (880, 266), (896, 266), (903, 277), (903, 285), (890, 287), (884, 292), (890, 300), (895, 310), (897, 320), (904, 324), (893, 328), (878, 314), (870, 300)],
     [(898, 302), (903, 301), (905, 306), (900, 308)], [(905, 311), (910, 313), (908, 317), (903, 315)], [(893, 291), (899, 290), (901, 295), (895, 296)], [(907, 296), (912, 292), (921, 297), (923, 308), (918, 314), (912, 312), (910, 302)], [(922, 312), (930, 316), (934, 313), (942, 322), (943, 331), (935, 336), (926, 329)],

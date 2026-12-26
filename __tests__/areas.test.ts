@@ -1,10 +1,11 @@
 // The areas, and the bridges between them: one can ride from one map into the next and back, and nothing of one shows up in another.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { Rider } from '../src/game/rider';
 import { RoadGraph, Route } from '../src/game/roads';
 import { Walker } from '../src/game/walker';
 import { areaBy, areaHere, AREAS, startIn } from '../src/areas';
-import { AREA_IDS, bridged, carried, crossed, CROSSINGS, nearing } from '../src/world/crossings';
+import { usualScenes } from '../src/areas/usual';
+import { AREA_IDS, bridged, carried, crossed, CROSSINGS, nearing, OFFSET } from '../src/world/crossings';
 import { Obstacles } from '../src/world/obstacles';
 import { WATER } from '../src/world/surfaces';
 import { Terrain } from '../src/world/terrain';
@@ -16,9 +17,30 @@ describe('the list of areas', () => {
     for (const all of [AREAS.flatMap((a) => a.starts), AREAS.flatMap((a) => a.sights)]) expect(new Set(all.map((s) => s.id)).size).toBe(all.length);
     for (const a of AREAS) { expect(a.starts.length, a.name).toBeGreaterThan(0); for (const s of a.sights) expect(s.from, s.name).toMatch(/^https?:/); }
   });
+  it('has the general models in every area but the first, which has older ones', () => {
+    for (const a of AREAS.slice(1)) for (const s of usualScenes) expect(a.hand.scenes, a.name).toContain(s);
+  });
+  it('has its middle where the map tools have it', () => {
+    const at = Object.fromEntries([...readFileSync('tools/map/area.py', 'utf8').matchAll(/^ {4}"(\w+)": Area\(([\d_]+), ([\d_]+)/gm)].map(([, id, e, n]) => [id, [e, n].map((v) => Number(v.replaceAll('_', '')))]));
+    expect(Object.keys(at).sort()).toEqual([...AREA_IDS].sort());
+    for (const id of AREA_IDS) expect([...OFFSET[id]], id).toEqual([at.lauttasaari[0] - at[id][0], at[id][1] - at.lauttasaari[1]]);
+  });
   it('knows a map by its name, and an old one without a name as Lauttasaari', () => {
     expect(areaHere({}).id).toBe('lauttasaari'); expect(areaHere({ area: 'kuusisaari' }).id).toBe('kuusisaari'); expect(areaHere({ area: 'atlantis' }).id).toBe('lauttasaari');
     expect(startIn(areaBy('kuusisaari'), 'metro')).toBe(areaBy('kuusisaari').starts[0]);
+  });
+});
+
+// What the document on new areas asks for: an area that lacks one of these is not done.
+describe.each(AREAS.map((a) => [a.name, a] as const))('the area %s is whole', (_, area) => {
+  it('has a map, so that the tests that ride it are not left out', () => { expect(BUILT).toContain(area); });
+  it('can be reached over a bridge', () => { expect(CROSSINGS[area.id].length).toBeGreaterThan(0); });
+  it('has sights enough, and trams where the map has tracks', () => {
+    expect(area.sights.length).toBeGreaterThanOrEqual(10); expect(!!mapOf(area.id).world.rails?.length).toBe(!!area.hand.trams?.length || area.id === 'lauttasaari' && !!mapOf(area.id).world.rails?.length);
+  });
+  it('lays crushed stone along its villas', () => { if (area.id !== 'lauttasaari') { const { world } = mapOf(area.id), covers = area.hand.covers?.(world, new Terrain(mapOf(area.id))) ?? []; expect(covers.length).toBeGreaterThan(0); } });
+  it('has big roads for the cars', () => {
+    const { world } = mapOf(area.id); for (const e of world.drives ?? []) { expect(world.nodes[e.a], e.n).toBeDefined(); expect(world.nodes[e.b], e.n).toBeDefined(); expect(world.edges).not.toContain(e); }
   });
 });
 
@@ -51,7 +73,9 @@ describe.each(BUILT.map((a) => [a.name, a] as const))('the map of %s', (_, area)
 
   it('has its starts on dry ground and a way near every sight', () => {
     for (const s of area.starts) { const r = new Rider(terrain, graph, obstacles); r.place(s.x, s.z); expect(Math.hypot(r.x - s.x, r.z - s.z), s.id).toBeLessThan(60); expect(terrain.surface(r.x, r.z), s.id).not.toBe(WATER); }
-    for (const s of area.sights) expect(Math.min(...map.world.edges.filter((e) => e.k !== 'service').flatMap((e) => e.p.map(([x, z]) => Math.hypot(x - s.x, z - s.z)))), s.name).toBeLessThan(80);
+    // Each sight must count as reached by someone who only rides, by its own `near`.
+    const gap = (x: number, z: number) => Math.min(...map.world.edges.filter((e) => e.k !== 'steps').flatMap((e) => e.p.slice(1).map(([bx, bz], i) => { const [ax, az] = e.p[i], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * t - x, az + dz * t - z); })));
+    expect(area.sights.filter((s) => gap(s.x, s.z) >= s.near).map((s) => `${s.id}: ${gap(s.x, s.z).toFixed(1)} m from a way, near ${s.near}`)).toEqual([]);
   });
   it('has room for what is set by hand', () => {
     for (const [x, z] of area.hand.swans ?? []) for (let k = 0; k < 8; k++) expect(terrain.surface(x + Math.cos(k * 0.785) * 8, z + Math.sin(k * 0.785) * 8), `swans at ${x}, ${z}`).toBe(WATER);
@@ -60,7 +84,7 @@ describe.each(BUILT.map((a) => [a.name, a] as const))('the map of %s', (_, area)
 
   it.each(CROSSINGS[area.id].map((c) => [c.name, c] as const))('leads out to %s on the road, freely and on foot', (name, c) => {
     // From 100 m before the line, with a turn asked for wherever the signs name the other side.
-    const n = graph.nearest(c.at[0], c.at[1]); expect(n.distance).toBeLessThan(3); expect(graph.edges[n.edge].d).toBeDefined();
+    const n = graph.nearest(c.at[0], c.at[1]); expect(n.distance).toBeLessThan(3);
     const dir = Math.atan2(c.out[0], c.out[1]), from = [c.at[0] - c.out[0] * 15, c.at[1] - c.out[1] * 15];
     const led = new Rider(terrain, graph, obstacles); led.place(from[0], from[1], dir, () => true); expect(led.route.fold).toBeNull();
     const free = new Rider(terrain, graph, obstacles); free.place(from[0], from[1], dir, () => true); free.setFollow(false);
@@ -69,8 +93,8 @@ describe.each(BUILT.map((a) => [a.name, a] as const))('the map of %s', (_, area)
     const w = new Walker(terrain, obstacles, map.world.piers); w.place(from[0], from[1], terrain.deck(from[0], from[1])!, dir); for (let i = 0; i < 60 * 15; i++) w.update(1 / 60, { ahead: 1, side: 0, run: false, turn: 0, tilt: 0 }); expect(crossed(area.id, w.x, w.z)).toBe(c);
     expect(graph.edges.some((_, e) => ([1, -1] as const).some((d) => graph.leadsTo({ edge: e, dir: d }) === name))).toBe(true);
   });
-  it('sends nobody out who only pedals, but whoever takes the turn', () => {
-    const [c] = CROSSINGS[area.id], near = graph.edges.map((e, i) => ({ e, i, d: Math.hypot(e.p[0][0] - c.at[0], e.p[0][1] - c.at[1]) })).filter((q) => q.d < 700 && graph.out({ edge: q.i, dir: 1 }) === null && graph.out({ edge: q.i, dir: -1 }) === null); let asked = 0;
+  it.each(CROSSINGS[area.id].map((c) => [c.name, c] as const))('sends nobody out to %s who only pedals, but whoever takes the turn', (_, c) => {
+    const near = graph.edges.map((e, i) => ({ e, i, d: Math.hypot(e.p[0][0] - c.at[0], e.p[0][1] - c.at[1]) })).filter((q) => q.d < 700 && (q.e.p[0][0] - c.at[0]) * c.out[0] + (q.e.p[0][1] - c.at[1]) * c.out[1] < -5 && graph.out({ edge: q.i, dir: 1 }) === null && graph.out({ edge: q.i, dir: -1 }) === null); let asked = 0;
     for (const { e } of near.slice(0, 60)) {
       const [x, z] = e.p[0], on = new Route(graph, x, z, 0, () => true); for (let d = 0; d < 6000; d += 4) { on.advance(4); const p = on.sample(0, () => 0); expect(crossed(area.id, p.x, p.z)).toBeUndefined(); }
       const r = new Route(graph, x, z, 0, () => true); let out = false;

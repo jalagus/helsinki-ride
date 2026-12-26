@@ -19,7 +19,7 @@ const TIMBER = ['#6b4a31', '#8a6442', '#4a3a2e', '#9b8f80', '#2f2b28'], LEAF = [
 const WOOD = [STYLE.plain, TEXTURE.wood, 0.3], CONCRETE = C('#a39f96'), POURED = [STYLE.plain, TEXTURE.concrete, 0.4], LAMP = [STYLE.metal, 1, 0.2];
 
 /** Is this a house the rule below draws? */
-export const isVilla = (b: Building) => b.v != null && b.r === 'flat' && !b.i && !b.lo && b.g == null && (b.u === 'house' || b.u === 'home') && b.f <= 3 && b.h > 2.6;
+export const isVilla = (b: Building) => b.v != null && b.r === 'flat' && !b.i && !b.t && !b.lo && b.g == null && (b.u === 'house' || b.u === 'home') && b.f <= 3 && b.h > 2.6;
 
 type Bay = Hole & { across: number; up: number; kind?: 'door' | 'garage' };
 

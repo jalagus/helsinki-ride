@@ -10,6 +10,8 @@ import {
   type DeviceRole, type TrainerMode,
 } from '../ble/connections';
 import type { BikeData } from '../ble/ftms';
+import { NoAnswerError } from '../ble/gatt';
+import { explainBluetooth, type Lost } from './problems';
 import type { PadButton, ShiftButton } from '../ble/zwiftController';
 import { ZWIFT_CRR, ZWIFT_CWA } from '../ble/zwiftTrainer';
 import {
@@ -21,7 +23,16 @@ export const GRADE_MIN = -10;
 export const GRADE_MAX = 20;
 
 type LinkStatus = 'disconnected' | 'connecting' | 'connected';
-interface Known { device: BluetoothDevice; role: DeviceRole; name: string }
+/** A device to keep connected, and how that is going. Removing it and adding it again makes a new one. */
+interface Known {
+  id: string; device: BluetoothDevice; role: DeviceRole; name: string;
+  conn?: TrainerConnection | ControllerConnection;
+  /** An attempt is under way; the next one waits on `timer` as number `tries` since the link dropped. */
+  busy: boolean; timer?: ReturnType<typeof setTimeout>; tries: number;
+  lost?: Lost;
+  /** Left without an answer once already, and tried again for that. */
+  mute: boolean;
+}
 
 export interface Live {
   /** Road speed in m/s, with the virtual gear applied. Drive the game from this. */
@@ -40,8 +51,11 @@ export interface Bike {
   setGrade: (pct: number) => void;
   /** Subscribe to controller buttons. Returns an unsubscribe function. */
   onPad: (fn: (button: PadButton, down: boolean) => void) => () => void;
-  trainer: { id?: string; name?: string; status: LinkStatus; mode?: TrainerMode };
-  controllers: { id: string; name: string; status: LinkStatus; battery?: number }[];
+  /** `lost`: it was connected and dropped off. `problem`: why it could not be connected, in plain words. */
+  trainer: { id?: string; name?: string; status: LinkStatus; mode?: TrainerMode; lost?: Lost; problem?: string };
+  controllers: { id: string; name: string; status: LinkStatus; battery?: number; lost?: Lost; problem?: string }[];
+  /** Why the browser's list of devices could not be opened. */
+  problem: { role: DeviceRole; text: string } | null;
   /** False when this browser or page address cannot use Bluetooth. */
   supported: boolean;
   /** Open the browser's device chooser, then connect. Call from a click. */
@@ -62,7 +76,6 @@ export const useBike = () => {
 
 const STALE_MS = 3000;
 const RECONNECT_ATTEMPTS = 5;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function BikeProvider({ children, rider = DEFAULT_RIDER }: { children: ReactNode; rider?: RiderParams }) {
   const [live, setLive] = useState<Live>({ speedMs: 0, cadenceRpm: 0, powerW: 0 });
@@ -71,22 +84,23 @@ export function BikeProvider({ children, rider = DEFAULT_RIDER }: { children: Re
   const [gradePct, setGradePct] = useState(0);
   const [trainer, setTrainer] = useState<Bike['trainer']>({ status: 'disconnected' });
   const [controllers, setControllers] = useState<Bike['controllers']>([]);
+  const [problem, setProblem] = useState<Bike['problem']>(null);
   const [log, setLog] = useState<string[]>([]);
 
   /** Devices to keep connected. They last until the page is reloaded. */
   const known = useRef(new Map<string, Known>());
-  const busy = useRef(new Set<string>());
+  /** The latest attempt for each device. The browser has one link to a device, so attempts never overlap. */
+  const runs = useRef(new Map<string, Promise<void>>());
   const trainerRef = useRef<TrainerConnection | null>(null);
-  const controllerRefs = useRef(new Map<string, ControllerConnection>());
   const raw = useRef({ cadence: 0, power: 0, speedKmh: 0, virtualKmh: 0, virtualAt: 0, at: 0 });
   const ratio = useRef(new RatioEstimator());
   const gearRef = useRef(gear);
   const gradeRef = useRef(0);
   const riderRef = useRef(rider);
-  const lastSim = useRef({ key: '', at: 0 });
+  const simAt = useRef(0);
   const lastErg = useRef({ watts: -1, at: 0 });
   const padListeners = useRef(new Set<(b: PadButton, down: boolean) => void>());
-  const connectRef = useRef<(id: string, attempt?: number) => void>(() => {});
+  const connectRef = useRef<(k: Known) => void>(() => {});
   useEffect(() => { riderRef.current = rider; }, [rider]);
 
   const addLog = useCallback((msg: string) => {
@@ -130,10 +144,8 @@ export function BikeProvider({ children, rider = DEFAULT_RIDER }: { children: Re
       );
     } else if (t.supportsSimulation) {
       const p = simParams(gearRef.current, g, ratio.current.value, r);
-      const key = `${p.gradePct.toFixed(2)}|${p.crr.toFixed(4)}|${p.cwKgM.toFixed(2)}`;
-      if (key === lastSim.current.key || (!force && now - lastSim.current.at < 1000)) return;
-      lastSim.current = { key, at: now };
-      t.setSimulation(p.gradePct, p.crr, p.cwKgM);
+      if (!force && now - simAt.current < 1000) return;
+      if (t.setSimulation(p.gradePct, p.crr, p.cwKgM)) simAt.current = now; // it only sends what changed
     } else {
       const cadence = now - raw.current.at > STALE_MS ? 0 : raw.current.cadence;
       const watts = Math.round(targetPower(cadence, gearRef.current, g, r));
@@ -195,83 +207,100 @@ export function BikeProvider({ children, rider = DEFAULT_RIDER }: { children: Re
   const patchController = useCallback((id: string, p: Partial<Bike['controllers'][number]>) => {
     setControllers((l) => l.map((c) => (c.id === id ? { ...c, ...p } : c)));
   }, []);
+  const patch = useCallback((k: Known, p: { status: LinkStatus; lost?: Lost; problem?: string; mode?: TrainerMode }) => {
+    if (k.role === 'trainer') setTrainer((t) => (t.id === k.id ? { ...t, ...p } : t));
+    else patchController(k.id, p);
+  }, [patchController]);
 
-  /** Connect a known device, and come back by itself if the link drops. */
-  const connect = useCallback(async (id: string, attempt = 0) => {
-    if (attempt > 0) await sleep(Math.min(15000, 1500 * attempt));
-    const k = known.current.get(id);
-    if (!k || busy.current.has(id)) return;
-    if (k.role === 'trainer' ? trainerRef.current?.connected : controllerRefs.current.get(id)?.connected) return;
-    busy.current.add(id);
+  const later = useCallback((k: Known) => {
+    k.tries++;
+    k.timer = setTimeout(() => connectRef.current(k), 1500 * k.tries);
+  }, []);
 
-    // A drop while still connecting is handled by the catch below.
-    let up = false;
+  const attempt = useCallback(async (k: Known) => {
+    const wanted = () => known.current.get(k.id) === k; // not removed meanwhile
+    if (!wanted()) return;
+    let up = false; // a drop while still connecting is handled by the catch below
     const dropped = () => {
       if (!up) return;
-      if (k.role === 'trainer') {
-        trainerRef.current = null;
-        setTrainer((t) => ({ ...t, status: 'disconnected' }));
-      } else {
-        controllerRefs.current.delete(id);
-        patchController(id, { status: 'disconnected' });
-      }
+      if (k.role === 'trainer') trainerRef.current = null;
+      Object.assign(k, { conn: undefined, tries: 0, lost: 'retrying' });
+      patch(k, { status: 'disconnected', lost: 'retrying' });
       addLog(`${k.name} disconnected`);
-      connectRef.current(id, 1);
+      later(k);
     };
-
-    let conn: TrainerConnection | ControllerConnection | undefined;
-    try {
-      if (k.role === 'trainer') {
-        setTrainer({ id, name: k.name, status: 'connecting' });
-        const t = new TrainerConnection(onBikeData, dropped, addLog);
-        conn = t;
-        await t.connect(k.device);
-        if (!t.connected) throw new Error('link lost');
-        if (known.current.get(id) !== k) { t.disconnect(); return; } // removed meanwhile
-        trainerRef.current = t;
-        setTrainer({ id, name: k.name, status: 'connected', mode: t.mode });
-        lastSim.current = { key: '', at: 0 };
-        pushControl(true);
-      } else {
-        patchController(id, { status: 'connecting' });
-        const c = new ControllerConnection(shift, dropped, addLog, (battery) => patchController(id, { battery }));
-        conn = c;
-        c.onPad = (b, down) => padListeners.current.forEach((fn) => fn(b, down));
-        await c.connect(k.device);
-        if (!c.connected) throw new Error('link lost');
-        if (known.current.get(id) !== k) { c.disconnect(); return; }
-        controllerRefs.current.set(id, c);
-        patchController(id, { status: 'connected' });
-      }
-      up = true;
-    } catch (e) {
-      conn?.disconnect();
-      if (known.current.get(id) !== k) return;
-      addLog(`${k.name}: connect failed: ${e instanceof Error ? e.message : e}`);
-      if (k.role === 'trainer') setTrainer((t) => ({ ...t, status: 'disconnected' }));
-      else patchController(id, { status: 'disconnected' });
-      if (attempt > 0 && attempt < RECONNECT_ATTEMPTS) connectRef.current(id, attempt + 1);
-    } finally {
-      busy.current.delete(id);
+    let conn: TrainerConnection | ControllerConnection;
+    if (k.role === 'trainer') conn = new TrainerConnection(onBikeData, dropped, addLog);
+    else {
+      conn = new ControllerConnection(shift, dropped, addLog, (battery) => patchController(k.id, { battery }));
+      conn.onPad = (b, down) => padListeners.current.forEach((fn) => fn(b, down));
     }
-  }, [addLog, onBikeData, patchController, pushControl, shift]);
+    k.conn = conn;
+    try {
+      await conn.connect(k.device);
+      if (!conn.connected) throw new Error('link lost');
+      up = true;
+      Object.assign(k, { tries: 0, lost: undefined, mute: false });
+      if (conn instanceof TrainerConnection) {
+        trainerRef.current = conn;
+        patch(k, { status: 'connected', lost: undefined, mode: conn.mode });
+        pushControl(true);
+      } else patch(k, { status: 'connected', lost: undefined });
+    } catch (e) {
+      conn.disconnect();
+      if (!wanted()) return;
+      k.conn = undefined;
+      addLog(`${k.name}: connect failed: ${e instanceof Error ? e.message : e}`);
+      if (k.lost === 'retrying' && k.tries < RECONNECT_ATTEMPTS) {
+        patch(k, { status: 'disconnected' });
+        later(k);
+      } else if (!k.lost && !k.mute && e instanceof NoAnswerError) {
+        k.mute = true; // a new link often helps, so try once more before troubling anyone
+        later(k);
+      } else {
+        if (k.lost) k.lost = 'gone';
+        patch(k, { status: 'disconnected', lost: k.lost, problem: explainBluetooth(e, k.role) });
+      }
+    }
+  }, [addLog, later, onBikeData, patch, patchController, pushControl, shift]);
+
+  /** Connect a known device, and come back by itself if the link drops. */
+  const connect = useCallback((k: Known) => {
+    clearTimeout(k.timer);
+    if (k.busy || k.conn?.connected || known.current.get(k.id) !== k) return;
+    k.busy = true;
+    patch(k, { status: 'connecting', problem: undefined });
+    // A device that was just removed may still be letting go of its last attempt.
+    const before = runs.current.get(k.id);
+    runs.current.set(k.id, (async () => {
+      await before;
+      try { await attempt(k); } finally { k.busy = false; }
+    })());
+  }, [attempt, patch]);
   useEffect(() => { connectRef.current = connect; }, [connect]);
 
   const remove = useCallback((id: string) => {
     const k = known.current.get(id);
+    if (!k) return;
     known.current.delete(id);
-    if (k?.role === 'trainer') {
-      trainerRef.current?.disconnect();
+    clearTimeout(k.timer);
+    k.conn?.disconnect();
+    if (k.role === 'trainer') {
       trainerRef.current = null;
       setTrainer({ status: 'disconnected' });
-    } else {
-      controllerRefs.current.get(id)?.disconnect();
-      controllerRefs.current.delete(id);
-      setControllers((l) => l.filter((c) => c.id !== id));
-    }
+    } else setControllers((l) => l.filter((c) => c.id !== id));
+  }, []);
+
+  /** Now instead of at the next turn. The automatic tries go on after it, counted from the start. */
+  const reconnect = useCallback((id: string) => {
+    const k = known.current.get(id);
+    if (!k) return;
+    Object.assign(k, { tries: 0, mute: false });
+    connectRef.current(k);
   }, []);
 
   const add = useCallback(async (role: DeviceRole) => {
+    setProblem(null);
     try {
       const device = await pickDevice(role);
       if (!device) return;
@@ -280,18 +309,18 @@ export function BikeProvider({ children, rider = DEFAULT_RIDER }: { children: Re
       if (!known.current.has(id)) {
         if (role === 'trainer') {
           for (const [other, k] of known.current) if (k.role === 'trainer') remove(other);
+          setTrainer({ id, name, status: 'connecting' });
         } else {
-          setControllers((l) => [...l, { id, name, status: 'disconnected' }]);
+          setControllers((l) => [...l, { id, name, status: 'connecting' }]);
         }
-        known.current.set(id, { device, role, name });
+        known.current.set(id, { id, device, role, name, busy: false, tries: 0, mute: false });
       }
-      connectRef.current(id);
+      reconnect(id);
     } catch (e) {
       addLog(`Could not open the device list: ${e instanceof Error ? e.message : e}`);
+      setProblem({ role, text: explainBluetooth(e, role) });
     }
-  }, [addLog, remove]);
-
-  const reconnect = useCallback((id: string) => { connectRef.current(id); }, []);
+  }, [addLog, reconnect, remove]);
 
   const onPad = useCallback((fn: (b: PadButton, down: boolean) => void) => {
     padListeners.current.add(fn);
@@ -300,7 +329,7 @@ export function BikeProvider({ children, rider = DEFAULT_RIDER }: { children: Re
 
   return (
     <Ctx.Provider value={{
-      live, liveRef, gear, gradePct, setGrade, onPad, trainer, controllers,
+      live, liveRef, gear, gradePct, setGrade, onPad, trainer, controllers, problem,
       supported: bluetoothSupported(), add, reconnect, remove, log,
     }}>
       {children}

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { CLOUD_SHADE, type RingShadow } from './sunShadow';
 import { SKY_LOOKUP, type Sky } from './sky';
+import { over, THIN } from './thin';
 import { LAID, SWELL, WIND, type Waves } from './waves';
 
 // Solid surfaces leave the share of their light that is not direct sun in the
@@ -31,6 +32,8 @@ const DEPTH = `
 
 /** How many boats leave a wake at once. */
 export const WAKES = 10;
+/** How many cars and tram parts the blending of frames follows, nearest first. */
+const ROLLERS = 12;
 
 /** Half size. Red: how open each point is to the sky. Blue: depth, for the blur. Alpha: sun reaching past small things nearby. */
 const OCCLUSION = `${DEPTH}
@@ -97,7 +100,7 @@ const AIR = `${DEPTH} ${CLOUD_SHADE}
     float z = depthAt(vUv); vec3 view = viewAt(vUv, 1.0), ray = uToWorld * view, sum = vec3(0.0); if (ray.y < -1e-4 && uEye.y > 0.0) z = min(z, -uEye.y / ray.y); // the sea is not in the depth yet
     float far = min(z, 170.0), jitter = ign(gl_FragCoord.xy + 29.0), was = 0.0, len = length(ray), toSun = dot(ray / len, uSun);
     // Fine drops and dust send most light onwards, some to all sides.
-    float phase = 0.60 / pow(1.36 - 1.0 * toSun, 1.5) * 0.36 + 0.07;
+    float phase = 0.46 / pow(1.42 - toSun, 1.3) * 0.36 + 0.06; // more than this towards a low sun, and the whole street lies in milk
     for (int i = 0; i < 14; i++) {
       float a = (float(i) + jitter) / 14.0, t = far * a * a, next = far * pow((float(i) + 1.0) / 14.0, 2.0), wide = (next - was) * len; was = next;
       vec3 p = uEye + ray * t; float thin = exp(-max(p.y, 0.0) / 45.0 - t / 55.0) * wide;
@@ -141,7 +144,7 @@ const SPREAD = `varying vec2 vUv; uniform sampler2D uImage; uniform vec2 uStep;
 
 /** Build the picture at the screen's full size from smaller ones, each taken from a slightly different place inside its pixels, blended with
  * the frames before, found again through the movement of the camera and the rider. Alpha: how much has been gathered for each point. */
-const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore, uPast; uniform vec2 uTexel, uOut, uTan, uJitter; uniform mat3 uToWorld; uniform vec3 uEye; uniform mat4 uWas, uInBike, uWasInBike, uBikeStep; uniform vec3 uEyeWas; uniform float uKeep, uExposure;
+const STEADY = `varying vec2 vUv; uniform float uBusy, uRollUp[${ROLLERS}]; uniform int uRollers; uniform vec4 uRollAt[${ROLLERS}], uRollBox[${ROLLERS}], uRollWas[${ROLLERS}]; uniform sampler2D uNow, uBefore, uPast; uniform vec2 uTexel, uOut, uTan, uJitter; uniform mat3 uToWorld; uniform vec3 uEye; uniform mat4 uWas, uInBike, uWasInBike, uBikeStep; uniform vec3 uEyeWas; uniform float uKeep, uExposure;
   /** Whether a wheel stands between two places, given as the bike sees them. */
   bool hidden(vec3 a, vec3 b) {
     vec3 d = b - a; if (abs(d.x) < 1e-5) d.x = 1e-5; vec2 s = (vec2(-0.03, 0.03) - a.x) / d.x; float t0 = max(min(s.x, s.y), 0.0), t1 = min(max(s.x, s.y), 1.0); if (t0 >= t1) return false;
@@ -173,8 +176,14 @@ const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore, uPast; unifor
     float body = 0.0;
     // Low down only the wheels move along: the road beside them, which may rise a little, stays behind.
     if (abs(l.x) < (l.y < 0.16 ? 0.035 + max(l.y - 0.07, 0.0) * 1.2 : 0.42) && l.y > 0.03 && l.y < 1.85 && abs(l.z) < (l.y < 0.16 ? 0.72 : 0.95)) { w = (uBikeStep * vec4(w, 1.0)).xyz; body = 1.0; }
+    // Cars and trams: where this point of them was a moment ago.
+    bool rolls = false;
+    if (body == 0.0 && near < 140.0) for (int i = 0; i < uRollers; i++) {
+      vec4 a = uRollAt[i], b = uRollBox[i], was = uRollWas[i]; vec2 d = w.xz - a.xy, m = vec2(dot(d, vec2(a.w, -a.z)), dot(d, a.zw)); if (abs(m.x) > b.x || abs(m.y) > b.y || w.y < b.z || w.y > b.z + b.w) continue;
+      w = vec3(was.x + was.w * m.x + was.z * m.y, w.y + uRollUp[i], was.y - was.z * m.x + was.w * m.y); rolls = true; break;
+    }
     // The road that a wheel has just left was not to be seen before: what the last picture shows there is the tyre.
-    bool bared = body == 0.0 && l.y < 0.4 && dot(l.xz, l.xz) < 16.0 && hidden((uWasInBike * vec4(uEyeWas, 1.0)).xyz, (uWasInBike * vec4(w, 1.0)).xyz) && !hidden((uInBike * vec4(uEye, 1.0)).xyz, l);
+    bool bared = body == 0.0 && !rolls && l.y < 0.4 && dot(l.xz, l.xz) < 16.0 && hidden((uWasInBike * vec4(uEyeWas, 1.0)).xyz, (uWasInBike * vec4(w, 1.0)).xyz) && !hidden((uInBike * vec4(uEye, 1.0)).xyz, l);
     vec4 q = uWas * vec4(w, 1.0); vec2 uv = q.xy / q.w * 0.5 + 0.5; float had = uKeep > 0.0 ? texture2D(uBefore, uv).a : 0.0;
     if (q.w <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || bared) had = 0.0;
     if (had > 0.0 && body == 0.0) {
@@ -182,18 +191,20 @@ const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore, uPast; unifor
       ivec2 o = ivec2(uv / uTexel); float was = 0.0; for (int i = 0; i < 9; i++) was = max(was, texelFetch(uPast, clamp(o + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), last), 0).a);
       if (was > 0.01 && was < distance(w, uEyeWas) * 0.97 - 0.12) had = 0.0;
     }
+    // At rest the rider keeps still like everything else, and may be built up as finely.
+    float limb = body * uBusy;
     // With nothing to build on, spread this frame's points smoothly; otherwise each point counts only right around itself.
     float narrow = mix(1.9, 1.5 * zoom.x * zoom.x + 0.6, clamp(had / 1.5, 0.0, 1.0)), all = 0.0, wide = 0.0; vec3 c = vec3(0.0), smooth_ = c;
     for (int i = 0; i < 9; i++) { vec2 d = off + vec2(float(i % 3 - 1), float(i / 3 - 1)); float r2 = dot(d, d), k = exp(-r2 * narrow), g = exp(-r2 * 1.7); c += near9[i] * k; all += k; smooth_ += near9[i] * g; wide += g; }
     c /= all; smooth_ /= wide;
     // One frame alone has stairs along its edges: average along the edge instead of across it.
     vec2 slope = vec2(near9[2].x + 2.0 * near9[5].x + near9[8].x - near9[0].x - 2.0 * near9[3].x - near9[6].x, near9[6].x + 2.0 * near9[7].x + near9[8].x - near9[0].x - 2.0 * near9[1].x - near9[2].x); float steep = length(slope);
-    if (steep > mix(0.12, 0.05, body)) {
+    if (steep > mix(0.12, 0.05, limb)) {
       vec2 along = vec2(-slope.y, slope.x) / steep; along = clamp(along / max(min(abs(along.x), abs(along.y)), 0.14), -5.0, 5.0) * uTexel; vec2 here = (at - uJitter) * uTexel;
       vec3 close = 0.5 * (now(here - along * 0.17) + now(here + along * 0.17)), far = 0.5 * close + 0.25 * (now(here - along * 0.5) + now(here + along * 0.5));
       // Swinging legs are always seen in one frame alone, and their long steep edges have long steps.
-      if (body > 0.0) far = 0.6 * far + 0.2 * (now(here - along) + now(here + along));
-      vec3 r = abs(far - mean) / max(dev * 1.6, vec3(1e-4)); smooth_ = mix(smooth_, max(r.x, max(r.y, r.z)) > 1.0 ? close : far, smoothstep(mix(0.12, 0.05, body), mix(0.3, 0.14, body), steep));
+      if (limb > 0.0) far = 0.6 * far + 0.2 * (now(here - along) + now(here + along));
+      vec3 r = abs(far - mean) / max(dev * 1.6, vec3(1e-4)); smooth_ = mix(smooth_, max(r.x, max(r.y, r.z)) > 1.0 ? close : far, smoothstep(mix(0.12, 0.05, limb), mix(0.3, 0.14, limb), steep));
     }
     vec2 o = off * zoom; float got = max(exp(-dot(o, o) * 1.6), 0.03), sum = got;
     if (had > 0.0) {
@@ -201,10 +212,10 @@ const STEADY = `varying vec2 vUv; uniform sampler2D uNow, uBefore, uPast; unifor
       float still = 1.0 - smoothstep(0.0, 6.0, length((uv - vUv) / uOut));
       vec3 h = toY(squeeze(before(uv))), d = h - mean, r = abs(d) / max(dev * mix(1.35, 2.1, still), vec3(1e-4)); float out_ = max(r.x, max(r.y, r.z));
       // Something moved here: start again from a smooth picture of this frame.
-      if (out_ > 1.0) { float gone = clamp((out_ - 1.0) * mix(0.6, 1.6, body), 0.0, 1.0); // Limbs swing by themselves, so there the past is no guide at all; leaves need it, being made of grain.
-        h = mix(mean + d / out_, smooth_, mix(0.5, 1.0, body) * gone); had *= mix(1.0, 0.55, gone); c = mix(c, smooth_, gone); }
+      if (out_ > 1.0) { float gone = clamp((out_ - 1.0) * mix(0.6, 1.6, limb), 0.0, 1.0); // Limbs swing by themselves, so there the past is no guide at all; leaves need it, being made of grain.
+        h = mix(mean + d / out_, smooth_, mix(0.5, 1.0, limb) * gone); had *= mix(1.0, 0.55, gone); c = mix(c, smooth_, gone); }
       // On the rider an edge may look believable and yet be where the leg was a moment ago.
-      if (body > 0.0) { float off_ = smoothstep(0.03, 0.12, abs(h.x - smooth_.x)); h = mix(h, smooth_, off_); c = mix(c, smooth_, off_); }
+      if (limb > 0.0) { float off_ = smoothstep(0.03, 0.12, abs(h.x - smooth_.x)); h = mix(h, smooth_, off_); c = mix(c, smooth_, off_); }
       sum = had + got; c = mix(h, c, got / sum);
     }
     gl_FragColor = vec4(min(release(max(fromY(c), 0.0)), vec3(80.0)), min(sum, uKeep));
@@ -307,7 +318,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
           float m = (lo + hi) * 0.5; q = p + d * m * jit; c = uProjection * vec4(q, 1.0); uv = c.xy / c.w * 0.5 + 0.5;
           if (-q.z > depthAt(uv)) hi = m; else lo = m;
         }
-        vec2 e = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(1.0), vec2(0.92), uv);
+        vec2 e = smoothstep(vec2(0.0), vec2(0.22, 0.08), uv) * smoothstep(vec2(1.0), vec2(0.78, 0.92), uv); // at the sides little of the mirror image is on the picture: let it go early
         return vec3(uv, e.x * smoothstep(1.0, 0.94, uv.y));
       }
       last = t; t *= 1.32;
@@ -494,7 +505,7 @@ const METER = `varying vec2 vUv; uniform sampler2D uImage, uBefore; uniform floa
       sum += w * log2(clamp(dot(texture2D(uImage, uv).rgb, vec3(0.2126, 0.7152, 0.0722)) * uExposure, 0.004, 3.0)); all += w;
     }
     // After dark it stays dark: eyes open up only so far.
-    float want = clamp(-0.62 * (sum / all + 1.75), -0.35, mix(1.15, 0.80, smoothstep(1.2, 1.5, uExposure)));
+    float want = clamp(-0.62 * (sum / all + 1.75), -0.35, mix(1.6, 0.80, smoothstep(1.2, 1.5, uExposure)));
     gl_FragColor = vec4(mix(texture2D(uBefore, vec2(0.5)).r, want, uShare), 0.0, 0.0, 1.0);
   }`;
 
@@ -561,6 +572,9 @@ const target = (options: THREE.RenderTargetOptions = {}) => new THREE.WebGLRende
 export interface Wake { x: number; z: number; dx: number; dz: number; speed: number; long: number; wide: number; bend: number; lean: number; light: [number, number, number]; high: number }
 export interface PostQuality { samples: number; occlusion: boolean; reflections: boolean; bounce: boolean; steady: boolean }
 
+/** Something large that moves in one piece: its middle, the height it stands at, where it looks, and half its length and width. */
+export interface Roller { x: number; y: number; z: number; heading: number; half: readonly [number, number]; tall: number }
+
 export class Post {
   private scene = target({ depthBuffer: true, samples: 4 });
   private open = [target({ type: THREE.HalfFloatType }), target({ type: THREE.HalfFloatType })];
@@ -579,7 +593,7 @@ export class Post {
   private bounce = pass(BOUNCE, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uColour: { value: null } });
   private air = pass(AIR, { ...this.lens, uShadow: { value: null }, uRing: { value: [] }, uRingAt: { value: [] }, uLampMap: { value: null }, uLampOn: { value: 0 }, uHalf: { value: 1 }, uSunOn: { value: 0 }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3() }, uSunColour: { value: new THREE.Color() } });
   private spread = pass(SPREAD, { uImage: { value: null }, uStep: { value: new THREE.Vector2() } });
-  private steady = pass(STEADY, { uOut: { value: new THREE.Vector2() }, uJitter: { value: new THREE.Vector2() }, uExposure: { value: 1 }, uNow: { value: null }, uBefore: { value: null }, uPast: { value: null }, uTexel: { value: new THREE.Vector2() }, uTan: this.lens.uTan, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uWasInBike: { value: new THREE.Matrix4() }, uEyeWas: { value: new THREE.Vector3() }, uInBike: { value: new THREE.Matrix4() }, uBikeStep: { value: new THREE.Matrix4() }, uKeep: { value: 0 } });
+  private steady = pass(STEADY, { uOut: { value: new THREE.Vector2() }, uJitter: { value: new THREE.Vector2() }, uExposure: { value: 1 }, uNow: { value: null }, uBefore: { value: null }, uPast: { value: null }, uTexel: { value: new THREE.Vector2() }, uTan: this.lens.uTan, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uWasInBike: { value: new THREE.Matrix4() }, uEyeWas: { value: new THREE.Vector3() }, uInBike: { value: new THREE.Matrix4() }, uBikeStep: { value: new THREE.Matrix4() }, uKeep: { value: 0 }, uBusy: { value: 1 }, uRollers: { value: 0 }, uRollAt: { value: Array.from({ length: ROLLERS }, () => new THREE.Vector4()) }, uRollBox: { value: Array.from({ length: ROLLERS }, () => new THREE.Vector4()) }, uRollWas: { value: Array.from({ length: ROLLERS }, () => new THREE.Vector4()) }, uRollUp: { value: new Array<number>(ROLLERS).fill(0) } });
   private bikeWas = new THREE.Matrix4();
   private eyeWas = new THREE.Vector3();
   private fresh = true;
@@ -595,6 +609,8 @@ export class Post {
   wakes: Wake[] = [];
   /** Birds on the water: place, velocity, size, how much they splash. At most 14. */
   paddlers: readonly (readonly number[])[] = [];
+  /** What drives about: with it the blending of frames can follow cars and trams. Set by the game. */
+  rollers: readonly Roller[] = [];
   /** 0 shows the picture, 1 is black. */
   dark = 0;
   private meter = pass(METER, { uImage: { value: null }, uBefore: { value: null }, uExposure: { value: 1 }, uShare: { value: 1 } });
@@ -609,7 +625,7 @@ export class Post {
     this.up.m.blending = THREE.CustomBlending;
     this.up.m.blendSrc = THREE.OneFactor; this.up.m.blendDst = THREE.OneFactor;
     this.compose = pass(COMPOSE, {
-      ...this.lens, uSky: { value: sky.panorama.texture }, uColour: { value: null }, uOpen: { value: null }, uBounce: { value: null }, uAir: { value: null }, uNoise: { value: noise }, uShore: { value: waves.map }, uLong: { value: waves.squares[0].texture }, uMiddle: { value: waves.squares[1].texture }, uShort: { value: waves.squares[2].texture }, uSeaFine: { value: 1 },
+      ...this.lens, ...sky.aurora.uniforms, uSky: { value: sky.panorama.texture }, uColour: { value: null }, uOpen: { value: null }, uBounce: { value: null }, uAir: { value: null }, uNoise: { value: noise }, uShore: { value: waves.map }, uLong: { value: waves.squares[0].texture }, uMiddle: { value: waves.squares[1].texture }, uShort: { value: waves.squares[2].texture }, uSeaFine: { value: 1 },
       uFowls: { value: 0 }, uFowl: { value: Array.from({ length: 14 }, () => new THREE.Vector4()) }, uFowlIs: { value: Array.from({ length: 14 }, () => new THREE.Vector2()) },
       uBoats: { value: 0 }, uBoatAt: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatIs: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLamp: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLean: { value: new Array<number>(WAKES).fill(0) }, uHalf: { value: half },
       uProjection: { value: new THREE.Matrix4() }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() },
@@ -649,6 +665,19 @@ export class Post {
     [...this.open, ...this.bounced, ...this.aired].forEach((t) => t.setSize(hw, hh));
   }
 
+  /** Find each car and tram part in the frame before: the one nearest to where it is now, of the same size. */
+  private roll(eye: THREE.Vector3) {
+    const u = this.steady.u, was = this.rolled, near = (this.rollers as Roller[]).filter((r) => Math.hypot(r.x - eye.x, r.z - eye.z) < 140).sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z)).slice(0, ROLLERS); let n = 0;
+    for (const r of near) {
+      let last: Roller | null = null, best = 2; for (const q of was) { const d = Math.hypot(q.x - r.x, q.z - r.z); if (d < best && q.half[0] === r.half[0]) { best = d; last = q; } }
+      if (!last) continue;
+      // The road below, and what it mirrors, stays behind.
+      u.uRollAt.value[n].set(r.x, r.z, Math.sin(r.heading), Math.cos(r.heading)); u.uRollBox.value[n].set(r.half[1] + 0.12, r.half[0] + 0.1, r.y + 0.12, r.tall); u.uRollWas.value[n].set(last.x, last.z, Math.sin(last.heading), Math.cos(last.heading)); u.uRollUp.value[n++] = last.y - r.y;
+    }
+    u.uRollers.value = n; this.rolled = near.map((r) => ({ ...r }));
+  }
+  private rolled: Roller[] = []; private busy = 1;
+
   /** Take the blended picture along to a new size. Starting it afresh would flash the whole screen. */
   private carry(w: number, h: number) {
     const [spare, was] = this.past, r = this.renderer, auto = r.autoClear, to = r.getRenderTarget();
@@ -657,6 +686,17 @@ export class Post {
     was.setSize(w, h); this.past.reverse();
   }
   private copy = pass(COPY, { uImage: { value: null } });
+
+  /** Wires, bars and woven wire too thin for the picture itself, laid over it with their true transparency. */
+  private veils(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    const { renderer: r } = this, { background, matrixWorldAutoUpdate: moves } = scene, shade = r.shadowMap.autoUpdate, mask = camera.layers.mask;
+    if (!this.lamped) { this.lamped = true; scene.traverse((o) => { if (o instanceof THREE.Light) o.layers.enable(THIN); }); }
+    over.uSeen.value = this.scene.depthTexture; over.uClip.value.copy(this.lens.uClip.value); over.uThick.value.set(this.sky.look.haze, this.sky.weather.mist);
+    scene.background = null; scene.matrixWorldAutoUpdate = false; r.shadowMap.autoUpdate = false; camera.layers.set(THIN);
+    r.setRenderTarget(this.lit); r.render(scene, camera);
+    camera.layers.mask = mask; r.shadowMap.autoUpdate = shade; scene.matrixWorldAutoUpdate = moves; scene.background = background; over.uFine.value = 0; over.uSeen.value = null;
+  }
+  private lamped = false;
 
   private run(p: ReturnType<typeof pass>, to: THREE.WebGLRenderTarget | null) {
     this.renderer.setRenderTarget(to);
@@ -676,8 +716,10 @@ export class Post {
     (sky.sun.shadow as RingShadow).begin(sky.dir, camera, r.capabilities.reversedDepthBuffer);
     const cut = this.fresh || this.eyeWas.distanceTo(camera.position) > 6;
     if (this.mirror) { const m = this.mirror; m.uLast.value = this.lit.texture; m.uLastOn.value = q.steady && q.reflections && !cut ? 1 + this.lens.uFrame.value : 0; }
+    over.uFine.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / size.y;
     r.setRenderTarget(this.scene);
     r.render(scene, camera);
+    const shaken = camera.projectionMatrix.clone();
     camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
     // Each pass covers its whole target, so clearing between them would be wasted work.
     const auto = r.autoClear;
@@ -729,6 +771,7 @@ export class Post {
     c.uSunColour.value.copy(sky.sun.color).multiplyScalar(look.power);
     c.uTime.value = time; c.uHaze.value = look.haze; c.uMist.value = sky.weather.mist; c.uReflect.value = q.reflections ? 1 : 0;
     [this.lit, this.litWas] = [this.litWas, this.lit]; this.run(this.compose, this.lit);
+    camera.projectionMatrix.copy(shaken); camera.projectionMatrixInverse.copy(shaken).invert(); this.veils(scene, camera); camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
 
     let picture = this.lit;
     if (q.steady) {
@@ -736,6 +779,9 @@ export class Post {
       u.uNow.value = this.lit.texture; u.uPast.value = this.litWas.texture; u.uBefore.value = was.texture; u.uTexel.value.set(1 / size.x, 1 / size.y); u.uOut.value.set(1 / this.out.x, 1 / this.out.y);
       u.uToWorld.value.copy(c.uToWorld.value); u.uEye.value.copy(camera.position);
       u.uInBike.value.copy(inBike); u.uBikeStep.value.multiplyMatrices(this.bikeWas, inBike); u.uWasInBike.value.copy(this.bikeWas).invert(); u.uEyeWas.value.copy(this.eyeWas);
+      // The legs come to rest a moment after the wheels.
+      const e = bike.matrixWorld.elements, f = this.bikeWas.elements; let step = 0; for (let i = 0; i < 16; i++) step = Math.max(step, Math.abs(e[i] - f[i])); this.busy = step > 2e-5 ? 1 : this.busy < 0.02 ? 0 : this.busy * 0.94; u.uBusy.value = this.busy;
+      this.roll(camera.position);
       u.uExposure.value = look.exposure;
       u.uKeep.value = cut ? 0 : 5;
       this.run(this.steady, now);

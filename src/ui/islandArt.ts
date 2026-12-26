@@ -1,12 +1,15 @@
 // The picture on the loading screen: the island at first light, drawn from the map itself. Each layer appears as that part of the world is built.
 import { areaHere } from '../areas';
 import type { World } from '../world/data';
+import { FarGround } from '../world/farShore';
+import { alongRim, rimOf } from './edges';
 
 export const LAYERS = ['land', 'streets', 'trees', 'houses', 'lights'] as const;
 export type Layer = (typeof LAYERS)[number];
 type P2 = [number, number];
 
 const FOV = 40;
+const SKYLINE = 0.23; // share of the height, as in the background of `.loading`
 const SUN = [0.80, 0.42, -0.42]; // towards the sunrise, up on the right
 
 interface Point { x: number; y: number; z: number }
@@ -26,13 +29,22 @@ export function paint(layer: Layer, canvas: HTMLCanvasElement, world: World) {
   const ring = (p: P2[], y = 0) => { p.forEach(([x, z], i) => { const [a, b] = to(x, y, z); if (i) g.lineTo(a, b); else g.moveTo(a, b); }); };
   const haze = (d: number) => Math.max(0, Math.min(1, (d - 1900 * span) / (2300 * span))); // far things sink into the morning air
   g.lineJoin = g.lineCap = 'round';
+  const fx = AIM.x - EYE.x, fz = AIM.z - EYE.z, fl = Math.hypot(fx, fz), ahead = (x: number, z: number) => ((x - EYE.x) * fx + (z - EYE.z) * fz) / fl;
+  /** The paint of the land: dark in front, paler with distance, gone where the sky of the loading screen meets the sea. */
+  const soil = () => {
+    const sky = (SKYLINE + 0.008) * h, top = Math.max(sky + 0.05 * h, to(200 * span, 0, -1500 * span)[1]), foot = Math.max(top + 1, to(0, 0, 1300 * span)[1]), land = g.createLinearGradient(0, sky, 0, foot), at = (y: number) => (y - sky) / (foot - sky);
+    for (const [y, c] of [[sky, 'rgba(110, 98, 118, 0)'], [sky + (top - sky) * 0.45, 'rgba(92, 90, 114, .8)'], [top, '#49506a'], [top + (foot - top) * 0.35, '#26354c'], [foot, '#14233a']] as const) land.addColorStop(at(y), c);
+    return land;
+  };
   if (layer === 'land') {
+    farLand();
+    // Only the coast is outlined, not the lines at which the map is cut off.
+    const rim = rimOf(world), coast = (y = 0) => { for (const r of world.shore) { let on = false; r.forEach((p, i) => { const q = r[(i + 1) % r.length]; if (alongRim(rim, p, q)) { on = false; return; } if (!on) g.moveTo(...flat(p, y)); g.lineTo(...flat(q, y)); on = true; }); } }, flat = ([x, z]: P2, y: number): P2 => { const [a, b] = to(x, y, z); return [a, b]; };
     // Shallows glow round the shores, then the land itself with light along its edge.
-    for (let wide = 64; wide > 2; wide *= 0.86) { const alpha = 0.007; g.beginPath(); for (const r of world.shore) { ring(r); g.closePath(); } g.lineWidth = wide * scale; g.strokeStyle = `rgba(120, 170, 190, ${alpha})`; g.stroke(); }
+    for (let wide = 64; wide > 2; wide *= 0.86) { const alpha = 0.007; g.beginPath(); coast(); g.lineWidth = wide * scale; g.strokeStyle = `rgba(120, 170, 190, ${alpha})`; g.stroke(); }
     g.beginPath(); for (const r of world.shore) { ring(r, 1); g.closePath(); }
-    const [, top] = to(200 * span, 0, -1500 * span), [, foot] = to(0, 0, 1300 * span), land = g.createLinearGradient(0, top, 0, foot);
-    land.addColorStop(0, '#49506a'); land.addColorStop(0.35, '#26354c'); land.addColorStop(1, '#14233a'); g.fillStyle = land; g.fill('evenodd');
-    g.lineWidth = 1.3 * scale; g.strokeStyle = 'rgba(214, 190, 172, .28)'; g.stroke();
+    g.fillStyle = soil(); g.fill('evenodd');
+    g.beginPath(); coast(1); g.lineWidth = 1.3 * scale; g.strokeStyle = 'rgba(214, 190, 172, .28)'; g.stroke();
   }
   if (layer === 'streets') {
     const wide: Record<string, number> = { secondary: 3.2, secondary_link: 2.4, tertiary: 2.4, tertiary_link: 2, residential: 1.6, unclassified: 1.6, living_street: 1.4 };
@@ -71,6 +83,14 @@ export function paint(layer: Layer, canvas: HTMLCanvasElement, world: World) {
     for (const { b } of list) { const t = Math.min(b.h, 45); g.beginPath(); for (let i = 0; i < b.p.length; i++) { const p = b.p[i], q = b.p[(i + 1) % b.p.length], c: P2[] = [p, q, [q[0] + sx * t, q[1] + sz * t], [p[0] + sx * t, p[1] + sz * t]]; if ((q[0] - p[0]) * sz - (q[1] - p[1]) * sx < 0) c.reverse(); ring(c, 1); g.closePath(); } g.fill(); }
     g.globalCompositeOperation = 'destination-in'; g.globalAlpha = 0.42; g.drawImage(ground(false), 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     const mix = (a: number[], b: number[], t: number) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join()})`, AIR = [148, 132, 142];
+    // Beyond the map only the shape of each house shows, paler with distance.
+    for (const { p, h: tall } of (world.far?.houses ?? []).map(([h, , x, z, ...steps]) => { const p: P2[] = [[x, z]]; for (let i = 0; i < steps.length; i += 2) { const [a, b] = p[p.length - 1]; p.push([a + steps[i], b + steps[i + 1]]); } return { p, h, d: ahead(x, z) }; }).filter(({ d }) => d > 900 * span).sort((a, b) => b.d - a.d)) {
+      const y = to(p[0][0], 1, p[0][1])[1] / h, solid = Math.min(1, (y - SKYLINE - 0.015) / 0.07); if (solid <= 0) continue;
+      const roof = p.map(([x, z]) => to(x, 2 + tall, z)), foot = p.map(([x, z]) => to(x, 1, z)); g.globalAlpha = solid * 0.85;
+      g.fillStyle = 'rgb(84, 82, 104)'; g.beginPath(); p.forEach((_, i) => { const n = (i + 1) % p.length, c = [foot[i], foot[n], roof[n], roof[i]]; if ((c[1][0] - c[0][0]) * (c[3][1] - c[0][1]) - (c[1][1] - c[0][1]) * (c[3][0] - c[0][0]) < 0) c.reverse(); c.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }); g.fill();
+      g.fillStyle = 'rgb(122, 112, 126)'; g.beginPath(); roof.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill();
+    }
+    g.globalAlpha = 1;
     for (const { b, d } of list) {
       const lo = 2 + (b.lo ?? 0), hi = 2 + b.h, t = haze(d) * 0.75, n = b.p.length; let area = 0; for (let i = 0; i < n; i++) { const p = b.p[i], q = b.p[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
       for (let i = 0; i < n; i++) {
@@ -90,6 +110,24 @@ export function paint(layer: Layer, canvas: HTMLCanvasElement, world: World) {
     }
   }
   if (layer === 'lights') lamplight();
+
+  /** Land goes on beyond the map, in the same paint, so that the map's own edge does not show. */
+  function farLand() {
+    if (!world.far) return;
+    const { far } = world, ground = new FarGround(far), rim = rimOf(world), has = (i: number, j: number) => i >= 0 && j >= 0 && i < far.w && j < far.h && ground.cover(i, j) >= 0, R = far.step;
+    const shape = (p: P2[]) => { if (Math.min(...p.map(([x, z]) => ahead(x, z))) > 500 * span) { ring(p, 1); g.closePath(); } };
+    g.beginPath();
+    for (let j = -1; j < far.h; j++) for (let i = -1; i < far.w; i++) {
+      // Between the middles of four squares, with the corners cut, or the shore would be a staircase.
+      const x = far.x + (i + 0.5) * R, z = far.z + (j + 0.5) * R, q = [has(i, j), has(i + 1, j), has(i + 1, j + 1), has(i, j + 1)], c: P2[] = [[x, z], [x + R, z], [x + R, z + R], [x, z + R]];
+      if (q.every(Boolean)) { const from = i; while (has(i + 2, j) && has(i + 2, j + 1)) i++; const x1 = x + (i - from + 1) * R; shape([[x - 2, z - 2], [x1 + 2, z - 2], [x1 + 2, z + R + 2], [x - 2, z + R + 2]]); continue; }
+      const cut: P2[] = []; q.forEach((on, k) => { const n = (k + 1) % 4; if (on) cut.push(c[k]); if (on !== q[n]) cut.push([(c[k][0] + c[n][0]) / 2, (c[k][1] + c[n][1]) / 2]); });
+      if (cut.length) shape(cut);
+      // Along the map's edge the squares stay whole, so that they meet it.
+      if (q[0] && [rim.x0, rim.x1].some((e) => Math.abs(x - e) < 30) || q[0] && [rim.z0, rim.z1].some((e) => Math.abs(z - e) < 30)) shape([[x - R * 0.65, z - R * 0.65], [x + R * 0.65, z - R * 0.65], [x + R * 0.65, z + R * 0.65], [x - R * 0.65, z + R * 0.65]]);
+    }
+    g.fillStyle = soil(); g.fill('nonzero');
+  }
 
   /** Light of the street lamps where it falls: on the ground until a wall stops it, and on the walls that face it. The page lays this layer over the others as a gain, so what is lit keeps its own colours. */
   function lamplight() {

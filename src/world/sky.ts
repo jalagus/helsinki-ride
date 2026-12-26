@@ -3,10 +3,11 @@
 // the same panorama, so everything agrees on the weather.
 import * as THREE from 'three';
 import { lookAt, MOONLIT, moonAt, sunAt, weatherAt, type Look, type Place } from './daylight';
+import { Aurora } from './aurora';
 import { sunLight } from './sunShadow';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
-const STRIPS = 96, WIDE = 6144, TALL = 2048, FADES = 16, DARK = -9.6;
+const STRIPS = 96, WIDE = 6144, TALL = 2048, FADES = 16, DARK = -9.6, RELIGHT = 3;
 
 /** Compass bearing to game axes: north is -z, east is +x. */
 function direction(p: Place, out: THREE.Vector3) {
@@ -16,12 +17,14 @@ function direction(p: Place, out: THREE.Vector3) {
 
 /** Panorama lookup, shared by everything that needs the sky's colour. Finer towards the horizon. */
 export const SKY_LOOKUP = `
-  uniform sampler2D uSky;
+  uniform sampler2D uSky, uAurora; uniform float uAuroraOn;
   vec3 skyAt(vec3 d, float lod) {
     vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0)));
-    vec3 c = textureLod(uSky, vec2(uv.x, clamp(uv.y, 0.002, 0.998)), lod).rgb;
+    vec4 s = textureLod(uSky, vec2(uv.x, clamp(uv.y, 0.002, 0.998)), lod); vec3 c = s.rgb;
     // Straight up all columns of the painting meet in one point: go over to the mean of what lies round it.
     if (d.y > 0.9975) { vec3 m = vec3(0.0); for (int i = 0; i < 8; i++) m += textureLod(uSky, vec2((float(i) + 0.5) / 8.0, 0.9988), lod).rgb; c = mix(c, m / 8.0, smoothstep(0.9975, 0.9994, d.y)); }
+    // Northern lights shine behind the clouds (aurora.ts; only in the northern half).
+    if (uAuroraOn > 0.0 && d.z < 0.0) c += textureLod(uAurora, vec2(uv.x * 2.0, uv.y), max(lod - 2.0, 0.0)).rgb * uAuroraOn * s.a * sqrt(s.a);
     return c;
   }`;
 /** What to multiply the sky's light by. A camera is set for the light of the day, so shade looks only a little cool: most of the cast of the whole sky's
@@ -178,6 +181,7 @@ export class Sky {
   readonly dir = new THREE.Vector3();
   look: Look = lookAt(40);
   weather = weatherAt(12);
+  readonly aurora = new Aurora();
   private sunDir = new THREE.Vector3();
   private moonlit = false;
   /** What lights the painted sky, and how strongly. */
@@ -211,7 +215,7 @@ export class Sky {
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'varying vec2 vUv; uniform sampler2D uImage; void main() { gl_FragColor = texture2D(uImage, vUv); }',
     }));
     this.blurred = new THREE.PMREMGenerator(renderer);
-    this.domeUniforms = { uMoon: { value: new THREE.Vector3(0, -1, 0) }, uStars: { value: 0 }, uSky: { value: this.panorama.texture }, uSun: { value: this.dir }, uDisc: { value: new THREE.Color() }, uBelow: { value: new THREE.Color() }, uMuch: { value: new THREE.Vector2() } };
+    this.domeUniforms = { ...this.aurora.uniforms, uMoon: { value: new THREE.Vector3(0, -1, 0) }, uStars: { value: 0 }, uSky: { value: this.panorama.texture }, uSun: { value: this.dir }, uDisc: { value: new THREE.Color() }, uBelow: { value: new THREE.Color() }, uMuch: { value: new THREE.Vector2() } };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 20), new THREE.ShaderMaterial({
       uniforms: this.domeUniforms, side: THREE.BackSide, depthWrite: false,
       // Drawn at the far plane, so its depth reads as "nothing here".
@@ -305,6 +309,7 @@ export class Sky {
 
   /** Keep the painted sky up with the sun, a strip at a time so that no frame has to wait. Each new sky fades in: swapped at once, dusk would come in jerks. */
   follow() {
+    this.followed = true;
     if (this.fade < FADES && this.beat++ % 2) this.blend(1 / (FADES - this.fade));
     if (this.strip < STRIPS) this.paintStrip();
     else if (this.fade >= FADES) { if (this.waiting) this.ready(); if (this.painted.angleTo(this.above) > 0.004) this.begin(); }
@@ -383,5 +388,18 @@ export class Sky {
   /** How much of the sky's cast is taken out of the light it gives (`EVENED`) and how blue it is left, and what the ground below was taken to send back. */
   readonly even = new THREE.Vector2(0.6, 0); readonly fromBelow = new THREE.Color();
 
-  update(camera: THREE.Vector3) { this.dome.position.copy(camera); }
+  /** Northern lights on or off; they rise and fade by themselves, and show only when it is dark. */
+  wantAurora(on: boolean) { this.aurora.on = on; }
+
+  update(camera: THREE.Vector3, dt = 0) {
+    this.dome.position.copy(camera);
+    this.aurora.update(this.renderer, dt, this.look.stars);
+    // The light they give changes with them: work it out anew now and then, also once after they have gone.
+    const out = this.aurora.uniforms.uAuroraOn.value; this.since += dt;
+    if ((out || this.aglow) && this.since > RELIGHT && this.strip >= STRIPS && !this.waiting && this.fade >= FADES) { this.since = 0; this.aglow = out > 0; [this.next, this.newest] = [this.newest, this.next]; this.ready(); }
+    // By a clock that stands still nobody else fades the new light in.
+    if (!this.followed && this.fade < FADES) this.follow();
+    this.followed = false;
+  }
+  private since = 0; private aglow = false; private followed = false;
 }

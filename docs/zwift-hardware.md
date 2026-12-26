@@ -1,6 +1,6 @@
 # Zwift hardware: what we know
 
-Everything learned while building Pedal (`~/dev/hobby/zwift-clone`) about
+Everything learned while building Pedal, an earlier app, about
 talking to a Wahoo KICKR CORE (Zwift Cog) and Zwift Ride controllers over
 Bluetooth. The protocol modules in `src/ble/` and `src/sim/` are Pedal's; the
 connection code was written anew for Web Bluetooth. This file is the reasoning behind it and
@@ -187,7 +187,13 @@ Debugging: raw packets go to the browser console. Filter it with
   without the chooser needs `getDevices()` and `watchAdvertisements()`, which
   are behind a Chrome flag (checked December 2026).
 - On an unexpected drop, retry up to five times with a growing delay. Removing
-  a device stops that.
+  a device stops that. "Reconnect" tries at once and starts the count again.
+- An operation that gets no answer in 10 s ends the link, since the browser
+  takes no other while one is waiting. Tested with a
+  fake device only. While connecting it is tried once more, then the Bike
+  screen says so.
+- One attempt at a time for each device: a device that is removed and added
+  again waits until the first attempt has let go of the link.
 - The trainer or controllers may not be offered while another app or device is
   connected to them.
 - Bluetooth callbacks capture React state at subscribe time. Keep the latest

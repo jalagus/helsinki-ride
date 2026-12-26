@@ -64,24 +64,31 @@ const PARS = `uniform highp sampler2DArray uSkyView; uniform sampler2D uSkyLand;
     vec3 q = vec3(uv, (skyLevel(p.y - texture2D(uSkyLand, ((p.xz + uSkyHalf) / ${STEP.toFixed(1)} + 0.5) / uSkySize).r) + 0.5) / ${LEVELS.length.toFixed(1)});
     vec4 r = texture(uFlowR, q), g = texture(uFlowG, q), b = texture(uFlowB, q); mean = vec3(r.x, g.x, b.x) * uFlowGain; way = mat3(r.yzw, g.yzw, b.yzw) * uFlowGain; return in_;
   }`;
-/** What a smooth surface mirrors, looked for in the picture of the frame before. The picture's alpha holds how far away each point was. */
-const MIRROR = `uniform sampler2D uLast; uniform mat4 uLastView; uniform vec3 uLastEye; uniform float uLastOn;
+/** What a smooth surface mirrors, looked for in the picture of the frame before. The picture's alpha holds how far away each point was. Water sets its own `MIRROR_MOST`, `MIRROR_STEPS` and `MIRROR_PALE`: it mirrors wide views, and what is in bright sun has a warm
+ * tint that film bleaches out, but that shows as pink where only a small part is thrown back. */
+const MIRROR = `#ifndef MIRROR_MOST
+  #define MIRROR_MOST 12.0
+  #define MIRROR_STEPS 18
+  #define MIRROR_PALE 0.0
+  #endif
+  uniform sampler2D uLast; uniform mat4 uLastView; uniform vec3 uLastEye; uniform float uLastOn;
+  vec3 bleached(vec3 c) { c = min(c, vec3(MIRROR_MOST)); float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); return mix(c, vec3(l), MIRROR_PALE * smoothstep(0.15, 0.8, l)); }
   /** From p along d: the colour found there, and how far to trust it. */
   vec4 mirrored(vec3 p, vec3 d) {
     float jit = 0.8 + 0.4 * fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uLastOn, vec2(0.06711056, 0.00583715)))), t = 0.35 * jit, was = 0.0;
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < MIRROR_STEPS; i++) {
       vec3 q = p + d * t; vec4 c = uLastView * vec4(q, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.1 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
       float gap = distance(q, uLastEye) - textureLod(uLast, uv, 0.0).a;
       if (gap > 0.02 && gap < max(0.6, (t - was) * 1.6)) {
         float lo = was, hi = t;
         for (int k = 0; k < 5; k++) { float m = (lo + hi) * 0.5; q = p + d * m; c = uLastView * vec4(q, 1.0); uv = c.xy / c.w * 0.5 + 0.5; if (distance(q, uLastEye) > textureLod(uLast, uv, 0.0).a) hi = m; else lo = m; }
-        vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return vec4(min(textureLod(uLast, uv, 0.0).rgb, vec3(12.0)), e.x * e.y);
+        vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return vec4(bleached(textureLod(uLast, uv, 0.0).rgb), e.x * e.y);
       }
       was = t; t *= 1.36;
     }
     // Nothing in the way: the sky, if that part of it is in the picture.
     vec4 c = uLastView * vec4(d, 0.0); vec2 uv = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
-    vec4 s = textureLod(uLast, uv, 0.0); vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return s.a > 29000.0 ? vec4(min(s.rgb, vec3(12.0)), e.x * e.y) : vec4(0.0);
+    vec4 s = textureLod(uLast, uv, 0.0); vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return s.a > 29000.0 ? vec4(bleached(s.rgb), e.x * e.y) : vec4(0.0);
   }`;
 /** After Three has added up its light. \`w\` is the place and \`n\` the direction of the surface; \`inBore\` (lamplight.ts) is how much gets into an underpass. */
 const LIGHT = `
@@ -105,6 +112,12 @@ const LIGHT = `
       clearcoatSpecularIndirect *= mix(0.10, 0.0, real) + mix(0.90, 1.0, real) * mirror;
       clearcoatSpecularIndirect += seen * EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, material.clearcoatF0, material.clearcoatF90, material.clearcoatRoughness);
     #endif
+    if (MIRROR_PALE > 0.0) {  // the painted sky too, where the picture does not reach
+      vec3 f = max(EnvironmentBRDF(geometryNormal, geometryViewDir, material.specularColorBlended, material.specularF90, material.roughness), vec3(1e-4)); reflectedLight.indirectSpecular = bleached(reflectedLight.indirectSpecular / f) * f;
+      #ifdef USE_CLEARCOAT
+        f = max(EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, material.clearcoatF0, material.clearcoatF90, material.clearcoatRoughness), vec3(1e-4)); clearcoatSpecularIndirect = bleached(clearcoatSpecularIndirect / f) * f;
+      #endif
+    }
     if (uLastOn > 0.0) {
       #ifdef USE_CLEARCOAT
         if (material.clearcoat > 0.3 && material.clearcoatRoughness < 0.25) {

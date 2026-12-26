@@ -71,13 +71,13 @@ export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
           float along = (q.y - 1.085) * 0.73 + (q.z + 0.195) * 0.68;
           float torso = step(1.0, q.y), e = 0.7 * fwidth(along);
           float sides = smoothstep(0.128, 0.131, abs(q.x) + 0.04 * sin(along * 9.0)) * step(abs(q.x), 0.24);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, sides * torso * smoothstep(0.206 + e, 0.206 - e, along));
-          float band = smoothstep(0.205 - e, 0.205 + e, along) * smoothstep(0.262 + e, 0.262 - e, along) * torso, line = smoothstep(0.272 - e, 0.272 + e, along) * smoothstep(0.279 + e, 0.279 - e, along) * torso;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, sides * torso * smoothstep(0.281 + e, 0.281 - e, along));
+          float band = smoothstep(0.280 - e, 0.280 + e, along) * smoothstep(0.337 + e, 0.337 - e, along) * torso, line = smoothstep(0.347 - e, 0.347 + e, along) * smoothstep(0.354 + e, 0.354 - e, along) * torso;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82), max(band, line) * step(abs(q.x), 0.24));
-          float hem = step(along, 0.004) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);
+          float hem = step(along, 0.004 + 0.064 * smoothstep(-0.24, 0.12, q.z)) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);
           float up = (q.y - 1.448) * 0.892 + (q.z - 0.180) * 0.452, ahead = (q.z + 0.195) * 0.73 - (q.y - 1.085) * 0.68, neck = step(0.0, up) * step(abs(q.x), 0.085);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, neck);
-          float open_ = step(0.05, ahead) * torso * near; diffuseColor.rgb *= 1.0 - open_ * (0.55 * smoothstep(0.0045, 0.0030, abs(q.x)) + 0.35 * smoothstep(0.0016, 0.0, abs(abs(q.x) - 0.0085)));
+          float open_ = step(0.05, ahead) * torso * near; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), 0.85 * step(0.05, ahead) * torso * smoothstep(0.0032, 0.0022, abs(q.x))); diffuseColor.rgb *= 1.0 - open_ * (0.10 * smoothstep(0.0095, 0.0080, abs(q.x)) + 0.35 * smoothstep(0.0016, 0.0, abs(abs(q.x) - 0.0085)));
           gH += open_ * 0.0010 * smoothstep(0.0045, 0.0025, abs(q.x)) * (0.6 + 0.4 * sin(up * 2600.0));` : ''}
           ${part === 'tape' ? 'gH = 0.0012 * smoothstep(0.3, 0.7, abs(fract((q.x * 0.8 + q.y + q.z) * 46.0) - 0.5) * 2.0);' : ''}
         }`)
@@ -85,6 +85,12 @@ export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
   };
   m.customProgramCacheKey = () => `cloth-${part}`;
   return m;
+}
+
+/** The sprockets on the back wheel: toothed rings with air between them, smaller outwards, and the lock ring that holds them. */
+function sprockets() {
+  const SIZES = [0.056, 0.050, 0.0445, 0.0395, 0.035, 0.031, 0.0275, 0.0245], ring = (r: number, hole: number) => { const n = Math.round((2 * Math.PI * r) / 0.0127), s = new THREE.Shape(); for (let i = 0; i < n * 4; i++) { const a = (i / (n * 4)) * 2 * Math.PI, d = r + (i % 4 < 2 ? 0.0026 : -0.0024); s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * d, Math.sin(a) * d); } s.holes.push(new THREE.Path().absarc(0, 0, hole, 0, 2 * Math.PI, true)); return new THREE.ExtrudeGeometry(s, { depth: 0.0018, bevelEnabled: false, curveSegments: 20 }).rotateY(Math.PI / 2).toNonIndexed(); };
+  return mergeGeometries([...SIZES.map((r, k) => ring(r, Math.max(0.017, r - 0.013)).translate(0.026 + k * 0.0038, 0, 0)), new THREE.CylinderGeometry(0.0175, 0.0175, 0.032, 20).rotateZ(Math.PI / 2).translate(0.041, 0, 0).toNonIndexed(), new THREE.CylinderGeometry(0.0195, 0.0195, 0.002, 20).rotateZ(Math.PI / 2).translate(0.0565, 0, 0).toNonIndexed()])!;
 }
 
 /** Skin of face, arms and legs, painted by its place on the body. */
@@ -163,6 +169,7 @@ export class BikeModel {
   private light: THREE.Mesh;
   private stand: THREE.Mesh;
   private shell: THREE.BufferGeometry; private hood: THREE.BufferGeometry; readonly straps: THREE.BufferGeometry;
+  private cogs?: THREE.BufferGeometry;
   private clock = 0;
   // Eased, so that the body never jumps when the numbers do.
   private effort = 0;
@@ -237,8 +244,7 @@ export class BikeModel {
       const w = new THREE.Group();
       add(tyre, rubber, w); add(rim, carbon, w); add(spokes, alloy, w);
       add(new THREE.RingGeometry(0.052, 0.08, 40).rotateY(-Math.PI / 2).translate(-0.045, 0, 0), new THREE.MeshStandardMaterial({ color: '#5a5e62', roughness: 0.42, metalness: 0.95, side: THREE.DoubleSide }), w);
-      if (!front) for (let k = 0; k < 7; k++) add(new THREE.CylinderGeometry(0.052 - k * 0.0045, 0.052 - k * 0.0045, 0.002, 26).rotateZ(Math.PI / 2).translate(0.030 + k * 0.004, 0, 0), alloy, w);
-      if (!front) add(new THREE.CylinderGeometry(0.048, 0.048, 0.02, 20).rotateZ(Math.PI / 2).translate(0.045, 0, 0), alloy, w);
+      if (!front) add(like?.cogs ?? (this.cogs = sprockets()), mat('#6d7276', 0.42, 0.9), w);
       w.position.copy(front ? rel(FRONT) : REAR);
       (front ? this.fork : this.tilt).add(w);
       this.wheels.push(w);

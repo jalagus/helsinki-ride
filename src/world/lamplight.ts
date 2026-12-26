@@ -10,7 +10,7 @@ import { LAMPS } from './underpass';
 
 const STEP = 2, REACH = 26, HEIGHT = 5.6; // metres
 /** How many underpasses the shaders look through. */
-export const BORES = 6;
+export const BORES = 16;
 const PARS = `uniform sampler2D uLampMap; uniform float uLampOn, uLampHalf; uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
 const LIGHT = `
   float inBore = 1.0;
@@ -28,7 +28,7 @@ const LIGHT = `
     vec3 w = cameraPosition - vViewPosition * mat3(viewMatrix), n = normalize(normal * mat3(viewMatrix));
     for (int i = 0; i < ${BORES}; i++) {
       vec4 a = uBoreAt[i], b = uBoreSize[i]; vec2 d = w.xz - a.xy; vec2 q = vec2(dot(d, a.zw), dot(d, vec2(-a.w, a.z)));
-      if (b.x < 0.5 || w.y > b.z + 0.03 || w.y < b.w - 0.2 || abs(q.y) > b.y + 0.05 || q.x < -0.5 || q.x > b.x + 0.5) continue;
+      if (b.x < 0.5) break; if (w.y > b.z + 0.03 || w.y < b.w - 0.2 || abs(q.y) > b.y + 0.05 || q.x < -0.5 || q.x > b.x + 0.5) continue;
       float in_ = max(min(q.x, b.x - q.x), 0.0), sky = 0.12 + 0.88 * exp(-max(min(q.x, b.x - q.x) + 0.5, 0.0) / 2.2);
       inBore = sky; reflectedLight.indirectDiffuse *= sky; reflectedLight.indirectSpecular *= sky;
       float s = mod(q.x, ${LAMPS.toFixed(1)}) - ${(LAMPS / 2).toFixed(1)}; vec3 along = vec3(a.z, 0.0, a.w), to = along * -s + vec3(-a.w, 0.0, a.z) * -q.y + vec3(0.0, b.z - 0.12 - w.y, 0.0);
@@ -57,7 +57,7 @@ export class Lamplight {
   /** `own` are lamps an area has besides those of the streets, as in `spots` below. */
   constructor(world: World, terrain: Terrain, private sky: SkyView, own: [number, number, number, number, number][] = []) {
     const n = (2 * world.half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
-    const spots: [number, number, number, number, number?][] = world.lamps.map(([lx, lz, a]) => { const x = lx + Math.sin(a) * 0.9, z = lz + Math.cos(a) * 0.9; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + HEIGHT, HEIGHT]; });
+    const spots: [number, number, number, number, number?][] = world.lamps.map(([lx, lz, a, kind]) => { const out = kind ? 0 : 0.9, up = kind === 1 ? 8.6 : kind === 2 ? 0.85 : HEIGHT, x = lx + Math.sin(a) * out, z = lz + Math.cos(a) * out; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + up, kind === 2 ? 1.5 : up, kind === 1 ? 1.5 : kind === 2 ? 0.3 : 1]; });
     for (const h of hang(world, terrain)) spots.push([h.x, h.z, h.y - 0.4, h.y - 0.4 - terrain.street(h.x, h.z)]);
     spots.push(...own);
     for (const [x, z, y, up, share = 1] of spots) {

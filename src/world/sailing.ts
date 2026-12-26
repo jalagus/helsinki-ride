@@ -82,7 +82,7 @@ function yacht(colour: string, sail = '#f3f2ec', wooden = false): Shape {
   const foot = 4.3, h = top - 2.3 - 0.35, leech = (v: number) => foot * (1 - v) ** 0.92 + 0.42 * Math.sin(Math.PI * v) * (1 - v * 0.3) + 0.14;
   const main = join([cloth((v) => [0, 2.3 + v * h, -0.09 - v * 0.12], (v) => [0, 2.3 + v * h - 0.12 * v, -0.1 - leech(v)], 0.085, 0.16, sail, 5), rod([[0, 2.2, -0.05], [0, 2.12, -foot - 0.35]], 0.065, STEEL, 8), rod([[0, 2.16, -2.4], [0, 1.2, -2.5]], 0.01, DARK, 3)]);
   // The foresail reaches past the mast, sheeted to the lee side.
-  const head = top - 1.1 - 1.55, jib = join([cloth((v) => [0, v * head, -v * 4.05], (v) => [0.95 * (1 - v), 0.25 * (1 - v) + v * head, -4.55 * (1 - v) - v * 4.12], 0.10, 0.10, sail, 6, true)]);
+  const head = top - 1.1 - 1.55, jib = join([cloth((v) => [0, v * head, -v * 4.05], (v) => [0.95 * (1 - v), 0.25 * (1 - v) + v * head, -4.55 * (1 - v) - v * 4.12], 0.10, 0.10, sail, 6)]);
   return { body, main: { at: [0, mast], shape: main }, jib: { at: [1.5, 4.68], shape: jib } };
 }
 
@@ -127,7 +127,7 @@ export class Sailing {
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aMore; varying vec2 vMore;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMore = aMore;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vMore; uniform float uGlow; uniform vec3 uSunAt, uSunIs;').replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, vMore.x);')
         // Sun on the far side shines through sailcloth.
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.95, 0.84) * uSunIs * (0.13 * vMore.x * max(-dot(normal, normalize(mat3(viewMatrix) * uSunAt)), 0.0)) + vec3(1.0, 0.72, 0.42) * vMore.y * uGlow;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.95, 0.84) * uSunIs * (0.24 * vMore.x * max(-dot(normal, normalize(mat3(viewMatrix) * uSunAt)), 0.0)) + vec3(1.0, 0.72, 0.42) * vMore.y * uGlow;');
     };
     const made = new Map<string, Shape>(), people = crew();
     for (const loop of loops) {

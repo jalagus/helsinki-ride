@@ -5,7 +5,7 @@ import { tileMeshes } from './ground';
 import { TOWER } from './perch';
 import type { Terrain } from './terrain';
 
-export type GroundData = Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'mesh'> & { world: Pick<MapData['world'], 'area' | 'half' | 'grid' | 'tile' | 'tiles' | 'bridges' | 'edges' | 'upper' | 'stairs' | 'steps' | 'under' | 'flush' | 'buildings'> };
+export type GroundData = Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'mesh'> & { world: Pick<MapData['world'], 'area' | 'yards' | 'turf' | 'half' | 'grid' | 'tile' | 'tiles' | 'bridges' | 'edges' | 'rails' | 'upper' | 'stairs' | 'steps' | 'under' | 'flush' | 'buildings'> };
 export interface GroundJob { data: GroundData; from: number; step: number }
 /** One mesh as numbers: attributes as [name, values, how many per point, whole numbers that stand for 0 to 1]. */
 export interface Packed { at: [string, THREE.TypedArray, number, boolean][]; index: THREE.TypedArray | null; cast: boolean; receive: boolean }
@@ -33,9 +33,9 @@ export class GroundAhead {
     // Only what the ground needs.
     const lean: GroundData = {
       heights: data.heights, size: data.size, surface: data.surface, fine: data.fine, rough: data.rough, cuts: data.cuts, mesh: data.mesh,
-      world: { area: w.area, half: w.half, grid: w.grid, tile: w.tile, tiles: w.tiles, bridges: w.bridges, edges: w.edges, upper: w.upper, stairs: w.stairs, steps: w.steps, under: w.under, flush: w.flush, buildings: w.buildings.filter((b) => b.n === TOWER) },
+      world: { area: w.area, half: w.half, grid: w.grid, tile: w.tile, tiles: w.tiles, bridges: w.bridges, edges: w.edges, rails: w.rails, upper: w.upper, stairs: w.stairs, steps: w.steps, under: w.under, flush: w.flush, yards: w.yards, turf: w.turf, buildings: w.buildings.filter((b) => b.n === TOWER) },
     };
-    const step = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2) - 1));
+    const step = Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency || 2) / 2) - 1));
     const fail = (why: unknown) => { if (this.alone) return; console.warn('Making the ground on the page instead:', why); this.alone = true; this.dismiss(); };
     try {
       for (let from = 0; from < step; from++) {
@@ -51,13 +51,14 @@ export class GroundAhead {
   /** Stop the workers, and the timer: it would keep a game that is over in memory. */
   dismiss() { clearTimeout(this.timer); this.crew.forEach((c) => c.terminate()); this.crew = []; }
   /** Share of tiles that are ready, 0 to 1. */
-  done() { return 1 - this.left / this.parts.length; }
+  done() { return 1 - this.left / Math.max(1, this.parts.length); }
   /** Make one missing tile here and now. */
   make() {
     const i = this.parts.indexOf(undefined); if (i < 0) return;
     this.parts[i] = tileMeshes(this.data, this.terrain(), PLAIN, i).map(pack); this.left--;
   }
-  meshes(material: THREE.Material): THREE.Mesh[] { return this.parts.flatMap((p) => p!.map((m) => unpack(m, material))); }
+  /** All tiles, once: nothing of them is kept here, so that their numbers can go when the graphics card has them. */
+  meshes(material: THREE.Material): THREE.Mesh[] { const all = this.parts.flatMap((p) => p!.map((m) => unpack(m, material))); this.parts = []; return all; }
 }
 const PATIENCE = 30_000; // ms without a single new tile
 const PLAIN = new THREE.MeshBasicMaterial();

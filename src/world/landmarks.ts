@@ -1,5 +1,6 @@
 // The buildings people know these islands by, modelled one by one from how they
 // really look, on top of their true outlines from the map.
+import { MUNKKI } from './munkki/landmarks';
 import { kasino } from './cafe';
 import { addBuilding, area, box, rectangle, type Mesher } from './buildings';
 import { STYLE, TEXTURE } from './styles';
@@ -8,17 +9,21 @@ import { lauttis, lauttisSign } from './lauttis';
 import { bjerges } from './bjerges';
 import { church } from './church';
 import { airShaft, manor, redVilla, workshop } from './manor';
+import { library, yhteiskoulu } from './schools';
 import { birdTower, hut, mutteri, police, salin, sauna, tiirala } from './villas';
-import { bluePeter, exchange, fireStation, library, navy, pajalahti, radiator, scouts, ward, yellowBlock, yhteiskoulu } from './civic';
+import { beacon, bluePeter, exchange, fireStation, navy, pajalahti, radiator, scouts, ward, yellowBlock } from './civic';
 import { cableFactory, courthouse } from './ruoholahti';
-import { baseOf, C, cap, ledge, outward, type P2, type Side, sidesOf, sign, walls } from './shapes';
+import { baseOf, C, cap, ledge, outward, type P2, type Side, sidesOf, walls } from './shapes';
 import { portal } from './kit';
+import { metroSign } from './metro';
 import { embassy, embassyGate } from './north/kuusisaari';
 import { didrichsen } from './north/didrichsen';
 import { gyllenberg, gyllenbergGallery } from './north/gyllenberg';
 import { chapel, dayCentre, shopHouse, terrace, tower } from './north/lehtisaari';
 import { atriumHouse } from './north/atrium';
 import { balconySlab, ribbonSlab } from './north/slabs';
+import { KEILANIEMI } from './keilaniemi/names';
+import { OTANIEMI } from './otaniemi/names';
 import type { Terrain } from './terrain';
 
 /** Koivusaari metro station: glass hall under a roof like an upturned boat. */
@@ -48,12 +53,6 @@ function koivusaari(m: Mesher, b: Building, t: Terrain) {
   const ex = q.cx + q.ux * hl, ez = q.cz + q.uz * hl, far = (s: Side) => { const p = s.at(s.len / 2, 0, 0); return Math.hypot(p[0] - ex, p[2] - ez) - (s.len > 5 ? 6 : 0); };
   const s = sidesOf(ring).sort((a, c) => far(a) - far(c))[0], p = s.at(s.len / 2, 1, 0); portal(m, s, s.len / 2, 4, t.ground(p[0], p[2]));
   metroSign(m, q.cx + q.ux * (hl + 1), base, q.cz + q.uz * (hl + 1), -q.uz, q.ux);
-}
-
-function metroSign(m: Mesher, x: number, y: number, z: number, dx: number, dz: number) {
-  box(m, x, z, dx, dz, 0.07, 0.07, y - 0.5, y + 4.4, C('#53585b'), 0.2, STYLE.metal);
-  box(m, x, z, dx, dz, 0.55, 0.09, y + 3.3, y + 4.4, C('#d9541e'), 0.2, STYLE.metal);
-  for (const s of [1, -1]) sign(m, 'M', x - dx * s * 0.27 - dz * s * 0.06, y + 3.45, z - dz * s * 0.27 + dx * s * 0.06, dx * s, dz * s, 0.8, C('#f2f2ee'));
 }
 
 /** Bay windows up the corners, as on the first blocks of flats by the bridge. */
@@ -113,11 +112,13 @@ const BY_NAME: Record<string, (m: Mesher, b: Building, t: Terrain) => void> = {
   Kaapelitehdas: cableFactory, Oikeustalo: courthouse,
   Mutteri: mutteri, 'Villa Salin': salin, 'Poliisien kesäkoti': police, 'Suomen Saunaseura': sauna, Tiirala: tiirala, 'Kahvila Kasinonranta': kasino, 'Myllykallion lintutorni': birdTower, 'Särkiniemen kota': hut,
   'vanha puhelinkeskus': exchange, 'Pohjoiskaari 15': yellowBlock, 'Pajalahden koulu': pajalahti, 'VPK:n paloasema': fireStation, 'Lauttasaaren kirjasto': library, 'Lauttasaaren yhteiskoulu': yhteiskoulu,
-  'Merivoimien talo': navy, Radiaattoritalo: radiator, Partiotalo: scouts, 'Marian sairaalan talo': ward, 'Blue Peter': bluePeter,
+  'Merivoimien talo': navy, Radiaattoritalo: radiator, Partiotalo: scouts, 'Marian sairaalan talo': ward, 'Blue Peter': bluePeter, 'Aallonmurtajan loisto': beacon,
   'Saksan suurlähetystö, etelä': embassy, 'Saksan suurlähetystö, pohjoinen': embassy, 'Saksan suurlähetystö, portti': embassyGate,
   'Didrichsenin taidemuseo': didrichsen, 'Villa Gyllenberg': gyllenberg, 'Gyllenbergin galleria': gyllenbergGallery,
   'Pilke Playschool Lehtisaari': chapel, 'Mainiokoti Lehtisaari': dayCentre, 'Lehtisaaren kauppatalo': shopHouse, 'Lehtisaaren terassi': terrace, 'Lehtisaaren torni': tower,
   'Lehtisaaren nauhaikkunatalo': ribbonSlab, 'Lehtisaaren parveketalo': balconySlab, 'Lehtisaaren atriumtalo': atriumHouse,
+  ...MUNKKI,
+  ...KEILANIEMI, ...OTANIEMI,
   'Salmisaari B': power, 'Salmisaari A (Salmisaaren höyryvoima-asema)': power,
 };
 
@@ -126,8 +127,8 @@ export const byHand = (b: Building) => b.n != null && b.n in BY_NAME;
 
 /** Build it by hand if it is a landmark. Chimneys mapped as buildings are drawn with the other stacks, and the church's bell tower is in `src/areas/lauttasaari.ts`. */
 export function landmark(m: Mesher, b: Building, t: Terrain): boolean {
-  if (b.h > 55) return true;
   const make = b.n ? BY_NAME[b.n] : undefined;
+  if (!make && b.h > 55) return true;
   make?.(m, b, t);
   return !!make;
 }

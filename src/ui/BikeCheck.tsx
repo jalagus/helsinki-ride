@@ -3,6 +3,7 @@
 // controller button as it is pressed (to confirm the button table on a device).
 import { useEffect, useState } from 'react';
 import { useBike } from '../bike/BikeContext';
+import type { TrainerMode } from '../ble/connections';
 import { RIDE_BUTTON_BITS, type PadButton } from '../ble/zwiftController';
 import { GEAR_RATIOS } from '../sim/physics';
 
@@ -11,6 +12,9 @@ const NAMES: Partial<Record<PadButton, string>> = {
   left: 'Left', up: 'Up', right: 'Right', down: 'Down', shiftUpL: 'Shift up, left', shiftDownL: 'Shift down, left', shiftUpR: 'Shift up, right', shiftDownR: 'Shift down, right',
   powerUpL: 'Power-up, left', powerUpR: 'Power-up, right', onOffL: 'On/off, left', onOffR: 'On/off, right', paddleL: 'Paddle, left', paddleR: 'Paddle, right',
 };
+
+/** How the trainer is steered, best first (`TrainerMode`). */
+const MODE: Record<TrainerMode, string> = { zwift: 'gears and hills in the trainer', ftms: 'gears and hills from the game', wahoo: 'resistance only', readonly: 'power only, no resistance' };
 
 export function BikeCheck() {
   const bike = useBike();
@@ -42,19 +46,19 @@ export function BikeCheck() {
         {bike.trainer.id
           ? (
             <DeviceRow
-              name={bike.trainer.name ?? 'Trainer'} status={bike.trainer.status} detail={bike.trainer.mode}
+              name={bike.trainer.name ?? 'Trainer'} status={bike.trainer.status} detail={bike.trainer.mode && MODE[bike.trainer.mode]} lost={bike.trainer.lost} problem={bike.trainer.problem}
               onReconnect={() => bike.reconnect(bike.trainer.id!)} onRemove={() => bike.remove(bike.trainer.id!)}
             />
           )
-          : <li><button disabled={!bike.supported} onClick={() => bike.add('trainer')}>Connect trainer</button></li>}
+          : <li><button disabled={!bike.supported} onClick={() => bike.add('trainer')}>Connect trainer</button>{bike.problem?.role === 'trainer' && <span className="problem" role="alert">{bike.problem.text}</span>}</li>}
         {bike.controllers.map((c) => (
           <DeviceRow
-            key={c.id} name={c.name} status={c.status} detail={c.battery != null ? `${c.battery}%` : undefined}
+            key={c.id} name={c.name} status={c.status} detail={c.battery != null ? `battery ${c.battery}%` : undefined} lost={c.lost} problem={c.problem}
             onReconnect={() => bike.reconnect(c.id)} onRemove={() => bike.remove(c.id)}
           />
         ))}
         {bike.controllers.length === 0 && (
-          <li><button disabled={!bike.supported} onClick={() => bike.add('controller')}>Connect controllers</button></li>
+          <li><button disabled={!bike.supported} onClick={() => bike.add('controller')}>Connect controllers</button>{bike.problem?.role === 'controller' && <span className="problem" role="alert">{bike.problem.text}</span>}</li>
         )}
       </ul>
 
@@ -88,12 +92,12 @@ function Stat({ label, value }: { label: string; value: string }) {
   return <div className="stat"><strong>{value}</strong><span>{label}</span></div>;
 }
 
-function DeviceRow({ name, status, detail, onReconnect, onRemove }: {
-  name: string; status: string; detail?: string; onReconnect: () => void; onRemove: () => void;
+function DeviceRow({ name, status, detail, lost, problem, onReconnect, onRemove }: {
+  name: string; status: string; detail?: string; lost?: string; problem?: string; onReconnect: () => void; onRemove: () => void;
 }) {
   return (
     <li>
-      <span>{name} · {status}{detail ? ` · ${detail}` : ''}</span>
+      <span>{name} · {status === 'disconnected' ? (lost === 'retrying' ? 'lost, connecting again' : 'not connected') : status}{status === 'connected' && detail ? ` · ${detail}` : ''}{problem && status !== 'connected' && <span className="problem" role="alert">{problem}</span>}</span>
       {status === 'disconnected' && <button onClick={onReconnect}>Reconnect</button>}
       <button className="quiet" onClick={onRemove}>Remove</button>
     </li>

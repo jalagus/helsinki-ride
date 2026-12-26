@@ -2,13 +2,14 @@
 import * as THREE from 'three';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
+import { courtsOf } from './padel';
 import { NOISE_GLSL } from './propKit';
 import type { P2 } from './shapes';
 import type { Terrain } from './terrain';
 
-const LAID = 0.022, DRAWN = 0.012;
-/** Masts that light a field: x, z, height above the ground, by turf outline. */
-export interface Floods { at: P2[]; h: number }
+export const LAID = 0.022, DRAWN = 0.012;
+/** Masts that light a field: places, height above the ground, and strength where they are not those of a football field. */
+export interface Floods { at: P2[]; h: number; power?: number }
 
 /** What of a ring lies within a triangle that turns the same way as `cross` below. */
 export function within(ring: P2[], tri: P2[]): P2[] {
@@ -65,8 +66,8 @@ const geometry = (pos: number[], y: (x: number, z: number) => number) => {
 };
 
 /** Light of the masts on what lies on the field: through the lamp map alone, light this strong would draw a bank of fog. */
-const flooded = ({ at, h }: Floods) => (at.length ? `{ float e = 0.0; ${at.map(([x, z]) => `{ vec3 l = vec3(vec2(${x.toFixed(1)}, ${z.toFixed(1)}) - vMat, ${h.toFixed(1)}); float d = length(l); e += ${h.toFixed(1)} / (d * d * d); }`).join(' ')}
-  vec3 lampC = material.diffuseColor * vec3(1.0, 0.93, 0.82) * e * 150.0 * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC; }\n#include <lights_fragment_end>` : '#include <lights_fragment_end>');
+const flooded = ({ at, h, power = 150 }: Floods) => (at.length ? `{ float e = 0.0; ${at.map(([x, z]) => `{ vec3 l = vec3(vec2(${x.toFixed(1)}, ${z.toFixed(1)}) - vMat, ${h.toFixed(1)}); float d = length(l); e += ${h.toFixed(1)} / (d * d * d); }`).join(' ')}
+  vec3 lampC = material.diffuseColor * vec3(1.0, 0.93, 0.82) * e * ${power.toFixed(1)} * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC; }\n#include <lights_fragment_end>` : '#include <lights_fragment_end>');
 
 function material(colour: string, name: string, paint: string, relief: string, floods: Floods) {
   const m = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.92, envMapIntensity: 0.6 });
@@ -75,7 +76,7 @@ function material(colour: string, name: string, paint: string, relief: string, f
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vMat;\n${NOISE_GLSL}`).replace('#include <color_fragment>', `#include <color_fragment>\n{ vec2 p = vMat; float px = length(fwidth(p)), close = smoothstep(0.02, 0.003, px), mid = smoothstep(0.10, 0.02, px); vec3 c = diffuseColor.rgb; ${paint} diffuseColor.rgb = c; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${relief}`).replace('#include <lights_fragment_end>', flooded(floods));
   };
-  m.customProgramCacheKey = () => `mats ${name} ${floods.at.length}`; return m;
+  m.customProgramCacheKey = () => `mats ${name} ${floods.at.flat().join(' ')}`; return m;
 }
 
 // Pile brushed one way and the other by the machine that tends it, black grains between the blades, and wear in broad patches.
@@ -85,14 +86,20 @@ const TURF = `float wide = cloud(vec3(p * 0.30, 1.0)), big = cloud(vec3(p * 0.04
 const PILE = `{ vec2 q = vMat; float e = 0.004, w = smoothstep(3.0 * e, 0.6 * e, length(fwidth(vMat))); if (w > 0.0) {
   #define PILE_(q) (0.005 * cloud(vec3((q).x * 26.0, (q).y * 38.0, 6.0)) + 0.0022 * cloud(vec3((q).x * 95.0, (q).y * 210.0, 3.0)))
   float h0 = PILE_(q); normal = normalize(normal + mat3(viewMatrix) * vec3(h0 - PILE_(q + vec2(e, 0.0)), 0.0, h0 - PILE_(q + vec2(0.0, e))) / e * w); } }`;
+/** The same pile dyed in a colour of its own and sanded with quartz, as on small courts: no yellowed blades, and paler where the sand lies. */
+const DYED = `float wide = cloud(vec3(p * 0.30, 1.0)), tuft = mix(0.5, cloud(vec3(p.x * 95.0, p.y * 210.0, 3.0)), close), clump = mix(0.5, cloud(vec3(p.x * 26.0, p.y * 38.0, 6.0)), mid), streak = cloud(vec3(p.x * 0.9, p.y * 5.5, 11.0));
+  c *= 0.80 + 0.22 * wide + 0.7 * (tuft - 0.5) + 0.35 * (clump - 0.5) + 0.12 * streak; c = mix(c, vec3(0.62, 0.60, 0.54), 0.10 * smoothstep(0.35, 0.8, streak * 0.5 + wide * 0.5) + 0.20 * close * smoothstep(0.70, 0.85, cloud(vec3(p * 170.0, 7.0))));`;
 // Paint trodden thin, with what is beneath showing through.
 const WORN = 'float worn = cloud(vec3(p * 9.0, 2.0)) * 0.6 + mix(0.5, cloud(vec3(p * 60.0, 5.0)), mid) * 0.4; c *= 0.72 + 0.32 * (1.0 - smoothstep(0.45, 0.85, worn)) + 0.06 * cloud(vec3(p * 0.8, 3.0));';
 
-/** Everything of the kind in the area, or nothing. */
-export function sportsMats(world: Pick<World, 'turf' | 'lines'>, t: Terrain, floods: Floods = { at: [], h: 1 }): Scene | null {
-  const { turf = [], lines = [] } = world; if (!turf.length && !lines.length) return null;
-  const y = (x: number, z: number) => t.ground(x, z), group = new THREE.Group(), boxes = turf.map((r) => ({ r, x0: Math.min(...r.map((p) => p[0])), x1: Math.max(...r.map((p) => p[0])), z0: Math.min(...r.map((p) => p[1])), z1: Math.max(...r.map((p) => p[1])) }));
-  const green = material('#4f7a45', 'turf', TURF, PILE, floods), white = material('#d9dad3', 'line', WORN, '', floods);
+export const turfMaterial = (colour: string, floods: Floods, dyed = false) => material(colour, dyed ? 'dyed' : 'turf', dyed ? DYED : TURF, PILE, floods);
+export const whiteLines = (floods: Floods) => material('#d9dad3', 'line', WORN, '', floods);
+
+/** Everything of the kind in the area, or nothing. Padel courts have their own (`padelDraw.ts`). */
+export function sportsMats(world: Pick<World, 'turf' | 'lines' | 'yards' | 'area'>, t: Terrain, floods: Floods = { at: [], h: 1 }): Scene | null {
+  const { courts } = courtsOf(world), padel = (r: P2[]) => { const x = r.reduce((s, p) => s + p[0], 0) / r.length, z = r.reduce((s, p) => s + p[1], 0) / r.length; return r.length === 4 && courts.some((c) => Math.hypot(c.x - x, c.z - z) < 5); }, turf = (world.turf ?? []).filter((r) => !padel(r)), { lines = [] } = world; if (!turf.length && !lines.length) return null;
+  const y = (x: number, z: number) => t.street(x, z), group = new THREE.Group(), boxes = turf.map((r) => ({ r, x0: Math.min(...r.map((p) => p[0])), x1: Math.max(...r.map((p) => p[0])), z0: Math.min(...r.map((p) => p[1])), z1: Math.max(...r.map((p) => p[1])) }));
+  const green = turfMaterial('#4f7a45', floods), white = whiteLines(floods);
   for (const ring of turf) group.add(new THREE.Mesh(geometry(matOver(ring, y), y), green));
   const on = ([x, z]: P2) => boxes.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && inside(b.r, x, z));
   const drawn = lines.flatMap((l) => { const up = DRAWN + (on(l[l.length >> 1]) || on(l[0]) ? LAID : 0); return ribbon(l, up > DRAWN ? 0.11 : 0.06, (x, z) => y(x, z) + up); });

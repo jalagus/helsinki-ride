@@ -1,10 +1,11 @@
 // Full-screen menus over the 3D scene.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { JERSEYS, type Settings } from '../game/settings';
-import { AREAS, startIn } from '../areas';
+import { type AreaId, areaBy, AREAS, startIn } from '../areas';
 import { BikeCheck } from './BikeCheck';
+import { CREDITS, LICENCES } from './credits';
 import { clock } from './Hud';
 import { useMenuNav } from './useMenuNav';
 import { Wordmark } from './Wordmark';
@@ -38,15 +39,15 @@ const MODES = [
 ] as const;
 const TIMES: [Settings['daylight'], string][] = [['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night'], ['cycle', 'Day to night']];
 
-type Sub = 'settings' | 'bike' | 'controls' | 'map';
+type Sub = 'settings' | 'bike' | 'controls' | 'map' | 'credits';
 
-/** `last` is the screen just come back from, whose button is chosen again. */
-export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
-  const nav = useMenuNav(), here = game.area, chosen = startIn(here, s.start), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
+/** `last` is the screen just come back from, whose button is chosen again. `shown` is the area whose starts are listed: the loaded one until another is chosen. */
+export function MainMenu({ game, last, shown, onShow, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; shown: AreaId; onShow: (a: AreaId) => void; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
+  const nav = useMenuNav(), here = game.area, stands = startIn(here, s.start), [other, setOther] = useState(''), chosen = shown === here.id ? stands : startIn(areaBy(shown), other), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
   // The view follows the place that is pointed at, once the pointer rests on it.
-  useEffect(() => { game.preview(chosen.id); }, [game, chosen.id]);
+  useEffect(() => { game.preview(stands.id); }, [game, stands.id]);
   useEffect(() => () => clearTimeout(wait.current), []);
-  const point = (id: string) => { clearTimeout(wait.current); wait.current = window.setTimeout(() => update({ start: id }), 220); };
+  const point = (id: string) => { clearTimeout(wait.current); wait.current = window.setTimeout(() => (shown === here.id ? update({ start: id }) : setOther(id)), 220); };
   return (
     <div className="menu" ref={nav}>
       <div className="menu-top">
@@ -70,20 +71,40 @@ export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { 
             {TIMES.map(([id, name]) => <button key={id} aria-pressed={id === s.daylight} onClick={() => update({ daylight: id })}>{name}</button>)}
           </div>
         </div>
-        {/* A start in another area cannot be shown before its map is loaded: choosing it does that and rides from there. */}
-        {AREAS.map((a) => (
-          <div key={a.id} role="group" aria-label={`Start from ${a.name}`} onMouseLeave={() => clearTimeout(wait.current)}>
-            <h2 className="area">{a.name}</h2>
-            <div className="places">
-              {a.starts.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => (a === here ? point(q.id) : clearTimeout(wait.current))} onFocus={() => (a === here ? point(q.id) : clearTimeout(wait.current))} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
-            </div>
+        {/* A start in another area cannot be shown before its map is loaded: riding from it does that. One area's starts are seen at a time; all are laid out in the same place, so that nothing moves. */}
+        <div>
+          <div className="pick areas" role="group" aria-label="Area">
+            {AREAS.map((a) => <button key={a.id} aria-pressed={a.id === shown} onClick={() => { clearTimeout(wait.current); onShow(a.id); }}>{a.name}</button>)}
           </div>
-        ))}
-        <p className="credit">
-          Map data: City of Helsinki, HSY and Luke (CC BY 4.0) and © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL)
-        </p>
+          <div className="starts">
+            {AREAS.map((a) => (
+              <div key={a.id} className={a.id === shown ? 'places on' : 'places'} role="group" aria-label={`Start from ${a.name}`} aria-hidden={a.id !== shown} onMouseLeave={() => clearTimeout(wait.current)}>
+                {a.starts.map((q) => <button key={q.id} aria-current={a.id === shown && q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
+              </div>
+            ))}
+          </div>
+        </div>
+        <CreditLine><button data-first={last === 'credits' || undefined} onClick={() => onOpen('credits')}>Credits and licences</button></CreditLine>
       </div>
     </div>
+  );
+}
+
+/** The credits in one line: names only, as the licences allow where all the rest is one tap away. */
+export function CreditLine({ children }: { children?: ReactNode }) {
+  const names = CREDITS.filter((c) => c.licence === 'CC BY 4.0').map((c) => c.name), osm = CREDITS.find((c) => c.licence === 'ODbL')!;
+  return <p className="credit">Map data: {names.slice(0, -1).join(', ')} and {names.at(-1)} (CC BY 4.0), © <a href={osm.link} target="_blank" rel="noreferrer">{osm.name}</a> (ODbL). {children}</p>;
+}
+
+export function CreditsScreen({ onBack }: { onBack: () => void }) {
+  return (
+    <Panel title="Credits and licences" wide onBack={onBack}>
+      <p>The maps are made from open data. It has been simplified, corrected and turned into a 3D world for this game; those who made the data have not approved the result.</p>
+      <ul className="credits">
+        {CREDITS.map((c) => <li key={c.name}><strong><a href={c.link} target="_blank" rel="noreferrer">{c.licence === 'ODbL' && '© '}{c.name}</a></strong> <a className="dim" href={LICENCES[c.licence]} target="_blank" rel="noreferrer">{c.licence}</a><p>{c.what}</p></li>)}
+      </ul>
+      <p className="dim">Materials of older facades in Lauttasaari are from the building survey of the Helsinki City Museum (2001–2002). Works of art are impressions of the originals, not copies.</p>
+    </Panel>
   );
 }
 
@@ -143,6 +164,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
       <Choice label="Camera" value={s.camera} onChange={(camera) => update({ camera })} options={[['behind', 'Behind'], ['far', 'Far'], ['saddle', 'Saddle'], ['side', 'Side']]} />
       <Choice label="Time of day" value={s.daylight} onChange={(daylight) => update({ daylight })} options={[['cycle', 'Day to night'], ['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night']]} />
       <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
+      <Choice label="Northern lights, when it is dark" value={s.aurora ? 'on' : 'off'} onChange={(v) => update({ aurora: v === 'on' })} options={[['off', 'Off'], ['on', 'On']]} />
       <Choice label="Traffic, people and birds" value={s.life ? 'on' : 'off'} onChange={(v) => update({ life: v === 'on' })} options={[['on', 'On'], ['off', 'Off']]} />
       <label className="slider">Sound <output>{s.sound ? `${Math.round(s.sound * 100)}%` : 'Off'}</output>
         <input type="range" min={0} max={100} step={5} value={Math.round(s.sound * 100)} onChange={(e) => update({ sound: Number(e.target.value) / 100 })} />
@@ -152,7 +174,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
         <div className="choice">{JERSEYS.map((c, i) => <button key={c} className="swatch" style={{ background: c }} aria-label={`Jersey colour ${i + 1}`} aria-pressed={c === s.jersey} onClick={() => update({ jersey: c })} />)}</div>
       </fieldset>
       <label className="slider">Rider weight <output>{s.riderKg} kg</output>
-        <input type="range" min={40} max={130} value={s.riderKg} onChange={(e) => update({ riderKg: Number(e.target.value) })} />
+        <input type="range" min={30} max={200} value={s.riderKg} onChange={(e) => update({ riderKg: Number(e.target.value) })} />
       </label>
       <label className="slider">Hill feel on the trainer <output>{Math.round(s.gradeFeel * 100)}%</output>
         <input type="range" min={0} max={100} step={10} value={Math.round(s.gradeFeel * 100)} onChange={(e) => update({ gradeFeel: Number(e.target.value) / 100 })} />
@@ -164,9 +186,9 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
 
 const CONTROLS: [string, string, string][] = [
   ['Pedal', 'W or ↑', 'Pedal'], ['Sprint', 'Shift', 'Pedal harder'], ['Keep pedalling', 'Q', ''], ['Brake, or back up from a standstill', 'S or ↓', 'Down'],
-  ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Free ride or follow roads', 'F', 'Y'], ['Back to the nearest road', 'R', ''], ['Change camera', 'C', 'Up'], ['Helmet lamp on or off', 'L', 'Z'], ['Look around', 'Drag with the mouse', ''],
+  ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Free ride or follow roads', 'F', 'Y'], ['Back to the nearest road', 'R', 'In the pause menu'], ['Change camera', 'C', 'Up'], ['Helmet lamp on or off', 'L', 'Z'], ['Look around', 'Drag with the mouse', ''],
   ['Get off and on the bike', 'E', 'Power-up button'], ['On foot: walk', 'W A S D', 'Up, Down'], ['On foot: look around', 'Mouse or arrows', 'Left, Right, Y, B'], ['On foot: run', 'Shift', ''],
-  ['Map', 'M', ''], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
+  ['Map', 'M', 'In the pause menu'], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
 ];
 export function ControlsScreen({ onBack }: { onBack: () => void }) {
   return (

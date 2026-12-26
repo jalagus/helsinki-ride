@@ -82,15 +82,15 @@ const shortHead = (f: number) => (x: number, y: number, z: number, high: number)
   return d;
 };
 
-/** What makes a face someone's own, in millimetres: breadth of the jaw, length and jut of the chin, length and breadth of the nose, fullness of cheeks, brow and lips. */
-export type Features = Partial<Record<'jaw' | 'chin' | 'jut' | 'nose' | 'wings' | 'cheek' | 'brow' | 'lips', number>>;
+/** What makes a face someone's own, in millimetres: breadth of the jaw, length and jut of the chin, length and breadth of the nose, fullness of cheeks, brow and lips, length of the whole face below the eyes, breadth of the cheekbones, bridge of the nose, and what hangs along the jaw. */
+export type Features = Partial<Record<'jaw' | 'chin' | 'jut' | 'nose' | 'wings' | 'cheek' | 'brow' | 'lips' | 'long' | 'bones' | 'hook' | 'jowl', number>>;
 /** How far a point of the usual face moves for these features; eyes, ears and skull stay where they are. */
 export function feature(t: Features, x: number, high: number, z: number): THREE.Vector3 {
   const y = drawn(high);
   const X = Math.abs(x), way = x < 0 ? -1 : 1, near = (a: number, b: number, c: number, r: number) => Math.exp(-((X - a) ** 2 + (y - b) ** 2 + (z - c) ** 2) / (r * r)), mm = (v?: number) => (v ?? 0) * 0.001;
   const nose = Math.exp(-((X / 0.017) ** 2)) * S(1.606, 1.564, y) * S(1.540, 1.556, y) * S(0.302, 0.319, z), cheek = mm(t.cheek) * near(0.044, 1.552, 0.283, 0.021), low = S(1.546, 1.506, y) * S(0.235, 0.290, z);
-  return new THREE.Vector3(way * (mm(t.jaw) * Math.exp(-(((y - 1.525) / 0.026) ** 2)) * S(0.018, 0.048, X) * S(0.212, 0.240, z) + mm(t.wings) * nose * S(0, 0.010, X) + 0.7 * cheek),
-    -mm(t.chin) * low - 0.45 * mm(t.nose) * nose, mm(t.nose) * nose + 0.7 * cheek + mm(t.jut) * near(0, 1.503, 0.312, 0.018) + mm(t.brow) * Math.exp(-(((y - 1.608) / 0.010) ** 2) - ((X - 0.022) / 0.024) ** 2) * S(0.285, 0.300, z) + mm(t.lips) * near(0, 1.530, 0.318, 0.013));
+  return new THREE.Vector3(way * (mm(t.jaw) * Math.exp(-(((y - 1.525) / 0.026) ** 2)) * S(0.018, 0.048, X) * S(0.212, 0.240, z) + mm(t.wings) * nose * S(0, 0.010, X) + 0.7 * cheek + mm(t.bones) * near(0.056, 1.568, 0.272, 0.024) + mm(t.jowl) * near(0.038, 1.516, 0.272, 0.020)),
+    -mm(t.chin) * low - 0.45 * mm(t.nose) * nose - mm(t.long) * S(1.585, 1.500, y) * S(0.215, 0.262, z) - 0.6 * mm(t.jowl) * near(0.038, 1.516, 0.272, 0.020), mm(t.nose) * nose + mm(t.hook) * Math.exp(-((X / 0.011) ** 2) - ((y - 1.586) / 0.009) ** 2) * S(0.300, 0.312, z) + 0.7 * cheek + 0.5 * mm(t.bones) * near(0.056, 1.568, 0.272, 0.024) + mm(t.jut) * near(0, 1.503, 0.312, 0.018) + mm(t.brow) * Math.exp(-(((y - 1.608) / 0.010) ** 2) - ((X - 0.022) / 0.024) ** 2) * S(0.285, 0.300, z) + mm(t.lips) * near(0, 1.530, 0.318, 0.013));
 }
 
 /** Height of the hairline for a direction seen from above the crown, 0 ahead to PI behind: forehead, temples, sideburns, over the ears and down to the nape. */
@@ -110,7 +110,7 @@ export const hairField = (style: Style, capped = false): Field => (x, y, z) => {
   const g = Math.atan2(x, z - 0.165), out = Math.sqrt(x * x + (z - 0.165) ** 2) + Math.max(0, 1.68 - y), lock = ridge(noise(g * 5 + 20, out * 26, 3)) * 0.65 + ridge(noise(g * 13 + 50, out * 40, 9)) * 0.35;
   let line = hairline(a) - y + 0.010 * (noise(g * 14 + 9, 5, y * 40) - 0.5), d: number; const full = S(-0.002, 0.040 + 0.030 * S(0.9, 1.2, a), -line), short = style === 'crop' || style === 'swept' || style === 'curls' || style === 'fringe';
   if (style === 'crop') d = s + 0.0012 - (0.0034 + 0.0110 * top + 0.0045 * lock * top) * full;
-  else if (style === 'fringe') { line = Math.max(line, y - 1.648 + 0.02 * Math.cos(a), (1.05 - a) * 0.05); d = s + 0.0012 - (0.0050 + 0.002 * lock) * S(-0.002, 0.014, -line); }
+  else if (style === 'fringe') { line = Math.max(line, y - 1.652 + 0.02 * Math.cos(a) + 0.018 * (noise(g * 8, 1, 1) - 0.5) + 0.006 * lock, (1.05 - a) * 0.05 + 0.016 * (noise(y * 60, 3, 3) - 0.5)); d = s + 0.0012 - (0.0058 + 0.003 * lock) * S(-0.004, 0.036, -line); } // thins out upwards, without an edge
   else if (style === 'swept') {
     // Combed over from a parting on the left, higher in front.
     const comb = ridge(noise(z * 46 + x * 14 + 30, x * 9 + y * 5, 1)), part = Math.exp(-(((x - 0.034) / 0.006) ** 2)) * S(1.67, 1.69, y);
@@ -193,7 +193,7 @@ export const NOISE_GLSL = `
 export const FACE_GLSL = `
   float hairline(float a) { return 1.664 - 0.026 * smoothstep(0.30, 0.85, a) - 0.055 * smoothstep(0.80, 1.03, a) + 0.022 * smoothstep(1.08, 1.22, a) - 0.034 * smoothstep(1.62, 1.85, a) - 0.050 * smoothstep(1.85, 2.5, a); }
   vec3 paintSkin(vec3 c, vec3 q, float near, out float bump) {
-    float blot = n3(q * 38.0) * 0.6 + n3(q * 95.0) * 0.4, pore = n3(q * 900.0);
+    float blot = 0.5 + 0.55 * (n3(q * 38.0) * 0.6 + n3(q * 95.0) * 0.4 - 0.5), pore = n3(q * 900.0);
     bump = 0.00006 * pore + 0.00010 * n3(q * 330.0);
     return c * mix(vec3(1.09, 0.95, 0.91), vec3(0.93, 1.02, 1.06), blot) * (0.93 + 0.07 * blot + 0.10 * pore * near) * (1.0 - 0.10 * near * smoothstep(0.80, 0.95, n3(q * 190.0)));
   }
@@ -201,8 +201,8 @@ export const FACE_GLSL = `
     float high = f.y; { float t = ${FROM} - f.y; if (t > 0.0) f.y += ${(1 - 1 / LONGER).toFixed(4)} * (t - 0.006 * (1.0 - exp(-t / 0.006))); }
     float X = abs(f.x), front = smoothstep(0.255, 0.275, f.z);
     // Blood shows at the nose, the cheeks, the ears and round the eyes.
-    float warm = smoothstep(0.024, 0.0, length(f - vec3(0.0, 1.560, 0.334))) * 0.55 + smoothstep(0.034, 0.0, length(vec3(X, f.yz) - vec3(0.042, 1.560, 0.292))) * (0.42 + 0.2 * soft) + smoothstep(0.071, 0.080, X) * 0.55 + 0.2 * smoothstep(0.02, 0.0, length(f - vec3(0.0, 1.502, 0.318)));
-    c *= mix(vec3(1.0), vec3(1.07, 0.80, 0.75), clamp(warm, 0.0, 1.0));
+    float warm = smoothstep(0.024, 0.0, length(f - vec3(0.0, 1.560, 0.334))) * 0.55 + smoothstep(0.046, 0.0, length((vec3(X, f.yz) - vec3(0.040, 1.554, 0.296)) * vec3(1.0, 1.25, 1.0))) * (0.20 + 0.16 * soft) + smoothstep(0.071, 0.080, X) * 0.55 + 0.2 * smoothstep(0.02, 0.0, length(f - vec3(0.0, 1.502, 0.318)));
+    c *= mix(vec3(1.0), vec3(1.06, 0.86, 0.82), clamp(warm, 0.0, 1.0));
     float u = X - 0.0315, v = high - 1.5885, w_ = max(0.0, 1.0 - u * u / 0.000216), open = 0.0044 * pow(w_, 0.8) * (1.0 - 9.0 * u), shut = 0.0049 * w_ * (1.0 + 9.0 * u), eye = front * smoothstep(0.024, 0.012, abs(u));
     c *= 1.0 - eye * 0.13 * smoothstep(0.016, 0.004, abs(v)) * (1.0 - 0.4 * soft + 0.8 * age);
     // Lashes along the upper lid, a crease above it, a soft shade along the lower one.

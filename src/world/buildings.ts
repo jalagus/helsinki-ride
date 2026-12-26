@@ -1,6 +1,7 @@
 // Buildings from real outlines and floor counts. Facades (windows, bricks,
 // panels, boards) are computed in the shader, in metres, so they stay sharp.
 import { drawSteps } from './steps';
+import { cabins, privy, toiletIn, type Toilet } from './toilets';
 import * as THREE from 'three';
 import { isGate } from './barriers';
 import type { Building, World } from './data';
@@ -11,10 +12,15 @@ import { underpass } from './underpass';
 import { doorway, reveal, stairWindow, type Way } from './doors';
 import { gates } from './gates';
 import { isVilla, villa } from './north/villa';
+import { resized } from './pile';
+import { ceilingOf, lining, openings } from './passages';
 import { STYLE, TEXTURE } from './styles';
 import { SOLID } from './surfaces';
 import { inRing, type Terrain } from './terrain';
 
+
+/** Texture of brick painted over: one colour, only its joints show. */
+export const PAINTED = 9;
 
 export const PALETTE = {
   plaster: ['#e6dcc4', '#eadfb8', '#dfd3bd', '#e9e6dc', '#d9c9a5', '#dccdc0', '#cfd2c8', '#e3cda8', '#d8d5cd'],
@@ -33,32 +39,50 @@ const hash = (x: number, z: number, k = 0) => {
 };
 const pick = <T,>(list: T[], r: number) => list[Math.min(list.length - 1, Math.floor(r * list.length))];
 
+/** Lists of plain numbers take several times the room, and each time one grows its old copy lies about: with a whole town in them that is over a gigabyte. */
 export class Mesher {
-  pos: number[] = []; nor: number[] = []; col: number[] = []; wall: number[] = []; style: number[] = [];
+  private count = 0; private room = 0;
+  private p = new Float32Array(0); private n = new Float32Array(0); private c = new Uint8Array(0); private w = new Float32Array(0); private s = new Float64Array(0);
+  /** What there is so far. A view: read it again after adding more. */
+  get pos() { return this.p.subarray(0, this.count * 3); }
+  get nor() { return this.n.subarray(0, this.count * 3); }
+  get col() { return this.c.subarray(0, this.count * 3); }
+  get wall() { return this.w.subarray(0, this.count * 4); }
+  get style() { return this.s.subarray(0, this.count * 3); }
+  /** Room for this many corners; for none, everything is given back. */
+  private size(room: number) {
+    const to = (a: { buffer: ArrayBufferLike; BYTES_PER_ELEMENT: number }, per: number) => resized(a.buffer as ArrayBuffer, room * per * a.BYTES_PER_ELEMENT); this.room = room; if (room < this.count) this.count = room;
+    this.p = new Float32Array(to(this.p, 3)); this.n = new Float32Array(to(this.n, 3)); this.c = new Uint8Array(to(this.c, 3)); this.w = new Float32Array(to(this.w, 4)); this.s = new Float64Array(to(this.s, 3));
+  }
+  free() { this.size(0); }
   /** Where small parts go that are only drawn near by. */
   fine?: Mesher;
   /** `wall`: metres along, metres up, window bay width (0 = none), floor height. `style`: kind, texture, seed. */
   vertex(p: number[], n: number[], c: THREE.Color, w: number[], s: number[]) {
-    this.pos.push(...p); this.nor.push(...n); this.col.push(c.r * 255, c.g * 255, c.b * 255); this.wall.push(...w); this.style.push(...s);
+    if (this.count === this.room) this.size(Math.max(96, Math.ceil(this.room * 1.5)));
+    const i = this.count++, a = i * 3, b = i * 4;
+    this.c[a] = c.r * 255; this.c[a + 1] = c.g * 255; this.c[a + 2] = c.b * 255;
+    for (let k = 0; k < 3; k++) { this.p[a + k] = p[k]; this.n[a + k] = n[k]; this.s[a + k] = s[k]; }
+    for (let k = 0; k < 4; k++) this.w[b + k] = w[k];
   }
   quad(p: number[][], n: number[], c: THREE.Color, w: number[][], s: number[]) {
     for (const k of [0, 1, 2, 0, 2, 3]) this.vertex(p[k], n, c, w[k], s);
   }
-  /** A flat quad with its normal computed, facing up or away as wound. Without `wall`, upright faces are measured along and up, others on the map. */
+  /** A flat quad with its normal computed, facing up or away as wound. Without `wall` (along, up, and for panes bay and storey), upright faces are measured along and up, others on the map. */
   face(p: number[][], c: THREE.Color, s: number[], up = true, wall?: number[][]) {
     const a = new THREE.Vector3(...(p[0] as [number, number, number])), b = new THREE.Vector3(...(p[1] as [number, number, number])), d = new THREE.Vector3(...(p[p.length - 1] as [number, number, number]));
     const n = b.sub(a).cross(d.sub(a)).normalize();
     if (up && n.y < 0) { n.negate(); p = [...p].reverse(); if (wall) wall = [...wall].reverse(); }
     const l = Math.hypot(n.x, n.z);
-    for (let k = 1; k < p.length - 1; k++) for (const i of [0, k, k + 1]) this.vertex(p[i], [n.x, n.y, n.z], c, wall ? [...wall[i], 0, 3] : l > 0.7 ? [(p[i][0] * n.z - p[i][2] * n.x) / l, p[i][1] + 20, 0, 3] : [p[i][0], p[i][2] + 4000, 0, 3], s);
+    for (let k = 1; k < p.length - 1; k++) for (const i of [0, k, k + 1]) this.vertex(p[i], [n.x, n.y, n.z], c, wall ? [...wall[i], 0, 3].slice(0, 4) : l > 0.7 ? [(p[i][0] * n.z - p[i][2] * n.x) / l, p[i][1] + 20, 0, 3] : [p[i][0], p[i][2] + 4000, 0, 3], s);
   }
   geometry() {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Uint8BufferAttribute(this.col, 3, true));
-    g.setAttribute('aWall', new THREE.Float32BufferAttribute(this.wall, 4));
-    g.setAttribute('aStyle', new THREE.Float32BufferAttribute(this.style, 3));
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nor.slice(), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(), 3, true));
+    g.setAttribute('aWall', new THREE.BufferAttribute(this.wall.slice(), 4));
+    g.setAttribute('aStyle', new THREE.BufferAttribute(Float32Array.from(this.style), 3));
     return g;
   }
 }
@@ -129,7 +153,7 @@ function waysIn(walls: Wall[], b: Building, terrain: Terrain, floor: number, top
   const tried = walls.filter((w) => w.len > (flats && !easy ? 9 : 2)).sort((p, q) => q.len * (1.2 + q.dx * 0.4) - p.len * (1.2 + p.dx * 0.4));
   const outside = (w: Wall, k: number) => {
     const at = (o: number): [number, number] => { const u = (k + 0.5) * w.bay; return [w.ax + w.dx * u + w.dz * o, w.az + w.dz * u - w.dx * o]; }, [near, far] = [at(0.6), at(1.8)];
-    if ((terrain.surface(...near) | terrain.surface(...far)) & SOLID) return null;
+    if ((terrain.surface(...near) | terrain.surface(...far)) & SOLID || openings(b.t, w).some(([u0, u1]) => k * w.bay < u1 + 0.3 && (k + 1) * w.bay > u0 - 0.3)) return null;
     const g = terrain.ground(...near); if (!(Math.abs(terrain.ground(...far) - g) < (easy ? 1.3 : 0.6) && g < (easy || flats ? top - 2.8 : floor + 0.45) && g > floor - (easy ? 4 : 2.2))) return null;
     // Nor may a wall of a neighbour stand in the way.
     const u = (k + 0.5) * w.bay; for (const e of [-0.8, 0, 0.8]) for (const o of [0.12, 0.4, 0.8, 1.2]) if (town?.filled(w.ax + w.dx * (u + e) + w.dz * o, w.az + w.dz * (u + e) - w.dx * o, g + 0.1, g + 2.5, b)) return null;
@@ -146,13 +170,13 @@ function waysIn(walls: Wall[], b: Building, terrain: Terrain, floor: number, top
 }
 
 /** `doors` is left out for landmarks: they have their own, and what only ordinary houses need stays away from them. */
-export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = false, town?: Town) {
+export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = false, town?: Town, closed = false) {
   const ring = area(b.p) > 0 ? b.p : [...b.p].reverse(); // clockwise on the map: outside is to the right
   // Parts of one building share their height, storeys and looks.
   const own = doors ? town?.of(b) : undefined, first = own && own.parts.length > 1 ? own.parts[0].b.p : ring;
   const [sx, sz] = first[0];
   const r = (k: number) => hash(sx, sz, k);
-  const ground = ring.map(([x, z]) => terrain.ground(x, z));
+  const at_ = (x: number, z: number) => terrain.ground(x, z), ground = ring.map(([x, z]) => at_(x, z));
   const low = Math.min(...ground);
   const base = own?.base ?? (low + ground.reduce((s, v) => s + v, 0) / ground.length) / 2;
   const top = base + b.h, foot = b.lo ? base + b.lo : low - 1.5;
@@ -190,7 +214,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
     return { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, bay: len / Math.max(1, Math.round(len / (b.u === 'work' ? 2.9 : 3.3))), ways: new Map(), out: new Set() };
   }).filter((w) => w.len >= 0.05));
   const walls = all[0];
-  if (doors && !b.lo && b.h > 2.1) {
+  if (doors && !closed && !b.lo && b.h > 2.1) {
     waysIn(walls, b, terrain, zero, top, flats, town);
     if (b.u !== 'shed' && (!own || own.parts[0] === own) && !walls.some((w) => w.ways.size)) waysIn(walls, b, terrain, zero, top, flats, town, true);
   }
@@ -204,6 +228,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
     const from = (w: Wall, k: number) => {
       let least = 1; if (!doors) return least;
       const mid = (k + 0.5) * w.bay, half = (w.bay * wide) / 2;
+      for (const [u0, u1, t] of openings(b.t, w)) if (mid - half < u1 && mid + half > u0) least = Math.max(least, Math.ceil((ceilingOf(t, b.t!, at_, top) + 0.4 - zero) / floor));
       for (const u of [mid - half, mid, mid + half]) for (const o of [0.15, out_ / 2, out_]) {
         const x = w.ax + w.dx * u + w.dz * o, z = w.az + w.dz * u - w.dx * o; if (inRing(x, z, ring)) return Infinity;
         const g = terrain.ground(x, z); for (let f = rows - 1; f >= least; f--) { const y = zero + f * floor - 0.12; if (g > y - 1.2 || town?.filled(x, z, y - 0.2, y + 2.3, b)) { least = f + 1; break; } }
@@ -228,8 +253,18 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   for (const q of all) for (const { ax, az, dx, dz, len, bay, ways, out: hung } of q) {
     const panes = floor && len > 2.4 ? (style === STYLE.glazed ? bay / 2 : bay) : 0;
     const out = (u: number, o: number, y: number) => [ax + dx * u + dz * o, y, az + dz * u - dx * o], trim = [STYLE.metal, 0, seed];
-    const piece = (u0: number, u1: number, y0: number, y1: number, part = 0, kind_ = style, up = 0, tall = floor || 3) => m.quad([out(u0, 0, y0), out(u0, 0, y1), out(u1, 0, y1), out(u1, 0, y0)], [dz, 0, -dx], colour,
+    const lay = (u0: number, u1: number, y0: number, y1: number, part = 0, kind_ = style, up = 0, tall = floor || 3) => m.quad([out(u0, 0, y0), out(u0, 0, y1), out(u1, 0, y1), out(u1, 0, y0)], [dz, 0, -dx], colour,
       [[u0, y0], [u0, y1], [u1, y1], [u1, y0]].map(([u, y]) => [u, y - zero + up, panes, tall]), [kind_, texture + 64 * (kind_ === STYLE.plain ? 2 : part), seed]);
+    // Round a way through the house the wall is bare, from one window bay to the next and up to the storey above it.
+    const cuts_ = openings(b.t, { ax, az, dx, dz, len }).map(([h0, h1, t]) => { const y = ceilingOf(t, b.t!, at_, top); return { h0, h1, y, b0: Math.max(0, Math.floor((h0 - 0.15) / bay) * bay), b1: Math.min(len, Math.ceil((h1 + 0.15) / bay) * bay), over: floor ? Math.min(top, zero + Math.ceil((y + 0.15 - zero) / floor) * floor) : top }; });
+    const piece = (u0: number, u1: number, y0: number, y1: number, part = 0, kind_ = style, up = 0, tall = floor || 3, left = cuts_) => {
+      if (u1 - u0 < 1e-3 || y1 - y0 < 1e-3) return;
+      const [c, ...rest] = left; if (!c) { lay(u0, u1, y0, y1, part, kind_, up, tall); return; }
+      if (u1 <= c.b0 || u0 >= c.b1 || y0 >= c.over) { piece(u0, u1, y0, y1, part, kind_, up, tall, rest); return; }
+      const p0 = Math.max(u0, c.b0), p1 = Math.min(u1, c.b1), y = Math.min(y1, c.over);
+      piece(u0, p0, y0, y1, part, kind_, up, tall, rest); piece(p1, u1, y0, y1, part, kind_, up, tall, rest); piece(p0, p1, y, y1, part, kind_, up, tall, rest);
+      piece(p0, Math.min(p1, c.h0), y0, y, 0, STYLE.plain, 0, tall, rest); piece(Math.max(p0, c.h1), p1, y0, y, 0, STYLE.plain, 0, tall, rest); piece(Math.max(p0, c.h0), Math.min(p1, c.h1), Math.max(y0, c.y), y, 0, STYLE.plain, 0, tall, rest);
+    };
     // Storeys without windows are left bare below; ground floors half in a slope get the small windows of the storeys above. In halls only a band of each storey is glass.
     const hall = doors && style === STYLE.work && floor > 4.6 ? 4.25 : 0;
     const storeys = (u0: number, u1: number, y0: number, y1: number, part = 0, bare = 0, high = false) => {
@@ -252,7 +287,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
       return n * 2 + (b.u === 'work' && style !== STYLE.glazed && n === 0 && g > zero + 0.35 ? 1 : 0);
     };
     // The wall in pieces: plain bays, those behind balconies, and those with a way in, which have real openings.
-    const gaps: [number, number][] = [], part = (k: number) => (ways.has(k) ? 2 + k : hung.has(k) ? 1 : 0), bays = Math.round(len / bay), under = Array.from({ length: bays }, (_, k) => buried(k));
+    const gaps: [number, number][] = cuts_.map((c) => [c.h0, c.h1]), part = (k: number) => (ways.has(k) ? 2 + k : hung.has(k) ? 1 : 0), bays = Math.round(len / bay), under = Array.from({ length: bays }, (_, k) => buried(k));
     for (let k = 0, from = 0; k < bays; k++) {
       const u0 = k * bay, u1 = u0 + bay;
       if (!ways.has(k)) { if (k === bays - 1 || part(k + 1) !== part(k) || under[k + 1] !== under[k]) { storeys(from * bay, u1, foot, top, part(k), under[k] >> 1, (under[k] & 1) === 1); from = k + 1; } continue; }
@@ -304,11 +339,13 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
     }
   }
 
+  if (doors && b.t) lining(m, b, rings, at_, top, colour, texture, seed);
   if (b.r === 'flat') {
     const roof = new THREE.Color(b.k?.[0] === 'copper' || b.k?.[0] === 'felt' ? b.k[1]! : pick(ROOFS.flat, r(4)));
     const contour = ring.map(([x, z]) => new THREE.Vector2(x, z)), holes = rings.slice(1).map((q) => q.map(([x, z]) => new THREE.Vector2(x, z)));
     const rim = [contour, ...holes].flat();
     for (const t of THREE.ShapeUtils.triangulateShape(contour, holes)) {
+      if (Math.abs(area(t.map((i) => [rim[i].x, rim[i].y] as [number, number]))) < 1e-4) continue;  // three points in a row
       m.face(t.map((i) => [rim[i].x, top - 0.02, rim[i].y]), roof, [STYLE.roof, 0, seed]);
       if (b.lo) m.face(t.map((i) => [rim[i].x, foot, rim[i].y]).reverse(), colour, [STYLE.plain, 0, seed], false);
     }
@@ -331,7 +368,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   const pitch = b.u === 'home' ? 0.34 : b.u === 'shed' ? 0.3 : 0.62;
   const over = b.u === 'shed' ? 0.2 : 0.45;
   const hw = q.w + over, hl = q.l + over;
-  const rise = hw * pitch, eave = top - over * pitch;
+  const rise = b.o ? over * pitch + Math.max(...b.o.t.flat().map((v) => v[2])) : hw * pitch, eave = top - over * pitch;
   const cover = b.k?.[0] ?? (b.u === 'shed' || b.u === 'cabin' ? 'felt' : r(9) < 0.45 ? 'sheet' : 'tile'), roof = new THREE.Color(b.k?.[1] ?? pick(cover === 'tile' ? ROOFS.tile : ['#54585a', '#6a4a40', '#3f4346'], r(4)));
   const at = (s: number, t: number, y: number) => [q.cx + q.ux * s - q.uz * t, y, q.cz + q.uz * s + q.ux * t];
   const ridge = b.r === 'hipped' ? Math.max(0.2, hl - hw) : hl;
@@ -339,7 +376,8 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   const slope = Math.hypot(hw, rise);
   const inset = ([x, z]: [number, number]) => Math.min(b.r === 'hipped' ? q.l - Math.abs((x - q.cx) * q.ux + (z - q.cz) * q.uz) : 1, q.w - Math.abs(-(x - q.cx) * q.uz + (z - q.cz) * q.ux));
   const cut = doors && (b.e != null || ring.some((v) => inset(v) > 0.05));
-  if (cut) cutRoof(m, b, ring, q, over, pitch, top, zero, roof, s, colour, texture, seed);
+  if (b.o) wingRoof(m, b, rings, top, zero, roof, s, colour, texture, seed);
+  else if (cut) cutRoof(m, b, ring, q, over, pitch, top, zero, roof, s, colour, texture, seed);
   else for (const t of [-1, 1]) {
     m.face([at(-hl, t * hw, eave), at(hl, t * hw, eave), at(ridge, 0, eave + rise), at(-ridge, 0, eave + rise)], roof, s, true, [[-hl, 0], [hl, 0], [ridge, slope], [-ridge, slope]]);
     // Gutter board and the underside of the eaves.
@@ -356,7 +394,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
     const zinc = new THREE.Color('#7c8183'), gx = q.cx - q.uz * t * (hw + 0.07), gz = q.cz + q.ux * t * (hw + 0.07); box(m.fine ?? m, gx, gz, q.ux, q.uz, hl, 0.065, eave - 0.10, eave - 0.005, zinc, seed, STYLE.metal);
     if (b.f >= 2 && hl > 4) for (const h of [0.10, 0.19]) { const d = hw - 0.75, l = Math.min(hl, ridge + 0.75) - 0.15, y = eave + 0.75 * pitch + h; box(m.fine ?? m, q.cx - q.uz * t * d, q.cz + q.ux * t * d, q.ux, q.uz, l, 0.016, y - 0.016, y + 0.016, new THREE.Color('#3a3d3f'), seed, STYLE.metal); }
   }
-  if (cut) { /* drawn above */ } else if (b.r === 'hipped') {
+  if (cut || b.o) { /* drawn above */ } else if (b.r === 'hipped') {
     for (const e of [-1, 1]) m.face([at(e * hl, -hw, eave), at(e * hl, hw, eave), at(e * ridge, 0, eave + rise)], roof, s, true, [[-hw, 0], [hw, 0], [0, slope]]);
   } else {
     for (const e of [-1, 1]) {
@@ -369,8 +407,8 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   if (b.u === 'shed') return;
   // Chimneys of brick with a sheet metal hat.
   for (const e0 of b.u === 'home' && q.l > 14 ? [-0.4, 0.4] : [0.4]) {
-    const e = cut ? [e0, e0 * 0.6, e0 * 0.2, -e0 * 0.6, -e0].find((v) => inRing(q.cx + q.ux * q.l * v, q.cz + q.uz * q.l * v, ring)) ?? 0 : e0;
-    const x = q.cx + q.ux * q.l * e, z = q.cz + q.uz * q.l * e;
+    const on = (v: number): [number, number] => [q.cx + q.ux * q.l * v, q.cz + q.uz * q.l * v];
+    const e = cut || b.o ? [e0, e0 * 0.6, e0 * 0.2, -e0 * 0.6, -e0].find((v) => within(rings, ...on(v)) > 1.2) : e0, [x, z] = e == null ? deepest(rings, q, Math.sign(e0)) : on(e);
     if (doors && b.u === 'cabin') {
       // Cabins have a slim flue, of brick or sheet metal, or none.
       const y = eave + rise + 0.45 + 0.2 * r(41), v = r(40); if (v < 0.25) continue;
@@ -380,6 +418,83 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
     const y = eave + rise + 0.8, l = b.u === 'home' ? 0.75 : 0.42;
     box(m, x, z, q.ux, q.uz, l, 0.36, top, y, new THREE.Color('#7b5548'), seed, STYLE.plain, TEXTURE.brick); box(m, x, z, q.ux, q.uz, l + 0.06, 0.42, y, y + 0.07, new THREE.Color('#4c5052'), seed, STYLE.metal);
   }
+}
+
+/** Metres from a point to the nearest outer wall, negative outside the house. */
+const within = (rings: [number, number][][], x: number, z: number) => {
+  let d = Infinity; for (const f of rings) f.forEach(([ax, az], i) => { const [cx, cz] = f[(i + 1) % f.length], l = (cx - ax) ** 2 + (cz - az) ** 2, t = l ? Math.max(0, Math.min(1, ((x - ax) * (cx - ax) + (z - az) * (cz - az)) / l)) : 0; d = Math.min(d, Math.hypot(ax + (cx - ax) * t - x, az + (cz - az) * t - z)); });
+  return inRing(x, z, rings[0]) && !rings.slice(1).some((f) => inRing(x, z, f)) ? d : -d;
+};
+/** The place furthest from the walls, on one half of the house where it can be: under a ridge, where a chimney comes out. An L or a U often has its middle outside. */
+function deepest(rings: [number, number][][], q: ReturnType<typeof rectangle>, half: number): [number, number] {
+  let best = [q.cx, q.cz], most = -Infinity;
+  for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) { const s = (q.l * i) / 12.5, t = (q.w * j) / 12.5, x = q.cx + q.ux * s - q.uz * t, z = q.cz + q.uz * s + q.ux * t, d = Math.min(within(rings, x, z), 3.5) + (i * half > 0 ? 0.6 : 0); if (d > most + 1e-6) { most = d; best = [x, z]; } }
+  return best as [number, number];
+}
+
+/** The roof of a house with wings, whose faces and gable walls tools/map/wings.py has laid (`b.o`). */
+function wingRoof(m: Mesher, b: Building, rings: [number, number][][], top: number, zero: number, roof: THREE.Color, style: number[], colour: THREE.Color, texture: number, seed: number) {
+  const trim = new THREE.Color('#e4e1d8').lerp(colour, 0.2), edge = [STYLE.metal, 0, seed], { t: faces, g: gables, e: edges } = b.o!, slopes: number[] = [], planes: number[][] = [], inside = (x: number, z: number) => inRing(x, z, rings[0]) && !rings.slice(1).some((h) => inRing(x, z, h));
+  const flat = faces.map((f) => f.map(([x, z]) => [x, z] as [number, number]));
+  faces.forEach((f, k) => {
+    // Where two wings all but meet, a sliver of a few centimetres is left that would stand up as a fin.
+    const round = flat[k].reduce((l, [x, z], i) => l + Math.hypot(x - flat[k][(i + 1) % f.length][0], z - flat[k][(i + 1) % f.length][1]), 0); if ((2 * Math.abs(area(flat[k]))) / round < 0.08) return;
+    const cuts = THREE.ShapeUtils.triangulateShape(f.map(([x, z]) => new THREE.Vector2(x, z)), []), size = (c: number[]) => Math.abs(area(c.map((i) => flat[k][i]))); if (!cuts.length) return;
+    // The way up the slope, from the largest triangle: tiles lie in rows across it.
+    const [p, r, v] = [...cuts].sort((c, d) => size(d) - size(c))[0].map((i) => f[i]), det = (r[0] - p[0]) * (v[1] - p[1]) - (v[0] - p[0]) * (r[1] - p[1]) || 1;
+    const gx = ((r[2] - p[2]) * (v[1] - p[1]) - (v[2] - p[2]) * (r[1] - p[1])) / det, gz = ((v[2] - p[2]) * (r[0] - p[0]) - (r[2] - p[2]) * (v[0] - p[0])) / det, g = Math.hypot(gx, gz), ux = g > 0.01 ? gx / g : 0, uz = g > 0.01 ? gz / g : 1, up = Math.hypot(1, g), low = Math.min(...f.map(([x, z]) => x * ux + z * uz));
+    for (const c of cuts) m.face(c.map((i) => [f[i][0], top + f[i][2], f[i][1]]), roof, style, true, c.map((i) => [f[i][1] * ux - f[i][0] * uz, (f[i][0] * ux + f[i][1] * uz - low) * up]));
+    slopes[k] = g; planes[k] = [gx, gz, p[2] - gx * p[0] - gz * p[1]];
+  });
+  const walls = [...gables, ...innerGables(flat, planes)];
+  // Boards along the edge of the whole roof; below each level stretch a gutter, and rails above it that keep the snow from sliding off.
+  for (const [ax, az, ah, cx, cz, ch] of edges) {
+    const len = Math.hypot(cx - ax, cz - az), x = (ax + cx) / 2, z = (az + cz) / 2; if (len < 0.05) continue;
+    m.face([[ax, top + ah + 0.02, az], [cx, top + ch + 0.02, cz], [cx, top + ch - 0.2, cz], [ax, top + ah - 0.2, az]], trim, edge, false);
+    let nx = (cz - az) / len, nz = -(cx - ax) / len, on = flat.findIndex((o) => inRing(x + nx * 0.06, z + nz * 0.06, o)); if (on >= 0) { nx = -nx; nz = -nz; } else on = flat.findIndex((o) => inRing(x - nx * 0.06, z - nz * 0.06, o));
+    const g = slopes[on] ?? 0; if (b.u === 'shed' || len < 1.2 || Math.abs(ch - ah) > 0.02 * len || g < 0.01) continue;
+    const y = top + ah, bar = (d: number, l: number, w: number, y0: number, y1: number, tone: string) => box(m.fine ?? m, x + nx * d, z + nz * d, (cx - ax) / len, (cz - az) / len, l, w, y0, y1, new THREE.Color(tone), seed, STYLE.metal);
+    bar(0.07, len / 2, 0.065, y - 0.10, y - 0.005, '#7c8183'); if (b.f >= 2 && len > 4) for (const h of [0.10, 0.19]) bar(-0.75, len / 2 - 1, 0.016, y + 0.75 * g + h - 0.016, y + 0.75 * g + h + 0.016, '#3a3d3f');
+  }
+  for (const [ax, az, ah, cx, cz, ch, a0 = 0, c0 = 0, side = 0] of walls) {
+    const len = Math.hypot(cx - ax, cz - az); if (len < 0.03) continue; const nx = (cz - az) / len, nz = -(cx - ax) / len, x = (ax + cx) / 2, z = (az + cz) / 2, o = side || (inside(x + nx * 0.08, z + nz * 0.08) ? -1 : 1);
+    const p = [[ax, top + a0, az, 0], [cx, top + c0, cz, len], [cx, top + ch, cz, len], [ax, top + ah, az, 0]], n = [nx * o, 0, nz * o]; for (const i of o > 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) m.vertex(p[i].slice(0, 3), n, colour, [p[i][3], p[i][1] - zero, 0, 3], [STYLE.plain, texture + 128, seed]);
+  }
+}
+
+/**
+ * Where one face of a roof ends above another, the wall between them, as [x, z, top, x, z, top, foot, foot, side it faces]: a gable that rises over the roof of a lower or crossing wing.
+ * Without it one looks into the empty roof. `planes` has a, b, c of each face: the height a x + b z + c.
+ */
+export function innerGables(flat: [number, number][][], planes: (number[] | undefined)[]): number[][] {
+  const out: number[][] = [], ASIDE = 0.06, high = (k: number, x: number, z: number) => planes[k]![0] * x + planes[k]![1] * z + planes[k]![2];
+  const box_ = flat.map((f) => [Math.min(...f.map((v) => v[0])), Math.max(...f.map((v) => v[0])), Math.min(...f.map((v) => v[1])), Math.max(...f.map((v) => v[1]))]);
+  flat.forEach((f, k) => {
+    if (!planes[k]) return;
+    const way = area(f) > 0 ? 1 : -1;
+    f.forEach(([ax, az], i) => {
+      const [cx, cz] = f[(i + 1) % f.length], len = Math.hypot(cx - ax, cz - az); if (len < 0.03) return;
+      // The same line a little outside this face: what lies under it there?
+      const nx = (way * (cz - az)) / len, nz = (-way * (cx - ax)) / len, x0 = ax + nx * ASIDE, z0 = az + nz * ASIDE, dx = cx - ax, dz = cz - az, at = [0, 1];
+      const near = flat.map((_, j) => j).filter((j) => { const q = box_[j]; return j !== k && planes[j] && Math.min(x0, x0 + dx) < q[1] && Math.max(x0, x0 + dx) > q[0] && Math.min(z0, z0 + dz) < q[3] && Math.max(z0, z0 + dz) > q[2]; });
+      const over = (j: number, t: number) => high(k, ax + dx * t, az + dz * t) - high(j, ax + dx * t, az + dz * t);
+      for (const j of near) {
+        flat[j].forEach(([ux, uz], n) => { const [vx, vz] = flat[j][(n + 1) % flat[j].length], ex = vx - ux, ez = vz - uz, d = dx * ez - dz * ex; if (Math.abs(d) < 1e-9) return; const t = ((ux - x0) * ez - (uz - z0) * ex) / d, s = ((ux - x0) * dz - (uz - z0) * dx) / d; if (t > 0 && t < 1 && s >= 0 && s <= 1) at.push(t); });
+        const u = over(j, 0), v = over(j, 1); if (u * v < 0) at.push(u / (u - v));
+      }
+      at.sort((u, v) => u - v);
+      for (let n = 1; n < at.length; n++) {
+        const t0 = at[n - 1], t1 = at[n], t = (t0 + t1) / 2; if ((t1 - t0) * len < 0.02) continue;
+        const x = x0 + dx * t, z = z0 + dz * t; if (inRing(x, z, f)) continue;
+        // A little further out if there is only a slit here.
+        const lies = near.filter((j) => inRing(x, z, flat[j])), far = lies.length ? lies : near.filter((j) => inRing(x + nx * ASIDE, z + nz * ASIDE, flat[j]));
+        const below = far.sort((p, q) => high(q, x, z) - high(p, x, z))[0]; if (below == null || Math.max(over(below, t0), over(below, t1)) < 0.04) continue;
+        const [px, pz, qx, qz] = [ax + dx * t0, az + dz * t0, ax + dx * t1, az + dz * t1];
+        out.push([px, pz, high(k, px, pz), qx, qz, high(k, qx, qz), high(below, px, pz) - 0.02, high(below, qx, qz) - 0.02, way]);
+      }
+    });
+  });
+  return out;
 }
 
 /** The part of an outline where `f`, which must be linear, is not negative. */
@@ -457,12 +572,19 @@ export function balcony(m: Mesher, at: (u: number, o: number, h: number) => numb
   }
 }
 
+/** Natural stone cut from the same picture at the same spot shows the same crack in every block: each gets a place of its own in it. Whole numbers of a seed say whether it has its own colour, and stay. */
+export const ownStone = (kind: number, tex: number, seed: number, x: number, z: number, y = 0) => {
+  if (kind !== STYLE.plain || tex !== TEXTURE.rock) return seed;
+  const v = Math.sin(Math.round(x * 50) * 0.1271 + Math.round(z * 50) * 0.3117 + Math.round(y * 50) * 0.0747 + seed * 9) * 43758.5453; return Math.floor(seed) + 0.02 + 0.96 * (v - Math.floor(v));
+};
+
 export function box(m: Mesher, x: number, z: number, ux: number, uz: number, l: number, w: number, y0: number, y1: number, c: THREE.Color, seed: number, kind = STYLE.plain, tex = 0) {
   const at = (s: number, t: number, y: number) => [x + ux * s - uz * t, y, z + uz * s + ux * t];
   const p = [[-l, -w], [l, -w], [l, w], [-l, w]];
+  const own = ownStone(kind, tex, seed, x, z, y0);
   p.forEach(([s0, t0], i) => {
     const [s1, t1] = p[(i + 1) % 4];
-    m.face([at(s0, t0, y0), at(s0, t0, y1), at(s1, t1, y1), at(s1, t1, y0)], c, [kind, tex, seed], false);
+    m.face([at(s0, t0, y0), at(s0, t0, y1), at(s1, t1, y1), at(s1, t1, y0)], c, [kind, tex, own], false);
   });
   m.face(p.map(([s, t]) => at(s, t, y1)), c, [STYLE.roof, 0, seed]);
 }
@@ -478,7 +600,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec4 vWall; flat varying vec3 vStyle; varying vec3 vW, vWn; uniform sampler2D uNoise; ${SURFACE_GLSL}
-        float gGlass, gRough, gLit = 1.0, gOpen = 1.0, gAge = 1.0, gFlake = 0.0; vec3 gGlow, gNormal; vec2 gTilt;
+        float gGlass, gRough, gLit = 1.0, gOpen = 1.0, gAge = 1.0, gFlake = 0.0; vec3 gGlow, gNormal, gTint = vec3(0.13, 0.14, 0.15); vec2 gTilt;
         float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
         // 1 inside the rectangle centred at c with half size h, edges softened by the pixel size.
         float rect(vec2 p, vec2 c, vec2 h) {
@@ -596,9 +718,9 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
 
           // The opening is worked out first: nothing below it needs relief.
           bool windows = vWall.z > 0.0 && kind >= 1 && kind <= 3 && p.y > 0.0;
-          int layer = kind == 4 ? ${LAYER.felt} : kind == 5 ? ${LAYER.tiles} : kind == 9 ? ${LAYER.seam} : tex == 1 ? ${LAYER.brick} : tex == 3 ? ${LAYER.boards} : tex == 4 ? ${LAYER.seam} : tex == 5 ? ${LAYER.render} : tex == 6 ? ${LAYER.pebble} : tex == 7 ? ${LAYER.rock} : ${LAYER.smooth};
+          int layer = kind == 4 ? ${LAYER.felt} : kind == 5 ? ${LAYER.tiles} : kind == 9 ? ${LAYER.seam} : tex == 1 || tex == 9 ? ${LAYER.brick} : tex == 3 ? ${LAYER.boards} : tex == 4 ? ${LAYER.seam} : tex == 5 ? ${LAYER.render} : tex == 6 ? ${LAYER.pebble} : tex == 7 ? ${LAYER.rock} : ${LAYER.smooth};
           if (under) { layer = ${LAYER.boards}; c = vec3(0.30, 0.215, 0.14); } // roofs are boarded below
-          bool plinth = p.y < 0.0 && kind < 4; if (plinth) layer = tex == 5 || tex == 1 ? ${LAYER.render} : ${LAYER.smooth};
+          bool plinth = p.y < 0.0 && kind < 4; if (plinth) layer = tex == 5 || tex == 1 || tex == 9 ? ${LAYER.render} : ${LAYER.smooth};
           bool bare = kind == 7 || kind == 8 || kind == 10 || (kind == 6 && tex == 8); vec4 big = texture2D(uNoise, p * 0.021 + vStyle.z), fine = texture2D(uNoise, p * 0.43);
           Surf s; s.lit = 1.0; s.open = 1.0; s.normal = vec3(0.0, 0.0, 1.0); s.rough = 0.45; s.height = 0.5;
           if (!bare) {
@@ -612,6 +734,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             // From afar single bricks melt into one tone; without this the pattern shows as blotches that repeat.
             if (layer == ${LAYER.brick}) { float far_ = 0.72 * smoothstep(0.012, 0.060, fw); vec3 mean = textureLod(uColour, vec3(p / 2.1, float(layer)), 7.0).rgb; s.colour = mix(s.colour, mean * mean * 0.94, far_); s.height = mix(s.height, 0.62, far_); s.normal = normalize(mix(s.normal, vec3(0.0, 0.0, 1.0), far_)); }
             if (plinth) c = mix(vec3(0.27, 0.262, 0.25), c, 0.22) * s.colour * 2.0;
+            else if (tex == 9) c *= mix(0.80, 1.0, smoothstep(0.30, 0.50, s.height)) * (0.97 + 0.05 * fine.r); // painted over: only the joints show
             else if (layer == ${LAYER.brick}) c = mix(s.colour * 0.92, c * s.colour * 2.1, smoothstep(0.34, 0.50, s.height));
             else if (layer == ${LAYER.rock}) c = s.colour * (vStyle.z > 1.0 ? c * 4.0 : vec3(1.05)); // stones with a colour of their own have a seed above 1
             else c *= s.colour * 2.0;
@@ -643,6 +766,15 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             vec4 inside = tex == 1 ? hall(p, e, vWall.zw) : gallery(p, e, vWall.zw, vStyle.z);
             gGlow = inside.rgb * (vec3(0.075, 0.082, 0.086) * (tex == 2 ? 2.0 : 1.0) * clamp(1.18 - emissive.r, 0.05, 1.0) + vec3(1.0, 0.70, 0.42) * emissive.r * (tex == 2 ? 0.30 : 0.42)) + inside.w * vec3(1.0, 0.42, 0.14) * (0.16 + 0.9 * emissive.r);
             c = vec3(0.010); gGlass = 1.0; gRough = 0.6; gTilt = (vec2(rnd(floor(p.xx / 1.1) + 1.7), rnd(floor(p.xx / 1.1) + 9.2)) - 0.5) * 0.012;
+          }
+          else if (kind == 8 && tex == 3) {
+            // Coated glass of an office tower, tinted by the colour of the wall: the edge of each floor behind a dark band, blinds let down here and there, rooms lit a few bays at a time.
+            vec2 cell = floor(p / vWall.zw), q = p - cell * vWall.zw, a = min(q, vWall.zw - q); float id = rnd(cell + vStyle.z * 91.0), far = clamp(1.6 - fw * 9.0, 0.0, 1.0), post = (1.0 - smoothstep(0.026, 0.026 + fw, a.x)) * mix(0.35, 1.0, far), rail = 1.0 - smoothstep(0.03, 0.03 + fw, a.y), f = max(post, rail);
+            float slab = 1.0 - smoothstep(0.21, 0.21 + fw / vWall.w, abs(q.y / vWall.w - 0.02)) + smoothstep(0.93 - fw / vWall.w, 0.93, q.y / vWall.w); slab = clamp(slab, 0.0, 1.0);
+            float drop = step(0.62, fract(id * 31.0)) * (0.25 + 0.75 * fract(id * 71.0)), blind = drop > 0.0 ? smoothstep(-fw, fw, q.y / vWall.w - (1.0 - 0.8 * drop)) : 0.0; vec3 tint = c, inside = room(q, e, vWall.zw, id * 0.4); inside = mix(inside, vec3(0.52, 0.52, 0.50), blind * 0.8);
+            float wing = rnd(vec2(floor((cell.x + 4.0 * rnd(vec2(cell.y, 5.0))) / 7.0), cell.y) + vStyle.z * 57.0), on = step(0.62, wing) * (0.40 + 0.60 * fract(wing * 23.0)) + 0.03, day = clamp(1.18 - emissive.r, 0.05, 1.0);
+            gGlow = (1.0 - f) * (mix(inside * vec3(0.10), vec3(0.030), slab) * (0.35 + 1.3 * tint) * day + (1.0 - slab) * inside * vec3(1.0, 0.80, 0.56) * emissive.r * on);
+            gTint = 0.05 + 0.40 * tint; c = mix(vec3(0.012), vec3(0.34) * (0.6 + 0.8 * tint), f); gGlass = 1.0 - f; gRough = 0.5; gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.012;
           }
           else if (kind == 8) {
             // A wall of glass between slender posts. Room for one storey behind each row of panes.
@@ -758,7 +890,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(clamp(gRough, 0.05, 1.0), 0.05, gGlass);')
       .replace('#include <normal_fragment_maps>', `normal = normalize((viewMatrix * vec4(gNormal + gGlass * (vec3(-vWn.z, 0.0, vWn.x) * gTilt.x + vec3(0.0, gTilt.y, 0.0)), 0.0)).xyz);`)
       // Coated panes mirror more of the sky than plain glass.
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor = mix(material.specularColor, vec3(0.13, 0.14, 0.15), gGlass); material.specularColorBlended = mix(material.specularColorBlended, vec3(0.13, 0.14, 0.15), gGlass);')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor = mix(material.specularColor, gTint, gGlass); material.specularColorBlended = mix(material.specularColorBlended, gTint, gGlass);')
       .replace('#include <lights_fragment_begin>', shaded.begin).replace('#include <lights_fragment_end>', shaded.end)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
       // The emissive colour is only a dial for lit windows, so it must not tint the walls.
@@ -771,7 +903,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
 const NEAR = 90;
 
 /** `own` is what an area adds by hand where the map has no building, and the chimneys of another colour. */
-export function buildBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][] } = {}): THREE.Group {
+export function buildBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): THREE.Group {
   const group = new THREE.Group();
   const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), town = new Town(world.buildings, terrain);
   const mesher = ([x, z]: [number, number]) => {
@@ -784,8 +916,10 @@ export function buildBuildings(world: World, terrain: Terrain, material: THREE.M
   for (const b of world.buildings) {
     const m = mesher(b.p[0]);
     if (landmark(m, b, terrain)) continue;
+    const wc = toiletIn(b, own.toilets); if (wc) { addBuilding(m, wc.wall ? { ...b, ...wc.wall } : b, terrain, true, town, true); privy(m, b, terrain, wc); continue; }
     if (isVilla(b)) villa(m, b, terrain, town); else addBuilding(m, b, terrain, true, town);
   }
+  for (const c of own.toilets ?? []) if (c.cabins) cabins(mesher(c.at), terrain, c);
   drawSteps(terrain.laid, mesher);
   for (const b of world.barriers) if (isGate(b)) gates(mesher(b.p[0]), [b], terrain);
   // Chimneys, tanks and towers.
@@ -803,18 +937,18 @@ export function buildBuildings(world: World, terrain: Terrain, material: THREE.M
     }
   }
   tiles.set('stacks', m);
-  for (const t of tiles.values()) {
-    if (!t.pos.length) continue;
-    const mesh = new THREE.Mesh(t.geometry(), material);
+  for (const [key, t] of tiles) {
+    tiles.delete(key); if (!t.pos.length) continue; // each list goes as soon as its shape is made
+    const mesh = new THREE.Mesh(t.geometry(), material); t.free();
     mesh.castShadow = mesh.receiveShadow = true;
-    group.add(mesh);
+    group.add(mesh); made(mesh);
   }
   // Door frames, handles and gutters in small squares that leave the picture at a distance. What they stand on is drawn with the walls.
   for (const [key, t] of near) {
-    if (!t.pos.length) continue;
-    const [i, j] = key.split(',').map(Number), x = (i + 0.5) * NEAR, z = (j + 0.5) * NEAR, g = t.geometry().translate(-x, 0, -z), mesh = new THREE.Mesh(g, material), lod = new THREE.LOD();
+    near.delete(key); if (!t.pos.length) continue;
+    const [i, j] = key.split(',').map(Number), x = (i + 0.5) * NEAR, z = (j + 0.5) * NEAR, g = t.geometry().translate(-x, 0, -z), mesh = new THREE.Mesh(g, material), lod = new THREE.LOD(); t.free();
     mesh.castShadow = mesh.receiveShadow = true; mesh.userData.small = true;
-    lod.addLevel(mesh, 0); lod.addLevel(new THREE.Object3D(), 260); lod.position.set(x, 0, z); group.add(lod);
+    lod.addLevel(mesh, 0); lod.addLevel(new THREE.Object3D(), 260); lod.position.set(x, 0, z); group.add(lod); made(lod);
   }
   return group;
 }

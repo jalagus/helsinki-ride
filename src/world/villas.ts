@@ -126,14 +126,16 @@ export function sauna(m: Mesher, b: Building, t: Terrain) {
     a.sides(0, L, v0, v1).forEach((q, i) => { if (skip.includes(i)) return; const n = Math.max(1, Math.round(q.len / 3.6)); front(m, q, y, eave, row(n, 0.6, q.len - 0.6, 1.5, y + 0.9, y + 2.05, 2, 1), l, q.len > 14 ? [[q.len / 2 + q.len / n / 2, 0.95, y + 0.05, y + 2.1, 1]] : []); plinth(m, q, low, y, C('#4c4f52')); });
     return roof(m, a, 0, L, v0, v1, eave, { cover: 'tile', c: TILE, pitch, over: 0.6, trim: C('#2f2620'), gable });
   };
-  // The long house, the wing towards the yard and the hall with the fireplace at the south end.
-
-  const long = new Plan([-1449.3, -411.8], [-1440.2, -381.3]), ridge = wing(long, 31.8, -9.4, 0, y + 2.7, 0.78, white);
+  // The long house, the wing towards the yard, the hall with the fireplace at the south end and what links it to the house, with a door at the top of the steps.
+  const long = new Plan([-1449.3, -411.8], [-1442.7, -389.7]), ridge = wing(long, 23.2, -12.6, 0, y + 2.7, 0.62, white);
   const yard = new Plan([-1444, -413.6], [-1427.5, -419.2]); wing(yard, 17.6, 0, 7.6, y + 2.5, 0.72, dark, dark, [3]);
-
-  chimney(m, long, 8, -4.7, 1.3, 0.9, ridge - 1.2, ridge + 1.7, C('#d0ccc0'), false); chimney(m, long, 22, -4.7, 1.3, 0.9, ridge - 1.2, ridge + 1.7, C('#d0ccc0'), false); chimney(m, yard, 11, 3.8, 0.9, 0.7, y + 4, y + 7, C('#d0ccc0'), false);
+  const south = new Plan([-1439.1, -380.1], [-1427.2, -383.4]), hall = wing(south, 12.3, -5.4, 0, y + 2.5, 0.62, white);
+  south.sides(0, 4.4, -9.4, -5.4).forEach((q, i) => { if (i % 2) { front(m, q, y, y + 2.45, [], dark, i === 1 ? [[q.len / 2, 1, y + 0.05, y + 2.1, 1]] : []); plinth(m, q, low, y, C('#4c4f52')); } });
+  roof(m, south, 0, 4.4, -9.6, -5, y + 2.45, { cover: 'tile', c: TILE, pitch: 0.12, over: 0.3, trim: C('#2f2620'), gable: dark });
+  chimney(m, south, 8, -2.4, 0.9, 0.7, hall - 1, hall + 1.3, C('#d0ccc0'), false);
+  chimney(m, long, 8, -7, 1.3, 0.9, ridge - 1.2, ridge + 1.7, C('#d0ccc0'), false); chimney(m, long, 16, -5.2, 1.3, 0.9, ridge - 1.2, ridge + 1.7, C('#d0ccc0'), false); chimney(m, yard, 11, 3.8, 0.9, 0.7, y + 4, y + 7, C('#d0ccc0'), false);
   // Terrace on the sea side with its long bench.
-  const sea = long.sides(0, 31.8, -9.4, 0)[2]; deck(m, sea, 8, 24, 3, y - 0.05, y + 0.95, 9, C('#4a3b2f'), true, low + 1);
+  const sea = long.sides(0, 23.2, -12.6, 0)[2]; deck(m, sea, 4, 20, 3, y - 0.05, y + 0.95, 9, C('#4a3b2f'), true, low + 1);
 }
 
 /** A timber house of 1951 under a gable roof of light red tiles. */

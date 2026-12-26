@@ -77,13 +77,13 @@ function blocks(q: Make, s0: number, s1: number, o0: number, o1: number, y0: num
 }
 
 /** Boards lengthwise from side to side, with their ends staggered. */
-function boards(k: Kit, q: Make, s0: number, s1: number, half: number, wide: number, tones: string[], long: number, off = 0) {
+function boards(k: Kit, q: Make, s0: number, s1: number, half: number, wide: number, tones: string[], long: number, off: (s: number) => number = () => 0) {
   const n = Math.round((2 * half) / wide), w = (2 * half) / n;
   for (let i = 0; i < n; i++) {
-    const o = off - half + w * (i + 0.5), first = s0 - (((i * 0.382) % 1) * long);
+    const o = w * (i + 0.5) - half, first = s0 - (((i * 0.382) % 1) * long);
     for (let a = first, j = 0; a < s1; a += long, j++) {
       const p = Math.max(s0, a), e = Math.min(s1, a + long); if (e - p < 0.05) continue; const stuff = wood(tones[Math.floor(chance(i * 1.7, j + 9) * tones.length)]), cut = Math.max(1, Math.ceil((e - p) / 2.2));
-      for (let c = 0; c < cut; c++) { const u = p + ((e - p) * c) / cut, v = p + ((e - p) * (c + 1)) / cut; k.bar([o, q.y(u) - 0.02, u + (c ? 0 : 0.003)], [o, q.y(v) - 0.02, v - (c === cut - 1 ? 0.003 : 0)], w - 0.007, 0.04, stuff, undefined, false); }
+      for (let c = 0; c < cut; c++) { const u = p + ((e - p) * c) / cut, v = p + ((e - p) * (c + 1)) / cut; k.bar([o + off(u), q.y(u) - 0.02, u + (c ? 0 : 0.003)], [o + off(v), q.y(v) - 0.02, v - (c === cut - 1 ? 0.003 : 0)], w - 0.007, 0.04, stuff, undefined, false); }
     }
   }
 }
@@ -254,8 +254,12 @@ export class Bridges implements Scene {
       const q: Make = { f, b, far, near, stone, t: terrain, y, ground, half }; MODELS[span.id](q);
       // The boardwalk beside a carriageway: as wide as the map has it.
       if (!span.whole && b.m['15']) {
-        const o: number[] = [], walk = new Kit(); for (let i = 0; i < b.m['15'].length; i += 2) { const [s, v] = f.local(b.m['15'][i], b.m['15'][i + 1]); if (s > 2 && s < f.len - 2) o.push(v); }
-        if (o.length) { const o0 = Math.min(...o), o1 = Math.max(...o); boards(walk, q, 0, f.len, (o1 - o0) / 2, 0.145, OLD, 4, (o0 + o1) / 2); this.group.add(f.place(walk.mesh(steel))); }
+        const o: P2[] = [], walk = new Kit(); for (let i = 0; i < b.m['15'].length; i += 2) { const [s, v] = f.local(b.m['15'][i], b.m['15'][i + 1]); if (s > 2 && s < f.len - 2) o.push([s, v]); }
+        if (o.length) {
+          // The strip runs a little askew to the bridge: each of its edges is a line of its own, or boards would lie on the asphalt.
+          const v = o.map((r) => r[1]), mid = (Math.min(...v) + Math.max(...v)) / 2, line = (e: P2[]) => { const m = e.reduce((t, r) => t + r[0], 0) / e.length, h = e.reduce((t, r) => t + r[1], 0) / e.length, k = e.reduce((t, r) => t + (r[0] - m) * (r[1] - h), 0) / (e.reduce((t, r) => t + (r[0] - m) ** 2, 0) || 1); return (s: number) => h + k * (s - m); };
+          const e0 = line(o.filter((r) => r[1] < mid)), e1 = line(o.filter((r) => r[1] >= mid)), wide = Math.min(e1(0) - e0(0), e1(f.len) - e0(f.len)); boards(walk, q, 0, f.len, wide / 2, 0.145, OLD, 4, (s) => (e0(s) + e1(s)) / 2); this.group.add(f.place(walk.mesh(steel)));
+        }
       }
       for (const [kit, small] of [[far, false], [near, true]] as const) { if (kit.empty) continue; const m = kit.mesh(steel); if (span.whole) f.place(m); this.group.add(m); if (small) { m.userData.small = true; const [x, z] = f.at(f.len / 2); this.parts.push({ x, z, o: m }); } }
     }

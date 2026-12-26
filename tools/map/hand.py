@@ -19,7 +19,12 @@ class Nothing:
 
 
 bjerges, brook, cafe, church, lauttis, manor = (import_module(m) if HOME else Nothing(m) for m in ("bjerges", "brook", "cafe", "church", "lauttis", "manor"))
-sights = import_module("sights" if HOME else ID)
+try:
+    sights = import_module("sights" if HOME else ID)
+except ModuleNotFoundError as error:
+    if error.name != ID:
+        raise
+    raise SystemExit(f"{ID} has no module of its own yet: copy tools/map/blank.py to tools/map/{ID}.py first.") from None
 SITES = (lauttis, manor) if HOME else ()  # places where the ground has two levels
 
 

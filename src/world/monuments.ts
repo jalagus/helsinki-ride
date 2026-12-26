@@ -5,8 +5,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stone } from './boulders';
 import { box, Mesher } from './buildings';
 import { signalMast } from './civic';
+import { coalPier, PIER_LINES } from './coalPier';
 import { beam, C, cap, chance, clockwise, FLAT, lump, METAL, type P2, side } from './shapes';
-import { ball, melt, rod, sculpt, type Vec } from '../game/sculpt';
+import { ball, carve, melt, rod, sculpt, type Vec } from '../game/sculpt';
 import { STYLE, TEXTURE } from './styles';
 import type { Terrain } from './terrain';
 
@@ -14,7 +15,7 @@ const TINTED = [STYLE.plain, TEXTURE.rock, 1.4], GRANITE = C('#6e6c69');
 const GRAVE: P2 = [-384.3, -127.6], GU: P2 = [0.97, 0.243], graves = (u: number, v: number): P2 => [GRAVE[0] + GU[0] * u - GU[1] * v, GRAVE[1] + GU[1] * u + GU[0] * v];
 export const PLACES = {
   gun76: [-763.1, -259.4], gun88: [573.4, 1220], pitA: [-828.2, -207], pitB: [-772.2, -276], bear: [-683.4, 52.5], chair: [-342.9, 271.3], soldier: [-49, -766], peace: [544.3, -440.7],
-  kettle: [-1319.2, 517.9], rumba: [1413.2, -654.4], vooki: [1193.5, -553.5],
+  kettle: [-1319.2, 517.9], rumba: [1413.2, -654.4], vooki: [1193.5, -553.5], love: [-372, 1327.7],
 } satisfies Record<string, P2>;
 /** Pairs of heavy boulders: x, z, which way they look, size. */
 const GUESTS = [[1158.3, -888.5, 0.6, 1], [1160.6, -885.4, 0.9, 0.72], [1253.4, -782, 2.2, 0.9], [1256.6, -780, 2.6, 1.05], [1029, -977, 0.4, 0.95], [1060, -935, 1.2, 0.85]];
@@ -22,7 +23,7 @@ const GUESTS = [[1158.3, -888.5, 0.6, 1], [1160.6, -885.4, 0.9, 0.72], [1253.4, 
 /** What people and bikes run into: posts, and the edges of walls. */
 export const SOLID: { x: number; z: number; r: number }[] = [
   { x: PLACES.gun76[0], z: PLACES.gun76[1], r: 1 }, { x: PLACES.gun88[0], z: PLACES.gun88[1], r: 1.1 }, { x: PLACES.bear[0], z: PLACES.bear[1], r: 0.6 }, { x: PLACES.chair[0], z: PLACES.chair[1], r: 0.9 }, { x: PLACES.peace[0], z: PLACES.peace[1], r: 0.7 },
-  { x: PLACES.rumba[0], z: PLACES.rumba[1], r: 4.6 }, { x: PLACES.vooki[0], z: PLACES.vooki[1], r: 0.55 }, { x: PLACES.kettle[0], z: PLACES.kettle[1], r: 0.7 }, ...GUESTS.map(([x, z, , s]) => ({ x, z, r: s * 1.1 })),
+  ...[-0.85, 0, 0.85].map((u) => ({ x: PLACES.love[0] + u, z: PLACES.love[1], r: 0.5 })), { x: PLACES.rumba[0], z: PLACES.rumba[1], r: 4.6 }, { x: PLACES.vooki[0], z: PLACES.vooki[1], r: 0.55 }, { x: PLACES.kettle[0], z: PLACES.kettle[1], r: 0.7 }, ...GUESTS.map(([x, z, , s]) => ({ x, z, r: s * 1.1 })),
 ].map((p) => ({ ...p, r: p.r / 0.75 }));
 const arc = ([x, z]: P2, r: number, a0: number, a1: number, n = 12): P2[] => Array.from({ length: n + 1 }, (_, k) => { const a = a0 + ((a1 - a0) * k) / n; return [x + Math.cos(a) * r, z + Math.sin(a) * r]; });
 /** Walls of loose stones, where the map has them (sights.py keeps the plain ones away): round the graves, the old fence beside them, and what is left of the rampart's facing. */
@@ -31,7 +32,7 @@ const HEAPED: { line: P2[]; h: number; thick: number; ruin?: true }[] = [
   { line: [[-384.34, -110.15], [-401.13, -113.76]], h: 0.85, thick: 0.8 }, { line: [[373.57, 1287.27], [349.23, 1294.06]], h: 0.8, thick: 0.7, ruin: true }, { line: [[403.03, 1278.27], [399.66, 1279.35], [385.46, 1283.58]], h: 0.8, thick: 0.7, ruin: true },
 ];
 const TERRACE = [graves(-2.3, -5.7), graves(2.3, -5.7), graves(2.3, 5.7), graves(-2.3, 5.7)];
-export const LINES: P2[][] = [[...TERRACE, TERRACE[0]], ...HEAPED.map((w) => w.line), arc(PLACES.pitA, 2.25, -0.7, 4.4), arc(PLACES.pitB, 2.2, 1.95, 7.5)];
+export const LINES: P2[][] = [[...TERRACE, TERRACE[0]], ...HEAPED.map((w) => w.line), arc(PLACES.pitA, 2.25, -0.7, 4.4), arc(PLACES.pitB, 2.2, 1.95, 7.5), ...PIER_LINES];
 
 const paint = (g: THREE.BufferGeometry, colour: string, rough = 0.5, metal = 0) => {
   const q = g.index ? g.toNonIndexed() : g, n = q.attributes.position.count, c = new THREE.Color(colour), a = new Float32Array(n * 3), s = new Float32Array(n * 2);
@@ -47,7 +48,7 @@ const tube = (a: number[], b: number[], r0: number, r1 = r0, sides = 18) => {
 const slab = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
 /** A heavy anti-aircraft gun on its cross-shaped mount, the barrel along +z and up. */
-function gun(calibre: number, length: number, up: number, paintwork: string): THREE.BufferGeometry[] {
+export function gun(calibre: number, length: number, up: number, paintwork: string): THREE.BufferGeometry[] {
   const g: THREE.BufferGeometry[] = [], green = (q: THREE.BufferGeometry) => g.push(paint(q, paintwork, 0.62, 0.25)), steel = (q: THREE.BufferGeometry) => g.push(paint(q, '#3a3f3c', 0.45, 0.6));
   // Four outriggers with jacks at their ends.
   for (let k = 0; k < 4; k++) { const a = (k * Math.PI) / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a), arm = slab(0.26, 0.2, 2.3, 0, 0.3, 1.35).rotateY(a); green(arm); green(slab(0.34, 0.1, 0.5, 0, 0.44, 0.75).rotateY(a)); steel(tube([s * 2.35, 0.02, c * 2.35], [s * 2.35, 0.62, c * 2.35], 0.05)); green(tube([s * 2.35, 0, c * 2.35], [s * 2.35, 0.06, c * 2.35], 0.2)); green(tube([s * 2.35, 0.42, c * 2.35], [s * 2.35, 0.58, c * 2.35], 0.1)); steel(tube([s * 2.35 - c * 0.2, 0.62, c * 2.35 + s * 0.2], [s * 2.35 + c * 0.2, 0.62, c * 2.35 - s * 0.2], 0.018, 0.018, 8)); }
@@ -76,6 +77,44 @@ function cutTree(seed: number): THREE.BufferGeometry {
     return Math.max(d, -y);
   };
   return sculpt(f, [-0.95, 0, -0.95], [0.95, 1.55, 0.95], 0.035);
+}
+
+/** Love of the Tree on Sisä-Hattu, 2015: a man and a woman asleep, carved out of the upper side of a thick log (after the photo at lauttasaari.fi). An impression, not a copy. The log lies along x, the heads towards +x. */
+function sleepers(): THREE.BufferGeometry {
+  const f = (x: number, y: number, z: number) => {
+    const grain = Math.sin(z * 31 + x * 1.3) * Math.sin(y * 37 + x * 0.9) * 0.006, end = 0.05 * Math.sin(y * 9 + z * 4);
+    let d = Math.max(rod(x, y, z, [-1.5, 0.45, 0], [1.2, 0.47, 0.02], 0.45, 0.39) + grain, -1.38 + end - x);
+    d = Math.max(d, -Math.max(-0.55 - x, 0.62 - y, Math.abs(z + 0.03) - 0.36, x - 0.74)); // the hollow they lie in
+    d = Math.max(d, -Math.max(Math.abs(z + 0.02 + 0.05 * Math.sin(x * 5)) - 0.025, 0.66 - y, x + 0.5)); // the crack in the butt
+    d = melt(d, ball(x, y, z, [0.62, 0.36, 0.41], [0.12, 0.11, 0.07]), 0.06); // a sawn branch
+    // Shoulders and chests, his in front.
+    d = melt(d, ball(x, y, z, [0.28, 0.66, 0.17], [0.52, 0.2, 0.21]), 0.06); d = melt(d, ball(x, y, z, [0.2, 0.7, -0.17], [0.56, 0.22, 0.21]), 0.05);
+    // Necks, heads, hair flowing back into the wood.
+    for (const [hx, hy, hz, turn] of [[1.0, 0.83, 0.17, 0.05], [0.86, 0.98, -0.13, 0.07]]) {
+      d = melt(d, rod(x, y, z, [hx - 0.28, hy - 0.1, hz], [hx - 0.08, hy - 0.05, hz], 0.09, 0.09), 0.04); d = melt(d, ball(x, y, z, [hx, hy, hz], [0.17, 0.135, 0.125]), 0.03);
+      d = melt(d, rod(x, y, z, [hx - 0.03, hy + 0.12, hz + turn], [hx + 0.045, hy + 0.115, hz + turn * 0.8], 0.03, 0.012), 0.025); // nose
+      d = melt(d, rod(x, y, z, [hx - 0.085, hy + 0.105, hz + turn - 0.03], [hx - 0.085, hy + 0.105, hz + turn + 0.03], 0.016, 0.016), 0.015); // lips
+      for (const e of [-1, 1]) d = carve(d, ball(x, y, z, [hx + 0.045, hy + 0.128, hz + turn * 0.7 + e * 0.05], [0.028, 0.03, 0.034]), 0.02);
+      d = melt(d, rod(x, y, z, [hx + 0.15, hy - 0.02, hz - 0.12], [hx + 0.13, hy - 0.04, hz + 0.1], 0.1, 0.11), 0.05);
+    }
+    d = melt(d, ball(x, y, z, [1.12, 0.94, -0.2], [0.27, 0.15, 0.2]), 0.04);
+    // Arms laid across each other, with hands.
+    const arm = (a: Vec, b: Vec, c: Vec) => { d = melt(d, rod(x, y, z, a, b, 0.085, 0.07), 0.025); d = melt(d, rod(x, y, z, b, c, 0.068, 0.045), 0.02); d = melt(d, ball(x, y, z, [c[0] - 0.05, c[1], c[2]], [0.085, 0.032, 0.055]), 0.015); };
+    arm([0.62, 0.9, -0.12], [0.36, 0.95, 0.12], [0.72, 0.86, 0.33]); arm([0.55, 0.78, 0.3], [0.05, 0.83, 0.33], [-0.34, 0.85, 0.12]); arm([0.45, 0.88, -0.27], [0.1, 0.93, -0.2], [-0.1, 0.93, -0.02]);
+    return Math.max(d, -y);
+  };
+  return sculpt(f, [-1.5, 0, -0.55], [1.7, 1.2, 0.55], 0.018);
+}
+
+/** Weathered wood: grey streaks along the log, dark in the cracks and at the sawn end. */
+function weathered(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = g.getAttribute('position'), n = g.getAttribute('normal'), c = g.getAttribute('color');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, y - 0.45), line = Math.sin(a * 23 + x * 0.7) * 0.5 + Math.sin(a * 57 - x * 1.1) * 0.3 + Math.sin(a * 91 + x * 2) * 0.2;
+    const k = (0.86 + 0.2 * line) * (n.getX(i) < -0.7 && x < -1.2 ? 0.5 : 1) * (0.72 + 0.28 * Math.min(1, y / 0.5));
+    c.setXYZ(i, c.getX(i) * k, c.getY(i) * k * 0.985, c.getZ(i) * k * 0.95);
+  }
+  return g;
 }
 
 /** The bear, sitting with its head bowed; it looks along +z. */
@@ -145,6 +184,7 @@ export class Monuments {
 
     add(PLACES.gun76, gun(76, 3.9, 0.98, '#3f4a38'), 0.72); add(PLACES.gun88, gun(88, 4.9, 0.7, '#48503f'), 2.6);
     add(PLACES.bear, [paint(bear(), '#6f6156', 0.95)], 1.5, t.ground(...PLACES.bear) + 0.98, 260);
+    add(PLACES.love, [weathered(paint(sleepers(), '#9a9185', 0.95))], -0.12, t.ground(...PLACES.love) + 0.1, 260);
     add(PLACES.rumba, rumba(), 0.5, t.ground(...PLACES.rumba) - 0.26, 2000); add(PLACES.vooki, vooki(), 0.3, undefined, 2000);
     [[0, -3.2, 1.35], [-0.6, 1.5, 1.45], [0.8, 3.1, 1.3]].forEach(([u, v, s], k) => add(graves(u, v), [paint(cutTree(k + 1), '#3d3a31', 0.4, 0.75)], k * 1.7, this.top(), 420, s));
 
@@ -162,7 +202,7 @@ export class Monuments {
     for (const w of HEAPED) { const near = new Mesher(), [x, z] = w.line[1]; this.heap(near, w); const mesh = new THREE.Mesh(near.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far: 420, o: mesh }); }
 
     const m = new Mesher(); this.masonry(m);
-    signalMast(m, 700, 655, t);
+    signalMast(m, 700, 655, t); coalPier(m, t);
     const mesh = new THREE.Mesh(m.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; this.group.add(mesh);
   }
 
@@ -210,6 +250,7 @@ export class Monuments {
     ring.forEach((p, i) => { const s = side(p, ring[(i + 1) % 4], mid), n = Math.round(s.len / 0.95); for (let k = 0; k < n; k++) beam(m, s, (s.len * k) / n + 0.008, (s.len * (k + 1)) / n - 0.008, -0.2, 0, low, top - 0.14, C('#4b4a49').multiplyScalar(0.92 + 0.16 * Math.abs(Math.sin(k * 5.1 + i))), deep); beam(m, s, -0.12, s.len + 0.12, -0.3, 0.12, top - 0.13, top, C('#55534f'), FLAT); });
     cap(m, ring, top - 0.004, C('#504f4c'), STYLE.plain); for (const k of [0, 1, 2]) { const [x, z] = graves(2.9 + k * 0.34, 4.4); block(x, z, 0.245, 0.17 + 0, 1.2, low, top - 0.24 - k * 0.2, GRANITE); }
     for (let i = 0; i < 2; i++) for (let k = 0; k < 9; k++) { const [x, z] = graves(7 + i * 3.4, -11 + k * 1.75), y = t.ground(x, z); block(x, z, 0.245, 0.34, 0.24, y - 0.2, y + 0.13, C('#5a5855')); for (const o of [-0.5, 0, 0.5]) box(m, x + 0.55, z + o * 0.6, 1, 0, 0.07, 0.07, y, y + 0.16, C(k % 2 ? '#a51d2a' : '#d8d4c6'), 0.3); }
+    for (const u of [-0.85, 0.75]) { const [x, z] = PLACES.love, y = t.ground(x + u, z); block(x + u, z, 0, 0.22, 0.42, y - 0.3, y + 0.13, C('#64635f'), TEXTURE.rock); }
     // The bear's pedestal narrows upwards.
     { const [x, z] = PLACES.bear, y = t.ground(x, z); block(x, z, 0, 0.42, 0.42, y - 0.4, y + 0.45, C('#6d6c68'), TEXTURE.pebble); block(x, z, 0, 0.38, 0.38, y + 0.45, y + 0.86, C('#6d6c68'), TEXTURE.pebble); block(x, z, 0, 0.31, 0.44, y + 0.86, y + 0.98, C('#75594a'), TEXTURE.concrete); }
     // The lookout chair: two massive pieces of red granite, a seat and a back, on two steps.

@@ -90,6 +90,8 @@ export const face: Field = (x, y, z) => melt(bareHead(x, y, z), neck(x, y, z), 0
 // Clothes follow the body a few millimetres out, with folds where it bends.
 /** Cut a shape off where `b` is above 0, with a rounded edge as of a sewn hem. */
 const hem = (a: number, b: number) => -melt(-a, -b, 0.007);
+/** Height of the jersey's hem along the back: it rises evenly from behind to the belly, where a seated rider folds. `cloth()` paints its band by the same curve. */
+const HEM = (z: number) => -0.018 + 0.064 * S(-0.24, 0.12, z);
 const jersey: Field = (x, y, z) => {
   const X = Math.abs(x), back = (y - 1.085) * 0.73 + (z + 0.195) * 0.68;
   let d = melt(trunk(x, y, z), arm(X, y, z), 0.02);
@@ -114,7 +116,7 @@ const jersey: Field = (x, y, z) => {
     d -= 0.0055 * w * top * behind * (1 - 0.75 * Math.exp(-(((X - 0.037) / 0.0028) ** 2)));
   }
   // Hem, collar and sleeve ends.
-  d = hem(hem(d, -(back + 0.018 - 0.085 * Math.min(1, Math.max(0, (z + 0.17) * 5)))), up - 0.017);
+  d = hem(hem(d, -(back - HEM(z))), up - 0.017);
   if (X > 0.12) d = hem(d, (armT - 0.60) * 0.285);
   return d;
 };

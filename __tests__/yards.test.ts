@@ -23,7 +23,7 @@ function walk(points: [number, number][], seconds = 12) {
 
 describe('playgrounds, courts and gyms', () => {
   it('have something on them', () => {
-    const spots = all.flatMap((k) => k.spots), empty = world.yards!.filter((y) => !spots.some(([x, z]) => Math.hypot(x - y.x, z - y.z) < y.l && (inRing(x, z, y.o) || Math.hypot(x - y.x, z - y.z) < y.l / 2)));
+    const spots = all.flatMap((k) => k.spots), empty = world.yards!.filter((y) => !spots.some(([x, z]) => Math.hypot(x - y.x, z - y.z) < y.l && (inRing(x, z, y.o) || Math.hypot(x - y.x, z - y.z) < y.l / 2)) && y.k !== 'skateboard' && y.k !== 'padel'); // those two: places.test.ts
     console.log(`empty: ${empty.map((y) => `${y.k} ${y.x}, ${y.z}`).join('; ')}`); expect(world.yards!.length).toBeGreaterThan(100); expect(empty.length / world.yards!.length).toBeLessThan(0.05);
   });
   it('have no cars parked on them', () => { for (const y of world.yards!) for (const c of world.cars!) expect(inRing(c[0], c[1], y.o), `car at ${c[0]}, ${c[1]} on ${y.k}`).toBe(false); });

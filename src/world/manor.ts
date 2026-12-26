@@ -7,7 +7,7 @@ import { beam, C, cap, clockwise, FLAT, flight, glass, lump, METAL, type P2, ret
 import { STYLE, TEXTURE } from './styles';
 import type { Terrain } from './terrain';
 
-const CREAM = C('#e6d8b0'), TRIM = C('#e3ddcb'), ROOF = C('#4a4f55'), GRANITE = C('#8a6f63'), FIELDSTONE = C('#80746a'), RED = C('#6e1f19'), WHITE = C('#e4e1d8'), DARK = C('#2c2e30'), OAK = C('#7a4a26');
+const CREAM = C('#e2d8be'), TRIM = C('#e3ddcb'), ROOF = C('#4a4f55'), FLUE = C('#1d1f21'), WALLSTONE = C('#644840'), GRANITE = C('#8a6f63'), FIELDSTONE = C('#80746a'), RED = C('#6e1f19'), WHITE = C('#e4e1d8'), DARK = C('#2c2e30'), OAK = C('#7a4a26');
 const RENDER = [STYLE.plain, TEXTURE.plaster, 0.3], BOARDS = [STYLE.plain, TEXTURE.wood, 0.3], STONE = [STYLE.plain, TEXTURE.rock, 0.4], SHEET = [STYLE.sheet, 0, 0.2];
 
 export interface Hole { u0: number; u1: number; y0: number; y1: number; /** Depth of the opening, if not the usual one. */ deep?: number }
@@ -100,10 +100,10 @@ export function manor(m: Mesher, b: Building, t: Terrain) {
 
   // The porch: four pairs of round columns under a balcony, an arched oak door with an arched window on each side.
   pediment(m, front, c, 4.9, y + 6.85, 0.95, 0.3); beam(m, front, c - 2.2, c + 2.2, 0, 0.12, y + 6.55, y + 6.85, TRIM);
-  beam(m, front, c - 3.6, c + 3.6, 0, 2.6, y - 0.5, y + 0.12, GRANITE, STONE);
-  for (const d of [-3.3, -2.65, 2.65, 3.3]) for (const o of [2.15, 0.5]) column(m, front.at(c + d, o, 0), y + 0.12, y + 3.02, 0.2, TRIM);
-  beam(m, front, c - 3.62, c + 3.62, 0, 2.45, y + 3.02, y + 3.32, TRIM); beam(m, front, c - 3.78, c + 3.78, 0, 2.6, y + 3.32, y + 3.44, TRIM);
-  for (const [u0, u1, o0, o1] of [[c - 3.6, c + 3.6, 2.28, 2.44], [c - 3.6, c - 3.44, 0, 2.28], [c + 3.44, c + 3.6, 0, 2.28]]) { beam(m, front, u0, u1, o0, o1, y + 3.44, y + 4.18, CREAM, RENDER); beam(m, front, u0 - 0.05, u1 + 0.05, Math.max(0, o0 - 0.05), o1 + 0.05, y + 4.18, y + 4.28, TRIM); beam(m, front, u0 + 0.05, u1 - 0.05, o1 - 0.1, o1 - 0.07, y + 4.5, y + 4.53, STEEL, METAL); }
+  beam(m, front, c - 2.8, c + 2.8, 0, 2.6, y - 0.5, y + 0.12, GRANITE, STONE);
+  for (const d of [-2.5, -1.92, 1.92, 2.5]) for (const o of [2.15, 0.5]) column(m, front.at(c + d, o, 0), y + 0.12, y + 3.02, 0.2, TRIM);
+  beam(m, front, c - 2.82, c + 2.82, 0, 2.45, y + 3.02, y + 3.32, TRIM); beam(m, front, c - 2.98, c + 2.98, 0, 2.6, y + 3.32, y + 3.44, TRIM);
+  for (const [u0, u1, o0, o1] of [[c - 2.8, c + 2.8, 2.28, 2.44], [c - 2.8, c - 2.64, 0, 2.28], [c + 2.64, c + 2.8, 0, 2.28]]) { beam(m, front, u0, u1, o0, o1, y + 3.44, y + 4.18, CREAM, RENDER); beam(m, front, u0 - 0.05, u1 + 0.05, Math.max(0, o0 - 0.05), o1 + 0.05, y + 4.18, y + 4.28, TRIM); beam(m, front, u0 + 0.05, u1 - 0.05, o1 - 0.1, o1 - 0.07, y + 4.5, y + 4.53, STEEL, METAL); }
   cutout(m, front, arch(c, 1.75, y + 0.12, y + 1.85, 0.87), 0, 0.05, TRIM); cutout(m, front, arch(c, 1.5, y + 0.12, y + 1.85, 0.75), 0, 0.09, OAK, BOARDS);
   beam(m, front, c - 0.012, c + 0.012, 0.09, 0.1, y + 0.12, y + 2.5, DARK); for (const d of [-1, 1]) { cutout(m, front, arch(c + d * 0.37, 0.46, y + 1.35, y + 1.9, 0.3), 0.09, 0.105, C('#8d5a31'), BOARDS); beam(m, front, c + d * 0.37 - 0.22, c + d * 0.37 + 0.22, 0.09, 0.115, y + 0.35, y + 1.15, C('#8d5a31'), BOARDS); }
   for (const d of [-1, 1]) { cutout(m, front, arch(c + d * 1.7, 0.86, y + 0.75, y + 1.8, 0.42), 0, 0.05, TRIM); cutout(m, front, arch(c + d * 1.7, 0.66, y + 0.85, y + 1.8, 0.33), 0, 0.07, C('#2b2e31'), [STYLE.glazed, 0, 0.6]); beam(m, front, c + d * 1.7 - 0.02, c + d * 1.7 + 0.02, 0.07, 0.09, y + 0.85, y + 2.1, frame); }
@@ -128,8 +128,8 @@ export function manor(m: Mesher, b: Building, t: Terrain) {
   };
   for (const s of [front, back]) for (const u of [7.5, 10.9, 14.2]) dormer(s, u);
   dormer(ends[0], W / 2);
-  const flue = (u: number, o: number, w: number, h: number) => { const p = at(u, o); box(m, p[0], p[2], front.dx, front.dz, w, 0.36, p[1] - 0.4, p[1] + h, ROOF, 0.2, STYLE.metal); box(m, p[0], p[2], front.dx, front.dz, w + 0.1, 0.46, p[1] + h, p[1] + h + 0.1, DARK, 0.2, STYLE.metal); };
-  flue(16, -8, 0.6, 1.5); flue(7, -5.4, 0.45, 1.6); flue(5.1, -10.7, 0.4, 1.3); flue(9.2, -7, 0.3, 1.1);
+  const flue = (u: number, o: number, w: number, h: number) => { const p = at(u, o); box(m, p[0], p[2], front.dx, front.dz, w, 0.36, p[1] - 0.4, p[1] + h, FLUE, 0.2, STYLE.metal); box(m, p[0], p[2], front.dx, front.dz, w + 0.1, 0.46, p[1] + h, p[1] + h + 0.1, DARK, 0.2, STYLE.metal); };
+  flue(16, -8, 0.7, 1.9); flue(7, -5.4, 0.6, 2.0); flue(5.1, -10.7, 0.4, 1.3); flue(9.2, -7, 0.3, 1.1);
   const ridge = at(r0, -W / 2)[1]; beam(m, front, r0 + 0.3, r1 - 0.3, -W / 2 - 0.25, -W / 2 + 0.25, ridge + 0.12, ridge + 0.17, C('#6b7075'), METAL);
 
   // The wing on the yard side: a two-storey middle and a lower part on each side of it.
@@ -152,7 +152,7 @@ export function manor(m: Mesher, b: Building, t: Terrain) {
 /** The terrace walls, the steps, the pool garden and what stands in the park. */
 function grounds(m: Mesher, t: Terrain) {
   const inside: P2 = [-12, -205];
-  const line = (p: P2[], over: number, thick: number) => retain(m, t, p, inside, GRANITE, STONE, over, false, thick);
+  const line = (p: P2[], over: number, thick: number) => retain(m, t, p, inside, WALLSTONE, [STYLE.plain, TEXTURE.rock, 1.4], over, false, thick);
   line([[-9.9, -213.8], [-5.9, -218.6]], 0.2, 0.45); line([[-5.9, -218.6], [11, -204], [3.7, -195.9], [4, -194.1], [3.8, -192.3], [3.15, -189.95]], 0.2, 0.45); line([[0.85, -187.45], [-0.1, -186.8], [-2.1, -186], [-4.2, -186.3], [-4.7, -186.6], [-8.4, -182.8], [-12.4, -186.5], [-13.4, -187.9]], 0.2, 0.45);
   const garden: P2[] = [[-28.6, -201.15], [-31.4, -203.6], [-41.2, -212.1], [-40.5, -216.8], [-29.1, -230.2], [-19.9, -222.1]];
   line(garden, 0.1, 0.35); line([[-24.2, -197.3], [-27.2, -199.85]], 0.1, 0.35);

@@ -7,7 +7,7 @@ export interface Heard {
   /** The mallard nearest by, if there is one. */
   duck?: { x: number; z: number; d: number } | null;
   /** Moving cars nearby, the closest first. */
-  cars?: { id: number; x: number; z: number; v: number; heading: number }[];
+  cars?: { id: number; x: number; z: number; v: number; heading: number; /** Set for a tram: how often its bell has rung so far. */ tram?: number }[];
   x: number; y: number; z: number; /** Direction of the ears; forward is (sin, cos). */ heading: number;
   /** m/s of the bike, or of someone on foot; pedalling rpm; watts. */
   speed: number; cadence: number; power: number; walking: boolean; braking: boolean;
@@ -34,6 +34,11 @@ export function passing(d: number, v: number): { tyres: number; engine: number; 
   const close = (6 / Math.max(6, d)) * near(d, 25, EARSHOT), fast = Math.min(1.2, v / 11);
   return { tyres: 0.34 * fast ** 1.4 * close, engine: 0.1 * (1 - 0.6 * Math.min(1, fast)) * close, tone: 450 + 1000 * close + 500 * fast * close };
 }
+/** A tram `d` metres away at `v` m/s: the low roll of its wheels, the hum of its motors and the pitch of that, Hz. */
+export function tramSound(d: number, v: number): { roll: number; hum: number; pitch: number } {
+  const close = (7 / Math.max(7, d)) ** 0.8 * near(d, 30, EARSHOT * 1.3), fast = Math.min(1.1, v / 10);
+  return { roll: 0.42 * fast ** 0.8 * close, hum: (0.012 + 0.03 * Math.min(1, v / 5)) * (1 - 0.4 * Math.min(1, fast)) * close, pitch: 92 + 21 * v };
+}
 interface Passer { id: number; /** Seconds until another car may use it. */ rest: number; tyres: GainNode; engine: GainNode; tone: BiquadFilterNode; pan: StereoPannerNode; roll: AudioBufferSourceNode; hum: AudioBufferSourceNode }
 
 /** Ticks a second that the freewheel is made for; the nearest two are heard, so that its pitch hardly changes with speed. */
@@ -55,6 +60,7 @@ export class Sound {
   private grit!: AudioBuffer;
   private air!: GainNode;
   private passers: Passer[] = [];
+  private tram: { roll: GainNode; tone: BiquadFilterNode; hum: GainNode; whine: OscillatorNode[]; pan: StereoPannerNode; id: number; rings: number } | null = null;
   private volume = 0.7;
   private wait = { look: 0, bird: 2, gull: 6, duck: 5 };
   private around = { water: 0, trees: 0, road: 0 };
@@ -66,8 +72,8 @@ export class Sound {
   /** `bells` is where a church strikes the hours, if one does. */
   constructor(world: World, private terrain: Terrain, private bells?: [number, number]) {
     for (const [x, z, kind] of world.trees) if (kind !== 'bush') { const k = Math.floor(x / 40) * 1000 + Math.floor(z / 40); this.trees.set(k, (this.trees.get(k) ?? 0) + 1); }
-    const loud: Record<string, number> = { secondary: 0.8, secondary_link: 0.6, tertiary: 0.5, tertiary_link: 0.4, residential: 0.12 };
-    for (const e of world.edges) if (loud[e.k]) for (const [x, z] of e.p) this.roads.push([x, z, loud[e.k]]);
+    const loud: Record<string, number> = { motorway: 1, motorway_link: 0.7, secondary: 0.8, secondary_link: 0.6, tertiary: 0.5, tertiary_link: 0.4, residential: 0.12 };
+    for (const e of [...world.edges, ...(world.drives ?? [])]) if (loud[e.k]) for (const [x, z] of e.p) this.roads.push([x, z, loud[e.k]]);
     for (const b of world.bridges) if (b.big) for (const [x, z] of b.p) this.roads.push([x, z, 1]);
   }
 
@@ -127,11 +133,11 @@ export class Sound {
     this.loop('sea', this.washes(14), 'lowpass', 1500, 0.3); this.loop('town', this.noise, 'lowpass', 210, 0.3); this.loop('brake', this.noise, 'bandpass', 900, 0.8);
     yield;
     for (const [i, r] of RATES.entries()) { this.loop(`wheel${i}`, this.ticks(r, 1900, 0.0016, 2), 'lowpass', 3600, 0.5); yield; } this.loop('chain', this.ticks(62, 820, 0.004, 1), 'bandpass', 900, 0.5);
-    yield; const purr = this.purr(); for (let i = 0; i < 3; i++) this.passers.push(this.passer(purr));
+    yield; const purr = this.purr(); for (let i = 0; i < 3; i++) this.passers.push(this.passer(purr)); yield; this.tram = this.tramVoice();
   }
 
   setVolume(v: number) { this.volume = v; }
-  dispose() { document.removeEventListener('visibilitychange', this.onSeen); this.passers = []; void this.ctx?.close(); this.ctx = undefined; this.ready = false; }
+  dispose() { document.removeEventListener('visibilitychange', this.onSeen); this.passers = []; this.tram = null; void this.ctx?.close(); this.ctx = undefined; this.ready = false; }
 
   /** Two channels made apart, so that it sounds wide. */
   private fill(seconds: number, make: () => () => number) {
@@ -191,8 +197,28 @@ export class Sound {
     roll.connect(low); low.connect(tone); tone.connect(tyres); tyres.connect(pan); hum.connect(engine); engine.connect(pan); pan.connect(this.master); roll.start(0, Math.random() * 6); hum.start(0, Math.random() * 2);
     return { id: -1, rest: 0, tyres, engine, tone, pan, roll, hum };
   }
+  /** Steel on steel, low and wide, and two soft tones of the motors above it. */
+  private tramVoice() {
+    const c = this.ctx!, source = c.createBufferSource(), tone = c.createBiquadFilter(), roll = c.createGain(), hum = c.createGain(), pan = c.createStereoPanner(), soft = c.createBiquadFilter();
+    source.buffer = this.noise; source.loop = true; tone.type = 'lowpass'; tone.frequency.value = 260; tone.Q.value = 0.6; soft.type = 'lowpass'; soft.frequency.value = 900; roll.gain.value = hum.gain.value = 0;
+    const whine = [0.6, 0.35].map((a, k) => { const o = c.createOscillator(), g = c.createGain(); o.type = 'triangle'; o.frequency.value = 92 * (k ? 2.98 : 1); g.gain.value = a; o.connect(g); g.connect(soft); o.start(); return o; });
+    source.connect(tone); tone.connect(roll); roll.connect(pan); soft.connect(hum); hum.connect(pan); pan.connect(this.master); source.start(0, Math.random() * 6); return { roll, tone, hum, whine, pan, id: 0, rings: 0 };
+  }
+  private trams(h: Heard) {
+    const w = this.tram, t = this.ctx!.currentTime, q = h.cars?.find((o) => o.tram != null); if (!w) return;
+    if (!q) { w.roll.gain.setTargetAtTime(0, t, 0.4); w.hum.gain.setTargetAtTime(0, t, 0.4); w.id = 0; return; }
+    const dx = q.x - h.x, dz = q.z - h.z, d = Math.hypot(dx, dz) || 1, now = tramSound(d, q.v), side = (-dx * Math.cos(h.heading) + dz * Math.sin(h.heading)) / Math.max(d, 9);
+    w.roll.gain.setTargetAtTime(now.roll, t, 0.25); w.hum.gain.setTargetAtTime(now.hum, t, 0.25); w.tone.frequency.setTargetAtTime(170 + 34 * q.v + 260 * now.roll, t, 0.2); w.pan.pan.setTargetAtTime(side * 0.7, t, 0.2);
+    // Higher as it comes, lower as it goes, like every other sound that moves.
+    const away = ((Math.sin(q.heading) * q.v - Math.sin(h.heading) * h.speed) * dx + (Math.cos(q.heading) * q.v - Math.cos(h.heading) * h.speed) * dz) / Math.max(d, 4), shift = 1 / (1 + away / 340);
+    w.whine.forEach((o, k) => o.frequency.setTargetAtTime(now.pitch * shift * (k ? 2.98 : 1), t, 0.25));
+    // Two strokes on a small bell when it has to brake for someone.
+    if (w.id === q.id && q.tram! > w.rings && d < 70) { const to = this.from(h, q.x, q.z, 0.16 * near(d, 6, 80)); for (const at of [0.05, 0.42]) for (const [f, a, s] of [[1180, 0.5, 0.7], [1760, 0.22, 0.45], [2830, 0.12, 0.25]]) { const o = this.ctx!.createOscillator(), g = this.ctx!.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(a, t + at + 0.004); g.gain.setTargetAtTime(0, t + at + 0.004, s * 0.4); o.connect(g); g.connect(to); o.start(t + at); o.stop(t + at + s * 3); } }
+    w.id = q.id; w.rings = q.tram!;
+  }
   private traffic(dt: number, h: Heard) {
-    const t = this.ctx!.currentTime, cars = h.cars ?? [];
+    this.trams(h);
+    const t = this.ctx!.currentTime, cars = (h.cars ?? []).filter((q) => q.tram == null);
     for (const p of this.passers) if (p.id >= 0 && !cars.some((q) => q.id === p.id)) { p.id = -1; p.rest = 1; p.tyres.gain.setTargetAtTime(0, t, 0.25); p.engine.gain.setTargetAtTime(0, t, 0.25); } else p.rest -= dt;
     for (const q of cars) {
       let p = this.passers.find((o) => o.id === q.id); if (!p) { p = this.passers.find((o) => o.id < 0 && o.rest <= 0); if (!p) continue; p.id = q.id; }
@@ -266,14 +292,15 @@ export class Sound {
   }
   private step(on: Ground, hard: number) {
     // Heel, then the ball of the foot: a dull knock, and what lies under the shoe giving way.
-    const c = this.ctx!, t = c.currentTime + 0.005, [f, l, loud, thud, tap] = ({ hard: [900, 0.045, 0.32, 0.10, 0.50], rock: [1000, 0.05, 0.32, 0.08, 0.50], setts: [950, 0.05, 0.32, 0.09, 0.52], gravel: [3000, 0.16, 0.34, 0.05, 0], sand: [620, 0.17, 0.26, 0.05, 0], grass: [1250, 0.15, 0.16, 0.05, 0], wood: [600, 0.07, 0.30, 0.20, 0.40] } as Record<Ground, number[]>)[on];
+    const c = this.ctx!, t = c.currentTime + 0.005, [f, l, loud, thud, tap] = ({ hard: [900, 0.045, 0.32, 0.10, 0.50], rock: [1000, 0.05, 0.32, 0.08, 0.50], setts: [950, 0.05, 0.32, 0.09, 0.52], gravel: [3000, 0.16, 0.34, 0.05, 0], sand: [620, 0.17, 0.26, 0.05, 0], grass: [1250, 0.15, 0.16, 0.05, 0], wood: [650, 0.06, 0.24, 0.085, 0.34] } as Record<Ground, number[]>)[on];
     for (const [delay, k] of [[0, 1], [0.09, 0.6]]) {
       const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(), pick = 0.85 + Math.random() * 0.3; s.buffer = on === 'gravel' ? this.grit : this.noise; b.type = 'lowpass'; b.frequency.value = f * pick * (k < 1 ? 1.25 : 1); b.Q.value = 0.4;
       const slow = on === 'sand' || on === 'grass' || on === 'gravel' ? 0.03 : 0.005; g.gain.setValueAtTime(0, t + delay); g.gain.linearRampToValueAtTime(loud * k * hard * pick, t + delay + slow); g.gain.setTargetAtTime(0, t + delay + slow, l * 0.4); s.connect(b); b.connect(g); g.connect(this.master); s.start(t + delay, Math.random() * 4); s.stop(t + delay + l * 3 + 0.1);
     }
     // The sole itself, heard on anything firm.
     if (tap) { const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; b.type = 'bandpass'; b.frequency.value = (on === 'wood' ? 900 : 1500) * (0.88 + Math.random() * 0.24); b.Q.value = 0.9; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(tap * hard * (0.8 + Math.random() * 0.4), t + 0.004); g.gain.setTargetAtTime(0, t + 0.004, 0.012); s.connect(b); b.connect(g); g.connect(this.master); s.start(t, Math.random() * 6); s.stop(t + 0.12); }
-    this.note(this.master, t, on === 'wood' ? 0.09 : 0.06, on === 'wood' ? 150 : 88, on === 'wood' ? 95 : 52, thud * hard);
+    const board = on === 'wood' ? 0.8 + Math.random() * 0.5 : 0.95 + Math.random() * 0.1; // every board has its own sound
+    this.note(this.master, t, on === 'wood' ? 0.09 : 0.06, (on === 'wood' ? 150 : 88) * board, (on === 'wood' ? 95 : 52) * board, thud * hard * (0.75 + 0.5 * Math.random()));
   }
 
   update(dt: number, h: Heard) {
@@ -308,10 +335,12 @@ export class Sound {
     if (rang) this.bell(h, rang);
   }
 
+  /** Open water with waves on it, which a pond has not. */
+  private sea(x: number, z: number) { return this.terrain.surface(x, z) === WATER && this.terrain.pond(x, z) == null; }
   /** How close the sea, trees and roads with traffic are, each 0 to 1. */
   private listen(h: Heard) {
     let water = 0, trees = 0, road = 0;
-    for (const [r, much] of [[8, 1], [25, 0.8], [55, 0.5], [110, 0.22]]) for (let k = 0; k < 8; k++) if (this.terrain.surface(h.x + Math.cos(k * 0.785) * r, h.z + Math.sin(k * 0.785) * r) === WATER) water = Math.max(water, much);
+    for (const [r, much] of [[8, 1], [25, 0.8], [55, 0.5], [110, 0.22]]) for (let k = 0; k < 8; k++) if (this.sea(h.x + Math.cos(k * 0.785) * r, h.z + Math.sin(k * 0.785) * r)) water = Math.max(water, much);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) trees += (this.trees.get((Math.floor(h.x / 40) + i) * 1000 + Math.floor(h.z / 40) + j) ?? 0) * (i || j ? 0.5 : 1);
     for (const [x, z, loud] of this.roads) { const d = Math.abs(x - h.x) + Math.abs(z - h.z); if (d < 420) road = Math.max(road, loud * near(d, 10, 420) ** 1.5); }
     this.around = { water, trees: Math.min(1, trees / 130), road };

@@ -11,7 +11,8 @@ A web app for Chrome or Edge on a laptop, using Web Bluetooth. Safari and
 Firefox do not support it.
 
 The game has Lauttasaari and, over a bridge to the north, Kaskisaari, Lehtisaari
-and Kuusisaari. Both areas are built from open map data:
+and Kuusisaari. From there the road goes on east to Munkkiniemi with its trams, and west to
+Otaniemi and Keilaniemi in Espoo. All of it is built from open map data:
 streets, paths, buildings, trees, lamps, piers, shoreline and hills are where
 they are in reality. Facades, trees, cars, people, the sky and everything else you
 see are generated in code, and so is every sound; there are no asset files.
@@ -43,7 +44,7 @@ On foot, W A S D walks, Shift runs and the mouse or the arrow keys look around.
 
 Connect the trainer and controllers on the Bike screen.
 
-There are 23 sights to find, from the church and the manor to a concrete bear
+There are 82 sights to find, from the church and the manor to a concrete bear
 in a park. A short note appears when you reach one, and the map remembers it.
 Sound, traffic and people can be turned down or off in Settings.
 
@@ -60,8 +61,10 @@ uv run tools/map/build.py   # write public/map (about 5 min)
 [HSY](https://www.hsy.fi/) (Helsinki region canopy cover dataset 2024; CC BY 4.0),
 [Natural Resources Institute Finland, Luke](https://kartta.luke.fi/) (multi-source
 national forest inventory 2023, made with the National Land Survey's topographic
-database; CC BY 4.0) and
-© OpenStreetMap contributors (ODbL). Keep both credits if this is published.
+database; CC BY 4.0), for Otaniemi and Keilaniemi the City of Espoo (base map, street and park register,
+buildings, city model and aerial photos, from its [open interface](https://kartat.espoo.fi/teklaogcweb/wfs.ashx); CC BY 4.0)
+and the National Land Survey of Finland (2 m elevation model, from [CSC's copy](https://www.nic.funet.fi/index/geodata/mml/dem2m/); CC BY 4.0), and
+© OpenStreetMap contributors (ODbL). Keep these credits if this is published.
 Facade and roof materials of older buildings come from the Helsinki City Museum's
 Lauttasaari building survey (2001–2002).
 
@@ -69,7 +72,7 @@ Known simplifications: building heights are estimated from floor counts and
 volume, and the ground is as it was measured in 2021, which leaves an odd mound
 by the metro station. Works of art are impressions of the originals, not copies.
 
-Each fact about a sight has its source beside it in `src/game/sights.ts`: mostly
+Each fact about a sight has its source beside it in `src/areas/`: mostly
 the city's
 [Lauttasaari brochure](https://www.hel.fi/static/ymk/esitteet/lauttasaari-en.pdf),
 the city museum's survey of buildings,

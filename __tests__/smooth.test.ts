@@ -1,17 +1,15 @@
 // The rider's line over the map: no jerks where roads meet.
-import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
+import { Cinema, crowns, LASTS } from '../src/game/cinema';
 import { Rider } from '../src/game/rider';
 import { Stroll } from '../src/game/stroll';
 import { RoadGraph } from '../src/game/roads';
 import { LAUTTASAARI } from '../src/areas/lauttasaari';
-import { parseMap } from '../src/world/data';
+import { BUILT, mapOf } from './maps';
 import { Obstacles } from '../src/world/obstacles';
 import { Terrain } from '../src/world/terrain';
 
-const read = (f: string) => { const b = gunzipSync(readFileSync(`public/map/${f}`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
-const map = parseMap(read('world.json.gz'), read('ground.bin.gz'));
+const map = mapOf('lauttasaari');
 const STARTS = LAUTTASAARI.starts;
 
 it('rides across junctions without a jerk', () => {
@@ -31,17 +29,21 @@ it('rides across junctions without a jerk', () => {
   expect(worst).toBeLessThan(0.1);
 });
 
-it('rides calmly behind the menu: no sharp swings or sudden leaning', () => {
-  const terrain = new Terrain(map), rider = new Rider(terrain, new RoadGraph(map.world), new Obstacles(map.world, [], terrain.bores, terrain.perch)); rider.setFollow(true);
-  for (const s of STARTS) {
-    if (s.walk) continue;
-    rider.place(s.x, s.z, Math.PI - (s.heading * Math.PI) / 180, (e) => e.k !== 'service'); rider.speed = Math.min(6.5, rider.calm);
-    for (let i = 0; i < 60 * 40; i++) {
-      const h = rider.heading, l = rider.lean; rider.update(1 / 60, { powerW: 165, steer: 0, brake: rider.speed > 7.5 ? 0.15 : rider.speed > rider.calm ? 0.4 : 0 });
-      const turned = Math.abs(Math.atan2(Math.sin(rider.heading - h), Math.cos(rider.heading - h))) * 60;
-      if (i > 5) { expect(turned, `${s.id} turning`).toBeLessThan(1.6); expect(Math.abs(rider.lean - l) * 60, `${s.id} leaning`).toBeLessThan(0.6); }
+it.each(BUILT.map((a) => [a.id, a] as const))('rides calmly behind the menu, and in sight: %s', (id, area) => {
+  const data = mapOf(id), terrain = new Terrain(data), walls = new Obstacles(data.world, [], terrain.bores, terrain.perch), rider = new Rider(terrain, new RoadGraph(data.world), walls), film = new Cinema(terrain, walls, crowns(data.world, terrain)), wild: string[] = [], out = { x: 0, z: 0 }; rider.setFollow(true);
+  for (const s of area.starts) {
+    if (s.walk) continue; let turn = 0, lean = 0, hidden = 0, inside = 0, n = 0;
+    for (let shot = 0; shot < 5; shot++) {
+      rider.place(s.x, s.z, Math.PI - (s.heading * Math.PI) / 180, (e) => !!s.path || !['service', 'path', 'footway', 'track'].includes(e.k)); rider.speed = Math.min(6.5, rider.calm); film.cut(rider, { x: 0.3, z: 0.8 }, !shot);
+      for (let i = 0; i < 30 * LASTS; i++) {
+        const h = rider.heading, l = rider.lean; rider.update(1 / 30, { powerW: 165, steer: 0, brake: rider.speed > 7.5 ? 0.15 : rider.speed > rider.calm ? 0.4 : 0 });
+        if (i > 3) { turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(rider.heading - h), Math.cos(rider.heading - h))) * 30); lean = Math.max(lean, Math.abs(rider.lean - l) * 30); }
+        const { eye } = film.shot(1 / 30, rider); n++; if (walls.sight(rider.x, rider.z, eye[0], eye[2], 0.1) < 1 && eye[1] < rider.y + 12) hidden++; if (eye[1] < rider.y + 12 && walls.push(eye[0], eye[2], 0.15, out, eye[1])) inside++;
+      }
     }
+    if (turn > 1.6 || lean > 0.6 || hidden > n * 0.02 || inside > n * 0.01) wild.push(`${s.id}: turns ${turn.toFixed(2)}, leans ${lean.toFixed(2)}, hidden ${hidden}, in a wall ${inside} of ${n}`);
   }
+  expect(wild).toEqual([]);
 });
 
 it('strolls along dry sand', () => {

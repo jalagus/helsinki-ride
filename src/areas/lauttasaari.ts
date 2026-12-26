@@ -11,15 +11,15 @@ import type { Loop } from '../world/sailing';
 import type { Area, Sight, Start } from './area';
 
 const STARTS: Start[] = [
-  { id: 'metro', name: 'Lauttasaari metro', about: 'Streets and shops', x: 41, z: -245, heading: 90 },
-  { id: 'bridge', name: 'Lauttasaaren silta', about: 'The bridge to the city', x: 780, z: -480, heading: 75 },
+  { id: 'metro', name: 'Lauttasaari metro', about: 'Streets and shops', x: 32, z: -247, heading: 191 },
+  { id: 'bridge', name: 'Lauttasaaren silta', about: 'The bridge to the city', x: 782.5, z: -473.4, heading: 75 },
   { id: 'katajaharju', name: 'Katajaharju', about: 'Quiet north-west', x: -1170, z: -950, heading: 0 },
-  { id: 'kotkavuori', name: 'Kotkavuori', about: 'Up to the bare rock', x: 330, z: -640, heading: 120 },
+  { id: 'kotkavuori', name: 'Kotkavuori', about: 'Up to the bare rock', x: 330, z: -613, heading: 134 },
   { id: 'beach', name: 'Kasinonranta', about: 'Beach and sea views', path: true, x: -420, z: 290, heading: 270,
     walk: { way: [[-417, 257], [-428, 252], [-440, 246.6], [-452, 243], [-466, 241.4], [-480, 241.2], [-493, 241], [-505, 243]], bike: [-446, 236, -1.9] } },
   { id: 'vattuniemi', name: 'Vattuniemi', about: 'Southern city blocks', x: 340, z: 620, heading: 180 },
-  { id: 'sarkiniemi', name: 'Särkiniemi', about: 'The southern tip', x: 140, z: 1050, heading: 0 },
-  { id: 'marina', name: 'Heikkilänaukio', about: 'Boats and harbour', x: 400, z: 120, heading: 180 },
+  { id: 'sarkiniemi', name: 'Särkiniemi', about: 'The southern tip', x: 171, z: 1066, heading: 348 },
+  { id: 'marina', name: 'Heikkilänaukio', about: 'Boats and harbour', x: 346, z: 98, heading: 192 },
 ];
 
 // Every fact has the page it was read on beside it; do not add one without.
@@ -45,14 +45,14 @@ const SIGHTS: Sight[] = [
   { id: 'kasino', name: 'Kasinonranta', x: -380, z: 178, near: 70, fact: 'The villa community founded after 1912 had its beach here, with a casino.', from: BROCHURE },
   { id: 'chair', name: 'Lookout chair', x: -343, z: 271, near: 25, fact: 'A chair of red granite by Bjarne Lönnroos, set here in 2013 for looking at the sea.', from: 'https://www.hamhelsinki.fi/veistos/nakoalatuoli/' },
   { id: 'police', name: 'Police summer home', x: -1201, z: 506, near: 60, fact: 'The policemen’s own summer place, built in 1954.', from: SURVEY + '09141400010001002.htm' },
-  { id: 'kettle', name: 'Giant’s kettle', x: -1319, z: 518, near: 30, fact: 'A small, round hole in the ice-smoothed rock, among the roots of a little fir tree.', from: BROCHURE },
+  { id: 'kettle', name: 'Giant’s kettle', x: -1319, z: 518, near: 40, fact: 'A small, round hole in the ice-smoothed rock, among the roots of a little fir tree.', from: BROCHURE },
   { id: 'sauna', name: 'Finnish Sauna Society', x: -1438, z: -399, near: 60, fact: 'The society’s own house has stood on Vaskiniemi since 1952.', from: SURVEY + '09141400010001005.htm' },
   { id: 'koivusaari', name: 'Koivusaari metro station', x: -1312, z: -667, near: 60, fact: 'The first metro station in the world under the sea, opened in 2017. Its escalators are 76 metres long.', from: WIKI + 'Koivusaari_metro_station' },
   { id: 'beach', name: 'Veijarivuori beach', x: 175, z: 1228, near: 50, fact: 'A shallow beach of sand and rocks at the southern end of the island.', from: 'https://www.hel.fi/fi/kulttuuri-ja-vapaa-aika/ulkoilu-puistot-ja-luontokohteet/uimarannat/helsingin-uimarannat/veijarivuoren-uimaranta' },
   { id: 'rampart', name: 'Crimean War rampart', x: 418, z: 1284, near: 55, fact: 'A rampart of earth and stone winds through this wood. It was built at the time of the Crimean War.', from: BROCHURE },
   { id: 'gun88', name: 'Veijarivuori gun', x: 573, z: 1220, near: 40, fact: 'An 88 mm anti-aircraft gun like those that stood here in the last war, unveiled in 1994.', from: 'http://www.sotamuistomerkit.fi/sivu.php?id=426' },
   { id: 'rumba', name: 'Rumba', x: 1413, z: -654, near: 55, fact: 'Martti Aiha’s sculpture of black aluminium from 1992 is 15 metres tall.', from: HAM + 'rumba/' },
-  { id: 'courthouse', name: 'Courthouse', x: 1251, z: -742, near: 80, fact: 'Built in 1937–40 for the state alcohol company Alko.', from: WIKI + 'Helsinki_Court_House' },
+  { id: 'courthouse', name: 'Courthouse', x: 1251, z: -742, near: 80, fact: 'Built in 1937–40 for the state alcohol company Alko. Gunnar Finne’s relief in clay on the west front, Nectar of Life, is from 1938.', from: WIKI + 'Helsinki_Court_House' },
   { id: 'cable', name: 'Cable Factory', x: 1389, z: -521, near: 70, fact: 'Built between 1939 and 1954 to make cables. Now it is a home for culture, with the Dance House next to it.', from: WIKI + 'Kaapelitehdas' },
 ];
 
@@ -95,6 +95,11 @@ export const LAUTTASAARI: Area = {
   hand: {
     things: () => [...beachThings(), ...cafeThings(), ...pyrkkaThings()], glow: (t) => [...cafeGlow(t), ...pyrkkaGlow(t)], rails: stairLines, floods: FLOODS, bells: [-544, -170.5], lines: [...LINES, ...panelLines('lauttasaari')], solid: SOLID, loops: LOOPS, swans: SWAN_HOMES, patches: PATCHES,
     build: [{ at: [-543.95, -170.55], make: bellTower }], chimneys: [[1320, -785, '#8a5d4b'], [212, 364, '#9c6a52']], // both of brown brick
+    toilets: [ // `amenity=toilets` in the map; the temporary one at Särkiniemi stands there in summer only
+      { at: [-365.4, 158.9], to: [-363.5, 163], doors: 2, roof: 1.4, wall: { r: 'flat' } },
+      { at: [145.5, 1144.3], to: [145, 1149], doors: 2 }, { at: [501.8, 1196.5], to: [500.1, 1202], doors: 2 }, { at: [-168.2, 1326.6], to: [-166.1, 1312.6], own: true }, { at: [-1386.5, 265], to: [-1391, 264.4], own: true }, { at: [-1231.9, 576.4], to: [-1236, 576], own: true },
+      { at: [167.4, 1202.4], to: [164.6, 1202], cabins: 1 },
+    ],
     scenes: [({ terrain, facade, ground }) => new Monuments(terrain, facade, ground), ({ terrain, ground, time }) => new Garden(terrain, ground, time), (site) => new Bridges(site), exerciseStairs],
   },
 };

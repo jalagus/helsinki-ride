@@ -97,8 +97,12 @@ const RIDE_PADDLE_THRESHOLD = 25;
 // A missing field decodes as 0 under proto3 defaults, i.e. pressed.
 const isOn = (v: number | undefined) => (v ?? 0) === 0;
 
-/** Decode one notification from the ASYNC or SYNC_TX characteristic. */
+/** Decode one notification from the ASYNC or SYNC_TX characteristic. A fragment of a split packet comes back as `other`. */
 export function parseControllerMessage(bytes: Uint8Array): ControllerEvent {
+  try { return decode(bytes); } catch { return { type: 'other', opcode: bytes[0] }; }
+}
+
+function decode(bytes: Uint8Array): ControllerEvent {
   if (bytes.length === 0) return { type: 'other', opcode: -1 };
   const opcode = bytes[0];
   const body = bytes.subarray(1);

@@ -1,6 +1,7 @@
 // What stands in the way of anyone moving freely: house walls, tree trunks, lamp posts, chimneys.
 import { barrierLines } from './barriers';
-import type { World } from './data';
+import type { Passage, World } from './data';
+import { inPassage, openings, sides } from './passages';
 import { TOWER } from './perch';
 import { type Bore, inRing, type Terrain } from './terrain';
 import { shapeOf } from './treeModels';
@@ -12,7 +13,7 @@ export const WING = 2.6;
 const BANK = 3;
 const HEADROOM = 2.4; // building parts that start higher than this can be passed under
 
-interface House { rings: [number, number][][]; x0: number; z0: number; x1: number; z1: number }
+interface House { /** Metres from the ground to the eaves. */ h: number; rings: [number, number][][]; through?: Passage[]; x0: number; z0: number; x1: number; z1: number }
 /** Ends, and for some the heights of the feet between which they count. */
 type Wall = [number, number, number, number, number?, number?];
 interface Cell { walls: Wall[]; posts: [number, number, number, number?][]; houses: House[] }
@@ -33,15 +34,19 @@ export class Obstacles {
   private late: (() => void) | null;
 
   constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = []) {
+    const solid = (ax: number, az: number, bx: number, bz: number) => this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     for (const b of world.buildings) {
       if ((b.lo ?? 0) > HEADROOM || (perch && b.n === TOWER)) continue;
       const xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), rings = [b.p, ...(b.i ?? [])];
-      const house = { rings, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
+      const house: House = { h: b.h, rings, through: b.t, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
       this.cover(house.x0, house.z0, house.x1, house.z1, (c) => c.houses.push(house));
       for (const r of rings) r.forEach(([ax, az], i) => {
-        const [bx, bz] = r[(i + 1) % r.length];
-        this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
+        const [bx, bz] = r[(i + 1) % r.length], len = Math.hypot(bx - ax, bz - az) || 1e-6, dx = (bx - ax) / len, dz = (bz - az) / len;
+        // The wall between the ways through the house.
+        const ends = [0, ...openings(b.t, { ax, az, dx, dz, len }).sort((p, q) => p[0] - q[0]).flatMap(([u0, u1]) => [u0, u1]), len];
+        for (let k = 0; k < ends.length; k += 2) if (ends[k + 1] - ends[k] > 0.02 || ends.length === 2) solid(ax + dx * ends[k], az + dz * ends[k], ax + dx * ends[k + 1], az + dz * ends[k + 1]);
       });
+      for (const t of b.t ?? []) for (const s of sides(t, rings, b.t)) solid(...s);
     }
     for (const line of world.block ?? []) for (let i = 1; i < line.length; i++) {
       const [ax, az] = line[i - 1], [bx, bz] = line[i];
@@ -86,7 +91,7 @@ export class Obstacles {
   indoors(x: number, z: number): boolean {
     const c = this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
     // An odd count of rings means inside the outline but not in a courtyard.
-    return !!c && c.houses.some((h) => x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1);
+    return !!c && c.houses.some((h) => x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1 && !inPassage(h.through, x, z));
   }
 
   /** `aloft`: on a bridge, where only what has a height of its own counts, such as its railings. Does a circle, with feet at height `y`, touch anything? If so, `out` is the move that frees it from the worst of it; out through the nearest wall if it is indoors. */
@@ -110,6 +115,16 @@ export class Obstacles {
       for (const w of c.walls) { if ((aloft && (w[4] ?? -99) < -90) || y < (w[4] ?? -99) || y > (w[5] ?? 99)) continue; const [dx, dz] = fromWall(w, x, z), d = Math.hypot(dx, dz); away(dx, dz, d, r - d); }
     }
     return worst > 1e-4;
+  }
+
+  /** Is a point b out of sight of an eye at a? Houses hide up to their eaves and the ground (`floor`) wherever it rises between; leaves, fences and posts hide nobody for certain, so they do not count. */
+  hides(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, floor: (x: number, z: number) => number): boolean {
+    const len = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(len / 0.8);
+    for (let k = 1; k < n; k++) {
+      const t = k / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t, f = floor(x, z); if (y < f - 0.2 && len * t > 1 && len * (1 - t) > 1) return true;
+      for (const h of this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL))?.houses ?? []) if (x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && y < f + h.h && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1 && !inPassage(h.through, x, z)) return true;
+    }
+    return false;
   }
 
   /** How much of the way from a to b is clear of walls, 0 to 1. Trunks and posts do not count. */

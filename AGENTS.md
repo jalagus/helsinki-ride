@@ -13,17 +13,19 @@ npm run typecheck
 npm run lint
 npm run build
 uv run tools/map/build.py   # rebuild public/map after changing tools/map; AREA=kuusisaari for the northern islands
+uv run tools/map/audit.py --all   # check finished maps; AREA=, MAP_OUT= as for the build
+node tools/ride.mjs             # rides every way of a map both ways and checks every turn
 ```
 
 Run lint, typecheck and tests before declaring any task done.
 
 ## Areas
 
-- The world is several maps, each with its own origin: `lauttasaari` and `kuusisaari` (Kuusisaari, Lehtisaari, Kaskisaari). `tools/map/area.py` has their places; every tool reads `AREA`. `hand.py` turns Lauttasaari's
+- The world is several maps, each with its own origin: `lauttasaari`, `kuusisaari` (Kuusisaari, Lehtisaari, Kaskisaari), `munkkiniemi` and `otaniemi` (with Keilaniemi, in Espoo). `tools/map/area.py` has their places; every tool reads `AREA`. `place.py` works out the settings of a new one, `blank.py` is its empty module, `compare.py` shows what differs between two builds. `hand.py` turns Lauttasaari's
   hand-made modules into nothing elsewhere; an area's own corrections are in the module with its name.
-- `src/areas/` lists what belongs to one area: starts, sights, boat routes (`loops`), swans, rubber patches, bells and models at fixed places. Modules in `src/world/` never import it: `Game` hands them what they need, so nothing of one area
+- `src/areas/` lists what belongs to one area: starts, sights, boat routes (`loops`), swans, rubber patches, bells and models at fixed places. Modules in `src/world/` import only types from it: `Game` hands them what they need, so nothing of one area
   shows in another. Never write a position of one area into a shared module.
-- `crossings.ts` joins maps at bridges. Each load has its own canvas and `Game`; `Game.dispose()` must leave nothing behind, so timers and module-level caches may not hold on to a game. Sculpted shapes stay in stock for the next one (`restock()`, `undress()`).
+- `crossings.ts` joins maps at bridges and causeways; every way over the line counts as cut there (`RoadGraph.over()`), so nobody is sent out who only pedals. `src/areas/usual.ts` has the scenes every new area takes. Each load has its own canvas and `Game`; `Game.dispose()` must leave nothing behind, so timers and module-level caches may not hold on to a game. Sculpted shapes stay in stock for the next one (`restock()`, `undress()`).
 
 ## Layout
 
@@ -50,10 +52,12 @@ Run lint, typecheck and tests before declaring any task done.
 - `weatherAt()` in `daylight.ts` gives clouds, ice veils, morning mist and cloud drift by the clock. Judge changes to the sky at 6.3, 6.75, 9, 13.6, 20.35, 20.7, 21.6 and 0.6 h side by side.
 - The clouds in `sky.ts` are marched through a block of noise made at start: `heap()` shapes the cumulus, `cloud()` its density, `hg()` how light scatters forwards. Ice clouds are combed fibres, or rows of small puffs when `uIce` is high.
   A gap is kept in front of the sun and the moon, so whatever casts shadows can be seen.
+- `aurora.ts` draws the northern lights into a small picture of the northern sky; `skyAt()` in `sky.ts` lays it behind the clouds, so sea, haze and ambient light follow. `settings.aurora` is a plain switch, off by default.
+  The owner wants them rare: later a chance per night should call `Sky.wantAurora()`. Do not add an achievement unless asked.
 - Night is dark on purpose: moonlight (`power` in `daylight.ts`) is weak so that its shadows stay faint, and `METER` lifts the picture less after dark. The bike has no light. The lamp is on the rider's helmet
   (`Game.wear`, `lamp` in `bikeModel.ts`), riding and on foot; it follows dusk and dawn until the player presses L.
 - `brook.ts` and `tools/map/brook.py` hold the stream at Kasinonranta and its wooden bridge (after the owner's photo): course and water level, the bed cut into the ground, and the deck. Its bridge is marked `own` in the map, so `ground.ts` does not draw it.
-- To save triangles: grass is split into squares and fences into 100 m pieces that are left out when not in view, and lamps beyond 95 m are simple. Static groups never recompute their matrices, so moving one later has no effect.
+- To save triangles: grass is split into squares and fences into 100 m pieces that are left out when not in view, and lamps beyond 75 m are simple. Static groups never recompute their matrices, so moving one later has no effect.
 - `textures.ts` paints the surface materials (colour, height, normals) on the GPU at
   start. `landmarks.ts` holds buildings modelled by hand, `lauttis.ts` the shopping centre, `manor.ts` the manor and its garden. `sunShadow.ts` patches
   Three's sun shadow shader; recheck it when updating Three.
@@ -108,7 +112,7 @@ Run lint, typecheck and tests before declaring any task done.
   they are made after the walkers and listed in `TOWNIES`: keep that order, or sculpted shapes get mixed up. `face` in `passers.ts` gives each walker's features in millimetres.
 - `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). The sights are in `src/areas/`, with a
   sourced fact each: do not add facts without a source.
-- `passing()` in `sound.ts` sets how loud a car is by distance and speed; `Life.heard()` gives the nearest three. A hidden page gets no frames, so silence there comes from `onSeen`, not `update`. Keep the loudest moment below -2 dBFS (`spare`).
+- `passing()` in `sound.ts` sets how loud a car is by distance and speed; `Life.heard()` gives the nearest three. A hidden page gets no frames, so silence there comes from `onSeen`, not `update`. `spare` keeps the loudest moment 1.9 dB below full.
 - `Rescue.tsx` catches a screen that breaks; `explain()` in `Loading.tsx` words the errors. In `useMenuNav` the button with `data-first` gets the focus.
 - `playground.ts` picks one of `SETS` for each rubber patch.
 - Start-up: `Game.create` runs `build()` step by step (`STEPS`; add new work to a step and keep the page free by yielding in long ones). Workers sculpt the bodies (`shapes.worker.ts`, which must make
@@ -116,7 +120,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `cinema.ts` films the rider behind the main menu: slow shots chosen by what is clear, a fade between them (`Post.dark`), blur of what is out of focus (`LENS` in `post.ts`, menu only).
   Where a start has a `walk` (`src/areas/`), the menu shows someone strolling there (`stroll.ts`) instead of riding; keep menu motion slow, `smooth.test.ts` limits turning and leaning.
 - `settings.mode` is `free` (default) or `road`. In the menu the rider always follows the road, so ask `Game.roads` for the choice, not `rider.follow`.
-- `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React.
+- `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React, but for the hook in `settings.ts`.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
   `walker.ts` is the player on foot (E gets off the bike), `pedestrian.ts` their body and gait; the head is left out of the picture but casts a shadow.
   `body.ts` sculpts the rider from distance functions (`sculpt.ts`) and bends it with bones; `posture()` there decides how hips, back and head move, `armOf()` and `leg()` keep hands and feet in place.
@@ -178,7 +182,7 @@ Run lint, typecheck and tests before declaring any task done.
 - Artificial turf and coloured rubber are thin meshes over the map's rubber, which is always red.
 - `north/shores.ts` holds the south cape's fence and seat and the boats on land; `shoreLines()` makes them solid. An area's module may give `RUBBLE`, `MADE`, `ROCKS`, `WOODS` and `BORES`, read by `given()` in `hand.py`.
 - `far.py` adds the streets beyond the map's edge outside Lauttasaari; `farShore.ts` keeps trees off everything in `far.spans`.
-- `riding_room()` in `build.py` is the space a rider needs along every way: `out_of_road()` keeps barriers out of it and `behind_kerb()` trees (not on Lauttasaari). `frontage()` in `plots.py` places gates; `o` beyond ±1 means a sliding gate (`leaves()` in `barriers.ts`).
+- `riding_room()` in `build.py` is the space a rider needs along every way: `kerbside.clear()` bends barriers out of it and `behind_kerb()` trees (not on Lauttasaari). `frontage()` in `plots.py` places gates; `o` beyond ±1 means a sliding gate (`leaves()` in `barriers.ts`).
 - Paint is level with what it borders: `offRoad()` in `ground.ts` decides per line, and `build.py` marks its cells as path off the carriageway. `kerbFaces` must skip triangles without area, or faces go missing.
 - `covers` in `src/areas/` gives triangles painted into the ground map with their own class (hulls, stone strips); nothing grows there. `stoneStrips()` in `north/villa.ts` lays crushed stone along the foot of villas and Lehtisaari's flats.
 - `north/atrium.ts` has the atrium houses; its places must match `FRONTS` and `YARDS` in `tools/map/lehtisaari.py`. `north/lot.ts` is the cleared site, `north/drystone.ts` the dry-stone walls. The boats on land in `north/shores.ts` must match the last `CLEAR` in `lehtisaari.py`.
@@ -189,6 +193,32 @@ Run lint, typecheck and tests before declaring any task done.
 - `steps.py` lists mapped outdoor steps, `steps.ts` fits flights to the slope (`Terrain.laid`). Stairs modelled by hand are `Terrain.flights` (`world.stairs`); find a flight there by `FIRST` and `COUNT`, or by place. Both are looked up by square (`near()`).
 - `pyrkka.py` and `pyrkka.ts` hold the sports ground at Lahnalahdentie and its exercise stairs (148 steps, after the owner's photo): positions must match. A floor with `up` stands on posts and leaves the ground alone; `DUG` with `None` takes the height from the rim.
 - The rider's trunk is modelled twice, in `body.ts` (seated) and `anatomy.ts` (on foot): keep them equally broad.
+- `rails.py` makes one line per tram track with its stops (`world.rails`); `rails.ts` draws rails, wires and posts and holds `Track.pose()`; `trams.ts` runs the trams. They cannot swerve: they brake for everyone (`Life.bodies()`), and cars, riders and walkers treat them as `Life.heavy`. `spans()` in `hung.ts` picks walls and posts for wires, for lamps and trams alike.
+- `tools/map/seen.py` lists buildings known by sight across the water (height, material, colour); `far.py` puts them into the far shore of every map (`far.looks`).
+- `keilaniemi/` holds Keilaniemi: `towers.ts` the towers, `offices.ts` facades (`DRESS`) on the shapes in `measured.ts`, `places.ts` small things and tunnel mouths, `names.ts` which model draws what. Positions must match `tools/map/keilaniemi.py`, which `otaniemi.py` merges into its own.
+- `measured.ts` is written by `tools/map/keilaniemi_roofs.py` from Espoo's model of roofs: never edit it by hand. `[STYLE.glazed, 3, seed]` is coated office glass, tinted by the vertex colour; single faces need `[along, up, bay, storey]` in `wall`, or the panes vanish.
+- `tools/map/espoo.py` hands Espoo's data to the build as if it were Helsinki's (`sources` in `area.py`). `espoo_walls.py` reads wall colours from the city model into the cache: run it before `build.py` on a fresh cache, or houses lose their colours.
+- `otaniemi/campus.ts` dresses the measured buildings (`DRESS`, on `dressed()` in `keilaniemi/offices.ts`); `measured.ts` there is written by `otaniemi_roofs.py`, never by hand. `(z0 - z1, x1 - x0)` points into the building; `floor: 60` means a wall without storeys.
+  `tower.ts`, `stand.ts` and `things.ts` must match `OWN_STACKS`, `PITS` and `CLEAR` in `tools/map/otaniemi.py`.
+- `roofs.py` takes carports, canopies and shelters out of the buildings (`world.roofs`) and finds room for their posts; `roofs.ts` draws them. The ground beneath is not `SOLID`, so people, riders and cars go under.
+- `munkki/landmarks.ts` holds the buildings of Munkkiniemi modelled by hand (chosen by name through `MUNKKI`), `munkki/things.ts` its sculptures, graves and gun. `OWN_STACKS` in an area's module keeps the plain cylinder out of a tower modelled by hand.
+- `tools/map/kinds.py` says what the game makes of each kind of road: main roads (`primary`) become `secondary` at their own width. Roads where nobody may cycle are in `world.drives`, not `world.edges`: cars use them (`ways.ts`), the player's route does not.
+- `tools/map/ponds.py` finds ponds, pools and slow streams (`world.ponds`), `ponds.ts` draws their water; their class is WATER, so ask `Terrain.pond()` to tell them from the sea. Lauttasaari's brook is made by hand instead.
+- `wings.py` lays pitched roofs over outlines that are no rectangle (`o` of a building: faces, walls above the eaves, edge). `lights.py` adds lamps no register has; the fourth number of a lamp is its kind: 1 a tall mast for squares, 2 a bollard.
+- `kerbside.py` keeps barriers out of ways, opens them at steps and levels drives in yards. `no_islets()` and `level_paint()` in `build.py` prevent kerbs in the middle of a road. Why a rule is off for an area stands beside `HOME` in `area.py`.
+- `neighbours.py` takes far houses from the maps next door: after building maps, run `far.py` for every one of them, last.
+- Never compare all points with all squares in the map tools: it once took 60 GB. Use `cKDTree` or short pieces; `build.py` prints its peak memory. Build from a copy of `tools/map` while others edit it.
+- What `Terrain` reads from the map must also be in `GroundData` (`groundAhead.ts`), or the drawn ground differs from the one ridden on.
+- `Route.corner()` keeps a line set off to the side within the room inside a corner, and `RoadGraph.aims()` judges short links by where they lead; `junctions.test.ts` checks every turn.
+- `metro.ts` has the metro's signs and station doors for all areas. `layOut()` in `steps.ts` is told where houses and ways are; `Laid.rails()` serves drawing and collisions alike.
+- `FLIGHTS` and `DUG` in `tools/map/keilaniemi.py` must match `FLIGHTS_AT` and `TERRACE` in `keilaniemi/places.ts`.
+- `slim.ts` empties the page's copy of every still shape once it is on the graphics card: never read or write its arrays after start. Work out what you need first, or give it a dynamic usage. `slim.test.ts` watches the size of the ground.
+- Vertex attributes go to the card in steps of 4 bytes (`packed()`), or Metal keeps a second copy. Large things that move in one piece go into `Post.rollers`, or the blending of frames notches their edges.
+- `BORES` in `lamplight.ts` is the most underpasses a map may have.
+- In traffic, "never drive into where someone is now" (`behind`) always holds; "who goes first" (`yieldTo`, `after`) is dropped after a while. `traffic.test.ts` counts overlaps.
+- `src/ui/edges.ts` finds where a map ends in the middle of land (`rimOf()`), which map screen and loading picture hide; `credits.ts` holds the sources shown. `--big` in `styles.css` enlarges menus on large screens.
+- `TrainerConnection.sendState()` tries a failed write again, `TRIES` times in a row at most. `src/bike/problems.ts` words Bluetooth errors.
+- Tests that read a map loop over `BUILT` or `TRAMMED` from `__tests__/maps.ts`.
 - The logo is `public/favicon.svg`, used for the tab, the main menu and the README.
 - `src/ui/`: menus, HUD, map and bike screens. `App.tsx` maps keys and pad.
 - Axes: x east, y up, z south, metres. Heading 0 is +z and grows to the left.

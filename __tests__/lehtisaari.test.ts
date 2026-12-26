@@ -4,6 +4,8 @@ import { Mesher } from '../src/world/buildings';
 import { byHand, landmark } from '../src/world/landmarks';
 import { CAIRN, heap } from '../src/world/north/cairn';
 import { FIELD, kenttaThings, LONG, nets, WIDE } from '../src/world/north/kentta';
+import { squareThings, GRIDS } from '../src/world/north/square';
+import { neptune } from '../src/world/north/planet';
 import { chapelSteps, chapelFloor, TOWER, CHAPEL } from '../src/world/north/lehtisaari';
 import { inRing, Terrain } from '../src/world/terrain';
 import { isBuilt, mapOf } from './maps';
@@ -43,6 +45,20 @@ describe.skipIf(!isBuilt('kuusisaari'))('Lehtisaari', () => {
   it('has a heap of stones ten metres across with no tree in it', () => {
     const d = heap().slice(0, -46).map((s) => Math.hypot(s.x - CAIRN.x, s.z - CAIRN.z)); expect(Math.max(...d)).toBeGreaterThan(4.6); expect(Math.max(...d)).toBeLessThan(5.6);
     expect(world.trees.filter((t) => Math.hypot(t[0] - CAIRN.x, t[1] - CAIRN.z) < 5)).toEqual([]);
+  });
+  it('has a board where its sight says Neptune is, on open ground beside the path', () => {
+    const at = KUUSISAARI.sights.find((q) => q.id === 'neptune')!, [x, z] = neptune().spots[0]; expect(Math.hypot(at.x - x, at.z - z)).toBeLessThan(2); expect(terrain.surface(x, z)).toBeLessThan(128);
+    const path = Math.min(...world.edges.flatMap((e) => e.p.map((q) => Math.hypot(q[0] - x, q[1] - z)))); expect(path).toBeLessThan(at.near);
+  });
+  it('has car parks on asphalt with cars in the bays: by the chapel, on the deck and at Didrichsen', () => {
+    for (const [name, x0, z0, x1, z1, bays] of [['chapel', -202, -42, -180, -11, 24], ['deck', -258, 105, -200, 136, 23], ['Didrichsen', 56, -448, 90, -409, 27]] as const) {
+      const cars = (world.cars ?? []).filter(([x, z]) => x > x0 && x < x1 && z > z0 && z < z1); expect(cars.length, name).toBeGreaterThan(bays * 0.3); expect(cars.length, name).toBeLessThanOrEqual(bays);
+      for (const [x, z] of cars) expect([1, 4, 13], `${name}: ${x} ${z}`).toContain(terrain.surface(x, z));
+    }
+  });
+  it('has the square before the chapel furnished on its setts, clear of the street', () => {
+    for (const [x, z] of GRIDS) expect(Math.min(...world.trees.map((t) => Math.hypot(t[0] - x, t[1] - z)))).toBeLessThan(0.1);
+    for (const k of squareThings()) for (const [x, z] of k.spots) { expect(terrain.surface(x, z), `${x} ${z}`).toBeLessThan(128); expect(terrain.surface(x, z), `${x} ${z}`).not.toBe(ROAD); }
   });
   it('gives every sight a source', () => { for (const s of KUUSISAARI.sights) expect(s.from).toMatch(/^https:\/\//); });
 });

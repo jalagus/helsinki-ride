@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { box, type Mesher } from './buildings';
 import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
+import { metroBlade } from './metro';
 import { beam, C, cap, chance, clockwise, FLAT, flight, glass, grow, ledge, lump, METAL, type P2, pane, railing, retain, type Side, side, sidesOf, sign, STEEL, walls } from './shapes';
 import { inRing, type Terrain } from './terrain';
 
@@ -79,12 +80,6 @@ function crown(m: Mesher, ring: P2[], y: number, h: number, seed: number) {
   for (const s of sidesOf(r)) for (let u = 1.4, k = 0; u < s.len - 2.4; u += 2.9 + 1.6 * chance(seed, ++k)) glass(m, s, u, u + 1.5, y + 0.25, y + 2.3, 0.02, 1.5, 2.05, chance(seed, k));
 }
 
-/** The red sign with a white M that hangs at every metro entrance. */
-function metroBlade(m: Mesher, s: Side, u: number, y: number) {
-  beam(m, s, u - 0.03, u + 0.03, 0, 0.75, y + 0.2, y + 0.27, STEEL, METAL);
-  beam(m, s, u - 0.11, u + 0.11, 0.35, 1.45, y + 0.27, y + 1.67, RED, METAL);
-  for (const e of [1, -1]) { const p = s.at(u + e * 0.02, e > 0 ? 1.25 : 0.55, y + 0.62); sign(m, 'M', p[0], p[1], p[2], s.dz * e, -s.dx * e, 0.75, PALE); }
-}
 function logo(m: Mesher, s: Side, u: number, y: number, size: number) {
   beam(m, s, u, u + size, 0, 0.1, y, y + size * 1.25, BLUE, METAL);
   text(m, s, 'L', u + size * 0.28, y + size * 0.42, size * 0.68, PALE, 0.1);

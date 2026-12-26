@@ -2,12 +2,18 @@
 import * as THREE from 'three';
 import type { Bridge, Level, MapData } from './data';
 import { REACH, spanOf } from './north/spans';
+import { joined, Pile } from './pile';
 import { cutFine, noise2, refine } from './rock';
 import { QUAY, SeaBed, WALL } from './seabed';
 import { SOLID, WATER } from './surfaces';
+import { thinMeshes } from './thin';
 import { deckHeight, inRing, railings, type Cut, type Terrain } from './terrain';
 
-const ROAD = 1, PATH = 2, YARD_ASPHALT = 13, ROCK = 9, PAVER = 4, GRAVEL = 5, SAND = 10, LAWN = 6, KERB = 12, PAINT = 16, STONE = 18, FOREST = 8;
+export const KERB_CLASS = 12;
+const ROAD = 1, PATH = 2, YARD_ASPHALT = 13, ROCK = 9, PAVER = 4, GRAVEL = 5, SAND = 10, LAWN = 6, KERB = KERB_CLASS, PAINT = 16, STONE = 18, FOREST = 8;
+
+/** Numbers of points in half the room, where they fit: the ground has tens of millions of them. */
+const slender = (idx: ArrayLike<number>, points: number) => (points < 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx));
 
 /** The ground of one tile, so that tiles out of view can be skipped. */
 export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid'> }, terrain: Terrain, material: THREE.Material, index: number): THREE.Mesh[] {
@@ -28,7 +34,7 @@ export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['
   const pos = new Float32Array(vertices * 3), nor = new Int8Array(vertices * 3), cls = new Uint8Array(vertices), side = new Uint8Array(vertices);
   const idx = new Uint32Array(pieces.reduce((s, p) => s + p.idx.length, 0));
   let v = 0, k = 0, w = shared;
-  const ask = new Float64Array(vertices * 2), raised = new Uint8Array(vertices); // raised: paint on a pavement
+  const ask = new Float64Array(vertices * 2), raised = new Uint8Array(vertices), made = new Uint8Array(vertices); // raised: paint on a pavement; made: what the ground is, even where a steep face looks like something else
   pieces.forEach(({ c, level, xz, at, idx: src }, q) => {
     const from = k, first = v, dry = c === PAINT ? offRoad(pieces, q, x0, z0) : null;
     for (let i = 0; i < src.length; i++) idx[k++] = src[i] + v;
@@ -37,23 +43,23 @@ export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['
       terrain.normal(x, z, n, level);
       pos.set([xz[i], terrain.below(x, z, terrain.side(x, z, level) - (c === ROAD || (c === PAINT && !dry![i / 2]) ? terrain.sunk(x, z) : 0)), xz[i + 1]], v * 3); ask[v * 2] = x; ask[v * 2 + 1] = z;
       nor.set([n.x * 127, n.y * 127, n.z * 127], v * 3);
-      cls[v] = c; side[v] = level; if (dry) raised[v] = dry[i / 2];
+      cls[v] = made[v] = c; side[v] = level; if (dry) raised[v] = dry[i / 2];
     }
     for (const f of faces[q]) for (let e = 0; e < 3; e++, w++) {
       const o = first + src[f.t + e], up = f.c === PAVER ? 0.3 : nor[o * 3 + 1] / 127, out = Math.sqrt(1 - up * up);
       for (let i = 0; i < 3; i++) pos[w * 3 + i] = pos[o * 3 + i];
       nor.set(f.c === PAVER ? [f.x * out * 127, up * 127, f.z * out * 127] : nor.subarray(o * 3, o * 3 + 3), w * 3);
-      ask[w * 2] = ask[o * 2]; ask[w * 2 + 1] = ask[o * 2 + 1]; cls[w] = f.c; side[w] = level; idx[from + f.t + e] = w;
+      ask[w * 2] = ask[o * 2]; ask[w * 2 + 1] = ask[o * 2 + 1]; cls[w] = f.c; made[w] = c; raised[w] = raised[o]; side[w] = level; idx[from + f.t + e] = w;
     }
   });
-  const steps = kerbFaces(pos, ask, cls, side, raised, idx, terrain, x0, z0, tile), walls = wallFaces(terrain, x0, z0, tile);
+  const edge = kerbFaces(pos, ask, made, cls, side, raised, idx, terrain, x0, z0, tile), walls = wallFaces(terrain, x0, z0, tile);
   if (walls) { const m = walls.mesh(material); m.castShadow = m.receiveShadow = true; group.push(m); }
-  if (steps) { const m = steps.mesh(material); m.receiveShadow = true; group.push(m); }
+  for (const e of edge ? [edge.kerbs, edge.hems] : []) if (!e.empty) { const m = e.mesh(material); m.receiveShadow = true; group.push(m); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
   g.setAttribute('aClass', new THREE.BufferAttribute(cls, 1));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.setIndex(new THREE.BufferAttribute(slender(idx, vertices), 1));
   const mesh = new THREE.Mesh(g, material);
   mesh.receiveShadow = true;
   group.push(mesh);
@@ -94,6 +100,17 @@ function steepFace(terrain: Terrain, c: number, x: number, z: number, level: Lev
   return near ? (steep > 1 ? face(ROCK) : null) : hard || built ? face(PAVER) : steep > 1.5 ? face(ROCK) : null;
 }
 
+/** How much longer the outline of a patch of triangles is than that of the narrowest box round it: a built wall is near 1, shards and zigzags far above it. */
+export function ragged(patch: number[][][]): number {
+  const once = new Map<string, number[][]>(), name = (p: number[]) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`;
+  for (const t of patch) for (let e = 0; e < 3; e++) { const [p, q] = [t[e], t[(e + 1) % 3]], k = [name(p), name(q)].sort().join(' '); if (once.has(k)) once.set(k, []); else once.set(k, [p, q]); }
+  let rim = 0, box = Infinity; for (const e of once.values()) if (e.length) rim += Math.hypot(e[0][0] - e[1][0], e[0][1] - e[1][1]);
+  for (let k = 0; k < 12; k++) { const c = Math.cos((k * Math.PI) / 24), s = Math.sin((k * Math.PI) / 24), u = patch.flat().map(([x, z]) => x * c + z * s), v = patch.flat().map(([x, z]) => z * c - x * s), long = (l: number[]) => l.reduce((m, n) => Math.max(m, n), -Infinity) - l.reduce((m, n) => Math.min(m, n), Infinity); box = Math.min(box, 2 * (long(u) + long(v))); }
+  return rim / (box || 1);
+}
+/** Above this a small face of concrete is not drawn: its outline would only be that of the triangles of the ground. Large ones have corners of their own. */
+const RAGGED = 1.25;
+
 /** Bare faces come in whole patches: small ones and low ones go back to what lies round them, and the rest show what most of them would. */
 function whole(pieces: { level: Level; xz: number[]; idx: number[] }[], faces: Face[][], terrain: Terrain) {
   const all = faces.flatMap((l, q) => l.map((f) => { const { xz, idx } = pieces[q], p = [0, 1, 2].map((e) => idx[f.t + e] * 2); return { f, p: p.map((i) => [xz[i], xz[i + 1]]), y: p.map((i) => terrain.side(xz[i], xz[i + 1], pieces[q].level)) }; }));
@@ -104,15 +121,17 @@ function whole(pieces: { level: Level; xz: number[]; idx: number[] }[], faces: F
     const r = find(i), [a, b, c] = t.p, area = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2, s = sum.get(r) ?? { area: 0, stone: 0, lo: Infinity, hi: -Infinity };
     s.area += area; if (t.f.c === ROCK) s.stone += area; s.lo = Math.min(s.lo, ...t.y); s.hi = Math.max(s.hi, ...t.y); sum.set(r, s);
   });
+  const parts = new Map<number, number[][][]>(); all.forEach((t, i) => { const r = find(i), l = parts.get(r); if (l) l.push(t.p); else parts.set(r, [t.p]); });
+  const torn = new Set<number>(); for (const [r, l] of parts) if (sum.get(r)!.area < 40 && ragged(l) > RAGGED) torn.add(r);
   const gone = new Set<Face>();
-  all.forEach((t, i) => { const s = sum.get(find(i))!; if (s.area < 3 || s.hi - s.lo < 0.9) gone.add(t.f); else t.f.c = s.stone > s.area * 0.35 ? ROCK : PAVER; });
+  all.forEach((t, i) => { const s = sum.get(find(i))!; if (s.area < 3 || s.hi - s.lo < 0.9 || (torn.has(find(i)) && s.stone <= s.area * 0.35)) gone.add(t.f); else t.f.c = s.stone > s.area * 0.35 ? ROCK : PAVER; });
   faces.forEach((l, q) => { faces[q] = l.filter((f) => !gone.has(f)); });
 }
 interface Face { t: number; c: number; x: number; z: number }
 
 /** Upright faces where retaining walls hold up the ground, each with a coping on top. */
 function wallFaces(terrain: Terrain, x0: number, z0: number, tile: number): Builder | null {
-  const out = new Builder(), E = 0.002;
+  const out = new Builder(true), E = 0.002;
   const normal = (c: Cut) => { const l = Math.hypot(c.bx - c.ax, c.bz - c.az) || 1; return [-(c.bz - c.az) / l, (c.bx - c.ax) / l]; }; // towards where besides() is above 0
   for (const c of terrain.cuts.values()) {
     const mx = (c.ax + c.bx) / 2, mz = (c.az + c.bz) / 2; if (mx < x0 || mz < z0 || mx >= x0 + tile || mz >= z0 + tile) continue;
@@ -137,7 +156,6 @@ function wallFaces(terrain: Terrain, x0: number, z0: number, tile: number): Buil
       out.quad(at(a, 0.22, ra), at(b, 0.22, rb), at(b, 0.22, rb - 0.22), at(a, 0.22, ra - 0.22), [-face[0], 0, -face[2]], coping);
     }
   }
-  out.outward();
   return out.empty ? null : out;
 }
 /** Does this triangle itself rise more than one in two? */
@@ -231,28 +249,31 @@ function rocks(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'ti
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
     g.setAttribute('aClass', new THREE.BufferAttribute(new Uint8Array(count).fill(ROCK), 1));
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+    g.setIndex(new THREE.BufferAttribute(slender(idx, count), 1));
     const mesh = new THREE.Mesh(g, material);
     mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   });
 }
 
-/** Upright kerb faces wherever a road's edge lies below what it borders. */
-function kerbFaces(pos: Float32Array, ask: Float64Array, cls: Uint8Array, side: Uint8Array, raised: Uint8Array, idx: Uint32Array, terrain: Terrain, x0: number, z0: number, tile: number): Builder | null {
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.02, road = (i: number) => cls[idx[i]] === ROAD || (cls[idx[i]] === PAINT && !raised[idx[i]]);
+/**
+ * Upright kerb faces wherever a road's edge lies below what it borders. `cls` is what the ground is, `look` what it is drawn as: a road under a steep face still lies a kerb low.
+ * Judged by its look, it was left open towards the pavement and got a kerb towards its own other half.
+ */
+function kerbFaces(pos: Float32Array, ask: Float64Array, cls: Uint8Array, look: Uint8Array, side: Uint8Array, raised: Uint8Array, idx: Uint32Array, terrain: Terrain, x0: number, z0: number, tile: number): { kerbs: Builder; hems: Builder } | null {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.02, road = (t: number) => cls[idx[t]] === ROAD || (cls[idx[t]] === PAINT && !(raised[idx[t]] && raised[idx[t + 1]] && raised[idx[t + 2]])); // a line that is level at one end only slopes down: its sides are open too
   // Road and paint triangles by square, to ask whether a point is still on the road.
   const S = 4, n = Math.ceil(tile / S) + 1, bins: number[][] = Array.from({ length: n * n }, () => []);
   const X = (i: number) => pos[idx[i] * 3], Z = (i: number) => pos[idx[i] * 3 + 2];
   const cell = (v: number) => Math.max(0, Math.min(n - 1, Math.floor(v / S)));
-  const edges = new Map<string, number[]>();
+  const edges = new Map<number, number[]>(); // numbers for keys: words by the million would fill each worker's memory
   for (let t = 0; t < idx.length; t += 3) {
     // Crumbs left over from cutting are no road: a point near one would count as inside it, and the kerb face there would be missing.
     if (!road(t) || Math.abs((X(t + 1) - X(t)) * (Z(t + 2) - Z(t)) - (Z(t + 1) - Z(t)) * (X(t + 2) - X(t))) < 2e-5) continue;
     const xs = [X(t), X(t + 1), X(t + 2)], zs = [Z(t), Z(t + 1), Z(t + 2)];
     for (let j = cell(Math.min(...zs) - z0); j <= cell(Math.max(...zs) - z0); j++) for (let i = cell(Math.min(...xs) - x0); i <= cell(Math.max(...xs) - x0); i++) bins[j * n + i].push(t);
-    if (cls[idx[t]] === ROAD) for (let k = 0; k < 3; k++) {
-      const a = idx[t + k], b = idx[t + ((k + 1) % 3)], key = a < b ? `${a},${b}` : `${b},${a}`;
+    for (let k = 0; k < 3; k++) {
+      const a = idx[t + k], b = idx[t + ((k + 1) % 3)], key = a < b ? a * 4194304 + b : b * 4194304 + a;
       if (edges.has(key)) edges.set(key, []); else edges.set(key, [a, b, idx[t + ((k + 2) % 3)]]);
     }
   }
@@ -262,8 +283,17 @@ function kerbFaces(pos: Float32Array, ask: Float64Array, cls: Uint8Array, side: 
     const a = s(t, t + 1), b = s(t + 1, t + 2), c = s(t + 2, t);
     return (a >= -1e-4 && b >= -1e-4 && c >= -1e-4) || (a <= 1e-4 && b <= 1e-4 && c <= 1e-4);
   });
+  // Corners of others that lie on the side from a to b, as shares of its length: there one neighbour ends and the next begins.
+  const G = 0.5, ends = new Map<number, number[]>(), square = (x: number, z: number) => Math.floor((x - x0) / G) * 4096 + Math.floor((z - z0) / G);
+  for (const e of edges.values()) for (let k = 0; k < 2 && e.length; k++) { const key = square(pos[e[k] * 3], pos[e[k] * 3 + 2]), l = ends.get(key); if (l) l.push(e[k]); else ends.set(key, [e[k]]); }
+  const between = (a: number[], b: number[], len: number) => {
+    const ux = (b[0] - a[0]) / len, uz = (b[2] - a[2]) / len, seen = new Set<number>(), out = [0, 1];
+    for (let s = 0; s <= len + G; s += G) for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) seen.add(square(a[0] + ux * s + i * G, a[2] + uz * s + j * G));
+    for (const q of seen) for (const v of ends.get(q) ?? []) { const dx = pos[v * 3] - a[0], dz = pos[v * 3 + 2] - a[2], on = dx * ux + dz * uz; if (Math.abs(dx * uz - dz * ux) < 0.004 && on > 0.02 && on < len - 0.02) out.push(on / len); }
+    return out.sort((p, q) => p - q).filter((t, i, l) => !i || (t - l[i - 1]) * len > 0.004);
+  };
   // Slivers of pavement that run out into the road, where two rounded kerbs meet, sink to the road instead of standing up like a blade.
-  const spot = (x: number, z: number) => `${Math.round(x * 500)},${Math.round(z * 500)}`, rim = new Set<string>(), flat = new Map<string, boolean>(), R = 0.5;
+  const spot = (x: number, z: number) => Math.round(x * 500) * 8388608 + Math.round(z * 500), rim = new Set<number>(), flat = new Map<number, boolean>(), R = 0.5;
   for (const e of edges.values()) for (let k = 0; k < 2 && e.length; k++) rim.add(spot(pos[e[k] * 3], pos[e[k] * 3 + 2]));
   const tip = (x: number, z: number) => {
     const key = spot(x, z); let is = flat.get(key);
@@ -275,52 +305,97 @@ function kerbFaces(pos: Float32Array, ask: Float64Array, cls: Uint8Array, side: 
     return is;
   };
   for (let i = 0; i < cls.length; i++) { const x = pos[i * 3], z = pos[i * 3 + 2]; if (cls[i] !== ROAD && (cls[i] !== PAINT || raised[i]) && rim.has(spot(x, z)) && tip(x, z)) pos[i * 3 + 1] -= terrain.sunk(x, z); }
-  const out = new Builder();
+  const out = new Builder(), corner = (i: number) => spot(pos[i * 3], pos[i * 3 + 2]);
+  // Rounded kerbs have pieces of a few millimetres, whose own direction says nothing: they face as their longer neighbours do. Left out, each would be a slit one sees the sky through.
+  const SHORT = 0.06, facing = new Map<number, [number, number]>();
+  for (const e of edges.values()) if (e.length) {
+    const [ax, az, bx, bz, cx, cz] = e.flatMap((i) => [pos[i * 3], pos[i * 3 + 2]]), s = (bz - az) * (cx - ax) - (bx - ax) * (cz - az) < 0 ? -1 : 1; if (Math.hypot(bx - ax, bz - az) < SHORT) continue;
+    for (const i of [e[0], e[1]]) { const k = corner(i), f = facing.get(k) ?? [0, 0]; facing.set(k, [f[0] + (bz - az) * s, f[1] - (bx - ax) * s]); }
+  }
   for (const e of edges.values()) {
     if (!e.length) continue;
     const [a, b, c] = e.map((i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]), len = Math.hypot(b[0] - a[0], b[2] - a[2]);
-    if (len < 0.02 || (near(a[0], b[0]) && (near(a[0], x0) || near(a[0], x0 + tile))) || (near(a[2], b[2]) && (near(a[2], z0) || near(a[2], z0 + tile)))) continue;
+    if (len < 0.001 || (near(a[0], b[0]) && (near(a[0], x0) || near(a[0], x0 + tile))) || (near(a[2], b[2]) && (near(a[2], z0) || near(a[2], z0 + tile)))) continue;
     let nx = (b[2] - a[2]) / len, nz = -(b[0] - a[0]) / len;
     if (nx * (c[0] - a[0]) + nz * (c[2] - a[2]) < 0) { nx = -nx; nz = -nz; } // towards the road
-    if (onRoad((a[0] + b[0]) / 2 - nx * 0.03, (a[2] + b[2]) / 2 - nz * 0.03)) continue;
-    const level = side[e[0]] as Level, own = (i: number) => terrain.side(ask[i * 2], ask[i * 2 + 1], level), ha = tip(a[0], a[2]) ? a[1] : own(e[0]), hb = tip(b[0], b[2]) ? b[1] : own(e[1]);
-    if (ha - a[1] < 0.004 && hb - b[1] < 0.004) continue;
-    if (terrain.surface((a[0] + b[0]) / 2 - nx * 0.4, (a[2] + b[2]) / 2 - nz * 0.4) === WATER) continue; // a road that ends at the water borders nothing
-    // A worn, rounded top edge, then the face.
-    const at = (p: number[], y: number, o: number) => [p[0] + nx * o, y, p[2] + nz * o], up = 0.018;
-    const ya = Math.max(a[1], ha - up), yb = Math.max(b[1], hb - up);
-    out.quad(at(a, ha, 0), at(b, hb, 0), at(b, yb, 0.014), at(a, ya, 0.014), [nx * 0.7, 0.7, nz * 0.7], KERB);
-    out.quad(at(a, ya, 0.014), at(b, yb, 0.014), at(b, b[1] - 0.03, 0.022), at(a, a[1] - 0.03, 0.022), [nx, 0.12, nz], KERB);
+    if (len < SHORT) { const [f, g] = [facing.get(corner(e[0])), facing.get(corner(e[1]))], u = (f?.[0] ?? 0) + (g?.[0] ?? 0), v = (f?.[1] ?? 0) + (g?.[1] ?? 0), l = Math.hypot(u, v); if (l > 0.01) { nx = u / l; nz = v / l; } }
+    const level = side[e[0]] as Level;
+    // A long side of a painted line may run along the road first and along the pavement then: take it apart where that changes.
+    const cuts = len > 0.1 ? between(a, b, len) : [0, 1], runs: [number, number][] = [];
+    for (let k = 1; k < cuts.length; k++) {
+      const m = (cuts[k - 1] + cuts[k]) / 2; if (onRoad(a[0] + (b[0] - a[0]) * m - nx * 0.03, a[2] + (b[2] - a[2]) * m - nz * 0.03)) continue;
+      const last = runs[runs.length - 1]; if (last && last[1] === cuts[k - 1]) last[1] = cuts[k]; else runs.push([cuts[k - 1], cuts[k]]);
+    }
+    for (const [t0, t1] of runs) {
+      const point = (t: number) => {
+        const i = t < 1e-6 ? 0 : t > 1 - 1e-6 ? 1 : -1, p = i < 0 ? a.map((v, k) => v + (b[k] - v) * t) : i ? b : a;
+        if (i >= 0) return { p, h: tip(p[0], p[2]) ? p[1] : terrain.side(ask[e[i] * 2], ask[e[i] * 2 + 1], level) };
+        const [x, z] = [0, 1].map((k) => ask[e[0] * 2 + k] + (ask[e[1] * 2 + k] - ask[e[0] * 2 + k]) * t); return { p, h: rim.has(spot(p[0], p[2])) && tip(p[0], p[2]) ? p[1] : terrain.side(x, z, level) };
+      };
+      const { p, h: ha } = point(t0), { p: q, h: hb } = point(t1);
+      if (ha - p[1] < 0.004 && hb - q[1] < 0.004) continue;
+      if (terrain.surface((p[0] + q[0]) / 2 - nx * 0.4, (p[2] + q[2]) / 2 - nz * 0.4) === WATER) continue; // a road that ends at the water borders nothing
+      // A worn, rounded top edge, then the face.
+      const at = (v: number[], y: number, o: number) => [v[0] + nx * o, y, v[2] + nz * o], up = 0.018, ya = Math.max(p[1], ha - up), yb = Math.max(q[1], hb - up);
+      out.quad(at(p, ha, 0), at(q, hb, 0), at(q, yb, 0.014), at(p, ya, 0.014), [nx * 0.7, 0.7, nz * 0.7], KERB);
+      out.quad(at(p, ya, 0.014), at(q, yb, 0.014), at(q, q[1] - 0.03, 0.022), at(p, p[1] - 0.03, 0.022), [nx, 0.12, nz], KERB);
+    }
   }
-  return out.empty ? null : out;
+  // Where the pavement has corners of its own along the line, its side and the kerb's top differ by a hair, and one sees through between them: hang a hem from it.
+  const hems = new Builder(), kerbed = new Set<string>(), loose = new Map<string, number[]>();
+  for (const e of edges.values()) if (e.length) { const [a, b] = [corner(e[0]), corner(e[1])]; kerbed.add(a < b ? `${a}|${b}` : `${b}|${a}`); }
+  for (let t = 0; t < idx.length; t += 3) {
+    if (road(t)) continue;
+    for (let k = 0; k < 3; k++) { const i = idx[t + k], j = idx[t + ((k + 1) % 3)], a = corner(i), b = corner(j), key = a < b ? `${a}|${b}` : `${b}|${a}`; if (kerbed.has(key)) continue; if (loose.has(key)) loose.set(key, []); else loose.set(key, [i, j, idx[t + ((k + 2) % 3)]]); }
+  }
+  for (const e of loose.values()) {
+    if (!e.length) continue;
+    const [a, b, c] = e.map((i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]), len = Math.hypot(b[0] - a[0], b[2] - a[2]); if (len < 0.001) continue;
+    let nx = (b[2] - a[2]) / len, nz = -(b[0] - a[0]) / len; if (nx * (c[0] - a[0]) + nz * (c[2] - a[2]) > 0) { nx = -nx; nz = -nz; }
+    if (![0.02, 0.25, 0.5, 0.75, 0.98].some((t) => onRoad(a[0] + (b[0] - a[0]) * t + nx * 0.03, a[2] + (b[2] - a[2]) * t + nz * 0.03))) continue;
+    hems.quad(a, b, [b[0], b[1] - 0.2, b[2]], [a[0], a[1] - 0.2, a[2]], [nx, 0.12, nz], look[e[0]]);
+  }
+  // The long sides of painted lines on the road meet the corners of the asphalt in the same way.
+  for (const e of edges.values()) if (e.length && cls[e[0]] === PAINT) {
+    const [a, b] = e.map((i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]), len = Math.hypot(b[0] - a[0], b[2] - a[2]); if (len < 0.4) continue;
+    hems.quad(a, b, [b[0], b[1] - 0.05, b[2]], [a[0], a[1] - 0.05, a[2]], [0, 1, 0], PAINT);
+  }
+  return { kerbs: out, hems };
 }
 
-/** Collects triangles with a surface class; used for shores and decks. */
+/** Collects triangles with a surface class; used for shores and decks. `outward`: turn them so that they are seen from where their normals point. */
 class Builder {
-  pos: number[] = []; nor: number[] = []; cls: number[] = [];
-  get empty() { return !this.pos.length; }
+  private pos: number[] = []; private nor: number[] = []; private cls: number[] = [];
+  private packed: { pos: Float32Array; nor: Int8Array; cls: Uint8Array }[] = [];
+  /** How many corners there are. */
+  count = 0;
+  constructor(private outward = false) {}
+  get empty() { return !this.count; }
   tri(a: number[], b: number[], c: number[], n: number[], k: number) {
     this.pos.push(...a, ...b, ...c);
     this.nor.push(...n, ...n, ...n);
-    this.cls.push(k, k, k);
+    this.cls.push(k, k, k); this.count += 3; if (this.cls.length > 3000) this.pack();
   }
+  /** One corner of a triangle that has a direction of its own at each. */
+  corner(p: number[], n: number[], k: number) { this.pos.push(...p); this.nor.push(...n); this.cls.push(k); if (!(++this.count % 3) && this.cls.length > 3000) this.pack(); }
   quad(a: number[], b: number[], c: number[], d: number[], n: number[], k: number) {
     this.tri(a, b, c, n, k);
     this.tri(a, c, d, n, k);
   }
-  /** Turn triangles so that they are seen from where their normals point. */
-  outward() {
+  /** Keep what there is in as little room as it will take in the end. */
+  private pack() {
     const { pos: p, nor: n } = this;
-    for (let i = 0; i < p.length; i += 9) {
+    if (this.outward) for (let i = 0; i < p.length; i += 9) {
       const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2], vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2];
       if ((uy * vz - uz * vy) * n[i] + (uz * vx - ux * vz) * n[i + 1] + (ux * vy - uy * vx) * n[i + 2] < 0) for (let k = 0; k < 3; k++) { const s = p[i + 3 + k]; p[i + 3 + k] = p[i + 6 + k]; p[i + 6 + k] = s; }
     }
+    this.packed.push({ pos: Float32Array.from(p), nor: Int8Array.from(n, (v) => Math.max(-1, Math.min(1, v)) * 127), cls: Uint8Array.from(this.cls) }); this.pos = []; this.nor = []; this.cls = [];
   }
   mesh(material: THREE.Material) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('aClass', new THREE.Float32BufferAttribute(this.cls, 1));
+    this.pack(); const g = new THREE.BufferGeometry(), { packed, count } = this;
+    g.setAttribute('position', new THREE.BufferAttribute(joined(packed.map((p) => p.pos), new Float32Array(count * 3)), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(joined(packed.map((p) => p.nor), new Int8Array(count * 3)), 3, true));
+    g.setAttribute('aClass', new THREE.BufferAttribute(joined(packed.map((p) => p.cls), new Uint8Array(count)), 1));
     return new THREE.Mesh(g, material);
   }
 }
@@ -349,7 +424,7 @@ function coping(b: Builder, p: number[], q: number[], nx: number, nz: number) {
 
 /** The land's edge down below the water: a sloping bed where the shore is natural, a wall where it is built. */
 export function buildShore(data: MapData, terrain: Terrain, material: THREE.Material): THREE.Mesh {
-  const bed = SeaBed.of(terrain, data.world)!, b = new Builder(), shares: number[] = [], ROWS = [-0.6, 0, 0.45, 0.9, 1.5, 2.4, 3.6, 5.5], hard = (x: number, z: number) => { const c = terrain.surface(x, z); return c !== WATER && isHard(c & 127); };
+  const bed = SeaBed.of(terrain, data.world)!, b = new Builder(), shares = new Pile(), level = () => { const l = shares.open(); for (let n = b.count * 3 - shares.length; n > 0; n--) l.push(0); return l; }, ROWS = [-0.6, 0, 0.45, 0.9, 1.5, 2.4, 3.6, 5.5], hard = (x: number, z: number) => { const c = terrain.surface(x, z); return c !== WATER && isHard(c & 127); };
   // A main road that ends at the water goes on over a bridge outside the map: that edge is no quay.
   const met = new Map<string, number>(), id = (p: number[]) => `${p[0]},${p[1]}`, ends = data.world.edges.map((e) => ({ e, at: [e.p[0], e.p[e.p.length - 1]] })); for (const { at } of ends) for (const p of at) met.set(id(p), (met.get(id(p)) ?? 0) + 1);
   const cut = ends.filter(({ e }) => ['primary', 'secondary', 'tertiary'].includes(e.k)).flatMap(({ at }) => at).filter((p) => met.get(id(p)) === 1 && [0, 1, 2, 3, 4, 5, 6, 7].some((k) => terrain.surface(p[0] + 2.5 * Math.cos(k * 0.785), p[1] + 2.5 * Math.sin(k * 0.785)) === WATER));
@@ -396,13 +471,13 @@ export function buildShore(data: MapData, terrain: Terrain, material: THREE.Mate
       for (let r = 1; r < ROWS.length; r++) {
         const c = [rows[i][r - 1], rows[j][r - 1], rows[j][r], rows[i][r]];
         // Triangles must face up to be seen; in a tight bay the strips cross and would turn over.
-        for (const t of [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]) { const up_ = (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]) - (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]); for (const v of up_ > 0 ? t : [t[0], t[2], t[1]]) { b.pos.push(...v); b.nor.push(...bed.normal(v[0], v[2])); b.cls.push(k); while (shares.length < (b.cls.length - 1) * 3) shares.push(0); shares.push(...bed.blend(v[0], v[2])); } }
+        for (const t of [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]) { const up_ = (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]) - (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]); for (const v of up_ > 0 ? t : [t[0], t[2], t[1]]) { level().push(...bed.blend(v[0], v[2])); b.corner(v, bed.normal(v[0], v[2]), k); } }
       }
     }
   }
-  while (shares.length < b.cls.length * 3) shares.push(0);
+  level();
   const m = b.mesh(material), { pos, nor, cls, mix, idx } = bed.grid(), g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('aClass', new THREE.BufferAttribute(cls, 1)); g.setAttribute('aBed', new THREE.BufferAttribute(mix, 3)); m.geometry.setAttribute('aBed', new THREE.Float32BufferAttribute(shares, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('aClass', new THREE.BufferAttribute(cls, 1)); g.setAttribute('aBed', new THREE.BufferAttribute(mix, 3)); m.geometry.setAttribute('aBed', new THREE.BufferAttribute(shares.all(), 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
   const deep = new THREE.Mesh(g, material); m.receiveShadow = deep.receiveShadow = true; m.add(deep);
   return m;
 }
@@ -410,7 +485,8 @@ export function buildShore(data: MapData, terrain: Terrain, material: THREE.Mate
 export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Material, metal: THREE.Material): THREE.Group {
   const group = new THREE.Group();
   const b = new Builder();
-  const rails: number[] = [];
+  const rails: number[] = [], thin: number[] = [];
+  const axis = (from: number, p: number[], q: number[]) => axes(rails, thin, from, p, q);
   for (const br of data.world.bridges) {
     if (br.own) continue;
     const y = (x: number, z: number) => deckHeight(br, x, z, (u, v) => terrain.street(u, v)), span = spanOf(br, data.world), ends = [br.p[0], br.p[br.p.length - 1]];
@@ -444,17 +520,20 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
       const [ax, az] = br.o[i], [bx, bz] = br.o[(i + 1) % br.o.length];
       const len = Math.hypot(bx - ax, bz - az);
       if (len < 0.05) continue;
-      const steps = Math.ceil(len / 3);
+      const steps = Math.ceil(len / 3), out = [(bz - az) / len, -(bx - ax) / len];
+      // Where the deck runs on into the road there is no side to be seen: drawn there, it is a bar across the way.
+      const meets = ([x, h, z]: number[]) => h - terrain.street(x + out[0] * 0.1, z + out[1] * 0.1) < 0.05;
       for (let s = 0; s < steps; s++) {
         const q = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; return [x, y(x, z), z]; };
-        const p = q(s / steps), r = q((s + 1) / steps);
+        const p = q(s / steps), r = q((s + 1) / steps); if (meets(p) && meets(r)) continue;
         b.quad(p, r, [r[0], r[1] - depth, r[2]], [p[0], p[1] - depth, p[2]], [(bz - az) / len, 0, -(bx - ax) / len], PAVER);
       }
     }
     // Past the edge of the map a deck is a stub over land drawn from afar: nobody gets there, so it needs no rails.
     for (const [p, r] of span ? [] : railings(br, y, (x, z) => terrain.drop(x, z)).filter((q) => q.every(([x, , z]) => Math.max(Math.abs(x), Math.abs(z)) < data.world.half))) {
-      bar(rails, p, r, 1.1, 0.035); bar(rails, p, r, 0.75, 0.015); bar(rails, p, r, br.big ? 0.12 : 0.4, 0.015); post(rails, p, 1.1);
-      if (br.big) for (let k = 1, n = Math.round(Math.hypot(r[0] - p[0], r[2] - p[2]) / 0.25); k < n; k++) { const x = p[0] + ((r[0] - p[0]) * k) / n, z = p[2] + ((r[2] - p[2]) * k) / n; stave(rails, [x, y(x, z), z], 0.12, 1.08, 0.009); }
+      for (const [h, w] of [[1.1, 0.035], [0.75, 0.015], [br.big ? 0.12 : 0.4, 0.015]]) { const from = rails.length; bar(rails, p, r, h, w); axis(from, [p[0], p[1] + h, p[2]], [r[0], r[1] + h, r[2]]); }
+      const from = rails.length; post(rails, p, 1.1); axis(from, p, [p[0], p[1] + 1.1, p[2]]);
+      if (br.big) for (let k = 1, n = Math.round(Math.hypot(r[0] - p[0], r[2] - p[2]) / 0.25); k < n; k++) { const x = p[0] + ((r[0] - p[0]) * k) / n, z = p[2] + ((r[2] - p[2]) * k) / n; const h = y(x, z), from = rails.length; stave(rails, [x, h, z], 0.12, 1.08, 0.009); axis(from, [x, h, z], [x, h + 1.08, z]); }
     }
     // Underside, then piers under the longer spans.
     const top = Object.values(br.m).flat();
@@ -469,8 +548,10 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
   deck.castShadow = deck.receiveShadow = true;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(rails, 3));
+  while (thin.length < rails.length) thin.push(0);
+  g.setAttribute('aThin', new THREE.Float32BufferAttribute(thin, 3));
   g.computeVertexNormals();
-  const rail = new THREE.Mesh(g, metal);
+  const rail = thinMeshes(() => metal.clone())(g);
   rail.castShadow = true;
   group.add(deck, rail);
   return group;
@@ -527,6 +608,12 @@ function addPiers(b: Builder, br: Bridge, terrain: Terrain, depth: number): numb
   return stand;
 }
 
+/** Notes for the corners of `out` since number `from` how far each is from the middle of its bar, which runs from p to q, so that a far one can be drawn wider. */
+export function axes(out: number[], thin: number[], from: number, p: number[], q: number[]) {
+  const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2 || 1; while (thin.length < from) thin.push(0);
+  for (let i = from; i < out.length; i += 3) { const t = ((out[i] - p[0]) * d[0] + (out[i + 1] - p[1]) * d[1] + (out[i + 2] - p[2]) * d[2]) / l; for (let k = 0; k < 3; k++) thin.push(out[i + k] - p[k] - d[k] * t); }
+}
+
 /** One thin upright of a railing. */
 function stave(out: number[], [x, y, z]: number[], h0: number, h1: number, r: number) {
   const c = [[-r, -r], [r, -r], [r, r], [-r, r]];
@@ -542,7 +629,7 @@ export function bar(out: number[], a: number[], b: number[], h: number, r: numbe
   for (let k = 0; k < 4; k++) {
     const [s0, t0] = ring[k], [s1, t1] = ring[(k + 1) % 4];
     const p = corner(a, s0, t0), q = corner(b, s0, t0), u = corner(b, s1, t1), v = corner(a, s1, t1);
-    out.push(...p, ...u, ...q, ...p, ...v, ...u);
+    out.push(...p, ...q, ...u, ...p, ...u, ...v);
   }
 }
 

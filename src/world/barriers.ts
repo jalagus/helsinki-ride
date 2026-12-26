@@ -20,8 +20,8 @@ export function leaves(b: Barrier): { lines: [number, number, number, number][];
     const past = (k: number): [number, number, number, number] => { const [px, pz] = k > 0 ? [bx, bz] : [ax, az]; return [px + nx + ux * k * 0.05, pz + nz + uz * k * 0.05, px + nx + ux * k * (long + 0.1), pz + nz + uz * k * (long + 0.1)]; };
     return { lines: how === 2 ? [past(1)] : how === 3 ? [past(-1)] : [past(1), past(-1)], posts };
   }
-  // A little past square, so that a car's mirrors clear them.
-  const swing = (x: number, z: number, way: number): [number, number, number, number] => (s ? [x, z, x + (-uz * s * 0.995 - ux * way * 0.1) * w, z + (ux * s * 0.995 - uz * way * 0.1) * w] : [x, z, x + ux * way * (w - 0.02), z + uz * way * (w - 0.02)]);
+  // A little past square, so that a car's mirrors clear them, and hung clear of the post: rough stone stands out, and the leaf would show through it.
+  const swing = (x: number, z: number, way: number): [number, number, number, number] => (s ? [x + ux * way * 0.09, z + uz * way * 0.09, x + ux * way * 0.09 + (-uz * s * 0.995 - ux * way * 0.1) * w, z + uz * way * 0.09 + (ux * s * 0.995 - uz * way * 0.1) * w] : [x, z, x + ux * way * (w - 0.02), z + uz * way * (w - 0.02)]);
   return { lines: l > 2.9 ? [swing(ax, az, 1), swing(bx, bz, -1)] : [swing(ax, az, 1)], posts };
 }
 /** What of barriers stops people: a gate only where its leaves are. */

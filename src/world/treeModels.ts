@@ -221,8 +221,12 @@ export function treeModel(kind: Kind, variant: number, close = false): THREE.Buf
     for (let i = 0; i < 12; i++) { const y = 0.28 + 0.62 * r(), a = i * 2.4 + wob(1), l = 0.02 + 0.10 * r() * r(), p = stem(y); g.limb([p, p.clone().add(v(Math.cos(a) * l * 0.5, l * 0.1, Math.sin(a) * l * 0.5)), p.clone().add(v(Math.cos(a) * l, -l * 0.1, Math.sin(a) * l))], 0.0035, 0.0008, 4, bark, COLUMN.bark, 8, BARK.scale); }
   } else if (kind === 'hedge') {
     // One metre of a clipped hedge along x, flat on top, a little narrower there than at the foot.
-    const core = new THREE.Color('#2c3420');
-    g.limb([v(-0.5, 0.45, 0), v(0.5, 0.45, 0)], 0.21, 0.21, 6, core, COLUMN.bark, 3, BARK.scale);
+    // Within it are only more leaves, in the dark, and both ends are clipped sides like the others: any piece may be the last, and nothing but leaves may be seen in it.
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) tuft(v(-0.375 + i * 0.25 + wob(0.06), 0.20 + j * 0.27 + wob(0.05), s * 0.10), v(wob(0.8), 1, 0), v(wob(0.5), wob(0.5), s), 0.42, COLUMN.leaf, tone(0.15 + 0.05 * r()), v(0, 0.2, s).normalize(), 0.5);
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) {
+      const h = 0.10 + (j + wob(0.6)) * 0.19, z = (i - 1.5) * (0.20 - 0.04 * h) + wob(0.08), out = v(s, 0.30, wob(0.5)).normalize();
+      tuft(v(s * (0.44 + wob(0.08)), h, z), v(wob(0.5), 0.8 + wob(0.6), wob(1.4)), out.clone().add(v(wob(0.9), wob(0.7), wob(0.9))), 0.24, r() < 0.7 ? COLUMN.birch : COLUMN.leaf, tone(0.34 + 0.32 * h + 0.24 * r()), out, 0.5);
+    }
     for (const s of [-1, 0, 1]) for (let i = 0; i < 7; i++) for (let j = 0; j < (s ? 5 : 4); j++) {
       const x = -0.5 + (i + 0.5 + wob(0.8)) / 7, h = s ? 0.10 + (j + wob(0.8)) * 0.19 : 0.88 + wob(0.07), z = s ? s * (0.35 - 0.07 * h + wob(0.10)) : -0.24 + 0.16 * j + wob(0.12), out = v(wob(0.4), s ? 0.30 : 1, s ? s : wob(0.5)).normalize();
       tuft(v(x, h, z), v(wob(1.4), 0.8 + wob(0.6), wob(0.5)), out.clone().add(v(wob(1.4), wob(0.9), wob(1.4))), 0.25, r() < 0.7 ? COLUMN.birch : COLUMN.leaf, tone(0.36 + 0.32 * h + 0.26 * r()), out, 0.5);
@@ -267,6 +271,11 @@ export function treeModel(kind: Kind, variant: number, close = false): THREE.Buf
     }
     leaves(curve.getPoint(0.99), UP, 7);
     leaves(curve.getPoint(0.9), UP, 6);
+    // The crown has no floor: here and there a thin shoot hangs lower, close to the trunk.
+    if (low > 0.1) for (let i = 0; i < 9; i++) {
+      const a = i * 2.4 + wob(0.8), y = low - 0.01 - 0.13 * r() * r() - 0.02 * r(), root = curve.getPoint((y + 0.05) / 0.96).setY(y + 0.02), l = 0.02 + 0.05 * r(), end = root.clone().add(v(Math.cos(a) * l, slim ? -0.012 : 0.004, Math.sin(a) * l));
+      g.limb([root, root.clone().lerp(end, 0.5).add(v(0, 0.005, 0)), end], 0.0014, 0.0006, 3, thin, stick, 5, brown); leaves(end, v(Math.cos(a), slim ? -0.6 : 0.1, Math.sin(a)), 1 + Math.floor(2 * r()), 0.03);
+    }
   }
   return g.done();
 }

@@ -1,0 +1,27 @@
+// Rides every street and path of a finished map, through every junction both ways, walks all steps, and lists where something is in the way, where the bike jumps and where it is too steep.
+//   AREA=otaniemi node tools/ride.mjs [how many to print of each]      MAP_OUT=… looks at a map built elsewhere
+// Takes some minutes, on several processors. Ends with 1 if the rider is stopped by, or led through, anything solid.
+import { fork } from 'node:child_process';
+import { cpus } from 'node:os';
+import { createServer } from 'vite';
+
+const id = process.env.AREA ?? 'lauttasaari', most = Number(process.argv[2] ?? 6), maps = process.env.MAP_OUT ?? 'public/map';
+if (process.send) {
+  const vite = await createServer({ configFile: false, logLevel: 'error', cacheDir: 'node_modules/.vite-tools', server: { middlewareMode: true, watch: null, hmr: false, ws: false }, appType: 'custom' });
+  const { rideAll } = await vite.ssrLoadModule('/tools/riding.ts'), done = rideAll(id, maps, Number(process.env.SHARD), Number(process.env.SHARDS));
+  await new Promise((ok) => process.send(done, ok)); await vite.close(); process.exit(0);
+}
+// What must never happen, and then what is for the eye.
+const FAULTS = ['in house', 'through', 'retaining wall', 'wet', 'low bridge', 'never done', 'stops', 'set down', 'steps blocked', 'trainer', 'ledge', 'hook'], n = Number(process.env.SHARDS) || Math.max(1, Math.min(6, Math.floor(cpus().length / 2)));
+const parts = await Promise.all(Array.from({ length: n }, (_, k) => new Promise((ok, no) => {
+  const child = fork(process.argv[1], { env: { ...process.env, SHARD: String(k), SHARDS: String(n) }, execArgv: ['--max-old-space-size=6000'] }); let got; child.on('message', (m) => { got = m; }); child.on('exit', (c) => (got ? ok(got) : no(new Error(`a rider stopped with ${c}`))));
+})));
+// Less than a hand's breadth is brushing past, and so is a kerb.
+const all = new Map(); for (const h of parts.flatMap((p) => p.hits)) { if ((h.k.startsWith('through') && h.v < 0.1) || (h.k.startsWith('ledge') && Math.abs(h.v) < 0.25)) continue; const key = `${h.k}|${Math.round(h.x / 6)},${Math.round(h.z / 6)}`, was = all.get(key); if (!was || Math.abs(h.v) > Math.abs(was.v)) all.set(key, h); }
+const kinds = Object.groupBy(all.values(), (h) => h.k), bad = (k) => FAULTS.some((f) => k.startsWith(f)); let faults = 0;
+console.log(`${id}: ${parts.reduce((s, p) => s + p.km, 0).toFixed(0)} km ridden, ${parts.reduce((s, p) => s + p.flights, 0)} flights of steps walked, slope of the steepest hundredth ${Math.max(...parts.map((p) => p.slopes[2])).toFixed(1)} %`);
+for (const k of Object.keys(kinds).sort((a, b) => bad(b) - bad(a) || a.localeCompare(b))) {
+  if (bad(k)) faults += kinds[k].length; console.log(`${bad(k) ? 'FAULT' : 'LOOK'} ${k}: ${kinds[k].length}`);
+  for (const h of kinds[k].sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, most)) console.log(`    ${String(h.v).padStart(7)}  ${h.n}  at ${h.x}, ${h.z}`);
+}
+console.log(`${faults} faults`); process.exit(faults ? 1 : 0);

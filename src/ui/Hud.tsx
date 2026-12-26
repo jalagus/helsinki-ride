@@ -1,10 +1,19 @@
 // What is on screen while riding: numbers, street, turn sign and a small map.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBike } from '../bike/BikeContext';
+import { lostText } from '../bike/problems';
 import type { Game, Snapshot } from '../game/Game';
 import { MAP_SCALE } from '../game/mapImage';
 import type { Offer } from '../game/roads';
 import type { Sight } from '../areas';
+import type { Edge } from '../world/data';
+
+/** Is someone here on a street or path of the map? For those without a name. */
+export const onWay = (edges: Pick<Edge, 'p' | 'w'>[], x: number, z: number) => edges.some(({ p, w }) => p.some(([bx, bz], i) => {
+  if (!i) return false;
+  const [ax, az] = p[i - 1], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(ax + dx * t - x, az + dz * t - z) < w / 2 + 1;
+}));
 
 export const clock = (s: number) => {
   const t = Math.floor(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, p = (v: number) => String(v).padStart(2, '0');
@@ -23,7 +32,9 @@ export function Hud({ game }: { game: Game }) {
     }, 100);
     return () => clearInterval(id);
   }, [game]);
-  const real = bike.trainer.status === 'connected';
+  const real = bike.trainer.status === 'connected', lost = lostText(bike.trainer, bike.controllers);
+  const cx = Math.round(s.x / 3), cz = Math.round(s.z / 3), bare = !s.street && !s.walking && !s.follow;
+  const path = useMemo(() => bare && onWay(game.data.world.edges, cx * 3, cz * 3), [game, bare, cx, cz]);
 
   return (
     <div className="hud">
@@ -53,9 +64,10 @@ export function Hud({ game }: { game: Game }) {
 
       <div className="hud-map">
         <canvas ref={mini} width={400} height={400} aria-label="Map around you" />
-        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow ? 'Unnamed path' : 'Off the road')} <span className="clock">{s.hour}</span></div>
+        <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow || path ? 'Unnamed path' : 'Off the road')} <span className="clock">{s.hour}</span></div>
       </div>
 
+      {lost && <p className="lost" role="status">{lost}</p>}
       <SightCard sight={s.sight} all={game.area.sights} />
       {!s.walking && <p className="mode" key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
 

@@ -16,6 +16,8 @@ export interface Settings {
   gradeFeel: number;
   /** Loudness, 0 to 1. */
   sound: number;
+  /** Northern lights on dark nights. A switch for now; meant to become a rare chance. */
+  aurora: boolean;
   /** Traffic, people and birds. */
   life: boolean;
 }
@@ -23,7 +25,7 @@ export const CAMERAS = ['behind', 'far', 'saddle', 'side'] as const;
 export type Camera = (typeof CAMERAS)[number];
 export const JERSEYS = ['#1f6feb', '#d43f3a', '#2f9e58', '#f2b632', '#7a4fd0', '#e8e8e4'];
 
-export const DEFAULTS: Settings = { mode: 'free', area: 'lauttasaari', start: 'bridge', daylight: 'cycle', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5, sound: 0.7, life: true };
+export const DEFAULTS: Settings = { mode: 'free', area: 'lauttasaari', start: 'bridge', daylight: 'cycle', quality: 'ultra', camera: 'behind', jersey: JERSEYS[0], riderKg: 75, gradeFeel: 0.5, sound: 0.7, aurora: false, life: true };
 const KEY = 'settings.v3', OLD = 'settings.v2';
 
 const ONE_OF: Partial<Record<keyof Settings, readonly unknown[]>> = { mode: ['free', 'road'], area: AREAS.map((a) => a.id), start: AREAS.flatMap((a) => a.starts.map((q) => q.id)), daylight: Object.keys(HOURS), quality: ['low', 'medium', 'high', 'ultra'], camera: CAMERAS };

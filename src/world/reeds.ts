@@ -4,7 +4,7 @@ import type { World } from './data';
 import { noise2 } from './rock';
 import { SeaBed } from './seabed';
 import { SURFACES, WATER } from './surfaces';
-import type { Terrain } from './terrain';
+import { inRing, type Terrain } from './terrain';
 
 const REED = SURFACES.indexOf('reed'), CHUNK = 60, STEMS = 11;
 
@@ -31,6 +31,20 @@ export function reedTufts(world: Pick<World, 'half' | 'shore'>, terrain: Terrain
   return out;
 }
 
+/** Reeds in ponds, which stand in the beds that the photo shows (`w`): place, bed, and a height that makes up for a level above the sea's. */
+export function pondReeds(world: Pick<World, 'ponds'>, terrain: Terrain): [number, number, number, number][] {
+  const out: [number, number, number, number][] = [];
+  for (const p of world.ponds ?? []) for (const [ring, ...gaps] of p.w ?? []) {
+    const xs = ring.map((q) => q[0]), zs = ring.map((q) => q[1]);
+    for (let i = Math.floor(Math.min(...xs) / 0.5); i * 0.5 < Math.max(...xs); i++) for (let j = Math.floor(Math.min(...zs) / 0.5); j * 0.5 < Math.max(...zs); j++) {
+      const x = (i + 0.1 + 0.8 * noise2(i * 3.7, j * 5.3, 76)) * 0.5, z = (j + 0.1 + 0.8 * noise2(i * 5.9, j * 3.1, 77)) * 0.5;
+      if (noise2(x * 0.9, z * 0.9, 74) < 0.2 || terrain.pond(x, z) == null || !inRing(x, z, ring) || gaps.some((g) => inRing(x, z, g))) continue;
+      out.push([x, z, terrain.ground(x, z), 1.7 + 0.7 * noise2(x / 3, z / 3, 75) + 0.8 * p.y]);
+    }
+  }
+  return out;
+}
+
 export class Reeds {
   readonly group = new THREE.Group();
   readonly time = { value: 0 };
@@ -40,7 +54,7 @@ export class Reeds {
 
   constructor(world: World, terrain: Terrain) {
     const cells = new Map<string, [number, number, number, number][]>();
-    for (const t of reedTufts(world, terrain)) { const k = `${Math.floor(t[0] / CHUNK)},${Math.floor(t[1] / CHUNK)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
+    for (const t of [...reedTufts(world, terrain), ...pondReeds(world, terrain)]) { const k = `${Math.floor(t[0] / CHUNK)},${Math.floor(t[1] / CHUNK)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
     const shape = tuft(), look = this.material(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     for (const [k, list] of cells) {
       const mesh = new THREE.InstancedMesh(shape, look, list.length), [i, j] = k.split(',').map(Number);

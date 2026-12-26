@@ -1,20 +1,17 @@
 // Cars must keep to the carriageway on the shipped map: nobody drives on pavements, paths or in parks, and nobody parks there.
-import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import { Drive, Ways } from '../src/game/ways';
-import { parseMap } from '../src/world/data';
 import { carLines } from '../src/world/cars';
 import { Obstacles } from '../src/world/obstacles';
 import { Terrain } from '../src/world/terrain';
+import { BUILT, mapOf } from './maps';
 
-const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
-const map = parseMap(read('world.json.gz'), read('ground.bin.gz')), terrain = new Terrain(map), { edges } = map.world, ways = new Ways(edges, 'car');
 const ASPHALT = new Set([1, 3, 13, 16]), OFF = new Set([0, 2, 5, 6, 7, 8, 9, 10, 11, 14]); // carriageway; yard, path, gravel, lawn, meadow, forest, rock, sand, plants, reed
-/** The grid is a metre coarse, so a wheel is off the road only where the road is not within half a metre either. */
-const off = (x: number, z: number) => OFF.has(terrain.surface(x, z) & 127) && ![[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([i, j]) => ASPHALT.has(terrain.surface(x + i, z + j)));
 let seed = 9; const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
-describe('cars', () => {
+describe.each(BUILT.map((a) => a.id))('cars: %s', (id) => {
+  const map = mapOf(id), terrain = new Terrain(map), all = [...map.world.edges, ...(map.world.drives ?? [])], edges = all, ways = new Ways(all, 'car');
+  /** The grid is a metre coarse, so a wheel is off the road only where the road is not within half a metre either. */
+  const off = (x: number, z: number) => OFF.has(terrain.surface(x, z) & 127) && ![[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([i, j]) => ASPHALT.has(terrain.surface(x + i, z + j)));
   const parked = new Obstacles({ ...map.world, buildings: [], trees: [], lamps: [], stacks: [], block: [], barriers: carLines(map.world).map((p) => ({ k: 'rail' as const, p })) }), out = { x: 0, z: 0 };
   const seen = { wheels: 0, off: 0, longest: 0, where: '', hits: 0, jumps: 0 };
   for (const e of ways.list) for (const dir of [1, -1] as const) {
@@ -27,9 +24,9 @@ describe('cars', () => {
       for (const u of [1.7, 0, -1.7]) if (parked.push(p.x + p.dx * u, p.z + p.dz * u, 0.8, out)) seen.hits++;
     }
   }
-  it('keep their wheels on the carriageway; at most they cross a pavement that a side street runs over', () => { expect(seen.wheels).toBeGreaterThan(200_000); expect(seen.off / seen.wheels).toBeLessThan(0.004); expect(seen.longest, seen.where).toBeLessThan(26); });
+  it('keep their wheels on the carriageway; at most they cross a pavement that a side street runs over', () => { expect(seen.wheels).toBeGreaterThan(id === 'kuusisaari' ? 50_000 : 200_000); expect(seen.off / seen.wheels).toBeLessThan(0.004); expect(seen.longest, seen.where).toBeLessThan(26); });
   it('drive clear of parked cars, along unbroken lines', () => { expect(seen.hits).toBe(0); expect(seen.jumps).toBe(0); });
-  it('stay out of streets that are walkways or closed to traffic, and still have the island to drive in', () => {
+  if (id === 'lauttasaari') it('stay out of streets that are walkways or closed to traffic, and still have the island to drive in', () => {
     for (const e of ways.list) expect(['Haahkapolku', 'Kotkavuori']).not.toContain(edges[e].n);
     expect(edges.filter((e, i) => e.n === 'Otavantie' && e.p.every(([x, z]) => x > 25 && x < 60 && z > -345 && z < -262) && ways.list.includes(i))).toHaveLength(0);
     expect(ways.list.reduce((s, e) => s + ways.length[e], 0)).toBeGreaterThan(25_000); for (const n of ['Lauttasaarentie', 'Isokaari', 'Vattuniemenkatu', 'Katajaharjuntie']) expect(ways.list.some((e) => edges[e].n === n), n).toBe(true);

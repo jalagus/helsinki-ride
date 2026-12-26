@@ -6,15 +6,21 @@ import { area, Mesher, PALETTE, rectangle } from './buildings';
 import type { World } from './data';
 import type { Plants } from './plants';
 import { STYLE, TEXTURE } from './styles';
-import type { Terrain } from './terrain';
+import { WATER } from './surfaces';
+import { inRing, type Terrain } from './terrain';
+
+/** Direction, colour of the glass, its share of the front, metres from one line to the next, and colour of the narrow ends. */
+type Lines = ['sheer'] | ['level' | 'upright', string, number, number, string?];
 
 export interface Far {
   /** North-west corner, metres between points, and squares each way. */
   x: number; z: number; step: number; w: number; h: number;
-  /** A character per point: height, see `heightOf`; and per square: -1 nothing, 0 open, 1 to 4 woods by height, 5 streets and yards. */
+  /** A character per point: height, see `heightOf`; and per square: -1 nothing, 0 open, 1 to 4 woods by height, 5 streets and yards, 6 to 9 gardens by the height of their trees. */
   ground: string; cover: string;
   /** Height, kind (0 homes, 1 work, 2 villa), first corner, then steps from corner to corner. */
   houses: number[][];
+  /** Houses as our own maps next door have them, or known by sight (tools/map/seen.py): number in `houses`, material, colour or '', and how the lines of its fronts run. */
+  looks?: [number, string, string, Lines?][];
   /** x, z, radius, height, kind. */
   towers: [number, number, number, number, string][];
   /** Width, 1 for a bridge or 0 for a road, then points. */
@@ -25,19 +31,29 @@ const code = (s: string, k: number) => { const c = s.charCodeAt(k); return (c > 
 const hash = (x: number, z: number, k = 0) => { const s = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453; return s - Math.floor(s); };
 /** Metres across a square of land that is drawn or left out as one. */
 const BLOCK = 800;
+/** Pieces of a side of a square where it lies along the map. */
+const PIECES = 5;
 const WOODS = [0, 6.5, 12.5, 17, 21.5];
 
 /** Heights of the far land; NaN where there is none to be seen. */
 export class FarGround {
+  /** Points along the map, which take over its height there. */
+  readonly rim = new Map<number, number>();
   constructor(readonly far: Far) {}
   /** Height at a point of the grid. */
   node(i: number, j: number) {
     const { w, h, ground } = this.far; if (i < 0 || j < 0 || i > w || j > h) return NaN;
-    const t = code(ground, j * (w + 1) + i); return t === -20 ? NaN : (t * Math.abs(t)) / 78;
+    const at = j * (w + 1) + i, rim = this.rim.get(at); if (rim !== undefined) return rim;
+    const t = code(ground, at); return t === -20 ? NaN : (t * Math.abs(t)) / 78;
   }
   at(x: number, z: number) {
     const u = (x - this.far.x) / this.far.step, v = (z - this.far.z) / this.far.step, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j;
     return (this.node(i, j) * (1 - f) + this.node(i + 1, j) * f) * (1 - g) + (this.node(i, j + 1) * (1 - f) + this.node(i + 1, j + 1) * f) * g;
+  }
+  /** Height of the land as drawn: each square is two flat triangles. */
+  drawn(x: number, z: number) {
+    const u = (x - this.far.x) / this.far.step, v = (z - this.far.z) / this.far.step, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, a = this.node(i, j), c = this.node(i + 1, j + 1);
+    return f < g ? a + (this.node(i, j + 1) - a) * g + (c - this.node(i, j + 1)) * f : a + (this.node(i + 1, j) - a) * f + (c - this.node(i + 1, j)) * g;
   }
   cover(i: number, j: number) { const { w, h, cover } = this.far; return i < 0 || j < 0 || i >= w || j >= h ? -1 : code(cover, j * w + i); }
 }
@@ -59,27 +75,47 @@ export class FarShore {
   /** The share of the trees to draw. */
   set share(s: number) { for (const w of this.woods) w.mesh.count = Math.ceil(w.all * s); }
 
+  /** The map's own height at its edge, or none away from it. The edge is not always the side of the square (`known` in tools/map/area.py): beyond it the map has only water. */
+  private edge(x: number, z: number, height: (x: number, z: number) => number, half: number): number | null {
+    for (const [a, b] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) { const u = x + a, v = z + b; if (Math.max(Math.abs(u), Math.abs(v)) < half && this.terrain.surface(u, v) !== WATER) return height(u, v); }
+    return null;
+  }
+
   private land(g: FarGround, half: number, noise: THREE.Texture) {
     const { far } = g, blocks = new Map<string, { pos: number[]; nor: number[]; col: number[] }>(), c = new THREE.Color();
     const tone = ['#4f5a33', '#3f4628', '#3a4226', '#363d24', '#343a23', '#77756f'].map((v) => new THREE.Color(v));
     // Where the far land meets the map, it takes over the map's own height.
-    const point = (i: number, j: number) => {
-      const x = far.x + i * far.step, z = far.z + j * far.step, y = g.node(i, j);
-      return Math.max(Math.abs(x), Math.abs(z)) === half && y > 0 ? Math.min(y, this.terrain.ground(Math.max(1 - half, Math.min(half - 1, x)), Math.max(1 - half, Math.min(half - 1, z))) - 0.05) : y;
-    };
+    const open = (i: number, j: number) => g.cover(i, j) < 0, own = (x: number, z: number) => this.edge(x, z, (u, v) => this.terrain.ground(u, v), half);
+    for (let j = 0; j <= far.h; j++) for (let i = 0; i <= far.w; i++) {
+      const shut = [[i, j], [i - 1, j], [i, j - 1], [i - 1, j - 1]].filter(([a, b]) => open(a, b)).length; if (!shut || shut === 4 || !(g.node(i, j) > 0)) continue;
+      const at = own(far.x + i * far.step, far.z + j * far.step); if (at != null) g.rim.set(j * (far.w + 1) + i, at - 0.05);
+    }
     const normal = (i: number, j: number) => { const y = g.node(i, j), or = (v: number) => (Number.isNaN(v) ? y : v); return new THREE.Vector3(or(g.node(i - 1, j)) - or(g.node(i + 1, j)), 2 * far.step, or(g.node(i, j - 1)) - or(g.node(i, j + 1))).normalize(); };
     for (let j = 0; j < far.h; j++) for (let i = 0; i < far.w; i++) {
       const kind = g.cover(i, j); if (kind < 0) continue;
-      const corners = [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]] as const, y = corners.map(([a, b]) => point(a, b));
+      const corners = [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]] as const, y = corners.map(([a, b]) => g.node(a, b));
       if (y.some(Number.isNaN) || Math.max(...y) < -1.5) continue;
       const key = `${Math.floor((far.x + i * far.step) / BLOCK)},${Math.floor((far.z + j * far.step) / BLOCK)}`;
       let t = blocks.get(key); if (!t) blocks.set(key, (t = { pos: [], nor: [], col: [] }));
-      for (const k of [0, 1, 2, 0, 2, 3]) {
-        const [a, b] = corners[k], n = normal(a, b);
-        t.pos.push(far.x + a * far.step, y[k], far.z + b * far.step); t.nor.push(n.x, n.y, n.z);
+      const put = ([x, h, z]: number[], n: THREE.Vector3, tint: THREE.Color) => { t.pos.push(x, h, z); t.nor.push(n.x, n.y, n.z); t.col.push(tint.r, tint.g, tint.b); };
+      const spots = corners.map(([a, b], k) => {
         // Each corner is a mean of the squares round it, so that no square shows.
-        c.setRGB(0, 0, 0); let m = 0; for (const [p, q] of [[a, b], [a - 1, b], [a, b - 1], [a - 1, b - 1]]) { const v = g.cover(p, q); if (v >= 0) { c.add(tone[v]); m++; } }
-        t.col.push(c.r / m, c.g / m, c.b / m);
+        c.setRGB(0, 0, 0); let m = 0; for (const [p, q] of [[a, b], [a - 1, b], [a, b - 1], [a - 1, b - 1]]) { const v = g.cover(p, q); if (v >= 0) { c.add(tone[v > 5 ? 0 : v]); m++; } }
+        return { p: [far.x + a * far.step, y[k], far.z + b * far.step], n: normal(a, b), c: c.clone().multiplyScalar(1 / m) };
+      });
+      // Along the map the ground is known every few metres: there the square follows it, with a face below its rim, or one looks through the gap at the sea.
+      const seam = [[i - 1, j], [i, j + 1], [i + 1, j], [i, j - 1]].map(([p, q], k) => {
+        const a = spots[k].p, b = spots[(k + 1) % 4].p; if (!open(p, q) || own((a[0] + b[0]) / 2, (a[2] + b[2]) / 2) == null) return null;
+        return Array.from({ length: PIECES + 1 }, (_, s) => { const f = s / PIECES, x = a[0] + (b[0] - a[0]) * f, z = a[2] + (b[2] - a[2]) * f, h = s % PIECES ? own(x, z) : null; return [x, h == null ? a[1] + (b[1] - a[1]) * f : h - 0.05, z]; });
+      });
+      if (seam.every((l) => !l)) { for (const k of [0, 1, 2, 0, 2, 3]) put(spots[k].p, spots[k].n, spots[k].c); continue; }
+      const mid = { p: [0, 1, 2].map((k) => spots.reduce((s, q) => s + q.p[k] / 4, 0)), n: spots.reduce((v, q) => v.add(q.n), new THREE.Vector3()).normalize(), c: spots.reduce((v, q) => v.add(q.c), new THREE.Color(0, 0, 0)).multiplyScalar(0.25) };
+      for (let k = 0; k < 4; k++) {
+        const a = spots[k], b = spots[(k + 1) % 4], line = seam[k] ?? [a.p, b.p];
+        for (let s = 1; s < line.length; s++) {
+          const p = line[s - 1], q = line[s]; put(p, a.n, a.c); put(q, b.n, b.c); put(mid.p, mid.n, mid.c);
+          if (seam[k]) { const down = ([x, h, z]: number[]) => [x, h - 1.5, z]; for (const v of [p, down(q), q, p, down(p), down(q)]) put(v, a.n, a.c); }
+        }
       }
     }
     const look = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
@@ -111,15 +147,20 @@ export class FarShore {
       const dx = q[k] - q[k - 2], dz = q[k + 1] - q[k - 1], l = Math.hypot(dx, dz) || 1, e = w / 2 + 2;
       for (let s = 0; s <= l; s += 3) for (let o = -e; o <= e; o += 2) taken.add(square(q[k - 2] + (dx * s - dz * o) / l, q[k - 1] + (dz * s + dx * o) / l));
     }
+    for (const [, , x, z, ...steps] of far.houses) {
+      const ring: [number, number][] = [[x, z]]; for (let k = 0; k < steps.length; k += 2) { const [u, v] = ring[ring.length - 1]; ring.push([u + steps[k], v + steps[k + 1]]); }
+      const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]);
+      for (let u = Math.floor((Math.min(...xs) - 1) / 4) * 4 + 2; u < Math.max(...xs) + 3; u += 4) for (let v = Math.floor((Math.min(...zs) - 1) / 4) * 4 + 2; v < Math.max(...zs) + 3; v += 4) if (inRing(u, v, ring) || ring.some(([a, b]) => Math.hypot(a - u, b - v) < 3)) taken.add(square(u, v));
+    }
     for (let j = 0; j < far.h; j++) for (let i = 0; i < far.w; i++) {
       const kind = g.cover(i, j), x0 = far.x + i * far.step, z0 = far.z + j * far.step; if (kind < 1 && !(kind === 0 && hash(x0, z0, 9) < 0.16) && !(kind === 5 && hash(x0, z0, 9) < 0.3)) continue;
       const key = `${Math.floor(x0 / BLOCK)},${Math.floor(z0 / BLOCK)}`, wood = kind > 0 && kind < 5, rim = wood && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const k = g.cover(i + a, j + b); return k < 1 || k > 4; });
       let list = blocks.get(key); if (!list) blocks.set(key, (list = []));
       const add = (k: number, h: number, sort: World['trees'][number][2]) => { const x = x0 + hash(x0, z0, k) * far.step, z = z0 + hash(z0, x0, k + 0.5) * far.step, y = g.at(x, z); if (y > 0.45 && !taken.has(square(x, z))) list.push([x, z, sort, h, y]); };
-      const n = !wood ? 1 : kind === 1 ? 6 : 5;
+      const n = kind > 5 ? 2 : !wood ? 1 : kind === 1 ? 6 : 5;
       for (let k = 0; k < n; k++) {
         // Pines on the dry and rocky ground, birches and other leafy trees elsewhere, changing slowly from wood to wood.
-        const slow = 0.5 + 0.25 * (Math.sin(x0 * 0.0071 + z0 * 0.0043) + Math.sin(z0 * 0.0093 - x0 * 0.0031)), r = hash(x0, z0, k + 20), h = (wood ? WOODS[kind] : 8) * (0.72 + 0.5 * hash(x0, z0, k + 40));
+        const slow = 0.5 + 0.25 * (Math.sin(x0 * 0.0071 + z0 * 0.0043) + Math.sin(z0 * 0.0093 - x0 * 0.0031)), r = hash(x0, z0, k + 20), h = (wood ? WOODS[kind] : kind > 5 ? WOODS[kind - 5] : 8) * (0.72 + 0.5 * hash(x0, z0, k + 40));
         add(k, h, h < 7 ? (r < 0.4 ? 'alder' : r < 0.7 ? 'birch' : 'leaf') : r < 0.18 + 0.45 * slow ? 'pine' : r < 0.32 + 0.42 * slow ? 'spruce' : r < 0.78 ? 'birch' : 'leaf');
       }
       if (rim) for (let k = 0; k < 4; k++) add(k + 60, 2 + 2.5 * hash(x0, z0, k + 70), k % 2 ? 'bush' : 'alder');
@@ -133,17 +174,20 @@ export class FarShore {
 
   private houses(g: FarGround, facade: THREE.Material) {
     const blocks = new Map<string, Mesher>(), at = (x: number, z: number) => { const key = `${Math.floor(x / BLOCK)},${Math.floor(z / BLOCK)}`; let m = blocks.get(key); if (!m) blocks.set(key, (m = new Mesher())); return m; };
-    for (const [h, kind, x, z, ...steps] of g.far.houses) {
+    const looks = new Map((g.far.looks ?? []).map(([k, stuff, c, lines]) => [k, [stuff, c, lines] as const]));
+    for (const [nth, [h, kind, x, z, ...steps]] of g.far.houses.entries()) {
+      const look = looks.get(nth);
       let ring: [number, number][] = [[x, z]]; for (let k = 0, u = x, v = z; k < steps.length; k += 2) ring.push([u += steps[k], v += steps[k + 1]]);
       if (area(ring) < 0) ring = ring.reverse();
       const level = ring.map((p) => g.at(...p)).filter((v) => !Number.isNaN(v)), m = at(x, z), r = (k: number) => hash(x, z, k); if (!level.length) continue;
       const base = Math.max(1, level.reduce((s, v) => s + v, 0) / level.length), foot = Math.max(-1, Math.min(...level) - 2), top = base + h, seed = r(3);
-      const sort = kind === 2 ? (r(1) < 0.55 ? 'wood' : 'plaster') : kind === 1 ? (h > 45 ? 'glass' : r(1) < 0.4 ? 'brick' : r(1) < 0.75 ? 'concrete' : 'glass') : r(1) < 0.5 ? 'plaster' : r(1) < 0.75 ? 'brick' : 'concrete';
+      const sort = look ? (look[0] as keyof typeof PALETTE & keyof typeof TEXTURE) : kind === 2 ? (r(1) < 0.55 ? 'wood' : 'plaster') : kind === 1 ? (h > 45 ? 'glass' : r(1) < 0.4 ? 'brick' : r(1) < 0.75 ? 'concrete' : 'glass') : r(1) < 0.5 ? 'plaster' : r(1) < 0.75 ? 'brick' : 'concrete';
       const colours = PALETTE[sort], colour = new THREE.Color(colours[Math.floor(r(2) * colours.length)]), floor = kind === 1 ? 3.6 : 3, era = kind === 1 ? 2 + Math.round(r(4)) : Math.floor(r(4) * 4);
-      if (sort === 'glass') colour.lerp(new THREE.Color('#5c6468'), 0.65);
+      if (look?.[1]) colour.set(look[1]); else if (sort === 'glass') colour.lerp(new THREE.Color('#5c6468'), 0.65);
       const style = [kind === 1 ? STYLE.work : STYLE.home, TEXTURE[sort] + 16 * era, seed], box = rectangle(ring), gabled = kind === 2 && ring.length < 7, rows = Math.max(1, Math.round((h - 0.8) / floor));
       ring.forEach(([ax, az], k) => {
         const [bx, bz] = ring[(k + 1) % ring.length], long = Math.hypot(bx - ax, bz - az); if (long < 0.5) return;
+        if (look?.[2]) { front(m, [ax, az], [bx, bz], foot, base, top, colour, look[2], seed, long < box.w * 1.5 && box.l > box.w * 1.3); return; }
         const bay = long > 2.4 ? long / Math.max(1, Math.round(long / 3.2)) : 0, n = [(bz - az) / long, 0, -(bx - ax) / long];
         m.quad([[ax, foot, az], [ax, top, az], [bx, top, bz], [bx, foot, bz]], n, colour, [[0, foot], [0, top], [long, top], [long, foot]].map(([u, y]) => [u, y - base - 0.6, bay, (h - 0.6) / rows]), style);
       });
@@ -173,8 +217,11 @@ export class FarShore {
 
   /** Bridges between the islands, and the motorway on its way west. */
   private spans(world: World, g: FarGround, facade: THREE.Material) {
-    const { half } = world, m = new Mesher(), top = new THREE.Color('#55565a'), side = new THREE.Color('#a9a7a0');
-    const level = (x: number, z: number) => { const e = half - 1.5; return Math.max(Math.abs(x), Math.abs(z)) < half + 4 ? (this.terrain.deck(Math.max(-e, Math.min(e, x)), Math.max(-e, Math.min(e, z))) ?? this.terrain.ground(Math.max(-e, Math.min(e, x)), Math.max(-e, Math.min(e, z)))) : Math.max(1.4, g.at(x, z) || 1.4); };
+    const { half } = world, m = new Mesher(), top = new THREE.Color('#55565a'), side = new THREE.Color('#a9a7a0'), verge = new THREE.Color('#6b6a5c');
+    const own = (x: number, z: number) => { const e = half - 1.5, u = Math.max(-e, Math.min(e, x)), v = Math.max(-e, Math.min(e, z)); return Math.hypot(u - x, v - z) < 5.5 ? this.terrain.deck(u, v) ?? this.edge(u, v, (a, b) => this.terrain.street(a, b), half) : null; };
+    const level = (x: number, z: number) => own(x, z) ?? Math.max(1.4, g.at(x, z) || 1.4), road = (x: number, z: number) => own(x, z) ?? Math.max(0.6, g.drawn(x, z) || 0.6) + 0.12;
+    // Where one can ride, in squares of 100 m: a road near one of them is seen close by.
+    const ways = [...new Set(world.nodes.map(([x, z]) => `${Math.round(x / 100)},${Math.round(z / 100)}`))].map((k) => k.split(',').map((v) => Number(v) * 100)), beyond = (x: number, z: number) => ways.reduce((d, [a, b]) => Math.min(d, Math.hypot(a - x, b - z)), Infinity);
     for (const [w, wet, ...q] of g.far.spans) {
       if (world.area === 'kuusisaari' && wet && Math.hypot((q[0] + q[2]) / 2 + 835, (q[1] + q[3]) / 2 - 52) < 6) continue; // Otaniemensilta: north/bridges.ts
       const p: [number, number, number][] = []; let long = 0;
@@ -183,11 +230,11 @@ export class FarShore {
       let next = 18;
       for (let k = 1; k < p.length; k++) {
         const [x0, z0, s0] = p[k - 1], [x1, z1, s1] = p[k], l = s1 - s0; if (l < 0.5) continue;
-        const ux = (x1 - x0) / l, uz = (z1 - z0) / l, n = Math.max(1, Math.round(l / 20));
+        const ux = (x1 - x0) / l, uz = (z1 - z0) / l, close = !wet && beyond(x0, z0) < 350, n = Math.max(1, Math.round(l / (close ? 5 : 20))); // short pieces and sides only where one sees them near by
         for (let i = 0; i < n; i++) {
-          const f = s0 + (l * i) / n, t = s0 + (l * (i + 1)) / n, at = (s: number, o: number, y: number) => [x0 + ux * (s - s0) - uz * o, (wet ? h(s) : level(x0 + ux * (s - s0), z0 + uz * (s - s0)) + 0.3) + y, z0 + uz * (s - s0) + ux * o], e = w / 2;
+          const f = s0 + (l * i) / n, t = s0 + (l * (i + 1)) / n, e = w / 2, deep = wet ? thick : 0.3, high = (s: number) => (wet ? h(s) : Math.max(...[-e, 0, e].flatMap((o) => (close ? [-2.5, 0, 2.5] : [0]).map((d) => road(x0 + ux * (s + d - s0) - uz * o, z0 + uz * (s + d - s0) + ux * o))))), hf = high(f), ht = high(t), at = (s: number, o: number, y: number) => [x0 + ux * (s - s0) - uz * o, (s === f ? hf : ht) + y, z0 + uz * (s - s0) + ux * o]; // on land as high as the ground across its whole width
           m.face([at(f, -e, 0), at(t, -e, 0), at(t, e, 0), at(f, e, 0)], top, [STYLE.plain, 2, 0]);
-          for (const o of [-e, e]) m.face([at(f, o, wet ? 0.8 : 0), at(t, o, wet ? 0.8 : 0), at(t, o, -thick), at(f, o, -thick)], side, [STYLE.plain, 2, 0], false);
+          if (wet || close) for (const o of [-e, e]) m.face([at(f, o, wet ? 0.8 : 0), at(t, o, wet ? 0.8 : 0), at(t, o, -deep), at(f, o, -deep)], wet ? side : verge, [STYLE.plain, 2, 0], false);
           if (wet) m.face([at(f, -e, -thick), at(t, -e, -thick), at(t, e, -thick), at(f, e, -thick)], side, [STYLE.plain, 2, 0], false);
         }
         if (wet) for (; next < s1 && next < long - 8; next += 30) if (next >= s0) block(m, x0 + ux * (next - s0), z0 + uz * (next - s0), -uz, ux, w * 0.36, 0.6, -3, h(next) - thick, side, 0);
@@ -198,6 +245,21 @@ export class FarShore {
   }
 }
 
+/** One side of a house known by sight, from `a` to `b`: from this far one sees how its lines run, not what is behind them. */
+function front(m: Mesher, a: number[], b: number[], foot: number, base: number, top: number, colour: THREE.Color, lines: Lines, seed: number, end: boolean) {
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / long, uz = (b[1] - a[1]) / long;
+  const pane = (u0: number, u1: number, y0: number, y1: number, o: number, c: THREE.Color, style: number[], bay = 0, floor = 3) => {
+    const at = (u: number, y: number) => [a[0] + ux * u + uz * o, y, a[1] + uz * u - ux * o];
+    m.quad([at(u0, y0), at(u0, y1), at(u1, y1), at(u1, y0)], [uz, 0, -ux], c, [[u0, y0 - base, bay, floor], [u0, y1 - base, bay, floor], [u1, y1 - base, bay, floor], [u1, y0 - base, bay, floor]], style);
+  };
+  const glazed = [STYLE.glazed, 3, seed];
+  if (lines[0] === 'sheer') { pane(0, long, foot, top, 0, colour, glazed, 1.4, 3.75); return; }
+  const [way, tint, share, gap, ends] = lines, glass = new THREE.Color(tint), wall = end && ends ? new THREE.Color(ends) : colour;
+  pane(0, long, foot, top, 0, wall, [STYLE.plain, 2, seed]); if (long < 2 || (end && ends)) return;
+  // A hand's breadth before the wall: closer, the two would flicker at this distance.
+  if (way === 'level') { const n = Math.max(1, Math.round((top - base - 1) / gap)), h = (top - base - 1) / n; for (let k = 0; k < n; k++) { const y = base + h * (k + 0.55); pane(0.5, long - 0.5, y - (h * share) / 2, y + (h * share) / 2, 0.12, glass, glazed, 1.4, h); } }
+  else { const n = Math.max(1, Math.round(long / gap)), w = long / n, y1 = top - Math.min(3, (top - base) * 0.08); for (let k = 0; k < n; k++) pane(w * (k + 0.5 - share / 2), w * (k + 0.5 + share / 2), base + 0.5, y1, 0.12, glass, glazed, 1.3, 3.72); }
+}
 /** A plain box: middle, long axis, half length and half width. */
 function block(m: Mesher, x: number, z: number, ux: number, uz: number, l: number, w: number, y0: number, y1: number, c: THREE.Color, seed: number) {
   const p = [[-l, -w], [l, -w], [l, w], [-l, w]].map(([s, t]) => [x + ux * s - uz * t, z + uz * s + ux * t]);

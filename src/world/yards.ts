@@ -1,4 +1,5 @@
 // Furnishes every playground, court and gym in the map by its kind (`world.yards`, from tools/map/yards.py), so that none stands empty.
+// Skate places are in skate.ts and padel courts in padel.ts: those are ground to ride and walk on as well.
 // Where the things really stand is not surveyed: a place worth more is modelled by hand from the aerial photo, and left out of `yards` (`OWN_YARDS` in sights.py).
 import type * as THREE from 'three';
 import type { World } from './data';
@@ -18,9 +19,6 @@ const hoop = (h = 3.05) => join([rod([[0, -0.2, -0.9], [0, h - 0.5, -0.9], [0, h
   rod([[0, h, 0.02], [0, h, 0.16]], 0.03, painted('#c4502c'), 8), rod(Array.from({ length: 17 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return [Math.sin(a) * 0.225, h, 0.375 - Math.cos(a) * 0.225]; }), 0.010, painted('#c4502c'), 6), ...Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * Math.PI * 2, b = a + 0.5; return rod([[Math.sin(a) * 0.22, h, 0.375 + Math.cos(a) * 0.22], [Math.sin(b) * 0.13, h - 0.42, 0.375 + Math.cos(b) * 0.13]], 0.005, WHITE, 3); })]);
 /** A tennis net along x. */
 const net = (l: number) => { const h = l / 2, parts = [soft(l, 0.06, 0.02, 0, 0.94, 0, WHITE, 0.005), ...[-1, 1].map((s) => rod([[s * h, -0.2, 0], [s * h, 1.07, 0]], 0.045, painted('#2f5a45'), 12)), rod([[-h, 1.05, 0], [0, 0.93, 0], [h, 1.05, 0]], 0.006, ZINC, 4)]; for (let x = -h; x <= h; x += 0.14) parts.push(rod([[x, 0.03, 0], [x, 0.92, 0]], 0.0025, RUBBER, 3)); for (let y = 0.08; y < 0.92; y += 0.12) parts.push(rod([[-h, y, 0], [h, y, 0]], 0.0025, RUBBER, 3)); return join(parts); };
-/** A ramp for skateboards, up towards -z, and a low box with a steel edge. */
-const ramp = () => { const parts: THREE.BufferGeometry[] = [], n = 8; for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, y = 0.95 * t ** 1.8; parts.push(soft(2.4, Math.max(0.05, y), 2.0 / n + 0.004, 0, y / 2, 1.0 - 2.0 * t, ['#a5a39c', 0.8, 0, 0], 0.002)); } return join([...parts, rod([[-1.2, 0.97, -1.0], [1.2, 0.97, -1.0]], 0.03, CHROME, 8)]); };
-const box = () => join([soft(0.7, 0.42, 2.4, 0, 0.21, 0, ['#9a988f', 0.85, 0, 0], 0.01), ...[-1, 1].map((s) => soft(0.05, 0.05, 2.4, s * 0.34, 0.41, 0, ZINC, 0.005))]);
 /** Walls and bars to jump between. */
 const blocks = () => join([soft(2.2, 1.1, 0.3, 0, 0.55, 0, ['#a5a39c', 0.85, 0, 0], 0.01), soft(0.3, 0.75, 1.8, 1.5, 0.37, 1.2, ['#a5a39c', 0.85, 0, 0], 0.01), ...[-1.4, 0].map((x) => rod([[x, 0, 1.6], [x, 1.5, 1.6]], 0.045, POST)), rod([[-1.4, 1.45, 1.6], [0, 1.45, 1.6]], 0.022, CHROME, 8), disc(0.05, 0.02, 0, 1.5, 1.6, 'y', ZINC)]);
 const strip = () => soft(0.05, 0.012, 1.02, 0, 0.008, 0, LINE, 0.002);
@@ -30,9 +28,9 @@ const KINDS: Record<string, Kind> = {
   ...Object.fromEntries(PLAY.map((k, i) => [`play${i}`, k])),
   sandpit: { make: sandpit, l: 1.4, w: 1.4 }, hoop: { make: () => hoop(), l: 0.9, w: 0.9, solid: [[0, -0.9, 0.12]], range: 320 }, low: { make: () => hoop(2.6), l: 0.9, w: 0.9, solid: [[0, -0.9, 0.12]] },
   small: { make: () => goal(), l: 1.6, w: 1.1, lines: around(1.5, 1.1) }, middle: { make: () => goal(5 / 3, 1), l: 2.6, w: 1.4, lines: around(2.5, 1.4), range: 320 }, full: { make: () => goal(2.44, 1.22), l: 3.7, w: 1.4, lines: around(3.66, 1.4), range: 420 },
-  tennis: { make: () => net(12.8), l: 6.5, w: 0.2, lines: [[-6.4, 0, 6.4, 0]], range: 320 }, padel: { make: () => net(10), l: 5.0, w: 0.2, lines: [[-5, 0, 5, 0]] }, volley: { make: volleyball, l: 4.8, w: 0.2, solid: legs(4.75), range: 320 },
+  tennis: { make: () => net(12.8), l: 6.5, w: 0.2, lines: [[-6.4, 0, 6.4, 0]], range: 320 }, volley: { make: volleyball, l: 4.8, w: 0.2, solid: legs(4.75), range: 320 },
   ...Object.fromEntries(MACHINES.map((make, i) => [`gym${i}`, { make, l: 0.7, w: 1.0, solid: [[0, 0, 0.45]] }])), rig: { make: rig, l: 1.3, w: 2.4, solid: [-2.3, -0.75, 0.75, 2.3].flatMap((z) => [[-1.12, z, 0.07], [1.12, z, 0.07]]), range: 260 },
-  ramp: { make: ramp, l: 1.3, w: 1.1, solid: [[-0.7, -0.4, 0.5], [0.7, -0.4, 0.5], [0, -0.4, 0.5]] }, box: { make: box, l: 0.5, w: 1.3, lines: [[0, -1.1, 0, 1.1]] }, blocks: { make: blocks, l: 1.7, w: 2.1, lines: [[-1.1, 0, 1.1, 0], [1.5, 0.3, 1.5, 2.1]] },
+  blocks: { make: blocks, l: 1.7, w: 2.1, lines: [[-1.1, 0, 1.1, 0], [1.5, 0.3, 1.5, 2.1]] },
 };
 /** What stands on playgrounds of growing size, taken in turn so that neighbours differ: small ones get the start of a list. */
 const SETS = [['play1', 'sandpit', 'play2', 'play0', 'play3', 'play4', 'play5'], ['play0', 'sandpit', 'play3', 'play6', 'play2', 'play5', 'play4'], ['sandpit', 'play6', 'play2', 'play3', 'play0', 'play4', 'play5']];
@@ -63,10 +61,8 @@ export function furnish(world: World, t: Terrain, before: number[][]): Thing[] {
     } else if (y.k === 'soccer' || y.k === 'multi' || y.k === 'panna') { const k = y.l > 80 ? 'full' : y.l > 34 ? 'middle' : 'small'; for (const s of [-1, 1]) end(k, s, y.m ? 0 : k === 'full' ? 3 : 1.5); }
     else if (y.k === 'basketball') { const k = area < 150 ? 'low' : 'hoop', far = [1, -1].map((s) => (s < 0 && y.l < 13 ? 0 : end(k, s, 1.9))), u = y.w / 2 - 0.4, v = y.l / 2 - 0.4; if (y.l > 9) { frame(u, v); if (far[1]) line(-u, 0, u, 0); } for (const s of far[1] ? [1, -1] : [1]) { const b = Math.min(2.45, u - 0.3); line(-b, s * v, -b, s * (v - 5.6)); line(b, s * v, b, s * (v - 5.6)); line(-b, s * (v - 5.6), b, s * (v - 5.6)); } }
     else if (y.k === 'tennis' && y.l > 22) { put('tennis', y.x, y.z, y.a); const v = Math.min(11.885, y.l / 2 - 0.3); frame(5.485, v); line(-4.115, -v, -4.115, v); line(4.115, -v, 4.115, v); line(-4.115, 6.4, 4.115, 6.4); line(-4.115, -6.4, 4.115, -6.4); line(0, -6.4, 0, 6.4); }
-    else if (y.k === 'padel') { const n = Math.max(1, Math.round(area / 230)); for (let i = 0; i < n; i++) { const [x, z] = turn(y.x, y.z, y.a, 0, ((i + 0.5) / n - 0.5) * y.l); put('padel', x, z, y.a + Math.PI / 2); } }
     else if (y.k.endsWith('volleyball')) { const [x, z] = [y.x, y.z]; if (fits('volley', x, z, y.a, false)) put('volley', x, z, y.a); }
     else if (y.k === 'fitness') { if (area > 45) find('rig', [y.a, y.a + Math.PI / 2]); for (let i = 0; i < Math.min(8, area / 14); i++) find(`gym${(i + seed) % MACHINES.length}`, [y.a, y.a + Math.PI / 2]); }
-    else if (y.k === 'skateboard') { for (const s of [-1, 1]) end('ramp', s, 1.4); find('box', [y.a, y.a + 0.4]); if (area > 200) find('box', [y.a + 1.2]); }
     else if (y.k === 'parkour') { find('blocks', [y.a, y.a + Math.PI / 2]); find('rig', [y.a, y.a + Math.PI / 2]); find('blocks', [y.a + Math.PI, y.a - Math.PI / 2]); }
   }
   const out: Thing[] = Object.entries(spots).map(([k, list]) => { const { make, solid = [], lines = [], range = 220 } = KINDS[k]; return { geometry: make(), spots: list, range, solid: list.flatMap(([x, z, a]) => solid.map(([u, v, r]) => [...turn(x, z, a, u, v), r])), lines: list.flatMap(([x, z, a]) => lines.map(([u0, v0, u1, v1]) => [...turn(x, z, a, u0, v0), ...turn(x, z, a, u1, v1)])) }; });

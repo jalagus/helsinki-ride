@@ -2,7 +2,7 @@
 import { stock, type Shape } from './sculpt';
 
 let started: Promise<void> | null = null;
-/** Start the workers, once. Resolves when their shapes are in stock, or when there will be none. */
+/** Start the workers, once, and one after the other: the ground is being made at the same time, and together they would take a gigabyte more. Resolves when their shapes are in stock, or when there will be none. */
 export function shapesAhead(): Promise<void> {
   const one = (name: string) => new Promise<void>((done) => {
     try {
@@ -13,5 +13,5 @@ export function shapesAhead(): Promise<void> {
       w.onerror = (e) => { console.warn('Sculpting on the page instead:', e.message); end(); };
     } catch { done(); }
   });
-  return (started ??= Promise.all([one('riders'), one('people'), one('tops')]).then(() => {}));
+  return (started ??= one('riders').then(() => one('tops')).then(() => one('people')));
 }
