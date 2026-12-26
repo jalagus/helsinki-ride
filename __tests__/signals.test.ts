@@ -7,6 +7,8 @@ import { SOLID } from '../src/world/surfaces';
 import { Terrain } from '../src/world/terrain';
 import { BUILT, mapOf } from './maps';
 
+it.skipIf(BUILT.some((a) => mapOf(a.id).world.signals?.length))('has no map with traffic lights to check yet', () => { expect(BUILT.length).toBeGreaterThan(0); });
+
 describe.each(BUILT.filter((a) => mapOf(a.id).world.signals?.length).map((a) => a.id))('traffic lights: %s', (id) => {
   const map = mapOf(id), t = new Terrain(map); settle(map.world, t); const list = junctions(map.world, t), at = (x: number, z: number) => `${x.toFixed(1)}, ${z.toFixed(1)}`;
 

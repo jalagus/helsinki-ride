@@ -1,7 +1,7 @@
 // Nobody can drive or walk off paving that a wall holds up: a rail, a fence, a hedge or the wall's own top stands along the edge.
 import { Terrain } from '../src/world/terrain';
 import { SURFACES } from '../src/world/surfaces';
-import { BUILT, mapOf } from './maps';
+import { BUILT, isNew, mapOf } from './maps';
 
 type P2 = [number, number];
 const PAVED = new Set((['road', 'path', 'cobble', 'paver', 'yardAsphalt'] as const).map((n) => SURFACES.indexOf(n)));
@@ -9,7 +9,7 @@ const PAVED = new Set((['road', 'path', 'cobble', 'paver', 'yardAsphalt'] as con
 const parapet = (h = 0.7) => Math.min(h, 0.35 + 0.35 * h);
 
 describe.each(BUILT.map((a) => a.id))('edges of %s', (id) => {
-  it('have something to hold on to above a drop', () => {
+  it.runIf(isNew(id))('have something to hold on to above a drop', () => {
     const map = mapOf(id), { world } = map, terrain = new Terrain(map), open: string[] = []; let bare = 0;
     const seg = (l: P2[]) => l.slice(1).map((q, i) => [l[i], q] as const), off = (x: number, z: number, [a, b]: readonly [P2, P2]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); };
     const holds = world.barriers.filter((b) => b.k !== 'wall' && b.k !== 'gate' || b.k === 'wall' && parapet(b.h) > 0.85).flatMap((b) => seg(b.p));

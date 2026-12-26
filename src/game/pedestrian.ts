@@ -40,7 +40,7 @@ const curve = (v: readonly number[], t: number) => { const n = v.length - 1, x =
  * The usual course of these in walking adults: the knee bends most just after the toes leave and the shin swings out ahead before the heel lands.
  */
 const SWING = { thigh: [-14, -7, 2, 11, 18, 23, 26, 27, 26, 25, 23], knee: [40, 51, 59, 62, 59, 51, 39, 26, 14, 7, 5], sole: [58, 67, 64, 53, 38, 21, 5, -8, -16, -20, -19.5] };
-const HIP = 0.944, SOLE_BACK = 0.135, SOLE_UP = 0.076, REACH = 0.42, BACK = 0.085, MIDDLE = 0.072 - BACK; // height of the hip; ankle behind and above the ball of the foot; half the ground covered in a step at an ordinary pace, how far behind the body the middle of that is, and its place
+const HIP = 0.944, SOLE_BACK = 0.135, SOLE_UP = 0.076, REACH = 0.42, MIDDLE = -0.012; // height of the hip; ankle behind and above the ball of the foot; half the ground covered in a step at an ordinary pace, and its middle
 const SWUNG = (() => {
   const N = 24, raw = Array.from({ length: N + 1 }, (_, k) => {
     const t = k / N, d = Math.PI / 180, a = curve(SWING.thigh, t) * d, b = a - curve(SWING.knee, t) * d, r = curve(SWING.sole, t) * d;
@@ -55,8 +55,8 @@ function foot(phase: number, run: number) {
   const p = phase - Math.floor(phase), S = stance(run), off = mix(1.02, 1.0, run), strike = mix(-0.34, -0.06, run);
   if (p < S) {
     // The heel lands, the sole slaps down, the heel leaves again and the foot rolls off over the toes.
-    const flat = mix(0.11, 0.05, run), up = mix(0.267, 0.14, run);
-    return { along: 1 - (2 * p) / S, lift: 0, toe: p < flat ? strike * (1 - step(0, flat, p)) : p > up ? off * ((p - up) / (S - up)) ** mix(1.84, 1.9, run) : 0 };
+    const flat = mix(0.11, 0.05, run), up = mix(0.29, 0.14, run);
+    return { along: 1 - (2 * p) / S, lift: 0, toe: p < flat ? strike * (1 - step(0, flat, p)) : p > up ? off * ((p - up) / (S - up)) ** mix(1.55, 1.9, run) : 0 };
   }
   // Walking, the leg swings as people's do; running, it starts and ends as fast as the ground goes by, so it neither jerks nor stops.
   const t = (p - S) / (1 - S), m = (-2 * (1 - S)) / S, t2 = t * t, t3 = t2 * t;
@@ -67,25 +67,7 @@ function foot(phase: number, run: number) {
 /** Where a foot of an even gait is, seen from the body, and where it is in its step. */
 function tread(g: Gait, i: number, toes = USUAL.toes) {
   const { going: a, run } = g, side = i ? -1 : 1, f = foot(g.strides + i * 0.5, run), reach = ((g.stride ?? strideLength(mix(1.5, 4.8, run))) * stance(run) / 2) * a;
-  return { side, f, x: side * mix(0.128 + toes * 0.1, mix(mix(0.088, 0.070, run), 0.20, g.dir.x * g.dir.x), a) + g.dir.x * f.along * reach, z: 0.072 + 0.03 * (1 - a) * side + g.dir.z * (f.along * reach - mix(BACK, 0.035, run) * a) };
-}
-
-/** Bend of the knee while the foot is on the ground at a walk, degrees, from heel strike to toe-off: it gives a little as it takes the weight, is nearly straight again as the body passes over, and bends for the swing. */
-const STANCE = [2, 15, 22.7, 21, 21, 19, 16.5, 9.5, 11.6, 21.7, 36.6]; // a little more than is drawn, since the hips even it out
-/**
- * Height of the hips through a step at a walk, as mean and two waves [cos, sin, cos, sin]: what the knee of the leg that carries asks for. Set by hand instead, it was
- * too low for a heel that lands with the toes up, and everybody walked with bent knees.
- */
-const heights = new Map<number, number[]>();
-function carried(stride: number, ball: readonly [number, number], heel: readonly [number, number], out: number): number[] {
-  const key = Math.round(stride * 50), had = heights.get(key); if (had) return had; const N = 24, S = stance(0), f = [0, 0, 0, 0, 0];
-  const from = (p: number) => {
-    const q = foot(p, 0), r = q.toe, tip = Math.max(0, r - 0.5), long = Math.sqrt(THIGH * THIGH + SHIN * SHIN + 2 * THIGH * SHIN * Math.cos((curve(STANCE, p / S) * Math.PI) / 180));
-    const z = 0.072 + (q.along * stride * S) / 2 - BACK + 0.07 * (1 - Math.cos(tip)) + heel[1] * Math.cos(r) + heel[0] * Math.sin(r) - 0.011 * Math.cos(TAU * p), y = ball[1] + 0.18 * Math.max(0, Math.sin(-r)) + 0.07 * Math.sin(tip) + heel[0] * Math.cos(r) - heel[1] * Math.sin(r);
-    return y + Math.sqrt(Math.max(0.3, long * long - z * z - out * out));
-  };
-  for (let k = 0; k < N; k++) { const s = k / N / 2, w = step(0, S - 0.5, s), h = s < S - 0.5 ? mix(from(s + 0.5), from(s), w) : from(s); f[0] += h / N; [1, 2].forEach((n) => { f[n * 2 - 1] += (2 * h * Math.cos(TAU * n * 2 * s)) / N; f[n * 2] += (2 * h * Math.sin(TAU * n * 2 * s)) / N; }); }
-  heights.set(key, f); return f;
+  return { side, f, x: side * mix(0.128 + toes * 0.1, mix(mix(0.088, 0.070, run), 0.20, g.dir.x * g.dir.x), a) + g.dir.x * f.along * reach, z: 0.072 + 0.03 * (1 - a) * side + g.dir.z * (f.along * reach - mix(0.084, 0.035, run) * a) };
 }
 
 /** Joints of someone walking, with `ground` giving the height under each foot relative to the body. */
@@ -101,9 +83,9 @@ export function walk(g: Gait, ground: (x: number, z: number) => number = () => 0
     return { side, toe, tip, yaw, y, shoe, ankle: HEEL.clone().setX(HEEL.x * side).applyEuler(new THREE.Euler(toe, yaw, 0, 'YXZ')).add(shoe) };
   });
   // Standing, the weight rests on one leg for a while and then on the other.
-  const weight = (1 - a) * Math.tanh(4 * Math.sin((g.time + m.from) * 0.42)), low = Math.min(feet[0].y, feet[1].y), rise = carried(g.stride ?? strideLength(1.5), [0, j.ball[1]], [HEEL.y, HEEL.z], 0.03), t2 = TAU * 2 * g.strides, much = Math.min(1.1, m.bounce);
+  const weight = (1 - a) * Math.tanh(4 * Math.sin((g.time + m.from) * 0.42)), low = Math.min(feet[0].y, feet[1].y), reach = Math.max(0.1, ((g.stride ?? strideLength(1.5)) * stance(run)) / 2 - 0.16);
   // The body is lowest with both feet on the ground and highest over the straight leg; running, highest in the air.
-  const amble = rise[0] + much * (rise[1] * Math.cos(t2) + rise[2] * Math.sin(t2) + rise[3] * Math.cos(2 * t2) + rise[4] * Math.sin(2 * t2)), jog = 0.900 - 0.032 * wave(0.17, 2);
+  const down = Math.min(0.916, 0.086 + Math.sqrt(Math.max(0.5, 0.877 ** 2 - reach * reach))), top = 0.970, amble = (top + down) / 2 - ((top - down) / 2) * Math.min(1.1, m.bounce) * wave(0.035, 2), jog = 0.900 - 0.032 * wave(0.17, 2);
   let height = mix(0.957 - 0.004 * Math.abs(weight), mix(amble, jog, run), a) + low * 0.9;
   const q = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')), lean = a * (mix(0.050, 0.15, run) * g.dir.z + m.lean);
   // Over the standing leg goes the weight, while the other hip drops a little and swings ahead with its leg.
@@ -197,7 +179,7 @@ export class Pedestrian {
   update(dt: number, w: { x: number; y: number; z: number; heading: number; tilt: number; speed: number; vx: number; vz: number }, ground: (x: number, z: number) => number) {
     const g = this.gait, s = Math.sin(w.heading), c = Math.cos(w.heading), size = this.body.size, near = (now: number, to: number, rate: number) => now + (to - now) * (1 - Math.exp(-dt * rate));
     g.time += dt;
-    g.going = near(g.going, Math.min(1, w.speed / 0.5), 7);
+    g.going = near(g.going, Math.min(1, w.speed / 0.9), 7);
     g.run = near(g.run, Math.max(0, Math.min(1, (w.speed - 2.4) / 1.6)), 6);
     // Someone who sets off lifts a foot that stands under them, so the walk begins in the middle of a step.
     const was = this.moving; this.moving = w.speed > (was ? 0.2 : 0.3);

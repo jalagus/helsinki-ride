@@ -1,6 +1,5 @@
 // Turns at junctions, from the lines alone: one smooth curve the right way, without a kerb across it. The whole check is `node tools/ride.mjs`.
 import { describe, expect, it } from 'vitest';
-import { lanesOf } from '../src/game/lane';
 import { RoadGraph, roomInside } from '../src/game/roads';
 import { crossed } from '../src/world/crossings';
 import { Terrain } from '../src/world/terrain';
@@ -25,8 +24,8 @@ describe('a turn into a short link', () => {
 });
 
 describe.each(BUILT.map((a) => a.id))('junctions of %s', (id) => {
-  const map = mapOf(id), { world } = map, graph = new RoadGraph(world), turns = turnings(graph, world, lanesOf(graph, new Terrain(map)));
-  it('have no turn that swings the wrong way first', () => { expect(turns.length).toBeGreaterThan(1000); expect(turns.filter((t) => isHook(t, id)).map((t) => `${t.x}, ${t.z}: ${graph.edges[t.from].k} into ${graph.edges[t.to].k}`)).toEqual([]); });
+  const map = mapOf(id), { world } = map, graph = new RoadGraph(world), turns = turnings(graph, world);
+  it('have no turn that swings the wrong way first', () => { expect(turns.length).toBeGreaterThan(1000); expect(turns.filter(isHook).map((t) => `${t.x}, ${t.z}: ${graph.edges[t.from].k} into ${graph.edges[t.to].k}`)).toEqual([]); });
   it('have no step across the way, and no crumbs of ground in the asphalt', () => {
     // Drives along loading docks and banks are off by a metre on the map: tools/ride.mjs lists those as ledges. Higher steps are the mouths of underpasses, with a road above.
     const terrain = new Terrain(map), stray = strayKerbs(graph, terrain, turns, (x, z) => !!crossed(id, x, z)), high = stray.filter((s) => s.kind === 'across' && s.h > 0.3 && s.h < 1.5 && graph.edges[s.e].k !== 'service');

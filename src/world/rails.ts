@@ -18,20 +18,18 @@ const bend = (p: Pose, q: Pose) => Math.abs(Math.atan2(p.dx * q.dz - p.dz * q.dx
 
 /** A place on a track: its middle, the way it runs, and how much it rises for each metre to the right. */
 export interface Pose { x: number; y: number; z: number; dx: number; dz: number; lean?: number }
-/** How sharply a rail may change its slope, m per metre in a metre; and how far one rail may lie over the other. */
-const BENT = 0.009, CANT = 0.08;
-/** Heights every metre made into the lowest line a tram can follow that never goes under them: it leaves the ground only where that bends more sharply than rails do. */
+/** How far to each side heights are evened out, and how far a lift for ground that stands higher is spread, m. */
+const EVEN = 7, NEAR = 8;
+/** How far one rail may lie over the other, m. */
+const CANT = 0.08;
+/** Heights every metre made into a line a tram can follow: bumps and kerbs evened out, then lifted gently where the ground would still hide the rails. */
 export function graded(raw: number[]): Float32Array {
-  const y = Float64Array.from(raw), last = y.length - 1;
-  for (let turn = 0, moved = 1; turn < 600 && moved > 2e-4; turn++) {
-    moved = 0; const up = (k: number, by: number) => { y[k] += by; if (by > moved) moved = by; };
-    // There and back, so that a lift spreads both ways alike.
-    for (let q = 1; q < last; q++) {
-      const k = turn % 2 ? last - q : q, d = y[k - 1] + y[k + 1] - 2 * y[k];
-      if (d > BENT) up(k, (d - BENT) / 2); else if (d < -BENT) { const by = (-BENT - d) / 2; up(k - 1, by); up(k + 1, by); }
-    }
-  }
-  return Float32Array.from(y);
+  const last = raw.length - 1;
+  // Beyond the ends the line goes on as it came, so that a slope is not flattened there.
+  const at = (l: ArrayLike<number>, k: number) => (k < 0 ? 2 * l[0] - l[Math.min(last, -k)] : k > last ? 2 * l[last] - l[Math.max(0, 2 * last - k)] : l[k]);
+  const smooth = (l: ArrayLike<number>, w: number, through: (l: ArrayLike<number>, k: number) => number) => Float32Array.from(raw, (_, k) => { let sum = 0, n = 0; for (let j = -w; j <= w; j++) { const q = (1 + Math.cos((Math.PI * j) / (w + 1))) / 2; sum += through(l, k + j) * q; n += q; } return sum / n; });
+  const line = smooth(smooth(raw, EVEN, at), EVEN, at), over = Float32Array.from(raw, (y, k) => Math.max(0, y - line[k])), most = over.map((_, k) => { let m = 0; for (let j = Math.max(0, k - NEAR); j <= Math.min(last, k + NEAR); j++) m = Math.max(m, over[j]); return m; });
+  const lift = smooth(most, NEAR, (l, k) => l[Math.max(0, Math.min(last, k))]); return line.map((y, k) => y + lift[k]);
 }
 /** One track as a line that can be asked for any point along it. */
 export class Track {

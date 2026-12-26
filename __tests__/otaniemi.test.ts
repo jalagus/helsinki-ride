@@ -11,7 +11,7 @@ import { otaniemiThings, STANDING } from '../src/world/otaniemi/things';
 import { TOWER } from '../src/world/otaniemi/tower';
 import { inRing, Terrain } from '../src/world/terrain';
 import { SIGHTS, STARTS } from '../src/areas/otaniemi';
-import { isBuilt, mapOf } from './maps';
+import { isBuilt, isNew, mapOf } from './maps';
 
 /** Houses with a model of their own on the measured walls, and the parts over a way that those draw. */
 const OWN = ['Otakaari 5', 'Otakaari 7', 'Otakaari 15', 'Urdsgjallar'], HUNG = 'Kulkuaukko', MODELS = Object.keys(OTANIEMI).filter((n) => n !== HUNG);
@@ -22,7 +22,7 @@ describe.runIf(isBuilt('otaniemi'))('Otaniemi', () => {
   const data = mapOf('otaniemi'), { world } = data, terrain = new Terrain(data), named = (n: string) => world.buildings.filter((b) => b.n === n);
 
   // Two houses of VTT share an address, and the metro's hall is mapped in two parts.
-  it('has one building for each model', () => { for (const n of MODELS) expect(named(n), n).toHaveLength(n === 'VTT Tietotie 4' || n === 'Aalto-yliopiston metroasema' ? 2 : 1); });
+  it.runIf(isNew('otaniemi'))('has one building for each model', () => { for (const n of MODELS) expect(named(n), n).toHaveLength(n === 'VTT Tietotie 4' || n === 'Aalto-yliopiston metroasema' ? 2 : 1); });
 
   it('draws each without broken triangles, near its own outline', () => {
     for (const n of MODELS) for (const b of named(n)) {
@@ -67,7 +67,7 @@ describe.runIf(isBuilt('otaniemi'))('Otaniemi', () => {
   it('keeps Otaniementie level where a trench lay when the ground was surveyed', () => { for (const [x, z] of [[166, -252], [174, -247], [182, -241], [187, -236]]) expect(Math.abs(terrain.ground(x, z) - 8.45), `${x} ${z}`).toBeLessThan(0.4); });
 
   // The bridge to the A Grid was once drawn down to the ground, and the street beneath it ended at a wall.
-  it('is open below what hangs between and before its houses', () => {
+  it.runIf(isNew('otaniemi'))('is open below what hangs between and before its houses', () => {
     const posts = otaniemiThings().flatMap((t) => t.solid).map(([x, z, r]) => ({ x, z, r })), o = new Obstacles(world, posts), out = { x: 0, z: 0 };
     const ways: [string, [number, number][], number][] = [
       ['bridge of the A Grid', [[327, -900], [327, -882]], 5.5], ['corridor of the A Grid', [[299.2, -918], [299.2, -905]], 2.3], ['hotel', [[548.5, -285], [548.5, -254]], 3], ['bridge at Maarintie', [[-373, -612], [-374, -630]], 3.6]];
@@ -77,7 +77,7 @@ describe.runIf(isBuilt('otaniemi'))('Otaniemi', () => {
       for (const m of [all, all.fine]) for (let i = 1; i < m.pos.length; i += 3) if (m.pos[i] > g + 0.3 && m.pos[i] < g + high && Math.hypot(m.pos[i - 1] - x, m.pos[i + 1] - z) < 0.9) throw new Error(`${n}: something hangs ${(m.pos[i] - g).toFixed(1)} m above the way at ${x.toFixed(1)}, ${z.toFixed(1)}`);
     }
   });
-  it('can be ridden beneath the bridge of the A Grid, both ways, along the road and freely', () => {
+  it.runIf(isNew('otaniemi'))('can be ridden beneath the bridge of the A Grid, both ways, along the road and freely', () => {
     const posts = otaniemiThings().flatMap((t) => t.solid).map(([x, z, r]) => ({ x, z, r })), graph = new RoadGraph(world), o = new Obstacles(world, posts, terrain.bores, terrain.perch, terrain.rails());
     for (const follow of [true, false]) for (const [z0, heading, z1] of [[-905, 0, -878], [-878, Math.PI, -905]]) {
       const r = new Rider(terrain, graph, o); r.place(327, z0, heading, () => true); r.setFollow(follow); r.speed = 5;

@@ -3,7 +3,6 @@ import type { Edge } from '../world/data';
 import { DRAG, SOLID, WATER } from '../world/surfaces';
 import type { Obstacles } from '../world/obstacles';
 import type { Terrain } from '../world/terrain';
-import { type Lanes, lanesOf } from './lane';
 import { ROADS, Route, type RoadGraph } from './roads';
 
 export interface Controls {
@@ -18,15 +17,13 @@ const WHEEL = 0.55, WIDE = 0.4; // metres from the middle to each end, and kept 
 const RISE = 0.8, STEEP = 0.85, DROP = 1.3; // metres ahead that are looked at, and the rise and fall over them that stop a bike
 const LEDGE = 0.9; // metres up or down in a single short step that no bike takes
 const HAIRPIN = 2.6; // m/s in the sharpest bends
-const GRIP = 5.4, EASE = 1.8, HARD = 3.2; // m/s2: sideways in a corner, when slowing down ahead of one, and at most, when it comes as a surprise
-const ACROSS = 14, LEVEL = 0.5; // metres to a way beside a one-way street that one may cross over to when turning round, and up or down on the way there
 const SWING = 2.3, SLOW = 1.3; // seconds and speed of a turn on the road
 const ROOM = 6.6; // metres before a dead end where the bike turns, before its rounded line does
 const HEAD = 2.3, LOW = 2; // metres of room under a deck without which nobody rides there: at the end of the bridge, and anywhere
 const CHANGE = 8; // percent of slope that the felt gradient may change in a second
-const SIDE = 0.24, VEER = 0.12; // metres to the side for each metre ridden, at most, and the change of that in a metre
+const SIDE = 0.24; // metres to the side for each metre ridden, at most
 const WHIP = 2.7; // radians a second
-const CUT = 26; // metres before a sharp corner at which the bike starts to move to the middle for it
+const CUT = 16; // metres before a sharp corner at which the bike starts to move to the middle for it
 const G = 9.81, RHO = 1.225, CDA = 0.32, CRR = 0.004, BIKE_KG = 9;
 
 /** Next speed in m/s after `dt` seconds. */
@@ -38,11 +35,12 @@ export function nextSpeed(v: number, powerW: number, gradePct: number, brake: nu
   return Math.min(22, Math.max(0, v + ((push - resist) / m) * dt));
 }
 
-/** How far right of the middle to ride where no street has been measured (see `lane.ts`): on paths, yards and in tests. */
+/** Asphalt, setts and paint: what lies between the kerbs. */
+const CARRIAGEWAY = new Set([1, 3, 16]);
+/** How far right of a road's middle to ride. */
 export const keepRight = (e: Edge) => (e.k === 'cycleway' || e.k === 'path' || e.k === 'footway' || e.k === 'track' || e.k === 'pedestrian' ? Math.min(0.7, e.w * 0.2) : Math.min(2.6, e.w * 0.28));
 
 export class Rider {
-  private readonly lanes: Lanes;
   x = 0; y = 0; z = 0;
   /** Radians; forward is (sin, cos) on x and z. */
   heading = 0;
@@ -61,13 +59,13 @@ export class Rider {
   get swung() { return this.usual - this.offNow; }
 
   constructor(private terrain: Terrain, private graph: RoadGraph, private obstacles: Pick<Obstacles, 'push'>) {
-    this.route = new Route(graph, 0, 0, 0); this.lanes = lanesOf(graph, terrain); graph.clear = (x, z) => this.open(x, z);
+    this.route = new Route(graph, 0, 0, 0);
   }
 
   /** Put the rider on the road nearest to a point and start afresh from standstill. */
   place(x: number, z: number, heading = this.heading, accept?: (e: Edge) => boolean) {
-    this.route = new Route(this.graph, x, z, heading, accept, undefined, true); this.due = false; this.veer = 0; this.brakes = 0;
-    let p = this.route.sample(0, () => this.lane(), 56);
+    this.route = new Route(this.graph, x, z, heading, accept);
+    let p = this.route.sample(0, keepRight, 56);
     this.pull = { x: 0, z: 0 }; this.turning = null; this.spin = 0;
     this.y = this.level(p);
     this.x = p.x; this.z = p.z; this.offNow = this.usual = this.side();
@@ -77,13 +75,6 @@ export class Rider {
     this.speed = this.lean = this.tip = this.grade = this.steer = 0;
     this.low = this.y; this.rising = false;
   }
-
-  /** Room beside the way to cut a corner: nothing solid, no water, no bank. */
-  private open(x: number, z: number) { const y = this.terrain.street(x, z); return this.terrain.deck(x, z) == null && !this.terrain.wet(x, z, y) && !this.obstacles.push(x, z, 0.6, this.shove, y) && [[1, 0], [0, 1]].every(([u, v]) => Math.abs(this.terrain.street(x + u, z + v) - this.terrain.street(x - u, z - v)) < 0.5); }
-  /** The usual place on the road `ahead` metres on, metres right of its middle. */
-  private lane(ahead = 0): number { const { leg, s } = this.route.at(ahead); return this.lanes.at(leg, s) ?? keepRight(this.graph.edges[leg.edge]); }
-  /** How much further right than here the line lies `ahead` metres on. Where another street begins, the bike moves over in its own time. */
-  private drift(ahead: number) { const d = this.lane(ahead) - this.lane(), most = SIDE * Math.abs(ahead); return Math.max(-most, Math.min(most, d)); }
 
   /** Height of the road the route is on: a bridge, or the floor of an underpass, also just inside its mouth where the map no longer calls the way a tunnel. */
   private level(p: { x: number; z: number }) {
@@ -116,55 +107,34 @@ export class Rider {
     if (on === this.follow) return false;
     this.follow = on; this.still = this.spin = 0; this.turning = null;
     if (!on) return false;
-    this.route = new Route(this.graph, this.x, this.z, this.heading, undefined, this.route.past, true); this.due = false; this.veer = 0;
-    this.offNow = this.usual = this.side();
+    this.route = new Route(this.graph, this.x, this.z, this.heading, undefined, this.route.past);
+    this.offNow = this.side();
     const p = this.route.sample(0, () => this.offNow, 56);
     this.pull = { x: this.x - p.x, z: this.z - p.z };
     // Never glide through what stands between.
     const far = Math.hypot(this.pull.x, this.pull.z), n = Math.ceil(far / 0.5); let blocked = far > 9;
     for (let k = 0; k < n && !blocked; k++) blocked = this.obstacles.push(p.x + (this.pull.x * k) / n, p.z + (this.pull.z * k) / n, 0.2, this.shove, this.y) || this.terrain.wet(p.x + (this.pull.x * k) / n, p.z + (this.pull.z * k) / n, this.y);
     if (blocked) this.place(this.x, this.z);
-    // The street is one-way against them: round they go.
-    else if (Math.cos(Math.atan2(p.dx, p.dz) - this.heading) < -0.3) this.swingTo();
     return blocked;
   }
 
   turnBack(dead = false) {
     if (!this.follow) { this.spin = this.spin ? 0 : Math.PI; return; }
     if (this.turning) return;
-    // Slow down first.
-    if (!dead && this.speed > HAIRPIN) { this.due = true; return; }
-    this.due = false;
-    // On a one-way street over to the other carriageway or the cycle path, if there is one within reach. Else back to the last corner, where the route leaves the street.
-    const aside = this.route.edge.o && !this.route.edge.c ? this.beside() : null;
-    if (aside) this.route = aside; else this.route.turnBack(dead);
-    this.swingTo();
-  }
-  /** A way back beside a one-way street that can be reached from here. */
-  private beside(): Route | null {
-    const h = this.heading + Math.PI, here = this.route.edge, sx = Math.sin(h), sz = Math.cos(h);
-    const fits = (e: Edge) => { if (e === here || e.t || (e.d == null) !== (here.d == null) || e.k === 'service') return false; return e.p.some(([x, z], i) => { if (!i) return false; const [u, w] = e.p[i - 1], l = Math.hypot(x - u, z - w) || 1, c = ((x - u) * sx + (z - w) * sz) / l; return e.o && !e.c ? c > 0.8 : Math.abs(c) > 0.8; }); };
-    const n = this.graph.nearest(this.x, this.z, fits); if (n.distance > ACROSS) return null; const to = new Route(this.graph, this.x, this.z, h, fits, this.route.past, true), p = to.sample(0, () => 0.6), dx = p.x - this.x, dz = p.z - this.z, m = Math.ceil(Math.hypot(dx, dz) / 0.4); if (p.dx * sx + p.dz * sz < 0.7) return null;
-    let y = this.y; for (let k = 1; k <= m; k++) { const x = this.x + (dx * k) / m, z = this.z + (dz * k) / m, on = this.terrain.ride(x, z, y); if (Math.abs(on - y) > 0.25 || Math.abs(on - this.y) > LEVEL || this.obstacles.push(x, z, WIDE, this.shove, on) || this.terrain.wet(x, z, on)) return null; y = on; }
-    return to;
-  }
-  /** Turn round, from where the bike is, onto the route as it is now. */
-  private swingTo() {
-    this.veer = 0; this.offNow = this.usual = this.side();
+    this.route.turnBack(dead);
+    this.offNow = this.usual = this.side();
     const p = this.route.sample(0, () => this.offNow, 56);
     this.pull = { x: 0, z: 0 };
     const x = this.x - p.x, z = this.z - p.z, s = Math.sin(this.heading), c = Math.cos(this.heading), left = -(x * c - z * s);
-    this.turning = { t: 0, x, z, from: this.heading, way: left < -0.05 ? -1 : 1, wide: Math.max(0.5, Math.min(2.6, Math.abs(left) / 2)), long: Math.max(SWING, Math.hypot(x, z) / 2.2) };
+    this.turning = { t: 0, x, z, from: this.heading, way: left < -0.05 ? -1 : 1, wide: Math.max(0.5, Math.min(2.6, Math.abs(left) / 2)) };
   }
-  /** Asked to turn round, but still too fast for it. */
-  private due = false;
   /** Turning round on the road: seconds since it began, where from (seen from the new line), and which way and how wide. */
-  private turning: { t: number; x: number; z: number; from: number; way: number; wide: number; long: number } | null = null;
+  private turning: { t: number; x: number; z: number; from: number; way: number; wide: number } | null = null;
   private spin = 0; // radians still to turn when riding freely
   /** Half a circle over to the other side of the road. */
   private swingRound(dt: number) {
     const w = this.turning!, p = this.route.sample(0, () => this.offNow, 56);
-    w.t += dt / w.long;
+    w.t += dt / SWING;
     const u = Math.min(1, w.t), e = u * u * (3 - 2 * u), a = Math.PI * e, back = (1 + Math.cos(a)) / 2, out = w.wide * Math.sin(a);
     this.x = p.x + w.x * back + Math.sin(w.from) * out; this.z = p.z + w.z * back + Math.cos(w.from) * out;
     const end = Math.atan2(p.dx, p.dz), whole = Math.PI + w.way * Math.atan2(Math.sin(end - w.from - Math.PI), Math.cos(end - w.from - Math.PI));
@@ -223,43 +193,30 @@ export class Rider {
     if (!this.turning) {
       // Slow down towards a dead end and turn a little before it.
       const f = this.route.fold;
-      if (f != null) { if (f < ROOM) this.turnBack(true); }
+      if (f != null) { this.speed = Math.min(this.speed, Math.sqrt(SLOW * SLOW + 4 * Math.max(0, f - ROOM))); if (f < ROOM) this.turnBack(true); }
     }
-    // Slow down ahead of corners as a rider does, and never at a stroke.
-    const most = this.turning ? Infinity : this.due ? 0 : this.manageable(); this.brakes = this.speed > most ? Math.min(HARD, this.brakes + 9 * dt) : 0;
-    if (this.speed > most) this.speed = Math.max(most, this.speed - this.brakes * dt);
-    if (this.due && this.speed <= HAIRPIN) this.turnBack();
-    if (this.turning) { this.speed = Math.min(this.speed, Math.max(SLOW, this.speed - HARD * dt)); this.swingRound(dt); return; }
-    const lane = this.lane(); this.route.advance(step); const slope = step > 1e-4 ? (this.lane() - lane) / step : 0;
+    // Brake for hairpins, so that the bike never whips round. Ordinary corners are ridden at any speed.
+    if (this.speed > HAIRPIN) {
+      let was = this.route.sample(0, () => this.offNow, 8);
+      for (let d = 1.5; d < 8; d += 1.5) { const p = this.route.sample(d, () => this.offNow, 8), bend = Math.abs(Math.atan2(p.dx * was.dz - p.dz * was.dx, p.dx * was.dx + p.dz * was.dz)) / 1.5; was = p; this.speed = Math.min(this.speed, Math.hypot(Math.max(HAIRPIN, 2.4 / bend), Math.sqrt(6 * (d - 1.5)))); }
+    }
+    if (this.turning) { this.speed = Math.min(this.speed, Math.max(SLOW, this.speed * Math.exp(-dt * 6))); this.swingRound(dt); return; }
+    this.route.advance(step);
     // Change sides of the road gradually when the road's width changes.
     const usual = this.usual = this.side(), target = this.dodge ? Math.max(usual - this.dodge, -Math.max(0.3, this.route.edge.w / 2 - 0.7)) : usual;
-    // Along the line as it moves over, and towards it: never more sideways than a rider would steer, nor with a jerk of the bars.
-    const along = Math.abs(slope) > 0.4 || this.dodge ? 0 : slope, way = Math.max(-SIDE, Math.min(SIDE, (target - this.offNow) * (this.byWater || this.swinging ? 0.45 : 0.15) + along)), turn = Math.min(VEER, 4 / Math.max(1, this.speed * this.speed)) * step * (this.swinging || this.byWater ? 3 : 1);
-    this.veer += Math.max(-turn, Math.min(turn, way - this.veer)); this.offNow += this.veer * step;
+    // Never more sideways than a rider would steer.
+    const over = (target - this.offNow) * Math.min(1, step * (this.byWater || this.swinging ? 0.45 : 0.15)); this.offNow += Math.max(-SIDE * step, Math.min(SIDE * step, over));
     const p = this.route.sample(0, () => this.offNow, 56);
     const fade = Math.exp(-dt * 1.6);
     this.pull.x *= fade; this.pull.z *= fade;
     const x = p.x + this.pull.x, z = p.z + this.pull.z;
     this.x = x; this.z = z;
-    const wanted = Math.atan2(p.dx, p.dz) - Math.atan(this.veer);
+    const wanted = Math.atan2(p.dx, p.dz);
     let d = wanted - this.heading;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     // Where the way itself doubles back within a few metres, no faster than a bike can be swung round.
     this.heading += Math.max(-WHIP * dt, Math.min(WHIP * dt, d * Math.min(1, dt * 9)));
   }
-
-  /** How fast the bike may go here, so that it can still slow down without haste for every bend ahead. */
-  private manageable(): number {
-    const v = this.speed; if (v <= HAIRPIN) return Infinity;
-    const f = this.route.fold; let most = f == null ? Infinity : Math.sqrt(SLOW * SLOW + 2 * EASE * Math.max(0, f - ROOM)), was = this.route.sample(0, () => this.offNow, 8);
-    for (let d = 2, far = (v * v - HAIRPIN * HAIRPIN) / (2 * EASE) + 4; d < far; d += 2) {
-      const p = this.route.sample(d, () => this.offNow, 8), bend = Math.abs(Math.atan2(p.dx * was.dz - p.dz * was.dx, p.dx * was.dx + p.dz * was.dz)) / 2; was = p;
-      const through = Math.max(HAIRPIN, Math.min(Math.sqrt(GRIP / Math.max(bend, 1e-3)), 2.2 / Math.max(bend, 1e-3))); if (through < v) most = Math.min(most, Math.sqrt(through * through + 2 * EASE * Math.max(0, d - 3)));
-    }
-    return most;
-  }
-  private brakes = 0; // m/s2 right now
-  private veer = 0; // metres to the right for each metre ridden
 
   private tip = 0; // radians a second
   /** How sharply the way bends within the next metres, in radians a metre. */
@@ -282,14 +239,14 @@ export class Rider {
       const bend = this.speed * Math.min(t, 1.5), h = this.heading + turn, on = d - bend;
       return { x: this.x + (bend * (Math.cos(this.heading) - Math.cos(h))) / turn + Math.sin(h) * on, z: this.z + (bend * (Math.sin(h) - Math.sin(this.heading))) / turn + Math.cos(h) * on };
     }
-    const off = this.offNow + this.drift(d), p = this.route.sample(d, () => off, 56), fade = Math.exp(-t * 1.6); return { x: p.x + this.pull.x * fade, z: p.z + this.pull.z * fade };
+    const p = this.route.sample(d, () => this.offNow, 56), fade = Math.exp(-t * 1.6); return { x: p.x + this.pull.x * fade, z: p.z + this.pull.z * fade };
   }
 
   /** Is the bike moving over for a sharp corner? */
   private swinging = false;
   /** Where on the road to ride: the usual side, if it is free, but wide enough for the next sharp corner. */
   private side(): number {
-    const [least, most] = this.route.corner(CUT), usual = this.lane(), edge = Math.max(0.3, usual, this.route.edge.w / 2 - 0.3);
+    const [least, most] = this.route.corner(CUT), usual = keepRight(this.route.edge), edge = Math.max(0.3, this.route.edge.w / 2 - 0.3);
     // Two sharp corners close together leave no room for either side: the middle is the best there is.
     const off = Math.max(-edge, Math.min(edge, least > most ? (least + most) / 2 : Math.max(least, Math.min(most, usual)))); this.swinging = Math.abs(off - usual) > 0.05; return this.clearSide(usual, this.swinging ? off : usual);
   }
@@ -304,21 +261,21 @@ export class Rider {
     }
     if (this.terrain.onDeck(this.x, this.z, this.y)) return Math.min(usual, wide);
     const middle = [0, 2.5, 5].map((d) => this.route.sample(d, () => 0));
-    const street = ROADS.has(this.route.edge.k), over = [0, 2.5, 5].map((d) => this.drift(d)); let free: number | null = null, shore = false;
+    const street = ROADS.has(this.route.edge.k); let free: number | null = null, shore = false;
     // First between the usual side and the same on the left, and only then further out.
     const tries: number[] = []; if (wide !== usual) for (let k = 0, n = Math.ceil(Math.abs(wide - usual) / 0.3); k < n; k++) tries.push(wide + ((usual - wide) * k) / n);
-    tries.push(usual); for (let off = usual - 0.3; off > Math.min(-usual, usual - 1.5); off -= 0.3) tries.push(off);
+    for (let off = usual; off > -usual; off -= 0.3) tries.push(off);
     const inner = tries.length; for (let d = 0.3; d < 3.4; d += 0.3) tries.push(usual + d, -usual - d);
     for (const [i, off] of tries.entries()) {
       if (i >= inner && free != null) break;
-      const line = [0, 2.5, 5].map((d, k) => this.route.sample(d, () => off + over[k]));
+      const line = [0, 2.5, 5].map((d) => this.route.sample(d, () => off));
       if (line.some((p) => this.obstacles.push(p.x, p.z, WIDE, this.shove, this.y))) continue;
       // Nor up or down a step that runs along the road.
       if (line.some((p, k) => { const m = middle[k]; return Math.abs(this.terrain.ride(p.x, p.z, this.y) - this.terrain.ride(m.x, m.z, this.y)) > 0.12 + Math.abs(off) * 0.22; })) continue;
       // Beside water the middle of a path may be all there is: look further ahead, since the line is changed slowly.
       if (!street && [0, 2.5, 5, 9, 14].some((d) => { const p = this.route.sample(d, () => off); return [-0.3, 0, 0.3].some((r) => this.terrain.wet(p.x - p.dz * r, p.z + p.dx * r, this.y)); })) { shore = true; continue; }
       // Some streets are narrower than the map says: stay off the kerb and what is behind it.
-      if (!street || line.every((p) => [0, 0.5].every((r) => this.lanes.laid(this.route.at(0).leg.edge, this.terrain.surface(p.x - p.dz * r, p.z + p.dx * r))))) { this.byWater = shore; return off; }
+      if (!street || line.every((p) => [0, 0.55].every((r) => CARRIAGEWAY.has(this.terrain.surface(p.x - p.dz * r, p.z + p.dx * r))))) { this.byWater = shore; return off; }
       free ??= off;
     }
     this.byWater = false; return free ?? usual;

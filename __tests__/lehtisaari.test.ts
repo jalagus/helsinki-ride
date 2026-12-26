@@ -8,7 +8,7 @@ import { squareThings, GRIDS } from '../src/world/north/square';
 import { neptune } from '../src/world/north/planet';
 import { chapelSteps, chapelFloor, TOWER, CHAPEL } from '../src/world/north/lehtisaari';
 import { inRing, Terrain } from '../src/world/terrain';
-import { isBuilt, mapOf } from './maps';
+import { isBuilt, isNew, mapOf } from './maps';
 
 const NAMES: Record<string, number> = { 'Pilke Playschool Lehtisaari': 1, 'Mainiokoti Lehtisaari': 1, 'Lehtisaaren kauppatalo': 1, 'Lehtisaaren terassi': 4, 'Lehtisaaren torni': 2, 'Lehtisaaren nauhaikkunatalo': 8, 'Lehtisaaren parveketalo': 3, 'Lehtisaaren atriumtalo': 12 };
 
@@ -50,13 +50,13 @@ describe.skipIf(!isBuilt('kuusisaari'))('Lehtisaari', () => {
     const at = KUUSISAARI.sights.find((q) => q.id === 'neptune')!, [x, z] = neptune().spots[0]; expect(Math.hypot(at.x - x, at.z - z)).toBeLessThan(2); expect(terrain.surface(x, z)).toBeLessThan(128);
     const path = Math.min(...world.edges.flatMap((e) => e.p.map((q) => Math.hypot(q[0] - x, q[1] - z)))); expect(path).toBeLessThan(at.near);
   });
-  it('has car parks on asphalt with cars in the bays: by the chapel, on the deck and at Didrichsen', () => {
+  it.runIf(isNew('kuusisaari'))('has car parks on asphalt with cars in the bays: by the chapel, on the deck and at Didrichsen', () => {
     for (const [name, x0, z0, x1, z1, bays] of [['chapel', -202, -42, -180, -11, 24], ['deck', -258, 105, -200, 136, 23], ['Didrichsen', 56, -448, 90, -409, 27]] as const) {
       const cars = (world.cars ?? []).filter(([x, z]) => x > x0 && x < x1 && z > z0 && z < z1); expect(cars.length, name).toBeGreaterThan(bays * 0.3); expect(cars.length, name).toBeLessThanOrEqual(bays);
       for (const [x, z] of cars) expect([1, 4, 13], `${name}: ${x} ${z}`).toContain(terrain.surface(x, z));
     }
   });
-  it('has the square before the chapel furnished on its setts, clear of the street', () => {
+  it.runIf(isNew('kuusisaari'))('has the square before the chapel furnished on its setts, clear of the street', () => {
     for (const [x, z] of GRIDS) expect(Math.min(...world.trees.map((t) => Math.hypot(t[0] - x, t[1] - z)))).toBeLessThan(0.1);
     for (const k of squareThings()) for (const [x, z] of k.spots) { expect(terrain.surface(x, z), `${x} ${z}`).toBeLessThan(128); expect(terrain.surface(x, z), `${x} ${z}`).not.toBe(ROAD); }
   });

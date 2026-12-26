@@ -1,7 +1,7 @@
 // What a finished map may never have, whatever the area.
 import { describe, expect, it } from 'vitest';
 import { Terrain } from '../src/world/terrain';
-import { BUILT, mapOf } from './maps';
+import { BUILT, isNew, mapOf } from './maps';
 
 type P = [number, number];
 const inside = ([x, z]: P, r: P[]) => { let on = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [ax, az] = r[i], [bx, bz] = r[j]; if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) on = !on; } return on; };
@@ -21,14 +21,14 @@ describe.each(BUILT.map((a) => a.id))('the map of %s', (id) => {
       for (const m of hits.values()) if (m > 1.3) bad.push(`${m} m at ${e.p[0].map(Math.round)}`); }
     expect(bad).toEqual([]);
   });
-  it('has nothing growing on courts and pitches', () => {
+  it.runIf(isNew(id))('has nothing growing on courts and pitches', () => {
     const laid = (w.yards ?? []).filter((y) => !['play', 'fitness', 'parkour'].includes(y.k)).map((y) => ({ y, at: box(y.o) })), bad: string[] = [];
     // The edge may have a hedge: what counts is what stands a metre in.
     const deep = ([x, z]: P, r: P[]) => inside([x, z], r) && [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => inside([x + a, z + b], r));
     for (const [x, z, k] of w.trees) for (const { y, at } of laid) if (x > at[0] && x < at[2] && z > at[1] && z < at[3] && deep([x, z], y.o)) bad.push(`${k} on ${y.k} ${Math.round(x)},${Math.round(z)}`);
     expect(bad.slice(0, 8)).toEqual([]);
   });
-  it('keeps streets as wide just before a bridge as on it', () => {
+  it.runIf(isNew(id))('keeps streets as wide just before a bridge as on it', () => {
     const bad: string[] = [], ends = new Map<number, true>(); for (const e of w.edges) if (e.d != null && ['secondary', 'tertiary', 'residential', 'unclassified'].includes(e.k)) { ends.set(e.a, true); ends.set(e.b, true); }
     for (const e of w.edges) if (e.d == null && !e.t && ['secondary', 'tertiary', 'residential', 'unclassified'].includes(e.k)) for (const [n, p] of [[e.a, e.p], [e.b, [...e.p].reverse()]] as [number, P[]][]) if (ends.has(n))
       for (const [x, z, dx, dz] of along(p, 1).slice(2, 24)) {

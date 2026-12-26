@@ -13,5 +13,10 @@ export function mapOf(id: AreaId) {
   const read = (f: string) => { const b = gunzipSync(readFileSync(at(id, f))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
   const map = parseMap(read('world.json.gz'), read('ground.bin.gz')); map.world.area = id; return map;
 }
+/**
+ * Whether a map was built with the rules of the second inspection (it then has an entry `signals`, even an empty one). What only such a map can pass is left
+ * out for older ones: `MAPS=<folder>` checks a new map before it is installed, and these tests start by themselves once it is.
+ */
+export const isNew = (id: AreaId) => isBuilt(id) && mapOf(id).world.signals !== undefined;
 /** Areas with a tram track long enough for trams to run on. */
 export const TRAMMED = BUILT.filter((a) => (mapOf(a.id).world.rails ?? []).some((r) => r.p.reduce((s, [x, z], i) => s + (i ? Math.hypot(x - r.p[i - 1][0], z - r.p[i - 1][1]) : 0), 0) >= 400));
