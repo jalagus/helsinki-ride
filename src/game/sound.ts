@@ -69,8 +69,11 @@ export class Sound {
   private trees = new Map<number, number>();
   private roads: [number, number, number][] = [];
 
-  /** `bells` is where a church strikes the hours, if one does. */
-  constructor(world: World, private terrain: Terrain, private bells?: [number, number]) {
+  private terrain!: Terrain; private bells?: [number, number];
+
+  /** Go by another area. `bells` is where a church strikes the hours, if one does. */
+  enter(world: World, terrain: Terrain, bells?: [number, number]) {
+    this.terrain = terrain; this.bells = bells; this.trees.clear(); this.roads = [];
     for (const [x, z, kind] of world.trees) if (kind !== 'bush') { const k = Math.floor(x / 40) * 1000 + Math.floor(z / 40); this.trees.set(k, (this.trees.get(k) ?? 0) + 1); }
     const loud: Record<string, number> = { motorway: 1, motorway_link: 0.7, secondary: 0.8, secondary_link: 0.6, tertiary: 0.5, tertiary_link: 0.4, residential: 0.12 };
     for (const e of [...world.edges, ...(world.drives ?? [])]) if (loud[e.k]) for (const [x, z] of e.p) this.roads.push([x, z, loud[e.k]]);

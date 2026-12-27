@@ -2,7 +2,7 @@
 // It is worked out in a block of cells (`WIDE` × `HIGH` × `DEEP`), wide apart far away, and laid out as tiles of one picture, since WebGL has nothing that writes into a volume.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { CLOUD_SHADE, type RingShadow } from './sunShadow';
+import { CLOUD_SHADE, placeAt, type RingShadow } from './sunShadow';
 import { SKY_LOOKUP, type Sky } from './sky';
 
 const WIDE = 160, HIGH = 90, ACROSS = 8, DOWN = 8, DEEP = ACROSS * DOWN;
@@ -23,8 +23,8 @@ export const MIST = `
   const float LOW = 4.5;
   float patches(vec2 p, float time) { return 0.35 + 1.3 * smoothstep(0.30, 0.70, textureLod(uNoise, p * 0.0021 + time * 0.0006, 0.0).r); }
   float mistAt(vec3 p, float time) {
-    float y = max(p.y, 0.0), torn = textureLod(uNoise, p.xz * 0.011 + vec2(time * 0.0022, y * 0.021), 0.0).b * 0.65 + textureLod(uNoise, p.zx * 0.037 + vec2(y * 0.06, -time * 0.004), 0.0).g * 0.35;
-    return uMist * patches(p.xz, time) * 0.0075 * exp(-y / LOW) * mix(1.0, smoothstep(0.24, 0.70, torn) * 2.0, smoothstep(0.3, 5.0, y) * 0.75 + 0.15);
+    float y = max(p.y, 0.0), torn = textureLod(uNoise, (p.xz + uPlaceAt) * 0.011 + vec2(time * 0.0022, y * 0.021), 0.0).b * 0.65 + textureLod(uNoise, (p.zx + uPlaceAt.yx) * 0.037 + vec2(y * 0.06, -time * 0.004), 0.0).g * 0.35;
+    return uMist * patches(p.xz + uPlaceAt, time) * 0.0075 * exp(-y / LOW) * mix(1.0, smoothstep(0.24, 0.70, torn) * 2.0, smoothstep(0.3, 5.0, y) * 0.75 + 0.15);
   }`;
 
 /** What each cell sends on per metre, and how much it takes away per metre. */
@@ -91,12 +91,14 @@ export class Air {
   constructor(private sky: Sky, noise: THREE.Texture) {
     const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => ({ u: uniforms, quad: new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false })) });
     this.fill = pass(FILL, {
-      ...sky.aurora.uniforms, uSky: { value: sky.panorama.texture }, uShadow: { value: null }, uRing: { value: [] }, uRingAt: { value: [] }, uLampMap: { value: null }, uNoise: { value: noise }, uBefore: { value: null }, uLampOn: { value: 0 }, uHalf: { value: 1 }, uSunOn: { value: 0 }, uShafts: { value: 0 }, uMist: { value: 0 }, uTime: { value: 0 }, uKeep: { value: 0 }, uTurn: { value: 0 },
+      ...sky.aurora.uniforms, ...placeAt, uSky: { value: sky.panorama.texture }, uShadow: { value: null }, uRing: { value: [] }, uRingAt: { value: [] }, uLampMap: { value: null }, uNoise: { value: noise }, uBefore: { value: null }, uLampOn: { value: 0 }, uHalf: { value: 1 }, uSunOn: { value: 0 }, uShafts: { value: 0 }, uMist: { value: 0 }, uTime: { value: 0 }, uKeep: { value: 0 }, uTurn: { value: 0 },
       uTan: { value: new THREE.Vector2() }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uSun: { value: sky.dir }, uSunColour: { value: new THREE.Color() }, uEyeWas: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uWasAhead: { value: new THREE.Vector3() },
     });
     this.add = pass(SUM, { uBlock: { value: null }, uTan: this.fill.u.uTan });
   }
 
+  /** The player has gone over into another area, whose metres are counted from elsewhere. */
+  shift(by: THREE.Vector3) { const u = this.fill.u; u.uEyeWas.value.add(by); u.uWas.value.multiply(new THREE.Matrix4().makeTranslation(-by.x, 0, -by.z)); }
   /** Forget the frames before: the light has changed all at once. */
   restart() { this.kept = 0; }
 

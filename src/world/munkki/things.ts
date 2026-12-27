@@ -131,4 +131,4 @@ export const STANDING: { make: () => THREE.BufferGeometry; at: [number, number, 
   { make: plate, at: [[436.7, 873.9, -1], [718.2, -1146.3, 0.4], [-743.5, -840.8, 0.7], [-790.2, -829, 1.9], [1091.4, 1176.6, 0]], r: 0.6 }, { make: shortIsland, at: [[804.9, 50.9, 0.13]], r: 3.6 },
   { make: snowman, at: [[1058.9, -378.4, 0]], r: 1 }, { make: bird, at: [[-1138, -914, 0.8]], r: 0.3 }, { make: meeting, at: [[703.5, 496.2, -0.57]], r: 1.1 }, { make: symphony, at: [[-4.1, 278.44, 2.62]], r: 0 },
 ];
-export const munkkiThings = (): Thing[] => STANDING.map(({ make, at, r }) => ({ geometry: make(), spots: at, solid: r ? at.map(([x, z]) => [x, z, r]) : [], lines: [], range: 380 }));
+export function* munkkiThings(): Iterable<Thing> { for (const { make, at, r } of STANDING) yield { geometry: make(), spots: at, solid: r ? at.map(([x, z]) => [x, z, r]) : [], lines: [], range: 380 }; }

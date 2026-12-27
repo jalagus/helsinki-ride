@@ -1,4 +1,5 @@
 // Street furniture, fences, piers and moored boats.
+import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { areaOf } from './crossings';
@@ -184,7 +185,7 @@ interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE
 export class Props {
   readonly group = new THREE.Group();
   readonly time = { value: 0 };
-  readonly signals: Signals; private plates?: { value: number };
+  signals!: Signals; private plates?: { value: number };
   private chunks: Chunk[] = [];
   /** How far hedges have leaves, m; set by the game. */
   leaves = 240;
@@ -192,42 +193,44 @@ export class Props {
   private bulbs = new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 });
 
   /** `own` is what the area has by hand, and its patches of rubber ground. */
-  constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material, own: { things?: () => Thing[]; patches?: [number, number][] } = {}) {
+  constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material, own: { things?: () => Iterable<Thing>; patches?: [number, number][] } = {}, later?: Later) { begin(this.raise(world, terrain, noise, own), later); }
+  private *raise(world: World, terrain: Terrain, noise: THREE.Texture, own: { things?: () => Iterable<Thing>; patches?: [number, number][] }): Parts {
     settle(world, terrain);
     const mat = propMaterial(), glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
     const kindOf = (k: number) => (world.lamps as number[][]).filter((l) => (l[3] ?? 0) === k), lamps = kindOf(0), tall = kindOf(1), low = kindOf(2);
-    scattered(this.group, lamp(), lamps, mat, y, 75, this.chunks, 0, 50);
-    scattered(this.group, farLamp(), lamps, mat, y, 700, this.chunks, 75, 50);
-    scattered(this.group, lens(), lamps, this.bulbs, y, 700, this.chunks);
+    yield; scattered(this.group, lamp(), lamps, mat, y, 75, this.chunks, 0, 50);
+    yield; scattered(this.group, farLamp(), lamps, mat, y, 700, this.chunks, 75, 50);
+    yield; scattered(this.group, lens(), lamps, this.bulbs, y, 700, this.chunks);
     for (const [spots, post, light, far] of [[tall, tallLamp, tallLens, 800], [low, bollard, bollardLens, 200]] as const) if (spots.length) { scattered(this.group, post(), spots, mat, y, far, this.chunks, 0, 60); scattered(this.group, light(), spots, this.bulbs, y, far, this.chunks); }
-    const hung = hang(world, terrain), head = new Map(hung.map((h) => [`${h.x},${h.z}`, h.y])), at = (x: number, z: number) => head.get(`${x},${z}`)!, spots = hung.map((h) => [h.x, h.z, h.a]);
-    scattered(this.group, hanging(), spots, mat, at, 260, this.chunks, 0, 100); scattered(this.group, bowl(), spots, this.bulbs, at, 700, this.chunks); scattered(this.group, mast(), hung.flatMap((h) => h.poles.map((p) => [...p, h.a])), mat, y, 500, this.chunks, 0, 100);
+    yield; const hung = hang(world, terrain), head = new Map(hung.map((h) => [`${h.x},${h.z}`, h.y])), at = (x: number, z: number) => head.get(`${x},${z}`)!, spots = hung.map((h) => [h.x, h.z, h.a]);
+    yield; scattered(this.group, hanging(), spots, mat, at, 260, this.chunks, 0, 100); scattered(this.group, bowl(), spots, this.bulbs, at, 700, this.chunks); scattered(this.group, mast(), hung.flatMap((h) => h.poles.map((p) => [...p, h.a])), mat, y, 500, this.chunks, 0, 100);
     // The wires sag towards the lamp; each is one thin mesh for a square of the map.
-    const strung = thinMeshes(() => propMaterial(true)), wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(wire([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'))); }
-    for (const [k, l] of wires) { const [i, j] = k.split(',').map(Number), mesh = strung(join(l)); mesh.castShadow = false; this.group.add(mesh); this.chunks.push({ x: (i + 0.5) * 100, z: (j + 0.5) * 100, range: 420, from: 0, mesh }); }
-    scattered(this.group, panes(), world.shelters, glass, y, 300, this.chunks);
-    scattered(this.group, marks(), world.shelters, mat, y, 60, this.chunks, 0, 60);
-    scattered(this.group, bench(), world.benches, mat, y, 130, this.chunks, 0, 60);
-    scattered(this.group, bin(), world.bins, mat, y, 150, this.chunks, 0, 60);
-    scattered(this.group, shelter(), world.shelters, mat, y, 130, this.chunks, 0, 60);
-    scattered(this.group, farShelter(), world.shelters, mat, y, 700, this.chunks, 130, 60);
-    this.signals = new Signals(world, terrain, propMaterial(true)); this.group.add(this.signals.group);
-    const signs = poles(world, terrain, this.signals.solid), flat = plates(signs, y, 100); this.plates = flat.material.userData.night;
-    scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
+    yield; const strung = thinMeshes(() => propMaterial(true)), wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(wire([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'))); }
+    yield; for (const [k, l] of wires) { const [i, j] = k.split(',').map(Number), mesh = strung(join(l)); mesh.castShadow = false; this.group.add(mesh); this.chunks.push({ x: (i + 0.5) * 100, z: (j + 0.5) * 100, range: 420, from: 0, mesh }); }
+    yield; scattered(this.group, panes(), world.shelters, glass, y, 300, this.chunks);
+    yield; scattered(this.group, marks(), world.shelters, mat, y, 60, this.chunks, 0, 60);
+    yield; scattered(this.group, bench(), world.benches, mat, y, 130, this.chunks, 0, 60);
+    yield; scattered(this.group, bin(), world.bins, mat, y, 150, this.chunks, 0, 60);
+    yield; scattered(this.group, shelter(), world.shelters, mat, y, 130, this.chunks, 0, 60);
+    yield; scattered(this.group, farShelter(), world.shelters, mat, y, 700, this.chunks, 130, 60);
+    yield; this.signals = new Signals(world, terrain, propMaterial(true)); this.group.add(this.signals.group);
+    yield; const signs = poles(world, terrain, this.signals.solid), flat = plates(signs, y, 100); this.plates = flat.material.userData.night;
+    yield; scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
     for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
-    if (world.rails?.length) { const iron = propMaterial(true); for (const q of railPieces(world, terrain)) { const mesh = q.thin ? strung(q.geometry) : new THREE.Mesh(q.geometry, iron); mesh.position.set(q.x, 0, q.z); mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: q.range, from: 0, mesh }); } }
-    const solid = [...(world.rails?.length ? overhead(world, terrain).flatMap((h) => h.poles.map((p) => [...p, 0.14])) : []), ...signs.map((p) => [p.x, p.z, 0.05]), ...this.signals.solid, ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
-    if (world.roofs?.length) { const stuff = propMaterial(true), { pieces, solid: posts } = openRoofs(world, terrain); solid.push(...posts); for (const q of pieces) { const mesh = new THREE.Mesh(q.geometry, stuff); mesh.position.set(q.x, 0, q.z); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 900, from: 0, mesh }); } }
-    const patches = playthings(terrain, own.patches); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
-    const beach = [...(own.things?.() ?? []), ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
+    yield; if (world.rails?.length) { const iron = propMaterial(true); for (const q of railPieces(world, terrain)) { const mesh = q.thin ? strung(q.geometry) : new THREE.Mesh(q.geometry, iron); mesh.position.set(q.x, 0, q.z); mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: q.range, from: 0, mesh }); } }
+    yield; const solid = [...(world.rails?.length ? overhead(world, terrain).flatMap((h) => h.poles.map((p) => [...p, 0.14])) : []), ...signs.map((p) => [p.x, p.z, 0.05]), ...this.signals.solid, ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
+    yield; if (world.roofs?.length) { const stuff = propMaterial(true), { pieces, solid: posts } = openRoofs(world, terrain); solid.push(...posts); for (const q of pieces) { const mesh = new THREE.Mesh(q.geometry, stuff); mesh.position.set(q.x, 0, q.z); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 900, from: 0, mesh }); } }
+    yield; const patches = playthings(terrain, own.patches); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
+    yield; const made: Thing[] = []; for (const k of own.things?.() ?? []) { made.push(k); yield; }
+    const beach = [...made, ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
     // Bins, benches and shelters stop people too.
     const line = ([x, z, a]: number[], u0: number, v0: number, u1: number, v1: number) => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u0 + s * v0, z - s * u0 + c * v0, x + c * u1 + s * v1, z - s * u1 + c * v1]; };
     for (const [x, z] of world.bins) solid.push([x, z, 0.2]);
-    plant(world, solid, [...beach.flatMap((k) => k.lines), ...world.benches.map((b) => line(b, -0.9, -0.1, 0.9, -0.1)), ...world.shelters.flatMap((b) => [line(b, -1.95, -0.72, 1.95, -0.72), line(b, -1.95, -0.72, -1.95, 0.55), line(b, 1.95, -0.72, 1.95, 0.55)])]);
-    this.barriers(world, terrain, noise);
+    yield; plant(world, solid, [...beach.flatMap((k) => k.lines), ...world.benches.map((b) => line(b, -0.9, -0.1, 0.9, -0.1)), ...world.shelters.flatMap((b) => [line(b, -1.95, -0.72, 1.95, -0.72), line(b, -1.95, -0.72, -1.95, 0.55), line(b, 1.95, -0.72, 1.95, 0.55)])]);
+    yield* this.barriers(world, terrain, noise);
     if (areaOf(world) === 'lauttasaari') this.piers(world, terrain, mat); // those of the islands are in north/jetties.ts
-    this.boats(world, terrain, propMaterial(false, this.time));
+    yield; yield* this.boats(world, terrain, propMaterial(false, this.time));
   }
 
   /** Street lamps, 0 to 1. */
@@ -237,7 +240,7 @@ export class Props {
     for (const c of this.chunks) { const d = Math.hypot(c.x - x, c.z - z); c.mesh.visible = d < c.range && d >= (c.leaves ? this.leaves - 70 : c.from); }
   }
 
-  private barriers(world: World, terrain: Terrain, noise: THREE.Texture) {
+  private *barriers(world: World, terrain: Terrain, noise: THREE.Texture): Parts {
     const solid = { wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, SIZE = 100, steel = propMaterial(true), woven = wireMaterial(), leafy = speckled('#3a4c22', noise, 1.3), slight = thinMeshes(() => propMaterial(true));
     // Every square keeps its own middle as origin, so that the finest wear has numbers fine enough.
     interface Square { x: number; z: number; y: number; stuff: Map<Stuff, Pile>; /** Fences of thin bars, and how far each corner is from the middle of its bar. */ bars: Map<Stuff, { p: Pile; thin: Pile }>; mesh: number[]; along: number[]; /** What a hedge is where its leaves are no longer drawn. */ hedge: number[] }
@@ -247,11 +250,12 @@ export class Props {
     const foot = (x: number, z: number, nx: number, nz: number) => { const a = terrain.ground(x + nx * 0.6, z + nz * 0.6), b = terrain.ground(x - nx * 0.6, z - nz * 0.6); const y = terrain.ground(x, z); return Math.abs(a - b) > 0.5 && Math.abs(y - (a + b) / 2) > 0.35 * Math.abs(a - b) ? Math.max(a, b) : y; };
     const GREY = painted('#4a5054', 0.5), BLACK = painted('#1d2123', 0.45), GREEN = painted('#2c4436', 0.5), BOARD = ['#d9d5c8', '#7b5b41', '#8f8a80', areaOf(world) === 'lauttasaari' ? '#a2372b' : '#4a3a30'].map((c) => wood(c, 2)), homes = world.buildings.filter((b) => b.u === 'house').map((b) => b.p[0]);
     const first = areaOf(world) === 'lauttasaari';
-    world.barriers.forEach((b, nth) => {
-      if (b.k === 'gate') return; // see gates.ts
+    for (const [nth, b] of world.barriers.entries()) {
+      if (!(nth & 15)) yield;
+      if (b.k === 'gate') continue; // see gates.ts
       // What a fence looks like hangs on where it stands, so that one more wall elsewhere does not repaint them all. Lauttasaari keeps its old order.
       const index = first ? nth : Math.abs(Math.round(b.p[0][0] * 7) * 31 + Math.round(b.p[0][1] * 7) * 17);
-      if (b.k === 'wall') { if (b.m !== 'stone') masonry(solid[b.m ?? 'wall'], b.p, Math.min(2.5, b.h ?? 0.7), terrain, 0.16, b.m ? solid.cope : undefined); return; } // those of stone: see north/stonework.ts
+      if (b.k === 'wall') { if (b.m !== 'stone') masonry(solid[b.m ?? 'wall'], b.p, Math.min(2.5, b.h ?? 0.7), terrain, 0.16, b.m ? solid.cope : undefined); continue; } // those of stone: see north/stonework.ts
       const home = b.k === 'fence' && (b.h ?? 1.2) < 1.8 && homes.some(([x, z]) => b.p.some(([u, v]) => Math.hypot(u - x, v - z) < 22)), kind = b.k === 'fence' ? ((b.h ?? 1.2) >= 1.8 ? 'mesh' : home ? (index % 5 < 3 ? 'boards' : 'bars') : index % 4 === 0 ? 'mesh' : 'bars') : b.k, coat = [GREY, BLACK, GREEN, ZINC][index % 4], board = BOARD[Math.floor(index / 5) % 4]; let gone = 0;
       for (let i = 1; i < b.p.length; i++) {
         const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az), step = kind === 'hedge' ? 3 : 2.4, n = Math.max(1, Math.round(len / step));
@@ -276,7 +280,7 @@ export class Props {
           }
         }
       }
-    });
+    }
     const add = (mesh: THREE.Mesh, q?: Square) => { mesh.castShadow = mesh.receiveShadow = true; if (q) mesh.position.set(q.x, 0, q.z); this.group.add(mesh); return mesh; };
     const flat = (p: number[] | Float32Array, kind = 0) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1)); return g; };
     for (const [key, q] of squares) {
@@ -319,7 +323,7 @@ export class Props {
   }
 
   /** Boats moored side by side along the longer piers, and a few big motor yachts lying alongside. */
-  private boats(world: World, terrain: Terrain, mat: THREE.Material) {
+  private *boats(world: World, terrain: Terrain, mat: THREE.Material): Parts {
     const scaled = (g: THREE.BufferGeometry, k: number) => g.scale(k, k, k);
     // How each is made, half its length, half its width, and how common it is.
     const MAKES: { make: (fine: boolean) => THREE.BufferGeometry; long: number; wide: number; share: number }[] = [
@@ -348,6 +352,7 @@ export class Props {
       big[taken.length % BIG.length].push([x, z, Math.atan2(dx, dz)]); taken.push([x, z, dx, dz, 10.9, 2.8]);
     }
     for (const { ax, az, len, dx, dz } of sides) {
+      yield;
       if (len < 24) continue;
       for (let s = 3; s < len - 2.5; s += 3.9) for (const side of [-1, 1]) {
         const r = Math.abs(Math.sin((ax + dx * s) * 3.1 + (az + dz * s) * 7.7 + side)); if (r < 0.26) continue; // an empty berth
@@ -356,8 +361,8 @@ export class Props {
         taken.push([x, z, -dz * side, dx * side, long, wide]); kinds[k].push([x, z, Math.atan2(-dz * side, dx * side) + 0.04 * Math.sin(x * 9 + z)]);
       }
     }
-    kinds.forEach((spots, k) => { if (!spots.length) return; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) scattered(this.group, MAKES[k].make(fine), spots, mat, () => 0.05, range, this.chunks, from, 60); });
-    big.forEach((spots, k) => { if (!spots.length) return; for (const [fine, range, from] of [[true, 220, 0], [false, 1800, 220]] as const) scattered(this.group, BIG[k](fine), spots, mat, () => 0.05, range, this.chunks, from, 60); });
+    for (const [k, spots] of kinds.entries()) { yield; if (!spots.length) continue; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) scattered(this.group, MAKES[k].make(fine), spots, mat, () => 0.05, range, this.chunks, from, 60); }
+    for (const [k, spots] of big.entries()) { yield; if (!spots.length) continue; for (const [fine, range, from] of [[true, 220, 0], [false, 1800, 220]] as const) scattered(this.group, BIG[k](fine), spots, mat, () => 0.05, range, this.chunks, from, 60); }
   }
 }
 

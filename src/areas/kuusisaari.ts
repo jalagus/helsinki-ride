@@ -71,7 +71,7 @@ export const KUUSISAARI: Area = {
   picture: { eye: { x: -420, y: 760, z: 1560 }, aim: { x: 190, y: 0, z: -250 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
-    things: () => [...didrichsenThings(), ...gyllenbergThings(), ...sculptures(), ...kenttaThings(), cairnSign(), neptune(), ...squareThings()],
+    things: function* () { yield* didrichsenThings(); yield* gyllenbergThings(); yield* sculptures(); yield* kenttaThings(); yield cairnSign(); yield neptune(); yield* squareThings(); },
     build: [{ at: [588, -563], make: embassyFront }, { at: [37, -466], make: court }, { at: [-211, -361], make: gyllenbergGround }, { at: [-206, -7], make: bellTower }, { at: [-215, -6], make: yardFence }, { at: [-210, -14], make: chapelSteps }, { at: [32, 745], make: capeSteps }],
     lines: [...embassyLines(), ...didrichsenLines(), DRY, ...gyllenbergLines(), ...chapelLines(), ...atriumLines(), ...NET.slice(1).map((q, i): [number, number][] => [NET[i], q]), ...panelLines('kuusisaari'), ...shoreLines()],
     loops: LOOPS, swans: SWANS, covers: (world, t) => [...boatCovers(), neptuneCover(), ...usualCovers(world, t)],

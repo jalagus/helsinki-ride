@@ -1,5 +1,6 @@
 // The bridges of the northern islands by hand, after photos: the white truss to Laukkaluoto, the plank bridge to Liljasaari, the floating one and the little one to Mustasaari,
 // and what stands along the sides of the road bridges. What is left to the rules for each is in `spans.ts`. Heights come from the map's own decks, so what is ridden on is what is seen.
+import { begin, type Later, type Parts } from '../parts';
 import * as THREE from 'three';
 import type { Scene, Site } from '../../areas/area';
 import { Mesher } from '../buildings';
@@ -237,14 +238,18 @@ function lehtisaari(q: Make) {
 
 const MODELS = { laukkaluoto, liljasaari, mustasaari, 'mustasaari-south': southBridge, kaskisaari, kuusisaari, lehtisaari };
 
+/** All of them, one after the other. */
+export function* bridges(site: Site): Parts<Scene> { const later: Later = {}, all = new Bridges(site, later); yield* later.rest!; return all; }
+
 export class Bridges implements Scene {
   readonly group = new THREE.Group();
   /** Bars and bolts, drawn near by only. */
   private parts: { x: number; z: number; o: THREE.Object3D }[] = [];
-  constructor({ world, terrain, facade }: Site) {
+  constructor(site: Site, later?: Later) { begin(this.raise(site), later); }
+  private *raise({ world, terrain, facade }: Site): Parts {
     const steel = propMaterial(true), stone = new Mesher();
     for (const b of world.bridges) {
-      const span = spanOf(b, world); if (!span) continue;
+      const span = spanOf(b, world); if (!span) continue; yield;
       const n = b.p.length, [ax, az] = b.p[0], [bx, bz] = b.p[n - 1], l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, a: P2 = [ax + ux * REACH, az + uz * REACH], c: P2 = [bx - ux * REACH, bz - uz * REACH];
       // Always seen from the same end, whichever way the map drew it: southern one first.
       const f = az > bz ? new Frame(a, c) : new Frame(c, a), out = (x: number, z: number) => Math.max(Math.abs(x), Math.abs(z)) > world.half - 1;

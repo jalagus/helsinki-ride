@@ -1,5 +1,6 @@
 // The dark where something stands on the ground: no part of the sky reaches in under a car or beside a tyre. In mist and in shade, where nothing throws a shadow, this alone says that things touch the road.
 import * as THREE from 'three';
+import { SEAM_CUT, SEAM_PARS, seamUniforms } from './seams';
 
 /** A sheet on the ground; `uv` counts from its middle, 1 at the edge of what stands there, and `reach` says how many metres that edge lies from the middle, across and along. */
 export function sheet(across: number, along: number, reach: number, x = 0, z = 0, y = 0.014): THREE.BufferGeometry {
@@ -9,11 +10,11 @@ export function sheet(across: number, along: number, reach: number, x = 0, z = 0
 }
 /** `dark`: how much of the light is gone under it; `soft`: metres over which that fades beside it. */
 export function contactMaterial(dark: number, soft: number, instanced = false) {
-  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, defines: { DARK: dark.toFixed(3), SOFT: soft.toFixed(3) },
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: { ...seamUniforms }, defines: { DARK: dark.toFixed(3), SOFT: soft.toFixed(3) },
     // What the picture keeps in alpha, the share of light that comes straight from the sun, stays as it is.
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     vertexShader: `attribute vec2 aEdge; varying vec2 vP, vEdge; void main() { vP = uv; vEdge = aEdge; gl_Position = projectionMatrix * viewMatrix * modelMatrix * ${instanced ? 'instanceMatrix * ' : ''}vec4(position, 1.0); }`,
-    fragmentShader: 'varying vec2 vP, vEdge; void main() { vec2 q = abs(vP) - vEdge + SOFT * 0.7; float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0); float f = 1.0 - smoothstep(-0.3 * SOFT, 1.7 * SOFT, d); gl_FragColor = vec4(0.0, 0.0, 0.0, DARK * f * f); }' });
+    fragmentShader: `varying vec2 vP, vEdge; ${SEAM_PARS} void main() { ${SEAM_CUT} vec2 q = abs(vP) - vEdge + SOFT * 0.7; float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0); float f = 1.0 - smoothstep(-0.3 * SOFT, 1.7 * SOFT, d); gl_FragColor = vec4(0.0, 0.0, 0.0, DARK * f * f); }` });
 }
 /** The dark under the two tyres of a bike whose wheels stand at `front` and `rear`, metres along it. */
 export function underTyres(front: number, rear: number): THREE.Group {

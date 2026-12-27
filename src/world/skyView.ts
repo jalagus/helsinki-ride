@@ -2,6 +2,7 @@
 // wood, all of it out on the ice. Worked out once at start for the whole map
 // at several heights, by looking from every point past houses, hills and
 // trees. Every material dims its share of sky light by it.
+import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { MapData } from './data';
@@ -158,16 +159,22 @@ export function passable(surface: ArrayLike<number>, half: number, m: number): U
   return out;
 }
 
+/** The picture of the frame before, which all shiny things look into, wherever they are; the way it was seen is each area's own. */
+export const lastFrame = { uLast: { value: null as THREE.Texture | null }, uLastOn: { value: 0 } };
+
 export class SkyView {
   readonly pars = `${PARS}\n${MIRROR}`;
   readonly light = LIGHT;
   readonly uniforms = { uSkyView: { value: null as THREE.Texture | null }, uSkyLand: { value: null as THREE.Texture | null }, uSkySize: { value: 1 }, uSkyHalf: { value: 1 }, uSkyOn: { value: 1 },
     uFlowR: { value: null as THREE.Texture | null }, uFlowG: { value: null as THREE.Texture | null }, uFlowB: { value: null as THREE.Texture | null }, uFlowAt: { value: new THREE.Vector2() }, uFlowOn: { value: 0 }, uFlowGain: { value: 2.2 }, uBelowSky: { value: new THREE.Color() },
-    uLast: { value: null as THREE.Texture | null }, uLastView: { value: new THREE.Matrix4() }, uLastEye: { value: new THREE.Vector3() }, uLastOn: { value: 0 } };
+    ...lastFrame, uLastView: { value: new THREE.Matrix4() }, uLastEye: { value: new THREE.Vector3() },  };
   /** Kept for bounce.ts: roofs, crowns and land from above, and the colour of walls. */
-  readonly maps: Record<'uTop' | 'uWood' | 'uLand' | 'uSize' | 'uWalls', THREE.IUniform>;
+  /** Pictures that go with the area (see `letGo`). */
+  readonly drawn: THREE.WebGLRenderTarget[] = [];
+  maps!: Record<'uTop' | 'uWood' | 'uLand' | 'uSize' | 'uWalls', THREE.IUniform>;
 
-  constructor(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number) {
+  constructor(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number, later?: Later) { begin(this.raise(renderer, data, houses, ground), later); }
+  private *raise(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number): Parts {
     const half = data.world.half, n = (2 * half) / STEP, m = (2 * half) / FINE, r = renderer, auto = r.autoClear;
     const land = new THREE.DataTexture(Uint16Array.from(data.heights, THREE.DataUtils.toHalfFloat), data.size, data.size, THREE.RedFormat, THREE.HalfFloatType);
     land.minFilter = land.magFilter = THREE.LinearFilter; land.needsUpdate = true;
@@ -197,8 +204,9 @@ export class SkyView {
     scene.overrideMaterial.dispose(); home?.add(houses);
 
     // Crowns: highest and lowest leaves, and how thick they are.
-    const wood = new Float32Array(m * m * 4);
+    yield; const wood = new Float32Array(m * m * 4); let nth = 0;
     for (const [x, z, kind, h, r] of data.world.trees) {
+      if (!(++nth & 255)) yield;
       const [wide, low, loss] = CROWN[kind]; if (!loss || h < 3) continue;
       const g = ground(x, z), rad = r ?? wide * h, i0 = (x + half) / FINE, j0 = (z + half) / FINE, k = Math.ceil(rad / FINE);
       for (let j = Math.max(0, Math.floor(j0 - k)); j <= Math.min(m - 1, j0 + k); j++) for (let i = Math.max(0, Math.floor(i0 - k)); i <= Math.min(m - 1, i0 + k); i++) {
@@ -207,10 +215,11 @@ export class SkyView {
         if (up > wood[o]) wood[o] = up; wood[o + 1] = wood[o + 2] ? Math.min(wood[o + 1], from) : from; wood[o + 2] = Math.max(wood[o + 2], loss);
       }
     }
-    const trees = new THREE.DataTexture(Uint16Array.from(wood, THREE.DataUtils.toHalfFloat), m, m, THREE.RGBAFormat, THREE.HalfFloatType); trees.needsUpdate = true;
+    const short = new Uint16Array(wood.length); for (let k = 0; k < short.length; k++) { if (!(k & 262143)) yield; short[k] = THREE.DataUtils.toHalfFloat(wood[k]); }
+    const trees = new THREE.DataTexture(short, m, m, THREE.RGBAFormat, THREE.HalfFloatType); trees.needsUpdate = true;
 
     const layers = () => new THREE.WebGLArrayRenderTarget(n, n, LEVELS.length, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-    const raw = layers(), done = layers();
+    yield; const raw = layers(), done = layers();
     const look = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: LOOK, depthTest: false, depthWrite: false, uniforms: { uTop: { value: top.texture }, uWood: { value: trees }, uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size }, uLevel: { value: 0 } } }));
     const fill = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: FILL, depthTest: false, depthWrite: false, uniforms: { uRaw: { value: raw.texture }, uLayer: { value: 0 } } }));
     r.autoClear = false;
@@ -218,7 +227,7 @@ export class SkyView {
     LEVELS.forEach((_, i) => { (fill.material as THREE.ShaderMaterial).uniforms.uLayer.value = i; r.setRenderTarget(done, i); fill.render(r); });
     r.setRenderTarget(null); r.autoClear = auto;
     for (const q of [look, fill]) { (q.material as THREE.Material).dispose(); q.dispose(); }
-    raw.dispose(); this.maps = { uTop: { value: top.texture }, uWood: { value: trees }, uLand: { value: land }, uSize: { value: data.size }, uWalls: { value: walls.texture } };
+    raw.dispose(); this.drawn.push(top, walls, done); this.maps = { uTop: { value: top.texture }, uWood: { value: trees }, uLand: { value: land }, uSize: { value: data.size }, uWalls: { value: walls.texture } };
     const u = this.uniforms; u.uSkyView.value = done.texture; u.uSkyLand.value = land; u.uSkySize.value = data.size; u.uSkyHalf.value = half;
   }
 }

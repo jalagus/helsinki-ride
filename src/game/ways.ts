@@ -60,6 +60,17 @@ export class Ways {
   private mark() { for (const e of this.list) for (let s = 3; s < this.length[e] - 2; s += 12) { const p = this.pose({ e, dir: 1 }, s), k = `${Math.floor(p.x / 60)},${Math.floor(p.z / 60)}`; const l = this.places.get(k); if (l) l.push([e, s]); else this.places.set(k, [[e, s]]); } }
   /** Some place on the ways near x, z, if there is one; `s` counts from the start of the way. */
   some(x: number, z: number): { e: number; s: number } | null { const l = this.places.get(`${Math.floor(x / 60)},${Math.floor(z / 60)}`); if (!l) return null; const [e, s] = l[Math.floor(Math.random() * l.length)]; return { e, s: Math.min(this.length[e], s + Math.random() * 12) }; }
+  /** The leg nearest to a place that leads the given way, and how far along it that is; none further off than `most` metres. */
+  nearest(x: number, z: number, dx: number, dz: number, most: number): { leg: Leg; s: number } | null {
+    let best: { leg: Leg; s: number } | null = null, least = most;
+    for (const e of this.list) { const p = this.edges[e].p; let gone = 0; for (let i = 1; i < p.length; i++) {
+      const [ax, az] = p[i - 1], ux = p[i][0] - ax, uz = p[i][1] - az, l = Math.hypot(ux, uz) || 1e-6, t = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (l * l))), on = (ux * dx + uz * dz) / l, leg: Leg = { e, dir: on > 0 ? 1 : -1 };
+      // From where they would be on that way, not from its middle.
+      if (Math.abs(on) > 0.7) { const s = gone + t * l, along = leg.dir > 0 ? s : this.length[e] - s, o = this.kind === 'foot' ? SIDE.foot(this.edges[e]) : this.lane(leg, along), qx = ax + ux * t - (uz / l) * leg.dir * o, qz = az + uz * t + (ux / l) * leg.dir * o, d = Math.hypot(qx - x, qz - z); if (d < least && this.may(leg)) { least = d; best = { leg, s: along }; } }
+      gone += l;
+    } }
+    return best;
+  }
   /** Nobody gets through here. */
   shut(l: Leg) { this.bad.add(this.key(l)); }
   private key(l: Leg) { return 2 * l.e + (l.dir > 0 ? 0 : 1); }

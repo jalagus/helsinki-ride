@@ -7,13 +7,13 @@ export const THIN = 1;
 /** What the veils need to know of the picture they are laid over. Set by `Post`, for each picture anew. */
 export const over = {
   /** The width of a point at one metre. 0: nothing is drawn wider than it is. */
-  uFine: { value: 0 }, uSeen: { value: null as THREE.Texture | null }, uClip: { value: new THREE.Vector3() }, uThick: { value: new THREE.Vector2() },
+  uFine: { value: 0 }, uSeen: { value: null as THREE.Texture | null }, uClip: { value: new THREE.Vector3() }, uThick: { value: new THREE.Vector3() },
 };
 
 const HIDDEN = `
   { // Nothing here is tested against depth by the hardware: the picture beneath has none left.
     float there = uClip.x / (uClip.y + texelFetch(uSeen, ivec2(gl_FragCoord.xy), 0).r * uClip.z); if (vDeep > there * 1.0005 + 0.02) discard;
-    diffuseColor.a *= exp(-pow(uThick.x * vDeep, 1.15) - uThick.y * 0.003 * vDeep);
+    diffuseColor.a *= exp(-pow(uThick.x * vDeep, 1.15) - uThick.y * 0.003 * vDeep - min(uThick.z * vDeep * uThick.z * vDeep, 60.0));
   }`;
 
 function laid(m: THREE.Material) {
@@ -31,7 +31,7 @@ function widened(m: THREE.Material, veil: boolean) {
     make.call(m, s, r); Object.assign(s.uniforms, over);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aThin; uniform float uFine; varying float vCover, vDeep;').replace('#include <begin_vertex>', `#include <begin_vertex>
       { float wide = 1.4 * length(aThin), need = uFine * (vDeep = -(modelViewMatrix * vec4(position, 1.0)).z); vCover = wide > 0.0 && need > wide ? wide / need : 1.0; ${veil ? 'transformed += aThin * (1.0 / vCover - 1.0);' : ''} }`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vCover, vDeep; uniform highp sampler2D uSeen; uniform vec3 uClip; uniform vec2 uThick;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vCover, vDeep; uniform highp sampler2D uSeen; uniform vec3 uClip; uniform vec3 uThick;')
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>\n  if (vCover ${veil ? '>=' : '<'} 0.999) discard;${veil ? `\n  diffuseColor.a *= vCover;${HIDDEN}` : ''}`);
   };
   m.customProgramCacheKey = () => key;
@@ -57,7 +57,7 @@ export function wireMaterial({ apart, thick }: { readonly apart: readonly number
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, over);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vDeep;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vDeep = -(modelViewMatrix * vec4(position, 1.0)).z;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDeep; uniform highp sampler2D uSeen; uniform vec3 uClip; uniform vec2 uThick;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDeep; uniform highp sampler2D uSeen; uniform vec3 uClip; uniform vec3 uThick;')
       .replace('#include <alphatest_fragment>', `
       { // Wires are round: seen along the fence they stand closer together, but are as thick as ever.
         vec2 apart = ${v(apart)}, w = max(fwidth(vUv), vec2(1e-5)), thick = ${v(thick)}; thick.x /= max(0.15, abs(dot(normalize(vNormal), normalize(vViewPosition))));

@@ -1,4 +1,5 @@
 // The sea bed along natural shores: how deep the water is at a point, from the distance to the nearest piece of low shore.
+import { begin, finish, type Later, type Parts } from './parts';
 import type { World } from './data';
 import { noise2 } from './rock';
 import { SURFACES, WATER } from './surfaces';
@@ -15,13 +16,16 @@ export class SeaBed {
   private static made = new WeakMap<Terrain, SeaBed>();
   /** The bed that belongs to this land; `world` is needed the first time. */
   static of(terrain: Terrain, world?: Pick<World, 'half' | 'shore'>): SeaBed | undefined {
-    let bed = this.made.get(terrain); if (!bed && world) this.made.set(terrain, bed = new SeaBed(world, terrain)); return bed;
+    if (!this.made.has(terrain) && world) finish(this.make(terrain, world)); return this.made.get(terrain);
   }
+  /** The same, in parts; `of` has it when this is done. */
+  static *make(terrain: Terrain, world: Pick<World, 'half' | 'shore'>): Parts { if (this.made.has(terrain)) return; const later: Later = {}, bed = new SeaBed(world, terrain, later); yield* later.rest!; this.made.set(terrain, bed); }
   private pieces: Piece[] = [];
-  private near: Int32Array;
-  private n: number;
+  private near!: Int32Array;
+  private n!: number;
 
-  constructor(world: Pick<World, 'half' | 'shore'>, private terrain: Terrain) {
+  constructor(world: Pick<World, 'half' | 'shore'>, private terrain: Terrain, later?: Later) { begin(this.raise(world, terrain), later); }
+  private *raise(world: Pick<World, 'half' | 'shore'>, terrain: Terrain): Parts {
     const n = this.n = Math.round((2 * world.half) / STEP) + 1, near = this.near = new Int32Array(n * n).fill(-1), half = world.half, dist = new Float32Array(n * n).fill(1e9);
     for (const ring of world.shore) for (let i = 1; i < ring.length; i++) {
       const [ax, az] = ring[i - 1], [bx, bz] = ring[i], len = Math.hypot(bx - ax, bz - az), steps = Math.max(1, Math.ceil(len / 3)); if (len < 0.01) continue;
@@ -36,8 +40,8 @@ export class SeaBed {
     // Every node learns of its nearest piece from its neighbours, sweeping there and back.
     const ask = (q: number, o: number, x: number, z: number) => { const id = near[o]; if (id < 0 || dist[o] > 95 || id === near[q]) return; const d = this.off(id, x, z); if (d < dist[q]) { dist[q] = d; near[q] = id; } };
     for (let pass = 0; pass < 2; pass++) {
-    for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const q = j * n + i, x = i * STEP - half, z = j * STEP - half; for (const o of [-1, -n, -n - 1, -n + 1]) ask(q, q + o, x, z); }
-    for (let j = n - 2; j > 0; j--) for (let i = n - 2; i > 0; i--) { const q = j * n + i, x = i * STEP - half, z = j * STEP - half; for (const o of [1, n, n + 1, n - 1]) ask(q, q + o, x, z); }
+    for (let j = 1; j < n - 1; j++) { if (!(j & 31)) yield; for (let i = 1; i < n - 1; i++) { const q = j * n + i, x = i * STEP - half, z = j * STEP - half; for (const o of [-1, -n, -n - 1, -n + 1]) ask(q, q + o, x, z); } }
+    for (let j = n - 2; j > 0; j--) { if (!(j & 31)) yield; for (let i = n - 2; i > 0; i--) { const q = j * n + i, x = i * STEP - half, z = j * STEP - half; for (const o of [1, n, n + 1, n - 1]) ask(q, q + o, x, z); } }
     }
   }
 
@@ -75,7 +79,7 @@ export class SeaBed {
   }
 
   /** The bed beyond the first metres, as a grid. */
-  grid(): { pos: Float32Array; nor: Float32Array; cls: Uint8Array; mix: Float32Array; idx: Uint32Array } {
+  *grid(): Parts<{ pos: Float32Array; nor: Float32Array; cls: Uint8Array; mix: Float32Array; idx: Uint32Array }> {
     const n = this.n, half = ((n - 1) * STEP) / 2, pos: number[] = [], nor: number[] = [], cls: number[] = [], mix: number[] = [], idx: number[] = [], id = new Int32Array(n * n).fill(-1);
     const wet = (i: number, j: number) => this.terrain.surface(i * STEP - half, j * STEP - half) === WATER;
     const point = (i: number, j: number) => {
@@ -86,12 +90,12 @@ export class SeaBed {
       return (id[q] = cls.length - 1);
     };
     const reach = (i: number, j: number) => { const p = this.near[j * n + i]; return p < 0 ? 1e9 : this.off(p, i * STEP - half, j * STEP - half); };
-    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    for (let j = 0; j < n - 1; j++) { if (!(j & 7)) yield; for (let i = 0; i < n - 1; i++) {
       const c = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]] as const;
       if (reach(i, j) > REACH || !c.some(([a, b]) => wet(a, b)) || c.some(([a, b]) => reach(a, b) > 90)) continue;
       const [a, b, d, e] = c.map(([p, q]) => point(p, q));
       idx.push(a, d, b, a, e, d);
-    }
+    } }
     return { pos: Float32Array.from(pos), nor: Float32Array.from(nor), cls: Uint8Array.from(cls), mix: Float32Array.from(mix), idx: Uint32Array.from(idx) };
   }
 }

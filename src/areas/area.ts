@@ -1,4 +1,5 @@
 // What an area is made of besides its map files. Each has a file of its own here; `index.ts` lists them.
+import type { Parts } from '../world/parts';
 import type * as THREE from 'three';
 import type { Walk } from '../game/stroll';
 import type { Mesher } from '../world/buildings';
@@ -40,13 +41,13 @@ export interface Scene {
 /** What is modelled by hand at fixed places. All of it may be left out. Buildings with a name in the map are not here but in `BY_NAME` in `landmarks.ts`. */
 export interface Hand {
   /** Furniture and the like, made with `propKit.ts`; also stops people. */
-  things?: () => Thing[];
+  things?: () => Iterable<Thing>;
   /** Walls and masonry drawn with the material of the houses, for what is no building in the map. */
   build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[];
   /** Chimneys that are not of pale concrete: x, z, colour. */
   chimneys?: [number, number, string][];
   /** Whatever brings meshes and materials of its own. */
-  scenes?: ((s: Site) => Scene)[];
+  scenes?: ((s: Site) => Scene | Parts<Scene>)[];
   /** What stops people: lines, and round things. */
   lines?: [number, number][][]; solid?: { x: number; z: number; r: number }[];
   /** Lamps of its own that light the ground: x, z, height above the sea, height above the ground, and strength against a street lamp. */

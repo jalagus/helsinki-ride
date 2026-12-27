@@ -1,6 +1,7 @@
 // The land across the water, outside the mapped area: Espoo, Kuusisaari, Munkkiniemi, Seurasaari, the city and the outer islands.
 // Made from what tools/map/far.py keeps: heights every 20 m whose zero line is the shore, how high the trees grow, outlines of houses,
 // chimneys and bridges. Nobody gets there, so all of it is plain: pictures of trees, walls with painted windows, a rough ground.
+import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
 import { area, Mesher, PALETTE, rectangle } from './buildings';
 import type { World } from './data';
@@ -63,10 +64,11 @@ export class FarShore {
   private woods: { mesh: THREE.InstancedMesh; all: number }[] = [];
   private beacons = new THREE.MeshBasicMaterial({ color: '#000000', toneMapped: false });
 
-  constructor(world: World, private terrain: Terrain, facade: THREE.Material, plants: Plants, noise: THREE.Texture) {
+  constructor(world: World, private terrain: Terrain, facade: THREE.Material, plants: Plants, noise: THREE.Texture, later?: Later) { begin(this.raise(world, facade, plants, noise), later); }
+  private *raise(world: World, facade: THREE.Material, plants: Plants, noise: THREE.Texture): Parts {
     if (!world.far) return;
     const g = new FarGround(world.far);
-    this.land(g, world.half, noise); this.trees(g, plants); this.houses(g, facade); this.spans(world, g, facade);
+    yield* this.land(g, world.half, noise); yield; yield* this.trees(g, plants); yield; yield* this.houses(g, facade); yield; this.spans(world, g, facade); yield;
     this.group.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
   }
 
@@ -81,7 +83,7 @@ export class FarShore {
     return null;
   }
 
-  private land(g: FarGround, half: number, noise: THREE.Texture) {
+  private *land(g: FarGround, half: number, noise: THREE.Texture): Parts {
     const { far } = g, blocks = new Map<string, { pos: number[]; nor: number[]; col: number[] }>(), c = new THREE.Color();
     const tone = ['#4f5a33', '#3f4628', '#3a4226', '#363d24', '#343a23', '#77756f'].map((v) => new THREE.Color(v));
     // Where the far land meets the map, it takes over the map's own height.
@@ -92,6 +94,7 @@ export class FarShore {
     }
     const normal = (i: number, j: number) => { const y = g.node(i, j), or = (v: number) => (Number.isNaN(v) ? y : v); return new THREE.Vector3(or(g.node(i - 1, j)) - or(g.node(i + 1, j)), 2 * far.step, or(g.node(i, j - 1)) - or(g.node(i, j + 1))).normalize(); };
     for (let j = 0; j < far.h; j++) for (let i = 0; i < far.w; i++) {
+      if (!(i & 31)) yield;
       const kind = g.cover(i, j); if (kind < 0) continue;
       const corners = [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]] as const, y = corners.map(([a, b]) => g.node(a, b));
       if (y.some(Number.isNaN) || Math.max(...y) < -1.5) continue;
@@ -139,7 +142,7 @@ export class FarShore {
     }
   }
 
-  private trees(g: FarGround, plants: Plants) {
+  private *trees(g: FarGround, plants: Plants): Parts {
     const { far } = g, blocks = new Map<string, Parameters<Plants['beyond']>[0]>();
     // Squares of 4 m that a road or a bridge takes up: no tree stands there.
     const taken = new Set<string>(), square = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
@@ -153,6 +156,7 @@ export class FarShore {
       for (let u = Math.floor((Math.min(...xs) - 1) / 4) * 4 + 2; u < Math.max(...xs) + 3; u += 4) for (let v = Math.floor((Math.min(...zs) - 1) / 4) * 4 + 2; v < Math.max(...zs) + 3; v += 4) if (inRing(u, v, ring) || ring.some(([a, b]) => Math.hypot(a - u, b - v) < 3)) taken.add(square(u, v));
     }
     for (let j = 0; j < far.h; j++) for (let i = 0; i < far.w; i++) {
+      if (!(i & 31)) yield;
       const kind = g.cover(i, j), x0 = far.x + i * far.step, z0 = far.z + j * far.step; if (kind < 1 && !(kind === 0 && hash(x0, z0, 9) < 0.16) && !(kind === 5 && hash(x0, z0, 9) < 0.3)) continue;
       const key = `${Math.floor(x0 / BLOCK)},${Math.floor(z0 / BLOCK)}`, wood = kind > 0 && kind < 5, rim = wood && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const k = g.cover(i + a, j + b); return k < 1 || k > 4; });
       let list = blocks.get(key); if (!list) blocks.set(key, (list = []));
@@ -168,14 +172,15 @@ export class FarShore {
     for (const list of blocks.values()) if (list.length) {
       // In no order, so that the first of them are a thinner wood.
       list.sort((a, b) => hash(a[0], a[1], 3) - hash(b[0], b[1], 3));
-      const mesh = plants.beyond(list); this.group.add(mesh); this.woods.push({ mesh, all: list.length });
+      const mesh = plants.beyond(list); this.group.add(mesh); this.woods.push({ mesh, all: list.length }); yield;
     }
   }
 
-  private houses(g: FarGround, facade: THREE.Material) {
+  private *houses(g: FarGround, facade: THREE.Material): Parts {
     const blocks = new Map<string, Mesher>(), at = (x: number, z: number) => { const key = `${Math.floor(x / BLOCK)},${Math.floor(z / BLOCK)}`; let m = blocks.get(key); if (!m) blocks.set(key, (m = new Mesher())); return m; };
     const looks = new Map((g.far.looks ?? []).map(([k, stuff, c, lines]) => [k, [stuff, c, lines] as const]));
     for (const [nth, [h, kind, x, z, ...steps]] of g.far.houses.entries()) {
+      if (!(nth & 31)) yield;
       const look = looks.get(nth);
       let ring: [number, number][] = [[x, z]]; for (let k = 0, u = x, v = z; k < steps.length; k += 2) ring.push([u += steps[k], v += steps[k + 1]]);
       if (area(ring) < 0) ring = ring.reverse();

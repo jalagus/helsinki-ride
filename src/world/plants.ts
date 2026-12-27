@@ -3,6 +3,7 @@
 // away each becomes a picture of the very same model, taken at start-up from
 // eight sides with its colours and surface directions, so light and shadow stay
 // right. One look melts into the next over some metres.
+import { begin, type Later, type Parts as Slices } from './parts';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { World } from './data';
@@ -110,6 +111,9 @@ class Batch {
   }
 }
 
+/** See `Plants.flora`. */
+export type Flora = ReturnType<typeof Plants.flora> extends Generator<undefined, infer T, void> ? T : never;
+
 export class Plants {
   readonly group = new THREE.Group();
   readonly time = { value: 0 };
@@ -132,12 +136,18 @@ export class Plants {
   private readonly steps = { value: 6 };
   set nearDistance(d: number) { this.steps.value = d < 50 ? 3 : d < 70 ? 4 : 6; this.swap.value = d * 0.5; this.shade.value = Math.min(d * 0.5, 40); const lush = d > 100; this.close.value = d < 70 ? 0 : d * (lush ? 0.22 : 0.17); this.half.value.fromArray(lush ? HALF.ultra : HALF.high); this.chosen.x = 1e9; for (const { leaves } of this.near) if (leaves) { const g = leaves.mesh.geometry; g.setDrawRange(0, lush ? Infinity : (g.userData.lean as number)); } for (const t of this.near) if (t.parts) t.mesh.mesh.geometry.setDrawRange(...t.parts[d < 40 ? 'low' : d < 70 ? 'medium' : 'full']); }
 
-  constructor(world: World, terrain: Terrain, renderer: THREE.WebGLRenderer, surfaces: SurfaceUniforms, ahead?: TreesAhead) {
-    const { colour: texture, facing } = foliageTexture();
+  /** Models, leaves and pictures of all kinds of trees. They are the same everywhere, so all areas share what the first one made. */
+  static *flora(renderer: THREE.WebGLRenderer, ahead?: TreesAhead) {
+    const { colour: texture, facing } = foliageTexture(); yield;
     const grown = MODELS.map((m) => (twigOf(m.kind, m.variant) ? (ahead?.take(m.kind, m.variant) ?? grow(m.kind, m.variant)) : null)), models = MODELS.map((m, i) => grown[i]?.mid ?? treeModel(m.kind as 'log' | 'snag')), fine = MODELS.map((m, i) => grown[i]?.wood ?? treeModel(m.kind as 'log' | 'snag', true));
     const own = grown.filter((g) => g !== null), table = placeTable(own), twigs = (half: boolean) => grown.map((g) => g && twigMesh(g.twig, table.from[own.indexOf(g)], g.table.length / 16, half)), leaves = twigs(false), halves = twigs(true);
-    for (const g of own) g.mid.setDrawRange(...g.parts.full); this.table.value = table.texture;
-    const pictures = this.photograph(renderer, models, texture);
+    for (const g of own) g.mid.setDrawRange(...g.parts.full);
+    return { texture, facing, grown, models, fine, leaves, halves, table: table.texture, pictures: Plants.photograph(renderer, models, texture) };
+  }
+
+  constructor(world: World, terrain: Terrain, surfaces: SurfaceUniforms, flora: Flora, later?: Later) { begin(this.raise(world, terrain, surfaces, flora), later); }
+  private *raise(world: World, terrain: Terrain, surfaces: SurfaceUniforms, { texture, facing, grown, models, fine, leaves, halves, table, pictures }: Flora): Slices {
+    this.table.value = table;
     const near = this.nearMaterials(texture, facing, surfaces), far = this.farMaterials(pictures, surfaces.uSun);
     this.looks = [near.look, near.close, near.leaves, far.look];
     for (const m of this.looks) m.defines = { ...m.defines, GRAIN: '' };
@@ -172,8 +182,10 @@ export class Plants {
       return mesh;
     };
     for (const [key, all] of cells) {
+      yield;
       const [i, j] = key.split(',').map(Number), x = (i + 0.5) * size, z = (j + 0.5) * size;
       for (const k of new Set(all.map((p) => p.model))) {
+        yield;
         const list = all.filter((p) => p.model === k), mesh = plant(models[k], near.look, list), close = plant(fine[k], near.close, list, ROOMY), from = new Batch(mesh, list); close.boundingSphere = mesh.boundingSphere!.clone();
         // The plainer model also gives the shade of the finer one.
         mesh.castShadow = true; mesh.customDepthMaterial = near.shadow;
@@ -380,7 +392,7 @@ export class Plants {
   /** What a picture's leaves are multiplied by so that it is as bright as the tree it stands for. Measured by tools/alike.mjs, which fails when the two drift apart. */
   private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.30, 'pine 4': 0.87, 'spruce 0': 0.71, 'spruce 1': 0.69, 'spruce 2': 0.60, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
 
-  private photograph(renderer: THREE.WebGLRenderer, models: THREE.BufferGeometry[], map: THREE.Texture) {
+  private static photograph(renderer: THREE.WebGLRenderer, models: THREE.BufferGeometry[], map: THREE.Texture) {
     const camera = new THREE.OrthographicCamera(-FRAME / 2, FRAME / 2, FRAME - 0.04, -0.04, 0.1, 20);
     camera.position.set(0, 0, 10);
     const scene = new THREE.Scene(), before = renderer.getClearColor(new THREE.Color()).clone(), alpha = renderer.getClearAlpha();

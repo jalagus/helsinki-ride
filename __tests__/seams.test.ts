@@ -1,34 +1,26 @@
+// What the pictures show where two areas overlap: every place once, by the area that owns it.
 import { describe, expect, it } from 'vitest';
-import { cutFine } from '../src/world/rock';
+import { AREA_IDS } from '../src/world/crossings';
+import { covers, ownerAt, SEAMS } from '../src/world/plane';
+import { drawing, draws, seamUniforms, through } from '../src/world/seams';
+import * as THREE from 'three';
 
-/** Sides that belong to one triangle only, as pairs of corners. */
-function rim(xz: number[], idx: number[]) {
-  const seen = new Map<string, [number[], number[]] | null>();
-  for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
-    const [p, q] = [idx[t + e], idx[t + ((e + 1) % 3)]].map((i) => [xz[i * 2], xz[i * 2 + 1]]), key = [p.join(), q.join()].sort().join(' ');
-    seen.set(key, seen.has(key) ? null : [p, q]);
-  }
-  return [...seen.values()].filter((v) => v != null);
-}
-
-describe('ground cut finely beside ground that is not', () => {
-  // Three cells of 4 m by three; only the middle one is rough.
-  const corners: number[] = [], tris: number[] = [];
-  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) corners.push(i * 4 - 8, j * 4 - 8);
-  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const a = j * 4 + i; tris.push(a, a + 5, a + 1, a, a + 4, a + 5); }
-  const rough = (x: number, z: number) => x > -4 && x < 0 && z > -4 && z < 0;
-  const { xz, idx } = cutFine([...corners], tris, rough, 8, 4);
-
-  it('leaves no side open inside, where one could see through', () => {
-    for (const [p, q] of rim(xz, idx)) expect([0, 1].some((k) => p[k] === q[k] && (p[k] === -8 || p[k] === 4))).toBe(true);
-  });
-
-  it('covers the same area, with no flat pieces and none turned over', () => {
-    let sum = 0;
-    for (let t = 0; t < idx.length; t += 3) {
-      const [a, b, c] = [idx[t] * 2, idx[t + 1] * 2, idx[t + 2] * 2], area = ((xz[b] - xz[a]) * (xz[c + 1] - xz[a + 1]) - (xz[b + 1] - xz[a + 1]) * (xz[c] - xz[a])) / 2;
-      expect(Math.abs(area)).toBeGreaterThan(0.01); expect(Math.sign(area)).toBe(-1); sum -= area;
+describe('the cut at the seams', () => {
+  it('leaves every place to its owner and to nobody else', () => {
+    const wrong: string[] = []; let both = 0;
+    for (const s of SEAMS) for (const id of [s.left, s.right]) {
+      const other = id === s.left ? s.right : s.left;
+      for (let x = -4450; x < 1600; x += 23) for (let z = -5700; z < 1600; z += 23) {
+        if (!covers(id, x, z, 2) || !covers(other, x, z, 2) || AREA_IDS.some((q) => q !== id && q !== other && covers(q, x, z))) continue;
+        both++; if (draws(id, [other], x, z) !== (ownerAt(x, z) === id)) wrong.push(`${id} ${x} ${z}`);
+      }
     }
-    expect(sum).toBeCloseTo(144, 5);
+    expect(both).toBeGreaterThan(1000); expect(wrong).toEqual([]);
+  });
+  it('is off while no neighbour is there', () => { for (const id of AREA_IDS) { drawing(id, []); expect(seamUniforms.uBorderOn.value[0]).toBe(0); expect(draws(id, [], -1900, -2600)).toBe(true); } });
+  it('finds the place in the world that a point of the picture shows', () => {
+    drawing('kuusisaari', ['lauttasaari']); const c = new THREE.PerspectiveCamera(50, 1.5, 0.1, 3000); (c as unknown as { _reversedDepth: boolean })._reversedDepth = true; c.updateProjectionMatrix(); c.position.set(300, 20, -200); c.lookAt(200, 0, 900); c.updateMatrixWorld();
+    through(c, 0, 0, 900, 600, true); const p = new THREE.Vector3(230, 3, 500), n = p.clone().project(c), h = new THREE.Vector4((n.x / 2 + 0.5) * 900, (n.y / 2 + 0.5) * 600, n.z, 1).applyMatrix4(new THREE.Matrix4().fromArray(seamUniforms.uBorderFrom.value));
+    expect(h.x / h.w).toBeCloseTo(230 - 1300, 0); expect(h.z / h.w).toBeCloseTo(500 - 2650, 0);
   });
 });

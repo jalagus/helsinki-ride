@@ -47,7 +47,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
         else { made.start(then.start); made.setHour(then.hour); setWalking(false); }
         made.wake(); setLast(null); setParent('pause'); setScreen(document.hidden ? 'pause' : 'ride');
       }
-      update({ area }); made.onCross = (c) => go(c.to, { carry: c });
+      update({ area }); made.onCross = (c) => go(c.to, { carry: c }); made.onArea = (id) => update({ area: id });
       setGame(made); made.onLost = () => { if (live) setError({ text: 'The graphics card stopped answering. Load the game again to go on.' }); };
       if (import.meta.env.DEV) Object.assign(window, { game: made }); // for poking at from the console
     }).catch((e) => { console.error(e); if (live) setError({ text: explain(e), download: isDownload(e) }); });

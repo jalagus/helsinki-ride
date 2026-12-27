@@ -1,6 +1,6 @@
 // What is seen while the world is built. Everything that moves here is opacity or scale, which the browser keeps going while the page is busy.
 import { useEffect, useRef, useState } from 'react';
-import type { Step } from '../game/Game';
+import type { Step } from '../game/land';
 import { type Area } from '../areas';
 import type { World } from '../world/data';
 import { LAYERS, paint, type Layer } from './islandArt';

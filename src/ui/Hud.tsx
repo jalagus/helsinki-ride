@@ -1,5 +1,5 @@
 // What is on screen while riding: numbers, street, turn sign and a small map.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useBike } from '../bike/BikeContext';
 import { lostText } from '../bike/problems';
 import type { Game, Snapshot } from '../game/Game';
@@ -34,7 +34,7 @@ export function Hud({ game }: { game: Game }) {
   }, [game]);
   const real = bike.trainer.status === 'connected', lost = lostText(bike.trainer, bike.controllers);
   const cx = Math.round(s.x / 3), cz = Math.round(s.z / 3), bare = !s.street && !s.walking && !s.follow;
-  const path = useMemo(() => bare && onWay(game.data.world.edges, cx * 3, cz * 3), [game, bare, cx, cz]);
+  const path = bare && onWay(game.data.world.edges, cx * 3, cz * 3);
 
   return (
     <div className="hud">
@@ -127,6 +127,7 @@ function drawMini(c: HTMLCanvasElement, game: Game, s: Snapshot) {
   g.rotate(s.heading - Math.PI);
   g.scale(zoom, zoom);
   g.translate(-(s.x + half) / MAP_SCALE, -(s.z + half) / MAP_SCALE);
+  for (const m of game.maps) g.drawImage(m.map, (m.x - m.half + half) / MAP_SCALE, (m.z - m.half + half) / MAP_SCALE);
   g.drawImage(game.map, 0, 0);
   if (s.walking) {
     // The parked bike.

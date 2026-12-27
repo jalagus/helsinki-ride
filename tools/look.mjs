@@ -27,8 +27,8 @@ try {
     await run((bare) => {
       [...document.querySelectorAll('button')].find((b) => b.matches('.places [aria-current=true]')).click();
       const st = document.createElement('style'); st.textContent = '#root > * > *:not(canvas) { visibility: hidden !important }'; document.head.append(st);
-      const g = window.game, step = g.step.bind(g), h = (x, z) => g.terrain.ground(x, z); g.border = () => {}; g.daylight = 'x'; g.measure = () => {}; g.pixels = 1.5; g.resize(); g.life.amount = 0; g.life.group.visible = false; window.plain = step; if (bare) { g.plants.group.visible = false; const w = g.plants.update?.bind(g.plants); if (w) g.plants.update = (...q) => { w(...q); g.plants.group.visible = false; }; } window.view = null; g.looked = true;
-      g.step = (dt) => { step(dt); if (!window.view) return; const [x, z, up, tx, tz, tup, , fov = 55] = window.view, c = g.camera; c.position.set(x, h(x, z) + up, z); c.up.set(0, 1, 0); c.fov = fov; c.updateProjectionMatrix(); c.lookAt(tx, h(tx, tz) + tup, tz); c.updateMatrixWorld(); g.plants.update(c.position); g.grass.update(c.position); g.sky.update(c.position); for (const o of [g.boulders, g.reeds, g.props, g.parked, ...g.scenes]) o.update?.(x, z); g.around.update(c.position, g.renderer); g.bike.group.visible = false; };
+      const g = window.game, step = g.step.bind(g), h = (x, z) => g.terrain.ground(x, z); g.border = () => {}; g.daylight = 'x'; g.measure = () => {}; g.pixels = 1.5; g.resize(); g.life.amount = 0; g.life.group.visible = false; window.plain = step; if (bare) { g.land.plants.group.visible = false; const w = g.land.plants.update?.bind(g.land.plants); if (w) g.land.plants.update = (...q) => { w(...q); g.land.plants.group.visible = false; }; } window.view = null; g.looked = true;
+      g.step = (dt) => { step(dt); if (!window.view) return; const [x, z, up, tx, tz, tup, , fov = 55] = window.view, c = g.camera; c.position.set(x, h(x, z) + up, z); c.up.set(0, 1, 0); c.fov = fov; c.updateProjectionMatrix(); c.lookAt(tx, h(tx, tz) + tup, tz); c.updateMatrixWorld(); g.land.plants.update(c.position); g.land.grass.update(c.position); g.sky.update(c.position); for (const o of [g.land.boulders, g.land.reeds, g.land.props, g.land.parked, ...g.land.scenes]) o.update?.(x, z); g.land.around.update(c.position, g.renderer); g.bike.group.visible = false; };
     }, !!process.env.BARE);
   };
   const ready = () => run(() => window.view !== undefined && !!window.game?.sky && window.game.looked === true).catch(() => false);
@@ -37,7 +37,7 @@ try {
       try {
         if (!(await ready())) await start();
         await run((v) => { window.view = null; window.game.setHour(v[6] ?? 13.6); window.game.moveTo(v[0], v[1], Math.atan2(v[3] - v[0], v[4] - v[1])); for (let k = 0; k < 10; k++) window.plain(0.05); window.view = v;
-          const g = window.game, t = g.trams; if (t && v[8]) { let best = 1e9; const one = t.list[0]; for (const o of t.list) for (let s = 40; s < o.track.length; s++) { const p = o.track.pose(s), d = Math.hypot(p.x - v[3], p.z - v[4]); if (d < best) { best = d; one.track = o.track; one.s = s + 14; } } one.v = 0; g.life.amount = 1; delete t.update; t.update(0, []); t.update = () => {}; t.group.traverse((q) => { q.visible = true; }); } }, v);
+          const g = window.game, t = g.land.trams; if (t && v[8]) { let best = 1e9; const one = t.list[0]; for (const o of t.list) for (let s = 40; s < o.track.length; s++) { const p = o.track.pose(s), d = Math.hypot(p.x - v[3], p.z - v[4]); if (d < best) { best = d; one.track = o.track; one.s = s + 14; } } one.v = 0; g.life.amount = 1; delete t.update; t.update(0, []); t.update = () => {}; t.group.traverse((q) => { q.visible = true; }); } }, v);
         await wait(2000);
         const png = (await send('Page.captureScreenshot', { format: 'png' })).data;
         if (!(await ready())) throw new Error('the page was reloaded');

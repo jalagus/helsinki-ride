@@ -1,4 +1,5 @@
 // Loose boulders: along the shore, on the rocks and in the woods.
+import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { brookStones } from './brook';
@@ -172,19 +173,21 @@ export class Boulders {
   reach = 260;
   private cells = new Map<string, number[]>();
   private piles: Pile[][] = []; // by shape, then by fineness
-  private places: Float32Array; private tints: Float32Array;
+  private places!: Float32Array; private tints!: Float32Array;
   private last = { x: 1e9, z: 0, reach: 0 };
 
-  constructor(private stones: Boulder[], terrain: Terrain, material: THREE.Material) {
+  constructor(private stones: Boulder[], terrain: Terrain, material: THREE.Material, later?: Later) { begin(this.raise(stones, terrain, material), later); }
+  private *raise(stones: Boulder[], terrain: Terrain, material: THREE.Material): Parts {
     const n = stones.length, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), many = new Map<number, number>();
     this.places = new Float32Array(n * 16); this.tints = new Float32Array(n * 3);
-    stones.forEach((b, i) => {
+    for (const [i, b] of stones.entries()) {
+      if (!(i & 255)) yield;
       const k = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`, l = this.cells.get(k), s = this.shape(b); if (l) l.push(i); else this.cells.set(k, [i]); many.set(s, (many.get(s) ?? 0) + 1);
       const low = terrain.surface(b.x, b.z) === WATER ? Math.max(-0.6, SeaBed.of(terrain)?.at(b.x, b.z)?.y ?? -0.15) : lowest(terrain, b).y, wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1)), grey = 0.80 + 0.3 * Math.abs(Math.sin(b.z * 5.3));
       m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)).toArray(this.places, i * 16);
       this.tints.set([grey, grey * 0.97, grey * 0.94], i * 3);
-    });
-    for (const [s, count] of many) this.piles[s] = LEVELS.map((level) => {
+    }
+    const pileAt = (s: number, count: number, level: (typeof LEVELS)[number]) => {
       const variant = s % SHAPES, detail = s >= SHAPES ? level.pebble : variant >= ROUND ? level.block : level.round, mesh = new THREE.InstancedMesh(level === LEVELS[0] ? stone(variant, detail) : plainer(variant, detail), material, count);
       const pile: Pile = { mesh, list: [], far: [], cast: 0 }; let seen = 0;
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.count = 0; mesh.visible = false;
@@ -194,7 +197,8 @@ export class Boulders {
       mesh.onAfterShadow = () => { mesh.count = seen; };
       this.group.add(mesh);
       return pile;
-    });
+    };
+    for (const [s, count] of many) { const piles: Pile[] = []; for (const level of LEVELS) { yield; piles.push(pileAt(s, count, level)); } this.piles[s] = piles; }
   }
 
   private shape(b: Boulder) { return b.r < PEBBLE && b.shape < ROUND ? SHAPES + b.shape : b.shape; }

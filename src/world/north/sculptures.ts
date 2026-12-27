@@ -108,4 +108,4 @@ export const STANDING: { make: () => THREE.BufferGeometry; at: [number, number, 
   { make: stele, at: [44, -469, 0.9], r: 0.35 }, { make: island, at: [37.89, -461.84, 0.9], r: 0.5 }, { make: dialogue, at: [21.4, -488.6, 3.6], r: 0.6 }, { make: assemble, at: [48, -441, 0.7], r: 1.1 }, { make: enlightenment, at: [84, -412, 0.5], r: 0.9 },
   { make: sibelius, at: [-211.1, -361.4, -1.75], r: 0.4 },
 ];
-export const sculptures = (): Thing[] => STANDING.map(({ make, at, r }) => ({ geometry: make(), spots: [at], solid: [[at[0], at[1], r]], lines: [], range: 320 }));
+export function* sculptures(): Iterable<Thing> { for (const { make, at, r } of STANDING) yield { geometry: make(), spots: [at], solid: [[at[0], at[1], r]], lines: [], range: 320 }; }

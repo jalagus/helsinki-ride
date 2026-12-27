@@ -1,4 +1,5 @@
 // Terrain mesh, shoreline walls and bridges.
+import { finish, type Parts } from './parts';
 import * as THREE from 'three';
 import type { Bridge, Level, MapData } from './data';
 import { REACH, spanOf } from './north/spans';
@@ -449,8 +450,9 @@ function coping(b: Builder, p: number[], q: number[], nx: number, nz: number) {
 }
 
 /** The land's edge down below the water: a sloping bed where the shore is natural, a wall where it is built. */
-export function buildShore(data: MapData, terrain: Terrain, material: THREE.Material): THREE.Mesh {
-  const bed = SeaBed.of(terrain, data.world)!, b = new Builder(), shares = new Pile(), level = () => { const l = shares.open(); for (let n = b.count * 3 - shares.length; n > 0; n--) l.push(0); return l; }, ROWS = [-0.6, 0, 0.45, 0.9, 1.5, 2.4, 3.6, 5.5], hard = (x: number, z: number) => { const c = terrain.surface(x, z); return c !== WATER && isHard(c & 127); };
+export const buildShore = (...all: Parameters<typeof raiseShore>) => finish(raiseShore(...all));
+export function* raiseShore(data: MapData, terrain: Terrain, material: THREE.Material): Parts<THREE.Mesh> {
+  yield* SeaBed.make(terrain, data.world); const bed = SeaBed.of(terrain)!, b = new Builder(), shares = new Pile(), level = () => { const l = shares.open(); for (let n = b.count * 3 - shares.length; n > 0; n--) l.push(0); return l; }, ROWS = [-0.6, 0, 0.45, 0.9, 1.5, 2.4, 3.6, 5.5], hard = (x: number, z: number) => { const c = terrain.surface(x, z); return c !== WATER && isHard(c & 127); };
   // A main road that ends at the water goes on over a bridge outside the map: that edge is no quay.
   const met = new Map<string, number>(), id = (p: number[]) => `${p[0]},${p[1]}`, ends = data.world.edges.map((e) => ({ e, at: [e.p[0], e.p[e.p.length - 1]] })); for (const { at } of ends) for (const p of at) met.set(id(p), (met.get(id(p)) ?? 0) + 1);
   const cut = ends.filter(({ e }) => ['primary', 'secondary', 'tertiary'].includes(e.k)).flatMap(({ at }) => at).filter((p) => met.get(id(p)) === 1 && [0, 1, 2, 3, 4, 5, 6, 7].some((k) => terrain.surface(p[0] + 2.5 * Math.cos(k * 0.785), p[1] + 2.5 * Math.sin(k * 0.785)) === WATER));
@@ -468,7 +470,7 @@ export function buildShore(data: MapData, terrain: Terrain, material: THREE.Mate
     if (side < 0) { line.reverse(); const was = line.map((p) => [p.nx, p.nz]); line.forEach((p, i) => { [p.nx, p.nz] = was[(i + 1) % n].map((v) => -v); }); }
     const out = line.map((p, i) => { let nx = 0, nz = 0; for (let k = -2; k <= 1; k++) { const q = line[(i + k + n) % n]; nx += q.nx; nz += q.nz; } const l = Math.hypot(nx, nz); return l < 0.2 ? [p.nx, p.nz] : [nx / l, nz / l]; });
     // The first metres follow the outline; from there on the grid of the bed takes over.
-    const rows = line.map((p, i) => {
+    const rowsAt = (p: (typeof line)[number], i: number) => {
       // Where the opposite shore of a narrow bay is nearer than this one, the two strips meet instead of crossing.
       let most = 0; const on = (d: number) => [p.x + out[i][0] * d, p.z + out[i][1] * d] as const;
       for (let d = 0.5; d <= 5.5; d += 0.5) { const [x, z] = on(d); if (terrain.surface(x, z) !== WATER && d > 0.5 || p.y <= QUAY && (bed.at(x, z)?.d ?? 0) < d * 0.72 - 0.35) break; most = d; }
@@ -477,12 +479,13 @@ export function buildShore(data: MapData, terrain: Terrain, material: THREE.Mate
         // The last row dives under the grid, which starts there.
         return [x, d <= 0 ? low + (d < 0 ? -0.05 : bed.at(x, z)?.k === SAND ? -0.006 : -0.03) : (bed.at(x, z)?.y ?? -3) + (p.y <= WALL ? shoal(x, z, d) * (bed.at(x, z)?.k === SAND ? 0.2 : 1) : 0) - (d > 5 && most > 5 ? 0.15 : 0), z];
       });
-    });
+    }, rows: ReturnType<typeof rowsAt>[] = []; for (const [i, p] of line.entries()) { if (!(i & 63)) yield; rows.push(rowsAt(p, i)); }
     // Paving behind the edge. A gap of a few steps, as in the corner of a basin, is bridged.
     const under = (v: { x: number; z: number; y: number }) => { const d = terrain.deck(v.x, v.z); return d != null && d - v.y < 1; }; // a coping would come up through a deck that lies on the shore
     const laid = line.map((v) => !under(v) && !cut.some(([x, z]) => Math.hypot(v.x - x, v.z - z) < 11) && (hard(v.x - v.nx * 0.7, v.z - v.nz * 0.7) || hard(v.x - v.nx * 0.3, v.z - v.nz * 0.3))), near = (i: number, way: number) => { for (let k = i, c = 0; c < 9; c++, k = (k + way + n) % n) { if (Math.hypot(line[k].x - line[i].x, line[k].z - line[i].z) > 4) return false; if (laid[k]) return true; } return false; };
     const paved = line.map((v, i) => v.y > WALL - 0.1 && v.y < 5 && near(i, 1) && near(i, -1));
     for (let i = 0; i < n; i++) {
+      if (!(i & 31)) yield;
       const p = line[i], j = (i + 1) % n, q = line[j], up: [number, number, number] = [p.nx, 0.2, p.nz];
       const high = Math.max(p.y, q.y);
       const k = bed.at(p.x, p.z)?.k ?? GRAVEL, inland = paved[i] && paved[j];
@@ -501,8 +504,8 @@ export function buildShore(data: MapData, terrain: Terrain, material: THREE.Mate
       }
     }
   }
-  level();
-  const m = b.mesh(material), { pos, nor, cls, mix, idx } = bed.grid(), g = new THREE.BufferGeometry();
+  level(); yield;
+  const m = b.mesh(material); yield; const { pos, nor, cls, mix, idx } = yield* bed.grid(), g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('aClass', new THREE.BufferAttribute(cls, 1)); g.setAttribute('aBed', new THREE.BufferAttribute(mix, 3)); m.geometry.setAttribute('aBed', new THREE.BufferAttribute(shares.all(), 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
   const deep = new THREE.Mesh(g, material); m.receiveShadow = deep.receiveShadow = true; m.add(deep);
   return m;

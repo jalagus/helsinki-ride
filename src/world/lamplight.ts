@@ -2,9 +2,11 @@
 // many for real light sources, so their light is worked out once into a map
 // seen from above, and every material adds what the map says where it stands.
 import * as THREE from 'three';
+import { areaOf } from './crossings';
 import type { World } from './data';
+import { toWorld } from './plane';
 import type { Terrain } from './terrain';
-import type { SkyView } from './skyView';
+import { lastFrame, type SkyView } from './skyView';
 import { hang } from './hung';
 import { LAMPS } from './underpass';
 
@@ -51,8 +53,7 @@ export const boreUniforms = (terrain: Terrain) => {
 export const BORE_PARS = `uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
 
 export class Lamplight {
-  private uniforms;
-  private done = new WeakSet<THREE.Material>();
+  readonly uniforms;
 
   /** `own` are lamps an area has besides those of the streets, as in `spots` below. */
   constructor(world: World, terrain: Terrain, private sky: SkyView, own: [number, number, number, number, number][] = []) {
@@ -77,7 +78,7 @@ export class Lamplight {
     const map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
     map.minFilter = map.magFilter = THREE.LinearFilter;
     map.needsUpdate = true;
-    this.uniforms = { ...sky.uniforms, uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half },
+    this.uniforms = { ...sky.uniforms, uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half }, uPlaceAt: { value: new THREE.Vector2(...toWorld(areaOf(world), 0, 0)) },
       ...boreUniforms(terrain) };
   }
 
@@ -86,23 +87,36 @@ export class Lamplight {
   set power(on: number) { this.uniforms.uLampOn.value = on; }
 
   /** Let every material below `root` be lit. Safe to call again when new things have been added. */
-  reach(root: THREE.Object3D) {
-    root.traverse((o) => {
-      const m = (o as THREE.Mesh).material;
-      for (const material of Array.isArray(m) ? m : m ? [m] : []) if (material instanceof THREE.MeshStandardMaterial && !this.done.has(material)) this.patch(material);
-    });
-  }
+  reach(root: THREE.Object3D) { light(root, this.uniforms, this.sky); }
+}
 
-  private patch(m: THREE.MeshStandardMaterial) {
-    this.done.add(m);
-    // Three tells shaders apart by this key, so it must still tell the originals apart.
-    const make = m.onBeforeCompile, key = `lamps ${m.customProgramCacheKey()}`;
-    m.onBeforeCompile = (s, r) => {
-      make.call(m, s, r);
-      Object.assign(s.uniforms, this.uniforms);
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${PARS}\n${this.sky.pars}`).replace('#include <lights_fragment_end>', LIGHT + this.sky.light);
-    };
-    m.customProgramCacheKey = () => key;
-    m.needsUpdate = true;
-  }
+/** For what goes along with the player from area to area: lit by whichever they are in. */
+export class Borrowed {
+  private uniforms: Record<string, THREE.IUniform>;
+  constructor(from: Lamplight, private sky: Pick<SkyView, 'pars' | 'light'>) { this.uniforms = Object.fromEntries(Object.entries(from.uniforms).map(([k, u]) => [k, k in lastFrame ? u as THREE.IUniform : { value: (u as THREE.IUniform).value as unknown }])); }
+  /** Before every picture: some of it changes all the time. */
+  follow(from: Lamplight) { for (const [k, u] of Object.entries(from.uniforms)) this.uniforms[k].value = (u as THREE.IUniform).value; }
+  reach(...roots: THREE.Object3D[]) { for (const r of roots) light(r, this.uniforms, this.sky); }
+}
+
+/** Materials that are lit already. Each belongs to one area for good, or to the player. */
+const lit = new WeakSet<THREE.Material>();
+function light(root: THREE.Object3D, uniforms: Record<string, THREE.IUniform>, sky: Pick<SkyView, 'pars' | 'light'>) {
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    for (const material of Array.isArray(m) ? m : m ? [m] : []) if (material instanceof THREE.MeshStandardMaterial && !lit.has(material)) patch(material, uniforms, sky);
+  });
+}
+
+function patch(m: THREE.MeshStandardMaterial, uniforms: Record<string, THREE.IUniform>, sky: Pick<SkyView, 'pars' | 'light'>) {
+  lit.add(m);
+  // Three tells shaders apart by this key, so it must still tell the originals apart.
+  const make = m.onBeforeCompile, key = `lamps ${m.customProgramCacheKey()}`;
+  m.onBeforeCompile = (s, r) => {
+    make.call(m, s, r);
+    Object.assign(s.uniforms, uniforms);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${PARS}\n${sky.pars}`).replace('#include <lights_fragment_end>', LIGHT + sky.light);
+  };
+  m.customProgramCacheKey = () => key;
+  m.needsUpdate = true;
 }

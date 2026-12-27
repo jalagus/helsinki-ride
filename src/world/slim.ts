@@ -1,5 +1,6 @@
 // Shapes that never change live on the graphics card. Their second copy in the page's own memory goes as soon as they have been sent there:
 // in Lauttasaari that is over a gigabyte. After a lost graphics context the page is loaded again, so nothing has to be sent twice.
+import type { Parts } from './parts';
 import * as THREE from 'three';
 import { resized } from './pile';
 
@@ -33,7 +34,7 @@ export function slim(...roots: THREE.Object3D[]) {
 export class Sender {
   private waiting: THREE.Object3D[] = []; private bytes = 0;
   constructor(private renderer: THREE.WebGLRenderer) {}
-  add = (o: THREE.Object3D) => { o.traverse((m) => { if (m instanceof THREE.Mesh) for (const a of Object.values((m.geometry as THREE.BufferGeometry).attributes)) this.bytes += a.array.byteLength; }); this.waiting.push(o); if (this.bytes > 2e7) this.end(); };
+  add = (o: THREE.Object3D) => { o.traverse((m) => { if (m instanceof THREE.Mesh) for (const a of Object.values((m.geometry as THREE.BufferGeometry).attributes)) this.bytes += a.array.byteLength; }); this.waiting.push(o); if (this.bytes > PART) this.end(); };
   end() {
     const held = this.waiting.flatMap((o) => { const l: [THREE.BufferGeometry, string, THREE.TypedArray][] = []; o.traverse((m) => { if (m instanceof THREE.Mesh) for (const [k, a] of Object.entries((m.geometry as THREE.BufferGeometry).attributes)) l.push([m.geometry, k, a.array]); }); return l; });
     if (this.waiting.length) send(this.renderer, ...this.waiting); this.waiting = []; this.bytes = 0;
@@ -44,14 +45,25 @@ export class Sender {
 /** Send shapes to the graphics card now, not with the first picture: a step of the start can then let go of its shapes before the next makes more. */
 export function send(renderer: THREE.WebGLRenderer, ...roots: THREE.Object3D[]) {
   slim(...roots);
-  const all = new Set<THREE.BufferGeometry>(), scene = new THREE.Scene(), plain = new THREE.MeshBasicMaterial(), to = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), was = renderer.getRenderTarget(), ranges: [THREE.BufferGeometry, number, number][] = [];
+  const all = new Set<THREE.BufferGeometry>(), scene = new THREE.Scene(), { plain, to } = kept(renderer), was = renderer.getRenderTarget(), ranges: [THREE.BufferGeometry, number, number][] = [];
   for (const root of roots) root.traverse((o) => { if (o instanceof THREE.Mesh && !(o instanceof THREE.SkinnedMesh)) all.add(o.geometry); });
   // One triangle of each is enough: a shape goes over whole.
   for (const g of all) { const m = new THREE.Mesh(g, plain); m.frustumCulled = false; scene.add(m); ranges.push([g, g.drawRange.start, g.drawRange.count]); g.setDrawRange(0, 3); }
   renderer.setRenderTarget(to); renderer.render(scene, new THREE.OrthographicCamera()); renderer.setRenderTarget(was);
   for (const [g, start, count] of ranges) g.setDrawRange(start, count);
-  plain.dispose(); to.dispose();
 }
+/** One material for all of it: a new one each time would have its shader compiled again each time. */
+const senders = new WeakMap<THREE.WebGLRenderer, { plain: THREE.Material; to: THREE.WebGLRenderTarget }>();
+const kept = (r: THREE.WebGLRenderer) => { let k = senders.get(r); if (!k) senders.set(r, k = { plain: new THREE.MeshBasicMaterial(), to: new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }) }); return k; };
+
+/** The same in parts: a few megabytes at a time. */
+export function* sending(renderer: THREE.WebGLRenderer, ...roots: THREE.Object3D[]): Parts {
+  const seen = new Set<THREE.BufferGeometry>(); let batch: THREE.Object3D[] = [], bytes = 0;
+  for (const root of roots) { const all: THREE.Object3D[] = []; root.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments || o instanceof THREE.Points) all.push(o); });
+    for (const o of all) { const g = (o as THREE.Mesh).geometry; if (seen.has(g)) continue; seen.add(g); batch.push(o); bytes += sizeOf(g); if (bytes > PART) { send(renderer, ...batch); batch = []; bytes = 0; yield; } } }
+  if (batch.length) send(renderer, ...batch); yield;
+}
+const PART = 3e6, sizeOf = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, g.index?.array.byteLength ?? 0);
 
 function drop(this: Held) { this.array = EMPTY; }
 

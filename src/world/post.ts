@@ -2,12 +2,13 @@
 // with reflections, haze, bloom, and film-like tone and colour.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { type RingShadow } from './sunShadow';
+import { placeAt, type RingShadow } from './sunShadow';
 import { SKY_LOOKUP, type Sky } from './sky';
 import { over, THIN } from './thin';
 import { Air, AIR_LOOKUP } from './air';
+import type { Company } from './company';
 import { inMirror, STILL, type WaterMirror } from './waterMirror';
-import { LAID, SWELL, WIND, type Waves } from './waves';
+import { BESIDE, SHORES, LAID, SWELL, WIND, type Waves } from './waves';
 
 // Solid surfaces leave the share of their light that is not direct sun in the
 // picture's alpha, so that shade can be added here without darkening it twice.
@@ -224,28 +225,27 @@ const BLUR = `varying vec2 vUv; uniform sampler2D uImage; uniform vec2 uStep;
   }`;
 
 const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
-  uniform sampler2D uColour, uOpen, uBounce, uNoise, uShore; ${AIR_LOOKUP}
+  uniform vec2 uPlaceAt;
+  // The same place in the metres all areas share: patterns on the water run on from one to the next.
+  #define pW (p + uPlaceAt)
+  uniform sampler2D uColour, uOpen, uBounce, uNoise; ${AIR_LOOKUP}
   uniform mat4 uProjection; uniform mat3 uToWorld; uniform vec3 uEye, uSun, uSunColour;
-  uniform float uCalm, uTime, uHaze, uMist, uReflect, uHalf, uSeaFine; uniform vec2 uTexel;
+  uniform float uCalm, uTime, uHaze, uMist, uBank, uReflect, uHalf, uSeaFine; uniform vec2 uTexel;
   uniform sampler2D uLong, uMiddle, uShort; uniform vec4 uBoatAt[${WAKES}], uBoatIs[${WAKES}], uBoatLamp[${WAKES}]; uniform float uBoatLean[${WAKES}]; uniform int uBoats; uniform vec4 uFowl[14]; uniform vec2 uFowlIs[14]; uniform int uFowls;
   const vec2 WIND = vec2(${WIND.join(', ')});
   ${SWELL}
 
-  /** Metres to land, below zero on it, and metres of open water upwind. */
-  vec2 shoreAt(vec2 p) {
-    vec2 m = p / (2.0 * uHalf) + 0.5; float out_ = max(max(abs(p.x), abs(p.y)) - uHalf, 0.0); vec2 s = textureLod(uShore, clamp(m, 0.001, 0.999), 0.0).rg;
-    return vec2(s.x + out_, mix(s.y, 7000.0, smoothstep(0.0, 900.0, out_)));
-  }
+  ${SHORES}
   const vec4 LAID1 = vec4(${[Math.cos(LAID[0][0]), Math.sin(LAID[0][0]), 1 / LAID[0][1], 1].map((v) => v.toFixed(6)).join(', ')}), LAID2 = vec4(${[Math.cos(LAID[1][0]), Math.sin(LAID[1][0]), 1 / LAID[1][1], LAID[0][1] / LAID[1][1]].map((v) => v.toFixed(6)).join(', ')});
   const vec4 MID1 = vec4(0.9689, -0.2474, 0.047619, 1.0), MID2 = vec4(0.9211, 0.3894, 0.029412, 0.6176), SHORT1 = vec4(0.9553, 0.2955, 0.188679, 1.0), SHORT2 = vec4(0.9801, -0.1987, 0.116279, 0.6163), TINY = vec4(0.8253, 0.5646, 0.625, 3.3125);
   /** One square of waves laid out turned and stretched: height, slopes east and south, mean square of the slopes. */
   vec4 laid(sampler2D q, vec2 p, vec2 px, vec2 py, vec4 l) {
-    mat2 r = mat2(l.x, -l.y, l.y, l.x); vec4 w = textureGrad(q, r * p * l.z, r * px * l.z, r * py * l.z);
+    mat2 r = mat2(l.x, -l.y, l.y, l.x); vec4 w = textureGrad(q, r * pW * l.z, r * px * l.z, r * py * l.z);
     return vec4(w.x, (w.yz * r) * l.w, w.w * l.w * l.w);
   }
   float high(vec2 p, float lod) {
     mat2 a = mat2(LAID1.x, -LAID1.y, LAID1.y, LAID1.x), b = mat2(LAID2.x, -LAID2.y, LAID2.y, LAID2.x);
-    return textureLod(uLong, a * p * LAID1.z, lod).r + textureLod(uLong, b * p * LAID2.z, lod).r;
+    return textureLod(uLong, a * pW * LAID1.z, lod).r + textureLod(uLong, b * pW * LAID2.z, lod).r;
   }
   /** Waves that have turned towards the beach and rise before they run up it: height above still water. */
   float surfAt(vec2 p, vec2 shore, float time) {
@@ -269,7 +269,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       vec2 out_ = side * (b < 0.0 ? -0.86 : 0.86) - at.zw * -0.5; sum.xy += out_ * pack * wave * 0.34 * strong * fade;
       float inside = smoothstep(arm, arm * 0.5, o), k = 9.81 / max(is.x * is.x, 3.0); sum.xy += at.zw * inside * cos(back * k) * 0.05 * min(1.0, strong * 1.6) * fade;
       // Churned water behind the stern, smooth afterwards; a white moustache at the bow.
-      float trail = is.z * (0.75 + 0.022 * max(back, 0.0)), t = exp(-b * b / (trail * trail)) * smoothstep(-is.y * 0.95, -is.y * 0.7, -is.y * 2.0 + a), n = texture(uNoise, p * 0.23 + 0.05 * sin(uTime * 0.5)).b * 0.5 + texture(uNoise, p * 0.71).b * 0.3 + texture(uNoise, p * 2.3).b * 0.2;
+      float trail = is.z * (0.75 + 0.022 * max(back, 0.0)), t = exp(-b * b / (trail * trail)) * smoothstep(-is.y * 0.95, -is.y * 0.7, -is.y * 2.0 + a), n = texture(uNoise, pW * 0.23 + 0.05 * sin(uTime * 0.5)).b * 0.5 + texture(uNoise, pW * 0.71).b * 0.3 + texture(uNoise, pW * 2.3).b * 0.2;
       float churn = t * exp(-max(back - is.y, 0.0) / (2.0 + is.x * 1.7)) * smoothstep(3.4, 5.5, is.x);
       float off = (o - arm * 0.86) / (0.20 + 0.045 * a), bow = exp(-off * off) * exp(-a / (0.8 + is.x * 0.42)) * smoothstep(1.5, 7.0, is.x) * smoothstep(0.1, 0.8, a);
       sum.z = max(sum.z, max(smoothstep(0.66 - 0.36 * churn, 0.80 - 0.22 * churn, n) * min(1.0, 0.25 + churn), bow * smoothstep(0.32, 0.62, n)));
@@ -365,8 +365,8 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
     if (hit < (sky ? 90000.0 : dist)) {
       vec3 w = uEye + ray * hit, v = -ray; vec2 p = w.xz;
       // Gusts roughen the water in patches that travel with the wind; between them lie smoother streaks.
-      float gust = smoothstep(0.34, 0.66, 0.65 * texture(uNoise, (p - WIND * uTime * 4.0) * 0.00147).r + 0.35 * texture(uNoise, (p.yx - WIND.yx * uTime * 3.0) * 0.0051).r);
-      float streak = smoothstep(0.30, 0.52, textureLod(uNoise, vec2(dot(p, WIND) * 0.0009, dot(p, vec2(-WIND.y, WIND.x)) * 0.0063) + 0.3 * textureLod(uNoise, p * 0.0011, 2.0).rg, 1.0).r);
+      float gust = smoothstep(0.34, 0.66, 0.65 * texture(uNoise, (pW - WIND * uTime * 4.0) * 0.00147).r + 0.35 * texture(uNoise, (pW.yx - WIND.yx * uTime * 3.0) * 0.0051).r);
+      float streak = smoothstep(0.30, 0.52, textureLod(uNoise, vec2(dot(pW, WIND) * 0.0009, dot(pW, vec2(-WIND.y, WIND.x)) * 0.0063) + 0.3 * textureLod(uNoise, pW * 0.0011, 2.0).rg, 1.0).r);
       float open = smoothstep(20.0, 1500.0, shore.y), wind = mix(0.6, 1.0, open) * (0.50 + 0.70 * gust) * mix(mix(0.45, 0.8, open), 1.0, streak);
       wind *= 1.0 - 0.80 * uCalm * (1.0 - smoothstep(250.0, 2200.0, shore.y)); // towards evening and until the morning the wind dies down where land is near
       tall = swell(shore.x, shore.y); vec4 wake = uBoats > 0 ? wakes(p) : vec4(0.0);
@@ -420,7 +420,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       float glint = min(spread * (0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0)) / (4.0 * max(v.y, 0.35 * sigma + 0.02) * pow(max(h.y, 0.1), 4.0)), mix(2.5, 9.0, smoothstep(0.3, 4.0, uSunColour.g))) * (1.0 - hidden);
       // Small faces flash one by one: a sheet of sun breaks up into sparkles a few pixels wide, that come and go as the water moves.
       { float foot = max(length(px), length(py)) * 5.0, o = log2(max(foot, 0.02)), k = floor(o), f1 = exp2(-k) * 0.045, f2 = f1 * 0.5; vec2 go = vec2(uTime * 0.11, -uTime * 0.07);
-        float g1 = textureLod(uNoise, p * f1 + go, 0.0).b * 0.6 + textureLod(uNoise, p.yx * f1 * 1.7 - go, 0.0).g * 0.4, g2 = textureLod(uNoise, p * f2 + go * 0.5, 0.0).b * 0.6 + textureLod(uNoise, p.yx * f2 * 1.7 - go * 0.5, 0.0).g * 0.4;
+        float g1 = textureLod(uNoise, pW * f1 + go, 0.0).b * 0.6 + textureLod(uNoise, pW.yx * f1 * 1.7 - go, 0.0).g * 0.4, g2 = textureLod(uNoise, pW * f2 + go * 0.5, 0.0).b * 0.6 + textureLod(uNoise, pW.yx * f2 * 1.7 - go * 0.5, 0.0).g * 0.4;
         glint *= mix(1.0, 0.015 + 2.2 * smoothstep(0.56, 0.74, mix(g1, g2, o - k)), 0.97); }
       water = mix(water, mirror, clamp(f, 0.0, 1.0)) + uSunColour * glint * smoothstep(0.0, 0.05, uSun.y);
       // Lamps of boats draw long streaks on the water.
@@ -430,15 +430,15 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
         water += l.rgb * min(4.0 / d2 * exp(-dot(q, q) / var) / (3.14159 * var) * (0.02 + 0.98 * pow(1.0 - max(dot(g, v), 0.0), 5.0)) / (4.0 * max(v.y, 0.35 * sigma + 0.02) * pow(max(g.y, 0.1), 4.0)), 1.5);
       }
       // Foam: wakes, a thin broken edge where water meets land, the fronts of waves running up, and here and there a crest that breaks where it is open and gusty.
-      float upright = deep * -ray.y, lace = texture(uNoise, p * 0.33 + s * 0.3).b * 0.55 + texture(uNoise, p * 1.13 - uTime * 0.012).b * 0.45, foam = wake.z;
+      float upright = deep * -ray.y, lace = texture(uNoise, pW * 0.33 + s * 0.3).b * 0.55 + texture(uNoise, pW * 1.13 - uTime * 0.012).b * 0.45, foam = wake.z;
       if (!sky && shore.x < 6.0 && hit < 500.0) {
         float bold = 0.35 + 0.65 * smoothstep(80.0, 2000.0, shore.y);
         // Only where waves arrive, and only for as long as each lasts: a calm shore has none.
-        float fine_ = texture(uNoise, p * 2.7 + uTime * 0.02).g, web = lace * 0.7 + fine_ * 0.3, some = smoothstep(0.44, 0.62, texture(uNoise, p * 0.047 + uTime * 0.004).r) * smoothstep(0.012, 0.05, run + 0.012);
+        float fine_ = texture(uNoise, pW * 2.7 + uTime * 0.02).g, web = lace * 0.7 + fine_ * 0.3, some = smoothstep(0.44, 0.62, texture(uNoise, pW * 0.047 + uTime * 0.004).r) * smoothstep(0.012, 0.05, run + 0.012);
         foam = max(foam, smoothstep(0.035, 0.004, upright) * smoothstep(0.50, 0.66, web + 0.08 * bold) * bold * some * 0.6);
         // The front of what runs up is a narrow line of bubbles; behind it the foam is torn into a net that thins out.
-        vec2 w = p + 0.35 * (texture(uNoise, p * 0.21 + uTime * 0.006).rg - 0.5); float n1 = abs(texture(uNoise, w * 0.61).r - 0.5), n2 = abs(texture(uNoise, w * 1.47 + 0.4).g - 0.5), px = clamp(hit * 0.012, 0.0, 1.0);
-        float net = max(smoothstep(0.050 + 0.05 * px, 0.006, n1), 0.75 * smoothstep(0.045 + 0.05 * px, 0.004, n2)) * mix(1.0, 0.6, px), piece = smoothstep(0.40, 0.58, texture(uNoise, p * 0.085 - uTime * 0.005).b);
+        vec2 w = p + 0.35 * (texture(uNoise, pW * 0.21 + uTime * 0.006).rg - 0.5); float n1 = abs(texture(uNoise, w * 0.61).r - 0.5), n2 = abs(texture(uNoise, w * 1.47 + 0.4).g - 0.5), px = clamp(hit * 0.012, 0.0, 1.0);
+        float net = max(smoothstep(0.050 + 0.05 * px, 0.006, n1), 0.75 * smoothstep(0.045 + 0.05 * px, 0.004, n2)) * mix(1.0, 0.6, px), piece = smoothstep(0.40, 0.58, texture(uNoise, pW * 0.085 - uTime * 0.005).b);
         foam = max(foam, smoothstep(0.019, 0.005, upright + 0.010 * (fine_ - 0.5)) * smoothstep(0.0, 0.003, upright) * (0.35 + 0.65 * piece) * smoothstep(0.004, 0.030, run + 0.014) * 0.8 * bold);
         foam = max(foam, smoothstep(0.018, 0.070, run) * smoothstep(4.5, 0.8, shore.x) * net * (0.25 + 0.75 * piece) * 0.55 * bold);
       }
@@ -468,11 +468,17 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       float from = uAirOn > 0.0 ? min(REACH * len, dist) : 0.0;
       if (uMist > 0.0 && dist > from) {
         const float LOW = 4.5; float a = max(uEye.y + ray.y * from, 0.0), b = max(top, 0.0), between = abs(b - a) < 0.05 ? exp(-a / LOW) : (exp(-a / LOW) - exp(-b / LOW)) * LOW / (b - a);
-        vec3 end = uEye + ray * mix(from, dist, 0.75); float patches = 0.35 + 1.3 * smoothstep(0.30, 0.70, texture2D(uNoise, end.xz * 0.0021 + uTime * 0.0006).r);
+        vec3 end = uEye + ray * mix(from, dist, 0.75); float patches = 0.35 + 1.3 * smoothstep(0.30, 0.70, texture2D(uNoise, (end.xz + uPlaceAt) * 0.0021 + uTime * 0.0006).r);
         c = mix(c, far * 0.92, 0.86 * (1.0 - exp(-uMist * patches * 0.0075 * between * (dist - from))));
       }
     }
     if (uAirOn > 0.0) { vec4 air = airTo(vUv, sky ? REACH : dist / len); c = c * air.a + air.rgb; }
+    // A bank of fog all round (fogBank.ts). Light from the whole sky is mixed in it until it is nearly grey, so its colour does not depend on what lies behind.
+    if (uBank > 0.0) {
+      vec3 all = (skyAt(vec3(0.64, 0.42, 0.64), 7.0) + skyAt(vec3(-0.64, 0.42, 0.64), 7.0) + skyAt(vec3(0.64, 0.42, -0.64), 7.0) + skyAt(vec3(-0.64, 0.42, -0.64), 7.0)) * 0.25 + uSunColour * 0.035 * smoothstep(0.0, 0.3, uSun.y);
+      vec3 fog = mix(vec3(dot(all, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.99, 1.0, 1.02), all, 0.18) * 1.15 * mix(0.88, 1.08, smoothstep(-0.4, 0.6, ray.y));
+      float deep_ = uBank * (sky ? 1e4 : dist); c = mix(fog, c, exp(-min(deep_ * deep_, 60.0)));
+    }
     gl_FragColor = vec4(min(c, vec3(80.0)), sky ? 30000.0 : min(dist, 30000.0));
   }`;
 
@@ -603,6 +609,8 @@ export class Post {
   focus = { at: 5, blur: 0 };
   /** Boats under way near the viewer, nearest first; set by the game. */
   wakes: Wake[] = [];
+  /** How dense the bank of fog round the viewer is, per metre; 0 for none. */
+  bank = 0;
   /** Birds on the water: place, velocity, size, how much they splash. At most 14. */
   paddlers: readonly (readonly number[])[] = [];
   /** What drives about: with it the blending of frames can follow cars and trams. Set by the game. */
@@ -618,19 +626,30 @@ export class Post {
   private quality: PostQuality = { samples: 4, occlusion: true, reflections: true, bounce: true, steady: true, mirror: true };
   private size = new THREE.Vector2(); private out = new THREE.Vector2();
 
-  constructor(private renderer: THREE.WebGLRenderer, private sky: Sky, noise: THREE.Texture, private waves: Waves, half: number) {
+  constructor(private renderer: THREE.WebGLRenderer, private sky: Sky, noise: THREE.Texture, private waves: Waves) {
     this.white.needsUpdate = this.black.needsUpdate = true;
     this.up.m.blending = THREE.CustomBlending;
     this.up.m.blendSrc = THREE.OneFactor; this.up.m.blendDst = THREE.OneFactor;
     this.compose = pass(COMPOSE, {
-      ...this.lens, ...inMirror, ...sky.aurora.uniforms, uSky: { value: sky.panorama.texture }, uColour: { value: null }, uOpen: { value: null }, uBounce: { value: null }, uAir: { value: null }, uAirOn: { value: 0 }, uNoise: { value: noise }, uShore: { value: waves.map }, uLong: { value: waves.squares[0].texture }, uMiddle: { value: waves.squares[1].texture }, uShort: { value: waves.squares[2].texture }, uSeaFine: { value: 1 },
+      ...this.lens, ...inMirror, ...placeAt, ...sky.aurora.uniforms, uSky: { value: sky.panorama.texture }, uColour: { value: null }, uOpen: { value: null }, uBounce: { value: null }, uAir: { value: null }, uAirOn: { value: 0 }, uNoise: { value: noise }, uShore: { value: null as THREE.Texture | null }, uShoreA: { value: null as THREE.Texture | null }, uShoreB: { value: null as THREE.Texture | null }, uBeside: { value: Array.from({ length: BESIDE }, () => new THREE.Vector4()) }, uLong: { value: waves.squares[0].texture }, uMiddle: { value: waves.squares[1].texture }, uShort: { value: waves.squares[2].texture }, uSeaFine: { value: 1 },
       uFowls: { value: 0 }, uFowl: { value: Array.from({ length: 14 }, () => new THREE.Vector4()) }, uFowlIs: { value: Array.from({ length: 14 }, () => new THREE.Vector2()) },
-      uBoats: { value: 0 }, uBoatAt: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatIs: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLamp: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLean: { value: new Array<number>(WAKES).fill(0) }, uHalf: { value: half },
+      uBoats: { value: 0 }, uBoatAt: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatIs: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLamp: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLean: { value: new Array<number>(WAKES).fill(0) }, uHalf: { value: 1 },
       uProjection: { value: new THREE.Matrix4() }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() },
-      uSun: { value: sky.dir }, uSunColour: { value: new THREE.Color() }, uTime: { value: 0 }, uHaze: { value: 0 }, uCalm: { value: 0 }, uMist: { value: 0 }, uReflect: { value: 1 }, uTexel: { value: new THREE.Vector2() },
+      uSun: { value: sky.dir }, uSunColour: { value: new THREE.Color() }, uTime: { value: 0 }, uHaze: { value: 0 }, uCalm: { value: 0 }, uMist: { value: 0 }, uBank: { value: 0 }, uReflect: { value: 1 }, uTexel: { value: new THREE.Vector2() },
     });
     this.air = new Air(sky, noise);
     this.attachDepth();
+  }
+
+  /** Go by another area: half the width of its map, where its origin lies in the world, and what belongs to it. `by` is what to add to a place in the old area's metres, if a ride goes on. */
+  enter(half: number, at: readonly [number, number], mirror: NonNullable<Post['mirror']>, lamps: THREE.Texture, water: NonNullable<Post['water']>['level'], by?: readonly [number, number]) {
+    const old = this.mirror;
+    this.compose.u.uHalf.value = half; this.compose.u.uShore.value = this.waves.map; placeAt.uPlaceAt.value.set(...at); this.lamps.map = lamps; this.mirror = mirror; if (this.water) this.water.level = water;
+    if (!by) return;
+    // The frame before was seen from the same place, by other numbers.
+    const d = new THREE.Vector3(by[0], 0, by[1]), back = new THREE.Matrix4().makeTranslation(-d.x, 0, -d.z), to = new THREE.Matrix4().makeTranslation(d.x, 0, d.z);
+    if (old) { mirror.uLastView.value.copy(old.uLastView.value).multiply(back); mirror.uLastEye.value.copy(old.uLastEye.value).add(d); }
+    this.eyeWas.add(d); this.bikeWas.premultiply(to); this.steady.u.uWas.value.multiply(back); this.rolled = this.rolled.map((r) => ({ ...r, x: r.x + d.x, z: r.z + d.z })); this.air.shift(d); (this.sky.sun.shadow as RingShadow).shift(d);
   }
 
   private attachDepth() {
@@ -687,22 +706,21 @@ export class Post {
   private copy = pass(COPY, { uImage: { value: null } });
 
   /** Wires, bars and woven wire too thin for the picture itself, laid over it with their true transparency. */
-  private veils(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
-    const { renderer: r } = this, { background, matrixWorldAutoUpdate: moves } = scene, shade = r.shadowMap.autoUpdate, mask = camera.layers.mask;
-    if (!this.lamped) { this.lamped = true; scene.traverse((o) => { if (o instanceof THREE.Light) o.layers.enable(THIN); }); }
-    over.uSeen.value = this.scene.depthTexture; over.uClip.value.copy(this.lens.uClip.value); over.uThick.value.set(this.sky.look.haze, this.sky.weather.mist);
-    scene.background = null; scene.matrixWorldAutoUpdate = false; r.shadowMap.autoUpdate = false; camera.layers.set(THIN);
-    r.setRenderTarget(this.lit); r.render(scene, camera);
-    camera.layers.mask = mask; r.shadowMap.autoUpdate = shade; scene.matrixWorldAutoUpdate = moves; scene.background = background; over.uFine.value = 0; over.uSeen.value = null;
+  private veils(company: Company, camera: THREE.PerspectiveCamera) {
+    const { renderer: r } = this, shade = r.shadowMap.autoUpdate, mask = camera.layers.mask;
+    over.uSeen.value = this.scene.depthTexture; over.uClip.value.copy(this.lens.uClip.value); over.uThick.value.set(this.sky.look.haze, this.sky.weather.mist, this.bank);
+    r.shadowMap.autoUpdate = false; camera.layers.set(THIN);
+    r.setRenderTarget(this.lit); company.draw(r, camera, false);
+    camera.layers.mask = mask; r.shadowMap.autoUpdate = shade; over.uFine.value = 0; over.uSeen.value = null;
   }
-  private lamped = false;
+ 
 
   private run(p: ReturnType<typeof pass>, to: THREE.WebGLRenderTarget | null) {
     this.renderer.setRenderTarget(to);
     p.quad.render(this.renderer);
   }
 
-  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number, bike: THREE.Object3D) {
+  render(company: Company, camera: THREE.PerspectiveCamera, time: number, bike: THREE.Object3D) {
     const { renderer: r, sky, size, quality: q } = this, { look } = sky;
     const clean = camera.projectionMatrix.clone();
     if (q.steady) {
@@ -716,13 +734,13 @@ export class Post {
     const cut = this.fresh || this.eyeWas.distanceTo(camera.position) > 6;
     if (this.mirror) { const m = this.mirror; m.uLast.value = this.lit.texture; m.uLastOn.value = q.steady && q.reflections && !cut ? 1 + this.lens.uFrame.value : 0; }
     over.uFine.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / size.y;
-    r.setRenderTarget(this.scene);
-    r.render(scene, camera);
+    company.shade(r); r.setRenderTarget(this.scene);
+    company.draw(r, camera, true, true);
     const shaken = camera.projectionMatrix.clone();
     camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
     if (this.water && q.mirror) {
       const last = this.mirror?.uLastOn.value; if (this.mirror) this.mirror.uLastOn.value = 0;
-      this.water.mirror.render(r, scene, camera, this.water.level(), look.haze, time, size); if (this.mirror) this.mirror.uLastOn.value = last;
+      this.water.mirror.render(r, company, camera, this.water.level(), look.haze, time, size); if (this.mirror) this.mirror.uLastOn.value = last;
     } else inMirror.uStillAt.value.w = 0;
     // Each pass covers its whole target, so clearing between them would be wasted work.
     const auto = r.autoClear;
@@ -754,7 +772,7 @@ export class Post {
     const sunColour = this.compose.u.uSunColour.value.copy(sky.sun.color).multiplyScalar(look.power);
     const air = q.occlusion ? this.air.update(r, { camera, tan: this.lens.uTan.value, time, cut, sunColour, lamps: this.lamps, half: this.compose.u.uHalf.value }) : null;
 
-    const c = this.compose.u; this.waves.update(r, time); c.uSeaFine.value = q.reflections ? 1 : 0;
+    const c = this.compose.u; this.waves.update(r, time); [c.uShoreA, c.uShoreB].forEach((u, i) => { const b = this.waves.beside[i]; u.value = b?.map ?? this.waves.map; if (b) c.uBeside.value[i].set(b.dx, b.dz, b.around.half, b.on); else c.uBeside.value[i].set(0, 0, 1, 0); }); c.uSeaFine.value = q.reflections ? 1 : 0;
     c.uFowls.value = Math.min(14, this.paddlers.length); this.paddlers.slice(0, 14).forEach((b, i) => { c.uFowl.value[i].set(b[0], b[1], b[2], b[3]); c.uFowlIs.value[i].set(b[4], b[5]); });
     c.uBoats.value = Math.min(WAKES, this.wakes.length); this.wakes.slice(0, WAKES).forEach((b, i) => { c.uBoatAt.value[i].set(b.x, b.z, b.dx, b.dz); c.uBoatIs.value[i].set(b.speed, b.long, b.wide, b.bend); c.uBoatLamp.value[i].set(...b.light, b.high); c.uBoatLean.value[i] = b.lean; });
     c.uAir.value = air ?? this.black; c.uAirOn.value = air ? 1 : 0; c.uTexel.value.set(1 / size.x, 1 / size.y);
@@ -765,9 +783,9 @@ export class Post {
     c.uToWorld.value.setFromMatrix4(camera.matrixWorld);
     c.uEye.value.copy(camera.position);
     // The lower the sun, the longer the exposure: a low one means calm water.
-    c.uTime.value = time; c.uHaze.value = look.haze; c.uCalm.value = THREE.MathUtils.smoothstep(look.exposure, 0.95, 1.3); c.uMist.value = sky.weather.mist; c.uReflect.value = q.reflections ? 1 : 0;
+    c.uTime.value = time; c.uHaze.value = look.haze; c.uCalm.value = THREE.MathUtils.smoothstep(look.exposure, 0.95, 1.3); c.uMist.value = sky.weather.mist; c.uBank.value = this.bank; c.uReflect.value = q.reflections ? 1 : 0;
     [this.lit, this.litWas] = [this.litWas, this.lit]; this.run(this.compose, this.lit);
-    camera.projectionMatrix.copy(shaken); camera.projectionMatrixInverse.copy(shaken).invert(); this.veils(scene, camera); camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
+    camera.projectionMatrix.copy(shaken); camera.projectionMatrixInverse.copy(shaken).invert(); this.veils(company, camera); camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
 
     let picture = this.lit;
     if (q.steady) {

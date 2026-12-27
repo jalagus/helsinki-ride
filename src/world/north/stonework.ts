@@ -1,6 +1,7 @@
 // Garden and retaining walls of natural stone, laid stone by stone: squared granite in courses, rubble set in mortar, or dry-stone. Tops are level and step down a slope by
 // whole courses, ends are upright, and most walls carry a coping. Which kind it is hangs on where the wall stands; walls and gate posts close to each other share it.
 // Near the viewer every stone has a broken face of its own; further off the same stones are flat, and beyond that only the wall behind them is drawn.
+import type { Parts } from '../parts';
 import * as THREE from 'three';
 import type { Scene, Site } from '../../areas/area';
 import { isGate, leaves, POST } from '../barriers';
@@ -234,10 +235,10 @@ export function wallsOf(world: Pick<World, 'barriers'>, t: Terrain): Wall[] {
   });
 }
 
-export function stonework({ world, terrain, ground }: Site): Scene {
-  const all = new Map<string, Square>(); for (const w of wallsOf(world, terrain)) lay(all, w, terrain);
+export function* stonework({ world, terrain, ground }: Site): Parts<Scene> {
+  const all = new Map<string, Square>(); for (const w of wallsOf(world, terrain)) { lay(all, w, terrain); yield; }
   const group = new THREE.Group(), add = (h: Heap, shadow: boolean) => { const m = new THREE.Mesh(h.geometry(), ground); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); return m; };
-  const squares = [...all].map(([k, q]) => { const [i, j] = k.split(',').map(Number), body = q.body.pos.length ? add(q.body, true) : null, flat_ = q.flat.pos.length ? add(q.flat, false) : null; return { x: (i + 0.5) * CELL, z: (j + 0.5) * CELL, body, flat: flat_, near: null as THREE.Mesh | null, stones: q.stones }; });
+  const squareOf = ([k, q]: [string, Square]) => { const [i, j] = k.split(',').map(Number), body = q.body.pos.length ? add(q.body, true) : null, flat_ = q.flat.pos.length ? add(q.flat, false) : null; return { x: (i + 0.5) * CELL, z: (j + 0.5) * CELL, body, flat: flat_, near: null as THREE.Mesh | null, stones: q.stones }; }, squares: ReturnType<typeof squareOf>[] = []; for (const q of all) { squares.push(squareOf(q)); yield; }
   const scene: Scene & { reach: number } = {
     group, reach: 150,
     update(x, z) {

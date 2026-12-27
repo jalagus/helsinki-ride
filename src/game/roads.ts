@@ -1,5 +1,5 @@
 // The road network, and the route a rider follows along it.
-import { areaOf, type Crossing, CROSSINGS } from '../world/crossings';
+import { type AreaId, areaOf, type Crossing, CROSSINGS } from '../world/crossings';
 import type { Edge, World } from '../world/data';
 import { about, bearings, swing, wrapDeg } from './swing';
 
@@ -52,7 +52,9 @@ export class RoadGraph {
   /** Paths along the water. */
   private shore: boolean[];
   /** Ways that lead to another area and nowhere else: by edge, the direction that goes there, and the name on the signs. */
-  private exits = new Map<number, { dir: 1 | -1; name: string }>();
+  private exits = new Map<number, { dir: 1 | -1; name: string; to: AreaId }>();
+  /** How many metres of detour the way into another area is worth avoiding for someone who only pedals; null if they should turn round before it, because it is not there yet. */
+  beyond: ((to: AreaId) => number | null) | null = null;
 
   constructor(world: Pick<World, 'nodes' | 'edges'> & Partial<Pick<World, 'half' | 'shore' | 'area' | 'rails' | 'cars'>>) {
     this.edges = world.edges; this.rails = world.rails ?? []; this.cars = world.cars ?? [];
@@ -85,7 +87,7 @@ export class RoadGraph {
     }
     this.pockets();
     this.onward = this.circuits(outward.length > 0 || !!world.half ? WORLD : 0);
-    for (const { c, legs } of outward) this.lead(c.name, legs);
+    for (const { c, legs } of outward) this.lead(c, legs);
     for (const i of this.ring) this.loops[i] = false; // no place to look for new ways
     const cell = (x: number, z: number) => Math.round(x / SHORE) * 4096 + Math.round(z / SHORE), wet = new Set<number>();
     for (const line of world.shore ?? []) line.forEach(([x, z], i) => {
@@ -153,16 +155,18 @@ export class RoadGraph {
     });
   }
   /** Mark the ways out over a crossing, back to where there is a choice between that and staying. */
-  private lead(name: string, over: Leg[]) {
-    const queue = [...over]; for (const l of over) this.exits.set(l.edge, { dir: l.dir, name });
+  private lead({ name, to: area }: Crossing, over: Leg[]) {
+    const queue = [...over]; for (const l of over) this.exits.set(l.edge, { dir: l.dir, name, to: area });
     for (let from = queue.pop(); from; from = queue.pop()) {
       const node = from.dir === 1 ? this.edges[from.edge].a : this.edges[from.edge].b; if (this.near[node].some((l) => this.loops[l.edge])) continue;
-      for (const l of this.near[node]) if (!this.exits.has(l.edge)) { const to: Leg = { edge: l.edge, dir: l.dir === 1 ? -1 : 1 }; this.exits.set(l.edge, { dir: to.dir, name }); queue.push(to); }
+      for (const l of this.near[node]) if (!this.exits.has(l.edge)) { const to: Leg = { edge: l.edge, dir: l.dir === 1 ? -1 : 1 }; this.exits.set(l.edge, { dir: to.dir, name, to: area }); queue.push(to); }
     }
   }
   /** Where a leg leads if it is on the way out to another area. */
   out(l: Leg): string | null { const e = this.exits.get(l.edge); return e && e.dir === l.dir ? e.name : null; }
 
+  /** What going there costs those who have not asked for it; null if they do not go. */
+  private toll(legs: Leg[]): number | null { for (const l of legs) { const e = this.exits.get(l.edge); if (e && e.dir === l.dir) return this.beyond?.(e.to) ?? null; } return null; }
   /** The same for a way of several legs. */
   outOf(legs: Leg[]): string | null { for (const l of legs) { const o = this.out(l); if (o) return o; } return null; }
 
@@ -281,7 +285,7 @@ export class RoadGraph {
         const e = this.edges[l.edge], share = Math.min(left, this.length[l.edge]) / REACH; left -= share * REACH; if (this.length[l.edge] > this.length[main.edge]) main = l; if (this.against(l)) c += AGAINST;
         c += share * ((e.k === 'service' && here.k !== 'service' ? 45 : 0) + (ROADS.has(here.k) !== ROADS.has(e.k) ? 25 : 0) + (e.n && e.n === here.n ? -25 : 0) - (this.shore[l.edge] ? 30 : 0));
       }
-      if (out && !asked) c += ABROAD; else if (!out && (!this.goes(last) || t.legs.some((l) => this.into.has(`${l.edge},${l.dir}`)))) c += asked ? 80 : t.round && this.lasts(last) ? 0 : DEAD;
+      if (out && !asked) c += this.toll(t.legs) ?? ABROAD; else if (!out && (!this.goes(last) || t.legs.some((l) => this.into.has(`${l.edge},${l.dir}`)))) c += asked ? 80 : t.round && this.lasts(last) ? 0 : DEAD;
       // Where one has been, on towards the nearest place that is new.
       if (past && this.worn(main.edge, past)) c += 60 + Math.min(6000, this.length[main.edge] + (past.far ??= this.frontier(past))[this.end(last)]) * 0.5 + (past.ridden.get(main.edge)?.often ?? 0) * 70;
       return c;
@@ -292,7 +296,7 @@ export class RoadGraph {
       const by = l.map((t) => ({ t, c: cost(t, asked) })).sort((a, b) => a.c - b.c); if (asked) return by.find(({ t }) => !snag(t))?.t ?? null;
       let best = by[0], least = Infinity; for (const q of by) { if (q.c >= least) break; const c = q.c + snag(q.t); if (c < least) { least = c; best = q; } } return best.t;
     };
-    const usual = cheapest(ways, null)!; const home = !leaving && this.out(usual.legs[0]) ? { edge: from.edge, dir: from.dir === 1 ? -1 : 1 } as Leg : usual.legs[0]; if (!turn) return one(home);
+    const usual = cheapest(ways, null)!; const home = !leaving && this.out(usual.legs[0]) && this.toll(usual.legs) == null ? { edge: from.edge, dir: from.dir === 1 ? -1 : 1 } as Leg : usual.legs[0]; if (!turn) return one(home);
     // Where the way to another area goes straight on and who only pedals turns off or back, going on is what is asked for.
     const ahead = leaving ? usual : ways.reduce((a, b) => (cost(b) < cost(a) ? b : a)), best = this.outOf(ahead.legs) ? ahead : usual;
     const sign = turn === 'right' ? 1 : -1, same = (a: Leg, b: Leg) => a.edge === b.edge && a.dir === b.dir;

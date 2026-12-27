@@ -9,6 +9,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { MapData } from './data';
 import { EVENED, type Sky } from './sky';
 import { FLOW as WIDE, LEVELS, SHUT, STEP, type SkyView } from './skyView';
+import { areaOf } from './crossings';
+import { toWorld } from './plane';
 import { CLOUD_SHADE } from './sunShadow';
 import { SURFACE_COLOURS } from './surfaces';
 
@@ -139,7 +141,7 @@ export class Bounce {
     const ground = new THREE.DataTexture(px, n, n, THREE.RGBAFormat); ground.minFilter = THREE.LinearMipmapLinearFilter; ground.magFilter = THREE.LinearFilter; ground.generateMipmaps = true; ground.needsUpdate = true;
     const u = this.uniforms = view.uniforms;
     this.t = {
-      ...view.maps, uGround: { value: ground }, uLampMap: { value: null }, uSkyView: u.uSkyView, uHalf: { value: half }, uLevel: { value: 0 }, uLayer: { value: 0 }, uAt: { value: this.newAt }, uFar: { value: 0 },
+      ...view.maps, uGround: { value: ground }, uLampMap: { value: null }, uSkyView: u.uSkyView, uPlaceAt: { value: new THREE.Vector2(...toWorld(areaOf(data.world), 0, 0)) }, uHalf: { value: half }, uLevel: { value: 0 }, uLayer: { value: 0 }, uAt: { value: this.newAt }, uFar: { value: 0 },
       uFlowR: u.uFlowR, uFlowG: u.uFlowG, uFlowB: u.uFlowB, uFlowAt: { value: this.at }, uSky: { value: sky.panorama.texture }, uMuch: { value: sky.even }, uAmbient: { value: 1 },
       uSun: { value: sky.dir }, uSunColour: { value: sky.sun.color }, uPower: { value: 0 }, uWindows: { value: 0 }, uLampOn: { value: 0 },
     };

@@ -208,6 +208,11 @@ export class Sky {
   private domeUniforms;
   private env?: THREE.WebGLRenderTarget;
 
+  /** The dome alone: it is drawn first, behind all areas. */
+  readonly backdrop = new THREE.Scene();
+  /** The player is in another area: the sun shines there now. */
+  live(scene: THREE.Scene) { scene.environment = this.scene.environment; scene.environmentIntensity = this.scene.environmentIntensity; this.scene = scene; scene.add(this.group); }
+
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer) {
     this.panorama = new THREE.WebGLRenderTarget(WIDE, TALL, {
       type: THREE.HalfFloatType, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false,
@@ -271,7 +276,7 @@ export class Sky {
     this.sun.castShadow = true;
     this.sun.shadow.bias = -0.00012;
     this.sun.shadow.normalBias = 0.022;
-    this.group.add(this.dome, this.sun);
+    this.backdrop.add(this.dome); this.group.add(this.sun);
     scene.add(this.group);
   }
 
@@ -295,7 +300,7 @@ export class Sky {
   }
 
   /** Place the sun and the moon for a clock time. The painted sky follows in `follow`. */
-  aim(hour: number, facade: THREE.MeshStandardMaterial) {
+  aim(hour: number) {
     const sun = sunAt(hour), moon = moonAt(hour), l = this.look = lookAt(sun.height); this.weather = weatherAt(hour);
     direction(sun, this.sunDir); direction(moon, this.domeUniforms.uMoon.value);
     // One light does for both, as they never shine together.
@@ -307,7 +312,6 @@ export class Sky {
     this.sun.position.copy(this.dir);
     this.sun.color.setRGB(...l.sun); this.sun.intensity = l.power;
     this.scene.environmentIntensity = l.ambient;
-    facade.emissive.setScalar(l.windows);
     this.domeUniforms.uDisc.value.setRGB(...l.sun).multiplyScalar(this.moonlit ? 0 : 60 * Math.min(1, l.power / 3));
     this.domeUniforms.uStars.value = l.stars;
     this.domeUniforms.uBelow.value.setRGB(0.02, 0.045, 0.05).multiplyScalar(Math.min(1, l.sky + 0.05));

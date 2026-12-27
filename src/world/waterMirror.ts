@@ -2,6 +2,7 @@
 // `trace()` in post.ts, which finds only what is on the screen and in full view, stands in for it on Medium and where the water lies at another level.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import type { Company } from './company';
 
 /** What is on this layer is drawn in the mirror. */
 export const MIRRORED = 2;
@@ -70,7 +71,7 @@ export class WaterMirror {
   around: (on: boolean) => void = () => {};
   private raw = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: true });
   private seen = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 8 });
-  private camera = new THREE.PerspectiveCamera(); private quad: FullScreenQuad; private u; private share = 0; private level = 0; private last = 0; private lamps = false;
+  private camera = new THREE.PerspectiveCamera(); private quad: FullScreenQuad; private u; private share = 0; private level = 0; private last = 0;
 
   constructor(sky: { panorama: THREE.WebGLRenderTarget; aurora: { uniforms: Record<string, THREE.IUniform> } }, lookup: string) {
     this.raw.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
@@ -80,7 +81,7 @@ export class WaterMirror {
   }
 
   /** Draw it for this view. `level` is the height of the water, or null where none can be seen. */
-  render(r: THREE.WebGLRenderer, scene: THREE.Scene, view: THREE.PerspectiveCamera, level: number | null, haze: number, time: number, size: THREE.Vector2) {
+  render(r: THREE.WebGLRenderer, company: Pick<Company, 'draw'>, view: THREE.PerspectiveCamera, level: number | null, haze: number, time: number, size: THREE.Vector2) {
     const dt = Math.min(0.2, Math.abs(time - this.last)); this.last = time; inMirror.uStillAt.value.w = 0;
     if (!r.capabilities.reversedDepthBuffer) return;
     // It comes and goes softly, except where the water itself changes.
@@ -88,7 +89,6 @@ export class WaterMirror {
     this.share = Math.max(0, Math.min(1, this.share + (level === null ? -dt : dt) * 2.5)); if (this.share <= 0) return;
     const w = Math.max(4, Math.ceil(size.x / 2)), h = Math.max(4, Math.ceil(size.y / 2)), c = this.camera, high = view.position.y - this.level; if (high < 0.1) return;
     if (this.raw.width !== w || this.raw.height !== h) { this.raw.setSize(w, h); this.seen.setSize(w, h); }
-    if (!this.lamps) { this.lamps = true; scene.traverse((o) => { if (o instanceof THREE.Light) o.layers.enable(MIRRORED); }); }
 
     // The eye below the surface, looking up as steeply as it looks down. One axis is turned round, or left and right of every triangle would be swapped.
     const m = c.matrixWorld.copy(view.matrixWorld), e = m.elements; for (const i of [1, 5, 9]) e[i] = -e[i]; e[13] = 2 * this.level - e[13]; e[0] = -e[0]; e[1] = -e[1]; e[2] = -e[2];
@@ -98,10 +98,10 @@ export class WaterMirror {
     const s = cutAt(c.projectionMatrix, new THREE.Vector4(inv[4], inv[5], inv[6], LOWER - high), tan); if (!s) return;
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
 
-    const { background, matrixWorldAutoUpdate: moves } = scene, shade = r.shadowMap.autoUpdate, auto = r.autoClear;
-    scene.background = null; scene.matrixWorldAutoUpdate = false; r.shadowMap.autoUpdate = false; r.autoClear = true; this.around(true);
-    r.setRenderTarget(this.raw); r.render(scene, c);
-    this.around(false); r.shadowMap.autoUpdate = shade; scene.matrixWorldAutoUpdate = moves; scene.background = background;
+    const shade = r.shadowMap.autoUpdate, auto = r.autoClear;
+    r.shadowMap.autoUpdate = false; this.around(true);
+    r.setRenderTarget(this.raw); company.draw(r, c, true);
+    this.around(false); r.shadowMap.autoUpdate = shade;
     this.u.uToWorld.value.setFromMatrix4(m); this.u.uHow.value.set(high - LOWER, s); this.u.uHaze.value = haze;
     r.setRenderTarget(this.seen); this.quad.render(r); r.autoClear = auto;
     inMirror.uStill.value = this.seen.texture; inMirror.uStillDepth.value = this.raw.depthTexture; inMirror.uStillView.value.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); inMirror.uStillAt.value.set(this.level, high - LOWER, s, this.share);

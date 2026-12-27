@@ -1,4 +1,5 @@
 // Loads the map files made by tools/map/build.py.
+import { finish, type Parts } from './parts';
 import { type AreaId, bridged } from './crossings';
 import type { Far } from './farShore';
 
@@ -175,19 +176,21 @@ export async function loadMap({ id, path }: { id: AreaId; path: string }, onProg
   const a = fetchAhead(path), tell = () => { if (a.sizes.length < 2) return; onProgress(Math.min(1, a.got / (a.sizes.every((n) => n > 0) ? a.sizes.reduce((n, m) => n + m) : TOTAL_BYTES))); }; a.heard = tell; tell();
   const world = JSON.parse(new TextDecoder().decode(await a.world)) as World; world.area = id; onWorld(world);
   const [, bin] = await a.files; a.heard = () => {}; if (ahead === a) ahead = null;
-  return parseGround(world, bin);
+  const work = parseGround(world, bin); for (;;) { const r = work.next(); if (r.done) return r.value; await breath(); }
 }
+/** Let the page draw a picture. */
+const breath = () => new Promise((r) => setTimeout(r, 0));
 
 export function parseMap(json: ArrayBuffer, bin: ArrayBuffer): MapData {
-  return parseGround(JSON.parse(new TextDecoder().decode(json)) as World, bin);
+  return finish(parseGround(JSON.parse(new TextDecoder().decode(json)) as World, bin));
 }
 
-function parseGround(world: World, bin: ArrayBuffer): MapData {
-  bridged(world);
+function* parseGround(world: World, bin: ArrayBuffer): Parts<MapData> {
+  yield; bridged(world); yield;
   const [size] = new Uint32Array(bin, 0, 1);
   const raw = new Uint16Array(bin, 8, size * size);
   const heights = Float32Array.from(raw, (v) => v / 500 - 5);
-  let at = 8 + raw.byteLength;
+  yield; let at = 8 + raw.byteLength;
   at += (4 - (at % 4)) % 4;
   const cells = (2 * world.half) ** 2;
   const surface = new Uint8Array(bin, at, cells).slice(); // so that the rest of the file can go
@@ -200,7 +203,7 @@ function parseGround(world: World, bin: ArrayBuffer): MapData {
     rough[which[k]] = 1;
     for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) fine[(z + j) * n + x + i] = parts[(k * grid + j) * grid + i];
   }
-  at += 4 + many * 4 + parts.byteLength;
+  yield; at += 4 + many * 4 + parts.byteLength;
   const [walls] = new Uint32Array(bin, at, 1), cuts: Cuts = { cell: new Uint32Array(bin, at + 4, walls).slice(), line: new Uint16Array(bin, at + 4 + walls * 4, walls * 2).slice(), far: new Int16Array(bin, at + 4 + walls * 8, walls * 4).slice() };
   return { world, heights, size, fine, rough, cuts, surface, mesh: bin.slice(at + 4 + walls * 16) };
 }

@@ -106,6 +106,10 @@ export class Rider {
     this.low = this.y; this.rising = false;
   }
 
+  /** After `place()` in the next area: go on from exactly here. Its riding line and its road may lie a few centimetres off; both are eased out. */
+  carryOn(x: number, z: number, y: number) {
+    const far = Math.hypot(x - this.x, z - this.z); if (far > 2) return; this.pull = { x: x - this.x, z: z - this.z }; this.x = x; this.z = z; if (Math.abs(y - this.y) < 0.5) this.y = this.low = y;
+  }
   /** Room beside the way to cut a corner: nothing solid, no water, no bank. */
   private open(x: number, z: number) { const y = this.terrain.street(x, z); return this.terrain.deck(x, z) == null && !this.terrain.wet(x, z, y) && !this.obstacles.push(x, z, 0.6, this.shove, y) && [[1, 0], [0, 1]].every(([u, v]) => Math.abs(this.terrain.street(x + u, z + v) - this.terrain.street(x - u, z - v)) < 0.5); }
   /** The usual place on the road `ahead` metres on, metres right of its middle. */

@@ -93,7 +93,7 @@ export const LAUTTASAARI: Area = {
   picture: { eye: { x: -560, y: 1010, z: 2060 }, aim: { x: 250, y: 0, z: -330 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
-    things: () => [...beachThings(), ...cafeThings(), ...pyrkkaThings()], glow: (t) => [...cafeGlow(t), ...pyrkkaGlow(t)], rails: stairLines, floods: FLOODS, bells: [-544, -170.5], lines: [...LINES, ...panelLines('lauttasaari')], solid: SOLID, loops: LOOPS, swans: SWAN_HOMES, patches: PATCHES,
+    things: function* () { yield* beachThings(); yield* cafeThings(); yield* pyrkkaThings(); }, glow: (t) => [...cafeGlow(t), ...pyrkkaGlow(t)], rails: stairLines, floods: FLOODS, bells: [-544, -170.5], lines: [...LINES, ...panelLines('lauttasaari')], solid: SOLID, loops: LOOPS, swans: SWAN_HOMES, patches: PATCHES,
     build: [{ at: [-543.95, -170.55], make: bellTower }], chimneys: [[1320, -785, '#8a5d4b'], [212, 364, '#9c6a52']], // both of brown brick
     toilets: [ // `amenity=toilets` in the map; the temporary one at Särkiniemi stands there in summer only
       { at: [-365.4, 158.9], to: [-363.5, 163], doors: 2, roof: 1.4, wall: { r: 'flat' } },

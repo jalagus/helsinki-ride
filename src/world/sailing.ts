@@ -146,7 +146,7 @@ export class Sailing {
   static fleet(time: number, loops: Loop[], courses = loops.map((l) => new Course(l))) { return loops.flatMap((l, k) => l.boats.map((b, i) => ({ kind: b.kind, ...courses[k].fix(time + (i / l.boats.length) * courses[k].turn) }))); }
 
   /** Move everyone to where they are now. Returns the wakes near the viewer, nearest first. */
-  update(time: number, eye: THREE.Vector3, facing: THREE.Vector3): Wake[] {
+  update(time: number, eye: THREE.Vector3, facing: THREE.Vector3): (Wake & { far: number })[] {
     const m = new THREE.Matrix4(), c = new THREE.Color(), at = new THREE.Vector3(), near: (Wake & { far: number })[] = []; let lamps = 0;
     this.glow.uGlow.value = this.night * 0.9; this.glow.uSunAt.value.copy(this.sky.dir); this.glow.uSunIs.value.copy(this.sky.sun.color).multiplyScalar(this.sky.look.power);
     for (const b of this.boats) {

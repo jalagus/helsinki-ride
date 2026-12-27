@@ -1,19 +1,24 @@
 // Sun shadows in three rings around the camera, where Three.js has two, so
 // that a bicycle's shadow shows its spokes while hills far away still cast theirs.
 import * as THREE from 'three';
+import { through } from './seams';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SunLightShadow } from 'three/addons/lights/SunLightShadow.js';
 
-const RINGS = 3, FADE = 0.12;
+export const RINGS = 3;
+const FADE = 0.12;
 /** Where each ring ends, in metres, how soft its edges are, in metres, and its share of the depth bias. */
 const ENDS = [14, 70], SOFT = [0.022, 0.060, 0.22], BIAS = [0.18, 0.45, 1];
 /** Blur of a shadow's edge per metre from what casts it. */
 const BLUR = 0.0085;
 
+/** Where the origin of the area the player is in lies in the world, for what runs on through all areas: waves, mist, the shade of clouds. The materials of each area have a `uPlaceAt` of their own. */
+export const placeAt = { uPlaceAt: { value: new THREE.Vector2() } };
 /** Clouds shade whole blocks at a time, softly, so sun and shade alternate along a ride. */
-export const CLOUD_SHADE = `float cloudHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1030 ) + 0.37 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x * 7.0 ); }
+export const CLOUD_SHADE = `uniform vec2 uPlaceAt;
+    float cloudHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1030 ) + 0.37 ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x * 7.0 ); }
     float cloudNoise( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( cloudHash( i ), cloudHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( cloudHash( i + vec2( 0.0, 1.0 ) ), cloudHash( i + 1.0 ), f.x ), f.y ); }
-    float cloudShade( vec2 p ) { p += 210.0; float n = 0.62 * cloudNoise( p / 310.0 ) + 0.26 * cloudNoise( p / 120.0 + 7.3 ) + 0.12 * cloudNoise( p / 48.0 + 3.1 ); return 1.0 - 0.80 * smoothstep( 0.55, 0.68, n ); }`;
+    float cloudShade( vec2 p ) { p += uPlaceAt + 210.0; float n = 0.62 * cloudNoise( p / 310.0 ) + 0.26 * cloudNoise( p / 120.0 + 7.3 ) + 0.12 * cloudNoise( p / 48.0 + 3.1 ); return 1.0 - 0.80 * smoothstep( 0.55, 0.68, n ); }`;
 
 const chunks = THREE.ShaderChunk;
 chunks.shadowmap_pars_fragment = chunks.shadowmap_pars_fragment
@@ -78,7 +83,7 @@ export const THROUGH_LEAVES = `
   #endif`;
 
 /** The parts of Three's class that are not in its type definitions. */
-interface Inner {
+export interface Inner {
   _cameras: THREE.OrthographicCamera[]; _matrices: THREE.Matrix4[]; _frustums: THREE.Frustum[]; _cascadeData: THREE.Vector4[]; _viewports: THREE.Vector4[];
   _viewportCount: number; _frameExtents: THREE.Vector2; _updateMatrix(c: THREE.Camera, m: THREE.Matrix4, f: THREE.Frustum, v: THREE.Vector4): void;
 }
@@ -89,10 +94,12 @@ const turn = new THREE.Matrix4(), back = new THREE.Matrix4(), down = new THREE.V
 const SPARE = [1, 1.10, 1.14], EVERY = [1, 2, 4];
 
 /** Small things, marked `userData.small`, cast no shadow worth drawing in the widest ring. */
-class WideFrustum extends THREE.Frustum { intersectsObject(o: THREE.Object3D) { return !o.userData.small && super.intersectsObject(o); } }
+export class WideFrustum extends THREE.Frustum { intersectsObject(o: THREE.Object3D) { return !o.userData.small && super.intersectsObject(o); } }
 
 export class RingShadow extends SunLightShadow {
-  private turns = 0; private drawing = false; private now = [0, 1, 2];
+  private turns = 0; private drawing = false; private reversed = true;
+  /** The rings that are drawn anew in this frame. */
+  now = [0, 1, 2];
   private drawn = Array.from({ length: RINGS }, () => ({ centre: new THREE.Vector3(1e9, 0, 0), size: 0 }));
 
   constructor() {
@@ -110,10 +117,20 @@ export class RingShadow extends SunLightShadow {
   /** For finding the shade in the air: where each ring lies in the map, and how far from the eye it begins and ends. */
   get rings() { const s = this as unknown as Inner; return { matrices: s._matrices, ends: s._cascadeData }; }
 
+  /** The player's area has changed, and with it where places are counted from. */
+  shift(by: THREE.Vector3) {
+    const s = this as unknown as Inner, back = new THREE.Matrix4().makeTranslation(-by.x, 0, -by.z);
+    // The outer rings are not drawn anew every frame.
+    s._matrices.forEach((m) => m.multiply(back)); for (const d of this.drawn) d.centre.add(by);
+    for (const c of s._cameras) { c.position.add(by); c.updateMatrixWorld(); }
+  }
+
   // Three asks how many rings to draw, then once more how many there are for the shaders.
   getViewportCount() { if (!this.drawing) return RINGS; this.drawing = false; return this.now.length; }
   getCamera(i = 0) { return (this as unknown as Inner)._cameras[this.now[i]]; }
-  getFrustum(i = 0) { return (this as unknown as Inner)._frustums[this.now[i]]; }
+  getFrustum(i = 0) { this.cutFor(this.getCamera(i), this.now[i]); return (this as unknown as Inner)._frustums[this.now[i]]; }
+  /** Three is about to draw this ring: let the seams between areas be cut there too. */
+  cutFor(c: THREE.Camera, ring: number) { const v = (this as unknown as Inner)._viewports[ring], { x: w, y: h } = this.mapSize; through(c, Math.floor(w * v.x), Math.floor(h * v.y), Math.floor(w * v.z), Math.floor(h * v.w), this.reversed); }
   getViewport(i: number) { return (this as unknown as Inner)._viewports[this.now[i]]; }
   /** Done in `begin`, before Three asks how many rings to draw. */
   updateMatrices() {}
@@ -121,7 +138,7 @@ export class RingShadow extends SunLightShadow {
   /** Before each frame: choose the rings to draw and place them. */
   begin(sun: THREE.Vector3, view: THREE.PerspectiveCamera, reversed: boolean) {
     const s = this as unknown as Inner, size = this.mapSize.x, far = Math.min(this.camera.far, view.far), inset = 10 / size, inner = size * (1 - 2 * inset), t = this.turns++;
-    this.drawing = true; this.radius = t % 64;
+    this.drawing = true; this.reversed = reversed; this.radius = t % 64;
     down.copy(sun).negate().normalize();
     up.set(0, Math.abs(down.y) > 0.99 ? 0 : 1, Math.abs(down.y) > 0.99 ? 1 : 0);
     turn.lookAt(zero.set(0, 0, 0), down, up);
