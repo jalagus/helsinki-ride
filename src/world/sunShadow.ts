@@ -37,7 +37,10 @@ chunks.shadowmap_pars_fragment = chunks.shadowmap_pars_fragment
 				vec2 radius = vec2( wide );`)
   .replace('float cascadeShadow = getShadow(', `mat4 m = sunShadowMatrix[ cascadeOffset + i ];
 					gSoft = i == 2 ? vec2( 0.0 ) : vec2( length( vec3( m[ 0 ].x, m[ 1 ].x, m[ 2 ].x ) ) * ${BLUR}, length( vec3( m[ 0 ].z, m[ 1 ].z, m[ 2 ].z ) ) );
+					// A coarse map (Low) blurs over a wider ring than the edge asks for, and the ground would shade itself in stripes: step off it by as much as that is too wide.
+					vec4 off = vec4( vSunShadowWorldNormal * ( i == 2 ? 0.0 : clamp( 1.6 * ( cascade.w / ( sunLightShadow.shadowMapSize.x * length( vec3( m[ 0 ].x, m[ 1 ].x, m[ 2 ].x ) ) ) - ( i == 0 ? ${SOFT[0]} : ${SOFT[1]} ) ), 0.0, 0.45 ) ), 0.0 );
 					float cascadeShadow = getShadow(`)
+  .replace('sunShadowMatrix[ cascadeOffset + i ] * shadowWorldPosition', 'm * ( shadowWorldPosition + off )')
   // A new pattern of samples every frame, blended by the picture's own memory; `radius` carries the number of the frame.
   .replace('interleavedGradientNoise( gl_FragCoord.xy ) * PI2;', 'interleavedGradientNoise( gl_FragCoord.xy + 5.588238 * gShadowFrame ) * PI2;')
   .replace('float getShadow(', 'float gShadowFrame = 0.0; vec2 gSoft = vec2( 0.0 );\nfloat getShadow(')
@@ -49,6 +52,30 @@ chunks.shadowmap_pars_fragment = chunks.shadowmap_pars_fragment
   const s = chunks.shadowmap_pars_fragment, at = s.indexOf('return shadow;', s.indexOf('float getSunShadow('));
   chunks.shadowmap_pars_fragment = `${s.slice(0, at)}return shadow * cloudShade( vSunShadowWorldPosition.xz );${s.slice(at + 14)}`;
 }
+
+/** Sunlight that has come through leaves, red, green and blue: it dies away with the metres between here and the first leaf on its way, `dim` of it per metre.
+ *  A shadow map only answers whether something is in the way. Asked from a place moved towards the sun, by distances of which there are the fewer the longer
+ *  they are, it answers yes as often as light would have got lost: that share is exp(-dim · metres). Each colour has its own weight, so what comes from deep is green.
+ *  A house or a hill in front lies much too far away to let anything through. */
+export const THROUGH_LEAVES = `
+  #if defined( USE_SHADOWMAP ) && NUM_SUN_LIGHT_SHADOWS > 0 && defined( SHADOWMAP_TYPE_PCF )
+  vec3 sunThrough( vec3 toSun, vec3 dim ) {
+    vec2 size = sunLightShadows[ 0 ].shadowMapSize; float depth = vSunShadowWorldPosition.w, slow = min( dim.r, min( dim.g, dim.b ) );
+    float turn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy + 5.588238 * sunLightShadows[ 0 ].shadowRadius + 13.0, vec2( 0.06711056, 0.00583715 ) ) ) );
+    int ring = depth < sunShadowCascade[ 0 ].y ? 0 : depth < sunShadowCascade[ 1 ].y ? 1 : 2; if ( depth >= sunShadowCascade[ 2 ].y ) return vec3( 1.0 );
+    mat4 m = sunShadowMatrix[ ring ]; float metre = length( vec3( m[ 0 ].x, m[ 1 ].x, m[ 2 ].x ) ); vec3 sum = vec3( 0.0 );
+    for ( int k = 0; k < 6; k ++ ) {
+      float far = 0.05 - log( 1.0 - 0.985 * ( float( k ) + turn ) / 6.0 ) / slow, a = 2.39996 * float( k ) + 6.2832 * turn;
+      vec4 p = m * vec4( vSunShadowWorldPosition.xyz + toSun * far, 1.0 );
+      // What has gone from leaf to leaf comes from a little to all sides.
+      p.xy = p.xy / p.w + vec2( cos( a ), sin( a ) ) * max( 0.7 / size.x, metre * 0.10 * min( far, 2.0 ) );
+      sum += texture( sunShadowMap[ 0 ], vec3( p.xy, p.z / p.w ) ) * dim / slow * exp( - ( dim - slow ) * far );
+    }
+    return sum / 6.0 * cloudShade( vSunShadowWorldPosition.xz );
+  }
+  #else
+  vec3 sunThrough( vec3 toSun, vec3 dim ) { return vec3( 1.0 ); }
+  #endif`;
 
 /** The parts of Three's class that are not in its type definitions. */
 interface Inner {

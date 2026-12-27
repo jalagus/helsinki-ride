@@ -41,6 +41,11 @@ describe.each(BUILT.filter((a) => (mapOf(a.id).world.hung ?? []).length).map((a)
   it('all hang that are in the map', () => {
     expect(world.hung!.filter(([x, z]) => !drawn.some((h) => h.x === x && h.z === z)).map(([x, z]) => `${x}, ${z}`)).toEqual([]); expect(drawn).toHaveLength(world.hung!.length);
   });
+  it('have no post in the road of a bridge', () => {
+    // Beneath a deck the map's class is that of the ground below, which once let a post stand between the lanes.
+    const on = drawn.flatMap((h) => h.poles).filter(([x, z]) => ground.deck(x, z) != null && Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8).every((a) => ground.deck(x + Math.cos(a) * 1, z + Math.sin(a) * 1) != null));
+    expect(on.map(([x, z]) => `${x.toFixed(1)}, ${z.toFixed(1)}`)).toEqual([]);
+  });
   it('have wires that reach both sides and go through no house', () => {
     const bad: string[] = [];
     for (const h of drawn) for (const [x, y, z] of h.ends) {

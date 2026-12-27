@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { MapData } from './data';
 import { EVENED, type Sky } from './sky';
-import { FLOW as WIDE, LEVELS, STEP, type SkyView } from './skyView';
+import { FLOW as WIDE, LEVELS, SHUT, STEP, type SkyView } from './skyView';
 import { CLOUD_SHADE } from './sunShadow';
 import { SURFACE_COLOURS } from './surfaces';
 
@@ -27,7 +27,9 @@ const TRACE = `${OUT} in vec2 vUv; flat in vec3 vAbove;
   ${STORE} ${CLOUD_SHADE}
   vec2 mapUv(vec2 p) { return p / (2.0 * uHalf) + 0.5; }
   float land(vec2 p) { return textureLod(uLand, ((p + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r; }
-  float top(vec2 p) { return textureLod(uTop, mapUv(p), 0.0).r; }
+  ${SHUT}
+  vec2 house(vec2 p) { return textureLod(uTop, mapUv(p), 0.0).rg; }
+  float top(vec2 p) { return house(p).r; }
   float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   /** How much of the sun gets to a point. */
   float sunAt(vec3 p) {
@@ -35,7 +37,7 @@ const TRACE = `${OUT} in vec2 vUv; flat in vec3 vAbove;
     float seen = cloudShade(p.xz), t = 1.6;
     for (int k = 0; k < 11; k++) {
       vec3 q = p + uSun * t; if (q.y > 95.0) break;
-      if (q.y < max(top(q.xz), land(q.xz))) return 0.0;
+      if (q.y < land(q.xz) || shut(q.y, house(q.xz))) return 0.0;
       vec3 w = textureLod(uWood, mapUv(q.xz), 0.0).rgb; if (q.y < w.r && q.y > w.g) seen *= exp(-w.b * min(t * 0.40, 7.0));
       t *= 1.44;
     }
@@ -55,16 +57,18 @@ const TRACE = `${OUT} in vec2 vUv; flat in vec3 vAbove;
   void main() {
     vec2 here = uAt + (vUv - 0.5) * ${(WIDE * STEP).toFixed(1)}; vec3 at = vec3(here.x, land(here) + uLevel, here.y); oR = oG = oB = vec4(0.0);
     // Nothing to see inside a house; marked so, and filled from the neighbours.
-    if (top(here) > at.y + 0.3 || max(abs(here.x), abs(here.y)) > uHalf - 4.0) { oR.x = -1.0; return; }
+    if (shut(at.y + 0.3, house(here)) || max(abs(here.x), abs(here.y)) > uHalf - 4.0) { oR.x = -1.0; return; }
     float turn = hash(here * 0.37 + uLevel * 7.0);
     for (int i = 0; i < 40; i++) {
       // Even all round.
       float up = 1.0 - (float(i) + 0.5) / 20.0, phi = float(i) * 2.3999632 + turn * 6.2831853, flat_ = sqrt(1.0 - up * up), t = 0.9, open = 1.0; vec3 d = vec3(cos(phi) * flat_, up, sin(phi) * flat_), got = vec3(0.0), last = at;
       for (int k = 0; k < 15; k++) {
         vec3 p = at + d * t; if (p.y > 95.0 && up > 0.0) break;
-        float g = land(p.xz), roof = top(p.xz);
-        if (p.y < roof) {
+        vec2 h = house(p.xz); float g = land(p.xz), roof = h.r;
+        if (shut(p.y, h)) {
           if (last.y > roof) got += open * vec3(0.12, 0.11, 0.10) * lit(vec3(last.x, roof + 0.2, last.z), vec3(0.0, 1.0, 0.0));
+          // Up against what hangs overhead.
+          else if (last.y <= h.g) got += open * vec3(0.30, 0.28, 0.25) * lit(vec3(last.x, h.g - 0.3, last.z), vec3(0.0, -1.0, 0.0));
           else {
             vec2 e = vec2(top(p.xz - vec2(3.0, 0.0)) - top(p.xz + vec2(3.0, 0.0)), top(p.xz - vec2(0.0, 3.0)) - top(p.xz + vec2(0.0, 3.0))) * -1.0, away = dot(e, d.xz) > 0.0 ? -e : e; away = length(away) > 0.5 ? normalize(away) : -normalize(d.xz + 1e-4);
             vec4 wall = textureLod(uWalls, mapUv(p.xz + normalize(d.xz + 1e-4) * 1.2), 0.0); vec3 paint = wall.a > 0.1 ? wall.rgb / wall.a : vec3(0.42, 0.36, 0.29);

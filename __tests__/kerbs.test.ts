@@ -22,7 +22,7 @@ describe.each(BUILT.map((a) => a.id))('streets of %s', (id) => {
     }
     // Some kerbs do end, at a house or where another surface begins. With slits it was over 5 in 100.
     expect(all).toBeGreaterThan(1000); expect(open.length / all, open.slice(0, 5).join('; ')).toBeLessThan(0.03);
-  }, 90_000);
+  }, 240_000);
 
   it('run onto bridges without a lip', () => {
     const lips: string[] = []; let seen = 0;

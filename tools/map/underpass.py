@@ -26,6 +26,7 @@ BORES = [
 if not HOME:
     BORES = given("BORES")
 SHELL = 0.35  # thickness of the side walls
+CLEAR = 14.0  # metres beside a bore at which the survey of a road above is trusted again
 REACH = 7.0  # metres in front of a mouth that are cut to the floor
 
 
@@ -89,6 +90,44 @@ class Bore:
         return self.rect(-REACH, self.len + REACH, self.w / 2 + 4)
 
 
+def level_roads(osm, H, width, streets, listed=None):
+    """A coarse survey sinks where a way runs beneath a road: a trench across the lanes, often some metres beside the bore. Above each bore the lanes run on level from one side to the other. Changes `H` in place, only upwards; returns the square metres raised."""
+    by_id, half, raised = {w["id"]: w for w in osm.ways}, H.shape[0] // 2, 0
+    look = lambda p: ndimage.map_coordinates(H, [p[:, 1] + half - 0.5, p[:, 0] + half - 0.5], order=1)
+    for ids, wide in BORES if listed is None else listed:
+        first = ids[0] if isinstance(ids[0], tuple) else (ids[0],)
+        under = LineString(joined([by_id[i] for i in first])["pts"])
+        new = {}
+        for w in osm.ways:
+            t = w["t"]
+            if t.get("highway") not in streets or width(t) <= 4.5 or t.get("tunnel") not in (None, "no") or t.get("bridge") not in (None, "no") or w["id"] in own():
+                continue
+            road = LineString(w["pts"])
+            if not road.crosses(under):
+                continue
+            mid = road.project(road.intersection(under).representative_point())
+            reach = min(wide / 2 + CLEAR, mid, road.length - mid)
+            if reach < wide / 2 + 6:  # the way ends here: nothing to carry the level on from
+                continue
+            s = np.arange(-reach, reach + 0.1, 0.5)
+            p = np.array([road.interpolate(mid + v).coords[0] for v in s])
+            u = np.gradient(p, axis=0)
+            u /= np.maximum(np.hypot(*u.T), 1e-6)[:, None]
+            for o in np.arange(-width(t) / 2 - 0.5, width(t) / 2 + 0.6, 0.5):
+                q = p + np.column_stack([-u[:, 1], u[:, 0]]) * o
+                y = look(q)
+                ends = [float(np.median(y[:5])), float(np.median(y[-5:]))]
+                want = ends[0] + (ends[1] - ends[0]) * (s + reach) / (2 * reach)
+                for (x, z), a, b in zip(q, y, want):
+                    if b - a > 0.3:
+                        k = (int(math.floor(z)) + half, int(math.floor(x)) + half)
+                        new[k] = max(new.get(k, -99), b)
+        for k, v in new.items():
+            if v > H[k]:
+                H[k], raised = v, raised + 1
+    return raised
+
+
 def bores(osm, survey, width=None):
     by_id = {w["id"]: w for w in osm.ways}
     out = []
@@ -102,7 +141,8 @@ def bores(osm, survey, width=None):
 
 
 def _reach(b, osm, width):
-    """A path that crosses right above a mouth needs the whole of its width carried: lengthen the bore up to 2 m for it."""
+    """What crosses right above a mouth needs the whole of its width carried: lengthen the bore for it, up to 2 m for a path and 4.5 m for a street.
+    A coarse survey climbs the bank late: the mouth then lies inside the carriageway, and the ground cut away in front of it is a trench in the lanes."""
     line, more = LineString([b.at(-3), b.at(b.len + 3)]), [0.0, 0.0]
     for w in osm.ways:
         t = w["t"]
@@ -111,12 +151,15 @@ def _reach(b, osm, width):
         s = b.local(*np.array(over.intersection(line).representative_point().coords[0]))[0]
         p, q = (np.array(over.interpolate(over.project(over.intersection(line).representative_point()) + k).coords[0]) for k in (-1, 1))
         across = abs(np.dot((q - p) / max(np.linalg.norm(q - p), 1e-6), b.n))
-        if across < 0.5 or not 1 < s < b.len - 1 or width(t) > 4.5:  # streets rest on the bank as the survey has it
+        if across < 0.5 or not 1 < s < b.len - 1:
+            continue
+        if width(t) > 4.5:  # a street rests on the bank as the survey has it, unless the mouth lies inside its own width
+            more = [m if width(t) / 2 / across - v < 0.2 else max(m, min(4.5, width(t) / 2 / across - v + 1.1)) for m, v in zip(more, (s, b.len - s))]
             continue
         half = (width(t) / 2 + (1.6 if width(t) < 3.5 else 3.2)) / across  # and the metre to the next point of the ground; a street is wider as drawn than as mapped
         more = [max(more[0], min(2.0, half - s)), max(more[1], min(2.0, half - (b.len - s)))]
     if max(more) > 0.05:
-        print("underpass made longer for a path above its mouth", b.at(0).round(1).tolist(), "m", [round(float(v), 1) for v in more])
+        print("underpass made longer for what crosses above its mouth", b.at(0).round(1).tolist(), "m", [round(float(v), 1) for v in more])
         b.a, b.len = b.a - b.d * more[0], b.len + sum(more)
 
 

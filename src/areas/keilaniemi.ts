@@ -1,5 +1,5 @@
 // Keilaniemi and Karhusaari: the part of Otaniemi's map south of z = 180. `otaniemi.ts` adds what is here to its own. Positions are in metres from the middle of that map.
-import { court, COURT_LINES, flights, FOOTBRIDGE, footbridge, lagoon, MOUTH_LINES, mouths, pins, raft, sail, TERRACE, terrace } from '../world/keilaniemi/places';
+import { court, COURT_LINES, flights, FOOTBRIDGE, footbridge, lagoon, MOUTH_LINES, mouths, cellar, pins, raft, sail, TERRACE, terrace } from '../world/keilaniemi/places';
 import type { Loop } from '../world/sailing';
 import type { Hand, Sight, Start } from './area';
 
@@ -30,7 +30,7 @@ const LOOPS: Loop[] = [
 /** Without `usualScenes` and `usualCovers`, which are given once for the whole map. */
 export const HAND: Hand = {
   build: [
-    { at: FOOTBRIDGE.a, make: footbridge }, { at: [148, 754], make: pins }, { at: [161, 748], make: court }, { at: [-157, 1274], make: (m, t) => sail(m, t, -157, 1274, 0.5) }, { at: [350, 1380], make: lagoon }, { at: [565, 320], make: raft }, { at: [20, 700], make: mouths }, { at: [104, 556], make: terrace }, { at: [130, 740], make: flights },
+    { at: FOOTBRIDGE.a, make: footbridge }, { at: [148, 754], make: pins }, { at: [170, 699], make: cellar }, { at: [161, 748], make: court }, { at: [-157, 1274], make: (m, t) => sail(m, t, -157, 1274, 0.5) }, { at: [350, 1380], make: lagoon }, { at: [565, 320], make: raft }, { at: [20, 700], make: mouths }, { at: [104, 556], make: terrace }, { at: [130, 740], make: flights },
   ],
   lines: [...COURT_LINES, ...MOUTH_LINES, TERRACE],
   loops: LOOPS, swans: [[215, 1345, 2]],

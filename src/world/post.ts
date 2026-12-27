@@ -2,9 +2,11 @@
 // with reflections, haze, bloom, and film-like tone and colour.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { CLOUD_SHADE, type RingShadow } from './sunShadow';
+import { type RingShadow } from './sunShadow';
 import { SKY_LOOKUP, type Sky } from './sky';
 import { over, THIN } from './thin';
+import { Air, AIR_LOOKUP } from './air';
+import { inMirror, STILL, type WaterMirror } from './waterMirror';
 import { LAID, SWELL, WIND, type Waves } from './waves';
 
 // Solid surfaces leave the share of their light that is not direct sun in the
@@ -18,6 +20,10 @@ THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace('g
     diffuseColor.a = 1.0 - clamp( dot( reflectedLight.directDiffuse + reflectedLight.directSpecular - notSun, vec3( 1.0 ) ) / max( dot( outgoingLight, vec3( 1.0 ) ), 1e-4 ), 0.0, 1.0 );
   #endif
   gl_FragColor =`);
+
+// The rider's lamp is met by eyes that narrow: what faces it from close by (a birch, a road sign) grows brighter ever more slowly instead of burning out; the road, lit at a slant, hardly changes.
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace('getSpotLightInfo( spotLight, geometryPosition, directLight );', `$&
+		directLight.color /= 1.0 + max( 0.0, dot( geometryNormal, directLight.direction ) ) * directLight.color.r / 3.0;`);
 
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const DEPTH = `
@@ -87,27 +93,6 @@ const OCCLUSION = `${DEPTH}
       open = mix(clamp(vis / 3.0, 0.0, 1.0), 1.0, smoothstep(260.0, 420.0, z));
     }
     gl_FragColor = vec4(open, 0.0, z, sunny);
-  }`;
-
-/** Half size. Light on its way through the air: the sun where nothing shades it, and street lamps by night. */
-const AIR = `${DEPTH} ${CLOUD_SHADE}
-  uniform highp sampler2DShadow uShadow; uniform mat4 uRing[3]; uniform vec4 uRingAt[3]; uniform sampler2D uLampMap; uniform float uLampOn, uHalf, uSunOn; uniform mat3 uToWorld; uniform vec3 uEye, uSun, uSunColour;
-  float sunAt(vec3 p, float deep) {
-    for (int i = 0; i < 3; i++) if (deep < uRingAt[i].y) { vec4 c = uRing[i] * vec4(p, 1.0); return texture(uShadow, c.xyz / c.w); }
-    return 1.0;
-  }
-  void main() {
-    float z = depthAt(vUv); vec3 view = viewAt(vUv, 1.0), ray = uToWorld * view, sum = vec3(0.0); if (ray.y < -1e-4 && uEye.y > 0.0) z = min(z, -uEye.y / ray.y); // the sea is not in the depth yet
-    float far = min(z, 170.0), jitter = ign(gl_FragCoord.xy + 29.0), was = 0.0, len = length(ray), toSun = dot(ray / len, uSun);
-    // Fine drops and dust send most light onwards, some to all sides.
-    float phase = 0.46 / pow(1.42 - toSun, 1.3) * 0.36 + 0.06; // more than this towards a low sun, and the whole street lies in milk
-    for (int i = 0; i < 14; i++) {
-      float a = (float(i) + jitter) / 14.0, t = far * a * a, next = far * pow((float(i) + 1.0) / 14.0, 2.0), wide = (next - was) * len; was = next;
-      vec3 p = uEye + ray * t; float thin = exp(-max(p.y, 0.0) / 45.0 - t / 55.0) * wide;
-      if (uSunOn > 0.0) sum += uSunColour * phase * uSunOn * 0.0025 * thin * sunAt(p, t) * cloudShade(p.xz);
-      if (uLampOn > 0.001) { vec4 m = textureLod(uLampMap, p.xz / (2.0 * uHalf) + 0.5, 0.0); float up = m.a * 64.0 - p.y; sum += vec3(1.0, 0.66, 0.36) * m.b * m.b * smoothstep(-0.6, 0.4, up) * uLampOn * 0.0004 * wide * (1.0 + 7.0 * m.b * m.b * exp(-max(up, 0.0) * 0.8)); } // the bright part hangs round each lamp, not as a sheet between them
-    }
-    gl_FragColor = vec4(sum, z);
   }`;
 
 /** Half size. Light that lit surfaces throw on each other, gathered from what is on screen. */
@@ -234,9 +219,9 @@ const BLUR = `varying vec2 vUv; uniform sampler2D uImage; uniform vec2 uStep;
   }`;
 
 const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
-  uniform sampler2D uColour, uOpen, uBounce, uAir, uNoise, uShore;
+  uniform sampler2D uColour, uOpen, uBounce, uNoise, uShore; ${AIR_LOOKUP}
   uniform mat4 uProjection; uniform mat3 uToWorld; uniform vec3 uEye, uSun, uSunColour;
-  uniform float uTime, uHaze, uMist, uReflect, uHalf, uSeaFine; uniform vec2 uTexel;
+  uniform float uCalm, uTime, uHaze, uMist, uReflect, uHalf, uSeaFine; uniform vec2 uTexel;
   uniform sampler2D uLong, uMiddle, uShort; uniform vec4 uBoatAt[${WAKES}], uBoatIs[${WAKES}], uBoatLamp[${WAKES}]; uniform float uBoatLean[${WAKES}]; uniform int uBoats; uniform vec4 uFowl[14]; uniform vec2 uFowlIs[14]; uniform int uFowls;
   const vec2 WIND = vec2(${WIND.join(', ')});
   ${SWELL}
@@ -305,6 +290,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
   }
 
   /** Follow a reflected ray across the picture, at most so many metres. Returns uv and how much to trust it. */
+  ${STILL}
   vec3 trace(vec3 p, vec3 d, float most) {
     float t = 0.4 + 0.02 * -p.z, last = 0.0, jit = 0.75 + 0.5 * ign(gl_FragCoord.xy);
     for (int i = 0; i < 26; i++) {
@@ -377,6 +363,7 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       float gust = smoothstep(0.34, 0.66, 0.65 * texture(uNoise, (p - WIND * uTime * 4.0) * 0.00147).r + 0.35 * texture(uNoise, (p.yx - WIND.yx * uTime * 3.0) * 0.0051).r);
       float streak = smoothstep(0.30, 0.52, textureLod(uNoise, vec2(dot(p, WIND) * 0.0009, dot(p, vec2(-WIND.y, WIND.x)) * 0.0063) + 0.3 * textureLod(uNoise, p * 0.0011, 2.0).rg, 1.0).r);
       float open = smoothstep(20.0, 1500.0, shore.y), wind = mix(0.6, 1.0, open) * (0.50 + 0.70 * gust) * mix(mix(0.45, 0.8, open), 1.0, streak);
+      wind *= 1.0 - 0.80 * uCalm * (1.0 - smoothstep(250.0, 2200.0, shore.y)); // towards evening and until the morning the wind dies down where land is near
       tall = swell(shore.x, shore.y); vec4 wake = uBoats > 0 ? wakes(p) : vec4(0.0);
       float mid = (0.16 + 0.84 * smoothstep(60.0, 1300.0, shore.y)) * smoothstep(-1.0, 9.0, shore.x) * mix(1.0, wind, 0.6) * (1.0 - 0.6 * wake.w), small = (0.30 + 0.70 * smoothstep(0.0, 400.0, shore.y)) * smoothstep(-2.0, 3.0, shore.x) * wind * (1.0 - wake.w);
       vec4 a = laid(uLong, p, px, py, LAID1), a2 = laid(uLong, p, px, py, LAID2), b = laid(uMiddle, p, px, py, MID1), c1 = laid(uShort, p, px, py, SHORT1);
@@ -402,11 +389,14 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       if (uReflect > 0.0) {
         vec3 at = viewAt(vUv, hit / len), flatN = normalize(vec3(-s.x * 0.55, 1.0, -s.y * 0.55) + vec3(us.x, 0.0, us.y) * sigma * 0.30);
         vec3 q = reflect(-v, flatN); q.y = abs(q.y);
-        vec3 found = trace(at, normalize(q * uToWorld), 160.0 / max(q.y, 0.001)); // nothing stands higher
+        // Shores, houses and trees from the view drawn below the surface; what is near, and moves, from the picture itself.
+        bool still = uStillAt.w > 0.0 && abs(uStillAt.x - 0.02) < 0.05;
+        if (still) { vec4 m = stillAt(w, hit, r, sigma); mirror = mirror * (1.0 - m.a) + m.rgb; hidden = m.a; }
+        vec3 found = trace(at, normalize(q * uToWorld), min(160.0 / max(q.y, 0.001), still ? 75.0 : 1e9)); // nothing stands higher
         if (found.z > 0.0) {
           // Smeared upright by the waves too small to see.
           float o = min(sigma * 0.10, 0.018); vec3 m = vec3(0.0); for (int i = 0; i < 4; i++) m += min(textureLod(uColour, found.xy + vec2(0.0, (float(i) - 1.5) * o), 0.0).rgb, vec3(4.0));
-          hidden = found.z * (1.0 - 0.35 * smoothstep(0.05, 0.16, sigma)); mirror = mix(mirror, m * 0.25, hidden);
+          float much = found.z * (1.0 - 0.35 * smoothstep(0.05, 0.16, sigma)); mirror = mix(mirror, m * 0.25, much); hidden = max(hidden, much);
         }
       }
       // Baltic water: greenish brown, clear for a metre or two; the bed is out of sight long before it ends.
@@ -462,20 +452,22 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
     if (!sky) {
       float top = uEye.y + ray.y * dist, k = abs(top - uEye.y) < 0.5 ? exp(-uEye.y / 160.0) : (exp(-uEye.y / 160.0) - exp(-top / 160.0)) * 160.0 / (top - uEye.y);
       float haze = 1.0 - exp(-pow(uHaze * dist * k, 1.15));
-      vec3 far = skyAt(normalize(vec3(ray.x, max(ray.y, 0.0) + 0.045, ray.z)), 6.0);
+      vec3 far = notGreen(skyAt(normalize(vec3(ray.x, max(ray.y, 0.0) + 0.045, ray.z)), 6.0));
+      // Towards a low sun the haze is lit from behind.
+      float to = max(dot(ray, uSun), 0.0); far += uSunColour * (0.030 * pow(to, 10.0) + 0.045 * pow(to, 60.0)) * smoothstep(0.0, 0.08, uSun.y) * smoothstep(0.75, 0.30, uSun.y); far = notGreen(far);
+      // Far off no colour is strong: light from all round mixes with it on its way. The stronger it is, the more it loses.
+      float most = max(c.r, max(c.g, c.b)), strong = (most - min(c.r, min(c.g, c.b))) / max(most, 1e-4);
+      c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), (1.0 - exp(-dist * k / 1300.0)) * mix(0.18, 0.88, smoothstep(0.25, 0.70, strong)));
       c = mix(c, far, haze);
-      // Mist lies on the water and in hollows at dawn, in patches that drift.
-      if (uMist > 0.0) {
-        const float H = 4.5; float a = max(uEye.y, 0.0), b = max(top, 0.0), between = abs(b - a) < 0.05 ? exp(-a / H) : (exp(-a / H) - exp(-b / H)) * H / (b - a);
-        vec3 end = uEye + ray * dist * 0.75; float patches = 0.35 + 1.3 * smoothstep(0.30, 0.70, texture2D(uNoise, end.xz * 0.0021 + uTime * 0.0006).r);
-        c = mix(c, far * 0.92, 0.86 * (1.0 - exp(-uMist * patches * 0.0075 * between * dist * length(ray))));
+      // Mist beyond the reach of the block of air (air.ts), or all of it where there is none: it lies low, in patches that drift.
+      float from = uAirOn > 0.0 ? min(REACH * len, dist) : 0.0;
+      if (uMist > 0.0 && dist > from) {
+        const float LOW = 4.5; float a = max(uEye.y + ray.y * from, 0.0), b = max(top, 0.0), between = abs(b - a) < 0.05 ? exp(-a / LOW) : (exp(-a / LOW) - exp(-b / LOW)) * LOW / (b - a);
+        vec3 end = uEye + ray * mix(from, dist, 0.75); float patches = 0.35 + 1.3 * smoothstep(0.30, 0.70, texture2D(uNoise, end.xz * 0.0021 + uTime * 0.0006).r);
+        c = mix(c, far * 0.92, 0.86 * (1.0 - exp(-uMist * patches * 0.0075 * between * (dist - from))));
       }
     }
-    // Taken from the points of the small picture that lie at this depth, or thin things in front of the sky would get a pale rim.
-    if (ray.y < -1e-4 && uEye.y > 0.0) z = min(z, -uEye.y / (ray.y * len));
-    vec2 cell = 2.0 * uTexel, f = vUv / cell - 0.5, base = floor(f); f -= base; vec4 air = vec4(0.0);
-    for (int i = 0; i < 4; i++) { vec2 o = vec2(i & 1, i >> 1); vec4 s = textureLod(uAir, (base + o + 0.5) * cell, 0.0); vec2 k = mix(1.0 - f, f, o); air += vec4(s.rgb * min(1.0, min(z, 170.0) / min(s.a, 170.0)), 1.0) * (k.x * k.y + 0.02) / (0.02 + abs(s.a - z) / z); }
-    c += air.rgb / air.a;
+    if (uAirOn > 0.0) { vec4 air = airTo(vUv, sky ? REACH : dist / len); c = c * air.a + air.rgb; }
     gl_FragColor = vec4(min(c, vec3(80.0)), sky ? 30000.0 : min(dist, 30000.0));
   }`;
 
@@ -542,7 +534,7 @@ const FINISH = `varying vec2 vUv; uniform sampler2D uImage, uBloom, uWide, uMete
     float l = dot(t, vec3(0.2126, 0.7152, 0.0722)); t = max(mix(vec3(l), t, mix(1.0, 0.84, smoothstep(2.2, 3.0, uExposure))), 0.0);
     vec3 g = pow(t, vec3(0.4545));
     // Cool shadows, warm highlights.
-    return g * mix(vec3(0.985, 0.998, 1.018), vec3(1.004, 1.0, 0.990), smoothstep(0.1, 0.8, dot(g, vec3(0.333))));
+    return g * mix(vec3(0.974, 0.997, 1.028), vec3(1.008, 1.0, 0.984), smoothstep(0.1, 0.8, dot(g, vec3(0.333))));
   }
   void main() {
     vec3 c = texture2D(uImage, vUv).rgb;
@@ -570,7 +562,7 @@ const target = (options: THREE.RenderTargetOptions = {}) => new THREE.WebGLRende
 
 /** A boat's wake: place and direction; speed in m/s, half its length and half its width, where the path behind it lies (metres to the right: lean × distance + bend × distance²), and the colour and height of the lamp seen from here. */
 export interface Wake { x: number; z: number; dx: number; dz: number; speed: number; long: number; wide: number; bend: number; lean: number; light: [number, number, number]; high: number }
-export interface PostQuality { samples: number; occlusion: boolean; reflections: boolean; bounce: boolean; steady: boolean }
+export interface PostQuality { samples: number; occlusion: boolean; reflections: boolean; bounce: boolean; steady: boolean; /** water shows a view of its own of what stands round it */ mirror: boolean }
 
 /** Something large that moves in one piece: its middle, the height it stands at, where it looks, and half its length and width. */
 export interface Roller { x: number; y: number; z: number; heading: number; half: readonly [number, number]; tall: number }
@@ -578,7 +570,7 @@ export interface Roller { x: number; y: number; z: number; heading: number; half
 export class Post {
   private scene = target({ depthBuffer: true, samples: 4 });
   private open = [target({ type: THREE.HalfFloatType }), target({ type: THREE.HalfFloatType })];
-  private bounced = [target(), target()]; private aired = [target(), target()];
+  private bounced = [target(), target()]; readonly air: Air;
   /** Street lamps from above, and how brightly they burn; set by the game. */
   lamps: { map: THREE.Texture | null; power: number } = { map: null, power: 0 };
   private lit = target();
@@ -591,7 +583,6 @@ export class Post {
   private lens = { uFrame: { value: 0 }, uDepth: { value: null as THREE.Texture | null }, uClip: { value: new THREE.Vector3() }, uTan: { value: new THREE.Vector2() } };
   private occlusion = pass(OCCLUSION, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uDirect: { value: 1 }, uSunView: { value: new THREE.Vector3() }, uLens: { value: new THREE.Matrix4() } });
   private bounce = pass(BOUNCE, { ...this.lens, uTexel: { value: new THREE.Vector2() }, uColour: { value: null } });
-  private air = pass(AIR, { ...this.lens, uShadow: { value: null }, uRing: { value: [] }, uRingAt: { value: [] }, uLampMap: { value: null }, uLampOn: { value: 0 }, uHalf: { value: 1 }, uSunOn: { value: 0 }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3() }, uSunColour: { value: new THREE.Color() } });
   private spread = pass(SPREAD, { uImage: { value: null }, uStep: { value: new THREE.Vector2() } });
   private steady = pass(STEADY, { uOut: { value: new THREE.Vector2() }, uJitter: { value: new THREE.Vector2() }, uExposure: { value: 1 }, uNow: { value: null }, uBefore: { value: null }, uPast: { value: null }, uTexel: { value: new THREE.Vector2() }, uTan: this.lens.uTan, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uWasInBike: { value: new THREE.Matrix4() }, uEyeWas: { value: new THREE.Vector3() }, uInBike: { value: new THREE.Matrix4() }, uBikeStep: { value: new THREE.Matrix4() }, uKeep: { value: 0 }, uBusy: { value: 1 }, uRollers: { value: 0 }, uRollAt: { value: Array.from({ length: ROLLERS }, () => new THREE.Vector4()) }, uRollBox: { value: Array.from({ length: ROLLERS }, () => new THREE.Vector4()) }, uRollWas: { value: Array.from({ length: ROLLERS }, () => new THREE.Vector4()) }, uRollUp: { value: new Array<number>(ROLLERS).fill(0) } });
   private bikeWas = new THREE.Matrix4();
@@ -611,13 +602,15 @@ export class Post {
   paddlers: readonly (readonly number[])[] = [];
   /** What drives about: with it the blending of frames can follow cars and trams. Set by the game. */
   rollers: readonly Roller[] = [];
+  /** Draws what the water mirrors, and tells the height of the water in view, if there is any; set by the game. */
+  water: { mirror: WaterMirror; level: () => number | null } | null = null;
   /** 0 shows the picture, 1 is black. */
   dark = 0;
   private meter = pass(METER, { uImage: { value: null }, uBefore: { value: null }, uExposure: { value: 1 }, uShare: { value: 1 } });
   private metered = [target(), target()]; private clock = 0;
   /** What shiny materials need to find their mirror image in the frame before; set by the game. */
   mirror: { uLast: THREE.IUniform; uLastView: THREE.IUniform; uLastEye: THREE.IUniform; uLastOn: THREE.IUniform } | null = null;
-  private quality: PostQuality = { samples: 4, occlusion: true, reflections: true, bounce: true, steady: true };
+  private quality: PostQuality = { samples: 4, occlusion: true, reflections: true, bounce: true, steady: true, mirror: true };
   private size = new THREE.Vector2(); private out = new THREE.Vector2();
 
   constructor(private renderer: THREE.WebGLRenderer, private sky: Sky, noise: THREE.Texture, private waves: Waves, half: number) {
@@ -625,12 +618,13 @@ export class Post {
     this.up.m.blending = THREE.CustomBlending;
     this.up.m.blendSrc = THREE.OneFactor; this.up.m.blendDst = THREE.OneFactor;
     this.compose = pass(COMPOSE, {
-      ...this.lens, ...sky.aurora.uniforms, uSky: { value: sky.panorama.texture }, uColour: { value: null }, uOpen: { value: null }, uBounce: { value: null }, uAir: { value: null }, uNoise: { value: noise }, uShore: { value: waves.map }, uLong: { value: waves.squares[0].texture }, uMiddle: { value: waves.squares[1].texture }, uShort: { value: waves.squares[2].texture }, uSeaFine: { value: 1 },
+      ...this.lens, ...inMirror, ...sky.aurora.uniforms, uSky: { value: sky.panorama.texture }, uColour: { value: null }, uOpen: { value: null }, uBounce: { value: null }, uAir: { value: null }, uAirOn: { value: 0 }, uNoise: { value: noise }, uShore: { value: waves.map }, uLong: { value: waves.squares[0].texture }, uMiddle: { value: waves.squares[1].texture }, uShort: { value: waves.squares[2].texture }, uSeaFine: { value: 1 },
       uFowls: { value: 0 }, uFowl: { value: Array.from({ length: 14 }, () => new THREE.Vector4()) }, uFowlIs: { value: Array.from({ length: 14 }, () => new THREE.Vector2()) },
       uBoats: { value: 0 }, uBoatAt: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatIs: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLamp: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uBoatLean: { value: new Array<number>(WAKES).fill(0) }, uHalf: { value: half },
       uProjection: { value: new THREE.Matrix4() }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() },
-      uSun: { value: sky.dir }, uSunColour: { value: new THREE.Color() }, uTime: { value: 0 }, uHaze: { value: 0 }, uMist: { value: 0 }, uReflect: { value: 1 }, uTexel: { value: new THREE.Vector2() },
+      uSun: { value: sky.dir }, uSunColour: { value: new THREE.Color() }, uTime: { value: 0 }, uHaze: { value: 0 }, uCalm: { value: 0 }, uMist: { value: 0 }, uReflect: { value: 1 }, uTexel: { value: new THREE.Vector2() },
     });
+    this.air = new Air(sky, noise);
     this.attachDepth();
   }
 
@@ -662,7 +656,7 @@ export class Post {
     this.size.set(w, h);
     this.scene.setSize(w, h); this.lit.setSize(w, h); this.litWas.setSize(w, h);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
-    [...this.open, ...this.bounced, ...this.aired].forEach((t) => t.setSize(hw, hh));
+    [...this.open, ...this.bounced].forEach((t) => t.setSize(hw, hh));
   }
 
   /** Find each car and tram part in the frame before: the one nearest to where it is now, of the same size. */
@@ -721,6 +715,10 @@ export class Post {
     r.render(scene, camera);
     const shaken = camera.projectionMatrix.clone();
     camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
+    if (this.water && q.mirror) {
+      const last = this.mirror?.uLastOn.value; if (this.mirror) this.mirror.uLastOn.value = 0;
+      this.water.mirror.render(r, scene, camera, this.water.level(), look.haze, time, size); if (this.mirror) this.mirror.uLastOn.value = last;
+    } else inMirror.uStillAt.value.w = 0;
     // Each pass covers its whole target, so clearing between them would be wasted work.
     const auto = r.autoClear;
     r.autoClear = false;
@@ -748,28 +746,21 @@ export class Post {
       this.spread.u.uImage.value = b.texture; this.spread.u.uStep.value.set(0, 1 / a.height); this.run(this.spread, a);
     }
 
-    const airy = q.occlusion && (look.shafts > 0 || this.lamps.power > 0.001);
-    if (airy) {
-      const u = this.air.u, [a, b] = this.aired, shadow = sky.sun.shadow as RingShadow, on = shadow.map?.depthTexture;
-      u.uShadow.value = on; u.uRing.value = shadow.rings.matrices; u.uRingAt.value = shadow.rings.ends; u.uLampMap.value = this.lamps.map; u.uLampOn.value = this.lamps.power; u.uHalf.value = this.compose.u.uHalf.value; u.uSunOn.value = on ? look.shafts : 0;
-      u.uToWorld.value.setFromMatrix4(camera.matrixWorld); u.uEye.value.copy(camera.position); u.uSun.value.copy(sky.dir); u.uSunColour.value.copy(sky.sun.color).multiplyScalar(look.power);
-      this.run(this.air, a);
-      this.spread.u.uImage.value = a.texture; this.spread.u.uStep.value.set(1 / a.width, 0); this.run(this.spread, b);
-      this.spread.u.uImage.value = b.texture; this.spread.u.uStep.value.set(0, 1 / a.height); this.run(this.spread, a);
-    }
+    const sunColour = this.compose.u.uSunColour.value.copy(sky.sun.color).multiplyScalar(look.power);
+    const air = q.occlusion ? this.air.update(r, { camera, tan: this.lens.uTan.value, time, cut, sunColour, lamps: this.lamps, half: this.compose.u.uHalf.value }) : null;
 
     const c = this.compose.u; this.waves.update(r, time); c.uSeaFine.value = q.reflections ? 1 : 0;
     c.uFowls.value = Math.min(14, this.paddlers.length); this.paddlers.slice(0, 14).forEach((b, i) => { c.uFowl.value[i].set(b[0], b[1], b[2], b[3]); c.uFowlIs.value[i].set(b[4], b[5]); });
     c.uBoats.value = Math.min(WAKES, this.wakes.length); this.wakes.slice(0, WAKES).forEach((b, i) => { c.uBoatAt.value[i].set(b.x, b.z, b.dx, b.dz); c.uBoatIs.value[i].set(b.speed, b.long, b.wide, b.bend); c.uBoatLamp.value[i].set(...b.light, b.high); c.uBoatLean.value[i] = b.lean; });
-    c.uAir.value = airy ? this.aired[0].texture : this.black; c.uTexel.value.set(1 / size.x, 1 / size.y);
+    c.uAir.value = air ?? this.black; c.uAirOn.value = air ? 1 : 0; c.uTexel.value.set(1 / size.x, 1 / size.y);
     c.uColour.value = this.scene.texture;
     c.uOpen.value = q.occlusion ? this.open[0].texture : this.white;
     c.uBounce.value = q.bounce ? this.bounced[0].texture : this.black;
     c.uProjection.value.copy(camera.projectionMatrix);
     c.uToWorld.value.setFromMatrix4(camera.matrixWorld);
     c.uEye.value.copy(camera.position);
-    c.uSunColour.value.copy(sky.sun.color).multiplyScalar(look.power);
-    c.uTime.value = time; c.uHaze.value = look.haze; c.uMist.value = sky.weather.mist; c.uReflect.value = q.reflections ? 1 : 0;
+    // The lower the sun, the longer the exposure: a low one means calm water.
+    c.uTime.value = time; c.uHaze.value = look.haze; c.uCalm.value = THREE.MathUtils.smoothstep(look.exposure, 0.95, 1.3); c.uMist.value = sky.weather.mist; c.uReflect.value = q.reflections ? 1 : 0;
     [this.lit, this.litWas] = [this.litWas, this.lit]; this.run(this.compose, this.lit);
     camera.projectionMatrix.copy(shaken); camera.projectionMatrixInverse.copy(shaken).invert(); this.veils(scene, camera); camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
 
@@ -824,5 +815,5 @@ export class Post {
     r.autoClear = auto;
   }
 
-  dispose() { this.waves.dispose(); [this.scene, this.lit, this.litWas, this.soft, ...this.past, ...this.bounced, ...this.aired, ...this.open, ...this.bloom, ...this.metered].forEach((t) => t.dispose()); }
+  dispose() { this.waves.dispose(); this.water?.mirror.dispose(); this.air.dispose(); [this.scene, this.lit, this.litWas, this.soft, ...this.past, ...this.bounced, ...this.open, ...this.bloom, ...this.metered].forEach((t) => t.dispose()); }
 }

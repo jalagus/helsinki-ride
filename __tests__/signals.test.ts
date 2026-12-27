@@ -38,6 +38,8 @@ describe.each(BUILT.filter((a) => mapOf(a.id).world.signals?.length).map((a) => 
       const kind = g.kind === 'road' ? 'car' : g.kind === 'walk' ? 'foot' : 'tram', path = (from: number) => (d: number) => ({ x: g.x + g.dx * (d - from), z: g.z + g.dz * (d - from), dx: g.dx, dz: g.dz });
       for (let k = 0; k < 900 && s.show(i, g.turn) !== 'red'; k++) s.update(0.1);
       const d = s.hold(kind, path(9), 12, 3); expect(d, at(g.x, g.z)).toBeLessThan(9.01); if (d === 9) expect(s.hold(kind, path(-0.5), 1, 3)).toBe(Infinity);
+      // Whoever is still rolling up to the line has not forgotten it.
+      if (d === 9 && kind !== 'tram') expect(s.hold(kind === 'car' ? 'bike' : 'foot', path(kind === 'car' ? 0.4 : 0.08), 6, 1), at(g.x, g.z)).toBeLessThan(0.5);
       let green = false; for (let k = 0; k < 900 && !green; k++) { s.hold(kind, path(9), 12, 3); s.update(0.1); green = s.show(i, g.turn) === 'green'; } expect(green, at(g.x, g.z)).toBe(true);
     } });
   });

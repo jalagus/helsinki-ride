@@ -38,8 +38,8 @@ const KEYS: [number, Look][] = [
   [1.5, { sun: [1, 0.44, 0.19], power: 3.2, ambient: 2.5, exposure: 1.75, haze: 0.00032, windows: 0.9, shafts: 0.5, lamps: 0.15, stars: 0, sky: 1 }],
   [4, { sun: [1, 0.56, 0.30], power: 6, ambient: 2.5, exposure: 1.45, haze: 0.00034, windows: 0.6, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
   [8, { sun: [1, 0.65, 0.41], power: 8, ambient: 2.8, exposure: 1.3, haze: 0.00036, windows: 0.4, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
-  [20, { sun: [1, 0.84, 0.67], power: 10.5, ambient: 3.3, exposure: 1.05, haze: 0.00030, windows: 0.15, shafts: 0.5, lamps: 0, stars: 0, sky: 1 }],
-  [40, { sun: [1, 0.89, 0.74], power: 11, ambient: 3.4, exposure: 0.73, haze: 0.00013, windows: 0, shafts: 0.15, lamps: 0, stars: 0, sky: 1 }],
+  [20, { sun: [1, 0.84, 0.67], power: 10.5, ambient: 4.2, exposure: 1.05, haze: 0.00030, windows: 0.15, shafts: 0.5, lamps: 0, stars: 0, sky: 1 }],
+  [40, { sun: [1, 0.89, 0.74], power: 11, ambient: 5.1, exposure: 0.73, haze: 0.00013, windows: 0, shafts: 0.15, lamps: 0, stars: 0, sky: 1 }],
 ];
 
 export function lookAt(height: number): Look {

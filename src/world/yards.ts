@@ -4,6 +4,7 @@
 import type * as THREE from 'three';
 import type { World } from './data';
 import { goal, MACHINES, rig, type Thing, volleyball } from './kasinonranta';
+import { pitchesOf } from './pitches';
 import { KINDS as PLAY } from './playground';
 import { CHROME, disc, join, painted, plastic, rod, RUBBER, soft, type Stuff, wood, ZINC } from './propKit';
 import { inRing, type Terrain } from './terrain';
@@ -40,6 +41,7 @@ export function furnish(world: World, t: Terrain, before: number[][]): Thing[] {
   const spots: Record<string, number[][]> = {}, painted_: number[][] = [], taken: number[][] = [];
   const put = (k: string, x: number, z: number, a: number) => { (spots[k] ??= []).push([x, z, a]); taken.push([x, z, Math.hypot(KINDS[k].l, KINDS[k].w)]); };
   const turn = (x: number, z: number, a: number, u: number, v: number): [number, number] => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u + s * v, z - s * u + c * v]; };
+  for (const [k, x, z, a] of pitchesOf(world).things ?? []) put(k, x, z, a);
   for (const y of world.yards ?? []) {
     const trees = world.trees.filter((q) => Math.hypot(q[0] - y.x, q[1] - y.z) < y.l), free = (x: number, z: number) => { const s = t.surface(x, z); return s < 128 && s !== ROAD && s !== ROCK && !trees.some((q) => Math.hypot(q[0] - x, q[1] - z) < 0.8); };
     /** Whether a thing fits: free ground under all of it, near enough level, and nothing else there. */

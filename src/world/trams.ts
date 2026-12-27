@@ -147,7 +147,8 @@ export class Trams {
       const p: Pose = { x: 0, y: 0, z: 0, dx: 0, dz: 0 }; let top = TOP_SPEED; const stop = (room: number, brake = SOFT) => { top = Math.min(top, Math.sqrt(2 * brake * Math.max(0, room))); };
       // As fast as each bend in sight allows, for the whole length of the tram.
       let bent = 0; for (let d = -TRAM; d < 45; d += 5) { const a = t.track.pose(t.s + d), ax = a.dx, az = a.dz; t.track.pose(t.s + d + 5, p); const k = Math.abs(Math.atan2(ax * p.dz - az * p.dx, ax * p.dx + az * p.dz)) / 5; if (d < 25) bent = Math.max(bent, k); if (k > 0.004) top = Math.min(top, Math.sqrt(0.75 / k + 2 * SOFT * Math.max(0, d))); }
-      const room = 0.1 + Math.min(0.3, bent * 6); t.parts[0].room = room;
+      const room = 0.1 + Math.min(0.7, bent * 12); // the middle of a tram cuts the corner
+      t.parts[0].room = room;
       if (t.wait > 0) { t.wait -= dt; top = 0; if (t.wait <= 0) t.next++; }
       else if (t.next < t.track.stops.length) { const left = Math.min(t.track.length - 1, t.track.stops[t.next][0] + TRAM * 0.45) - t.s; if (left < 0.4) { t.wait = DWELL; top = 0; } else stop(left - 0.2); }
       const red = t.wait > 0 ? Infinity : this.signals?.hold('tram', (d) => t.track.pose(Math.min(t.track.length, t.s + d), { x: 0, y: 0, z: 0, dx: 0, dz: 0 }), 90, t.v) ?? Infinity; if (red < 90) stop(red - 0.4);

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { areaBy, type AreaId } from '../src/areas';
+import { lanesOf } from '../src/game/lane';
 import { Rider } from '../src/game/rider';
 import { RoadGraph } from '../src/game/roads';
 import { Walker } from '../src/game/walker';
@@ -43,7 +44,7 @@ const out = { x: 0, z: 0 }; let km = 0, steps = 0; const slopes: number[] = [];
 function ride(legs: { edge: number; dir: 1 | -1 }[], s0: number, upto: number) {
   const r = new Rider(t, graph, o), first = legs[0], e0 = graph.edges[first.edge], p = graph.pose(first, s0);
   r.place(p.x, p.z, Math.atan2(p.dx, p.dz), (e) => e === e0);
-  const rt = r.route as any; rt.legs = legs.map((l) => ({ ...l })); rt.index = 0; rt.s = s0; rt.pendingAt = -1; rt.plan();
+  const rt = r.route as any; rt.legs = legs.map((l) => ({ ...l })); rt.index = 0; rt.s = s0; rt.pendingAt = -1; rt.asked = 0; rt.soft = []; rt.gone = 0; rt.checked = -s0; rt.plan();
   // Settle on the line as placed.
   (r as any).offNow = (r as any).usual = (r as any).side(); r.speed = 4.5; const felt: number[] = [];
   let gone = 0, px = r.x, pz = r.z, py = t.ride(r.x, r.z, r.y), slow = 0, lastRaw = NaN, i = 0;
@@ -77,10 +78,11 @@ function ride(legs: { edge: number; dir: 1 | -1 }[], s0: number, upto: number) {
 const prior = (f: { edge: number; dir: 1 | -1 }) => { const n = f.dir === 1 ? graph.edges[f.edge].a : graph.edges[f.edge].b, p = (G.near[n] as { edge: number; dir: 1 | -1 }[]).filter((l) => l.edge !== f.edge).map((l) => ({ edge: l.edge, dir: (l.dir === 1 ? -1 : 1) as 1 | -1 })).sort((a, b) => Math.abs(graph.angle(a, f)) - Math.abs(graph.angle(b, f)))[0]; return p ? [p] : []; };
 const near = G.near as { edge: number; dir: 1 | -1 }[][];
 graph.edges.forEach((e, i) => { if (i % of !== shard) return; for (const dir of [1, -1] as const) {
-  const to = { edge: i, dir }, start = dir === 1 ? e.a : e.b, into = near[start].filter((l) => l.edge !== i).map((l) => ({ edge: l.edge, dir: (l.dir === 1 ? -1 : 1) as 1 | -1 }));
+  const to = { edge: i, dir }; if (graph.against(to)) continue; const start = dir === 1 ? e.a : e.b, into = near[start].filter((l) => l.edge !== i).map((l) => ({ edge: l.edge, dir: (l.dir === 1 ? -1 : 1) as 1 | -1 }));
   const L = graph.length[i]; if (!into.length) { ride([to], 0, L + 2); continue; }
   // Only turns that someone can take, by pedalling or by asking.
-  into.filter((f) => ([null, 'left', 'right'] as const).some((q) => { const { leg } = graph.choose(f, q, undefined, prior(f)); return leg.edge === i && leg.dir === dir; })).forEach((f, k) => { const back = Math.min(14, graph.length[f.edge]); ride([f, to], graph.length[f.edge] - back, back + (k ? Math.min(L, 16) : L) + 2); });
+  into.flatMap((f) => { for (const q of [null, 'left', 'right'] as const) { const { leg, way } = graph.choose(f, q, undefined, prior(f)); if (leg.edge === i && leg.dir === dir) return [{ f, way }]; } return []; })
+    .forEach(({ f, way }, k) => { const back = Math.min(14, graph.length[f.edge]); ride([f, ...way], graph.length[f.edge] - back, back + (k ? Math.min(L, 16) : L) + 2); });
 } });
 // Set down on the map, or brought back to the road: at a bridge on it, not below it.
 graph.edges.forEach((e, i) => { if (i % of !== shard || e.t) return; for (let s = 0.5; s < graph.length[i]; s += 2) {
@@ -99,8 +101,8 @@ let flights = 0; [...t.laid, ...t.flights].forEach((f, i) => { if (i % of !== sh
 } });
 // From the lines alone: turns that swing the wrong way first, and kerbs in the way.
 if (!shard) {
-  const turns = turnings(graph, world), plain = (e: number) => `${graph.edges[e].k}:${graph.edges[e].n ?? ''}`;
-  turns.filter(isHook).forEach((t, i) => best.set(`hook|${i}`, { k: 'hook', x: t.x, z: t.z, v: +(t.wrong - t.given).toFixed(0), e: t.to, dir: 1, n: `${plain(t.from)} into ${plain(t.to)}`, far: 0, times: 1 }));
+  const turns = turnings(graph, world, lanesOf(graph, t)), plain = (e: number) => `${graph.edges[e].k}:${graph.edges[e].n ?? ''}`;
+  turns.filter((q) => isHook(q, id)).forEach((t, i) => best.set(`hook|${i}`, { k: 'hook', x: t.x, z: t.z, v: +Math.max(t.sway, t.about / 2).toFixed(0), e: t.to, dir: 1, n: `${plain(t.from)} into ${plain(t.to)}`, far: 0, times: 1 }));
   strayKerbs(graph, t, turns, (x, z) => !!crossed(id, x, z)).forEach((q, i) => best.set(`kerb|${i}`, { k: `kerb ${q.kind}`, x: q.x, z: q.z, v: q.h, e: q.e, dir: 1, n: plain(q.e), far: 0, times: 1 }));
 }
 slopes.sort((a, b) => a - b);

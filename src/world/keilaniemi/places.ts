@@ -89,17 +89,31 @@ export const COURT_LINES = (() => { const line = new THREE.CatmullRomCurve3(COUR
 
 /** A bowling pin as tall as a person: radii by height, for a pin 38 cm high, with the curve drawn through them so that no facet shows. */
 const PIN: P2[] = new THREE.SplineCurve([[0, 2.6], [1.9, 3.6], [5.7, 4.98], [11.4, 6.06], [14.9, 5.8], [18.6, 4.5], [22, 3.1], [25.4, 2.28], [29.8, 2.35], [34.3, 3.23], [36.6, 2.7], [38.1, 0.1]].map(([h, r]) => new THREE.Vector2(h, r))).getPoints(30).map((p): P2 => [p.x, Math.max(0.05, p.y)]);
-export function pin(m: Mesher, x: number, y: number, z: number, turn: number, lean: number, tall: number, c = C('#191a1b')) {
-  const k = tall / 38.1, N = 22, q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(turn), 0, Math.sin(turn)), lean), at = (i: number, j: number) => { const a = (j / N) * Math.PI * 2, v = new THREE.Vector3(Math.cos(a) * PIN[i][1] * k, PIN[i][0] * k, Math.sin(a) * PIN[i][1] * k).applyQuaternion(q); return [x + v.x, y + v.y, z + v.z]; };
-  for (let i = 0; i + 1 < PIN.length; i++) for (let j = 0; j < N; j++) m.face([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], c, METAL, false);
+export function pin(m: Mesher, x: number, z: number, turn: number, lean: number, tall: number, t: Terrain, c = C('#191a1b')) {
+  const k = tall / 38.1, N = 28, q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(turn), 0, Math.sin(turn)), lean), turned = (j: number, r: number, h: number) => { const a = (j / N) * Math.PI * 2; return new THREE.Vector3(Math.cos(a) * r, h, Math.sin(a) * r).applyQuaternion(q); };
+  const at = PIN.map(([h, r]) => Array.from({ length: N + 1 }, (_, j) => turned(j, r * k, h * k))), slope = PIN.map((_, i) => { const p = PIN[Math.max(0, i - 1)], n = PIN[Math.min(PIN.length - 1, i + 1)]; return Math.atan2(p[1] - n[1], n[0] - p[0]); });
+  // It rests on the boards with whatever part of it is lowest.
+  const y = lean ? Math.max(...at.flat().map((p) => t.ground(x + p.x, z + p.z) - p.y)) : t.ground(x, z);
+  rounded(m, at.map((row) => row.map((p) => [x + p.x, y + p.y, z + p.z])), at.map((row, i) => row.map((_, j) => turned(j, Math.cos(slope[i]), Math.sin(slope[i])).toArray())), c, METAL);
+}
+/** A round body from rings of points, each with its own normal, so that no facet shows. */
+function rounded(m: Mesher, at: number[][][], normal: number[][][], c: THREE.Color, style: number[]) {
+  for (let i = 0; i + 1 < at.length; i++) for (let j = 0; j + 1 < at[i].length; j++) for (const [a, b] of [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]]) m.vertex(at[a][b], normal[a][b], c, [b * 0.12, a * 0.1, 0, 3], style);
 }
 /** Where the pins lie, with the way they fell, and the ball of gilded wood. */
 export const PINS: [number, number, number, number][] = [[145.2, 751.6, 0.4, 1.45], [148.4, 750.8, 2.2, 1.5], [150.6, 753.0, 0, 0], [147.2, 754.6, 4.1, 1.42], [151.2, 756.2, 5.3, 1.48], [149.2, 747.4, 3.2, 1.5]];
 export const BALL: [number, number, number] = [148.9, 757.4, 0.75];
 export function pins(m: Mesher, t: Terrain) {
-  for (const [x, z, a, l] of PINS) pin(m, x, t.ground(x, z) + (l ? 0.27 : 0), z, a, l, 1.75);
-  const [x, z, r] = BALL, y = t.ground(x, z) + r * 0.97, N = 28, at = (i: number, j: number) => { const p = (i / 16) * Math.PI, a = (j / N) * Math.PI * 2; return [x + Math.sin(p) * Math.cos(a) * r, y + Math.cos(p) * r, z + Math.sin(p) * Math.sin(a) * r]; };
-  for (let i = 0; i < 16; i++) for (let j = 0; j < N; j++) m.face(i === 0 ? [at(1, j), at(0, 0), at(1, j + 1)] : i === 15 ? [at(16, 0), at(15, j), at(15, j + 1)] : [at(i + 1, j), at(i, j), at(i, j + 1), at(i + 1, j + 1)], C('#8a6233'), [STYLE.plain, TEXTURE.wood, 0.4], false);
+  for (const [x, z, a, l] of PINS) pin(m, x, z, a, l, 1.75, t);
+  const [x, z, r] = BALL, y = t.ground(x, z) + r * 0.99, out = Array.from({ length: 21 }, (_, i) => Array.from({ length: 33 }, (_, j) => { const p = Math.PI * (1 - i / 20), a = (j / 32) * Math.PI * 2; return [Math.sin(p) * Math.cos(a), Math.cos(p), Math.sin(p) * Math.sin(a)]; }));
+  rounded(m, out.map((row) => row.map(([a, b, c]) => [x + a * r, y + b * r, z + c * r])), out, C('#8a6233'), [STYLE.plain, TEXTURE.wood, 0.4]);
+}
+
+/** The door of the cellar under Keilaterassi, at the foot of its ramp (`_CELLAR` in tools/map/keilaniemi.py): slats of steel in a frame of concrete. */
+export function cellar(m: Mesher) {
+  const s = side([166.9, 699.95], [173.0, 697.5], [172, 706]), y = 4.62, f = near(m), pale = C('#a5a29b'), leaf = C('#6b7072');
+  beam(m, s, 0, s.len, 0, 0.12, y - 0.6, 7.6, pale, CAST); beam(m, s, 0.7, s.len - 0.7, 0.12, 0.15, y - 0.3, y + 2.45, leaf, SHEET);
+  for (let h = y + 0.3; h < y + 2.4; h += 0.35) beam(f, s, 0.7, s.len - 0.7, 0.14, 0.165, h - 0.012, h + 0.012, C('#4b5052'), FLAT); beam(m, s, 0.5, s.len - 0.5, 0.12, 0.3, y + 2.45, y + 2.62, C('#3a3e40'), METAL);
 }
 
 /** "Purje" by the ring road: a slender sail of white panes in two leaves on a mast that shows between them, above them and beneath. */
@@ -171,7 +185,7 @@ export function raft(m: Mesher) {
 
 /** The substation: a drum clad in ribs of steel, one half of its roof level and pale, the other falling to the west and black with solar panels. */
 export function substation(m: Mesher, _: Building, t: Terrain) {
-  const cx = 105.5, cz = 847, R = 12.1, N = 64, low = Math.min(...[0, 1, 2, 3].map((k) => t.ground(cx + R * Math.cos(k * 1.571), cz + R * Math.sin(k * 1.571)))), wall = C('#aeb4b4'), rib = C('#c3c8c8'), hole = C('#4a5153');
+  const cx = 105.5, cz = 847, R = 12.1, N = 64, low = Math.min(...[0, 1, 2, 3].map((k) => t.ground(cx + R * Math.cos(k * 1.571), cz + R * Math.sin(k * 1.571)))), wall = C('#a5abb4'), rib = C('#bac0c8'), hole = C('#4a5153');
   // The roof breaks along a line through the middle; `d` is how far west of it a point is.
   const d = (x: number, z: number) => (x - cx) * -0.928 + (z - cz) * 0.372, top = (x: number, z: number) => 15.97 - Math.max(0, d(x, z)) * 0.41, start = Math.atan2(0.928, 0.372), at = (k: number): P2 => { const a = start + (k / N) * Math.PI * 2; return [cx + R * Math.cos(a), cz + R * Math.sin(a)]; };
   for (let k = 0; k < N; k++) {
@@ -179,7 +193,7 @@ export function substation(m: Mesher, _: Building, t: Terrain) {
     m.quad([[x0, low - 1, z0], [x0, top(x0, z0), z0], [x1, top(x1, z1), z1], [x1, low - 1, z1]], [nx / l, 0, nz / l], wall, [[a, 0, 0, 3], [a, top(x0, z0) - low, 0, 3], [a + w, top(x1, z1) - low, 0, 3], [a + w, 0, 0, 3]], [STYLE.plain, TEXTURE.metal, 0.4]);
     strut(near(m), [x0 + (nx / l) * 0.05, low - 0.5, z0 + (nz / l) * 0.05], [x0 + (nx / l) * 0.05, top(x0, z0), z0 + (nz / l) * 0.05], 0.05, rib);
     // Sheets of steel full of round holes, a storey high each.
-    const f = near(m), high = Math.min(top(x0, z0), top(x1, z1)) - 0.3, on = (q: number, y: number) => [x0 + (x1 - x0) * q + (nx / l) * 0.02, y, z0 + (z1 - z0) * q + (nz / l) * 0.02]; for (let y = low + 0.3, j = 0; y < high; y += 0.27, j++) { if (j % 11 === 10) { f.face([on(0, y - 0.02), on(0, y + 0.02), on(1, y + 0.02), on(1, y - 0.02)], hole, FLAT, false); continue; } for (const q of j % 2 ? [0.17, 0.5, 0.83] : [0.33, 0.67]) f.face([on(q - 0.055, y), on(q, y + 0.066), on(q + 0.055, y), on(q, y - 0.066)], hole, FLAT, false); }
+    const f = near(m), high = Math.min(top(x0, z0), top(x1, z1)) - 0.3, on = (q: number, y: number) => [x0 + (x1 - x0) * q + (nx / l) * 0.02, y, z0 + (z1 - z0) * q + (nz / l) * 0.02]; for (let y = low + 0.3, j = 0; y < high; y += 0.2, j++) { if (j % 15 === 14) { f.face([on(0, y - 0.02), on(0, y + 0.02), on(1, y + 0.02), on(1, y - 0.02)], hole, FLAT, false); continue; } for (const q of j % 2 ? [0.1, 0.3, 0.5, 0.7, 0.9] : [0.2, 0.4, 0.6, 0.8]) f.face([on(q - 0.04, y - 0.02), on(q - 0.04, y + 0.02), on(q - 0.017, y + 0.047), on(q + 0.017, y + 0.047), on(q + 0.04, y + 0.02), on(q + 0.04, y - 0.02), on(q + 0.017, y - 0.047), on(q - 0.017, y - 0.047)], hole, FLAT, false); }
     strut(m, [x0, top(x0, z0) + 0.05, z0], [x1, top(x1, z1) + 0.05, z1], 0.1, C('#a9b0b0'));
     const west = d((x0 + x1) / 2, (z0 + z1) / 2) > 0; m.face([[cx, 15.97, cz], [x0, top(x0, z0), z0], [x1, top(x1, z1), z1]], west ? C('#161e29') : C('#a3acae'), west ? METAL : SHEET);
   }

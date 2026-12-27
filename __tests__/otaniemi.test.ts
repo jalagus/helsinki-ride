@@ -27,7 +27,7 @@ describe.runIf(isBuilt('otaniemi'))('Otaniemi', () => {
   it('draws each without broken triangles, near its own outline', () => {
     for (const n of MODELS) for (const b of named(n)) {
       const m = new Mesher(); m.fine = new Mesher(); expect(landmark(m, b, terrain), n).toBe(true); expect(m.pos.length, n).toBeGreaterThan(300);
-      const far = n === 'Otaniemen kappeli' || n === 'Otakaari 7' ? 24 : 12, xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), [x0, x1, z0, z1] = [Math.min(...xs) - far, Math.max(...xs) + far, Math.min(...zs) - far, Math.max(...zs) + far]; // the chapel comes with its yard, Otakaari 7 with the bridge
+      const far = n === 'Otaniemen kappeli' || n === 'Otakaari 7' ? 24 : 12, all = [...b.p, ...(MEASURED[n] ?? []).flatMap((p) => p.r.flat())], xs = all.map((p) => p[0]), zs = all.map((p) => p[1]), [x0, x1, z0, z1] = [Math.min(...xs) - far, Math.max(...xs) + far, Math.min(...zs) - far, Math.max(...zs) + far]; // the chapel comes with its yard, Otakaari 7 with the bridge
       const roof = Math.max(...(MEASURED[n] ?? []).flatMap((p) => p.r.flat().map((q) => q[2]))) + 2.5;
       let bad = 0, out = 0, over = 0; for (const { pos, nor } of [m, m.fine]) for (let i = 0; i < pos.length; i += 3) { if (!(Math.abs(Math.hypot(nor[i], nor[i + 1], nor[i + 2]) - 1) < 0.01) || !Number.isFinite(pos[i] + pos[i + 1] + pos[i + 2])) bad++; if (pos[i] < x0 || pos[i] > x1 || pos[i + 2] < z0 || pos[i + 2] > z1) out++; if (MEASURED[n] && pos[i + 1] > roof) over++; }
       expect(bad, n).toBe(0); expect(out, `${n} outside its outline`).toBe(0); expect(over, `${n} above its own roof`).toBe(0);

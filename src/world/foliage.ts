@@ -1,18 +1,96 @@
 // Leaves and needles, drawn once at start-up into one texture strip, with a second strip for the way each leaf faces.
 // The two bark columns are only for pictures of distant trees; close trunks use the bark in textures.ts.
 import * as THREE from 'three';
+import { CELL, twigShape, type Twig } from './crowns';
 
 export function rng(seed: number) {
   let s = seed;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 
-export const COLUMNS = 6;
-export const COLUMN = { leaf: 0, birch: 1, spruce: 2, pine: 3, bark: 4, birchBark: 5 };
+export const COLUMNS = 8;
+/** From `single` on three columns with one leaf or shoot of each kind of twig, from `unit` on three with whole twigs: four cells each, see `CELL` in crowns.ts. */
+export const COLUMN = { single: 0, unit: 3, bark: 6, birchBark: 7 };
 export const SIZE = 1024;
 
 /** Columns in the strip of directions, which has no bark. */
-export const LEAFY = 4;
+export const LEAFY = 6;
+
+type Pen = CanvasRenderingContext2D;
+/** The columns `single` and `unit`: one leaf of birch and maple with its true outline, one shoot of pine and spruce, and below them a picture of each whole twig, put together from these like its mesh. */
+function twigs(g: Pen, g2: Pen, c: HTMLCanvasElement, facing: (x: number, y: number) => string, grey: (k: number, warm?: number) => string) {
+  const H = SIZE / 2, corner = (column: number, t: Twig) => [(column + (CELL[t] >> 2)) * SIZE + (CELL[t] % 2) * H, CELL[t] % 4 < 2 ? 0 : H] as const;
+  /** Draw in both pictures, in units of the cell: x from -0.5 to 0.5, y up from 0 to 1. */
+  const both = (t: Twig, draw: (p: Pen, tilt: boolean) => void) => { const [x, y] = corner(COLUMN.single, t); for (const [p, tilt] of [[g, false], [g2, true]] as const) { p.save(); p.beginPath(); p.rect(x, y, H, H); p.clip(); p.translate(x + H / 2, y + H); p.scale(H, -H); p.lineCap = 'round'; draw(p, tilt); p.restore(); } };
+  const outline = (p: Pen, half: number[][], s: number) => { p.beginPath(); half.forEach(([x, y], i) => (i ? p.lineTo(s * x, y) : p.moveTo(0, y))); p.closePath(); };
+  const blade = (t: Twig, half: number[][], ribs: number[][][], thick: number) => both(t, (p, tilt) => {
+    for (const s of [-1, 1]) {
+      p.fillStyle = tilt ? facing(s * 0.30, 0.1) : grey(s > 0 ? 0.80 : 0.74); outline(p, half, s); p.fill(); p.save(); p.clip();
+      // Between the veins the blade bulges a little: light on one side of each, dark on the other.
+      for (const [i, [a, b]] of ribs.entries()) for (const k of tilt ? [-1, 1] : [-1, 1, 0]) { p.strokeStyle = tilt ? facing(s * 0.30, k * 0.36) : k ? grey(k > 0 ? 0.84 : 0.70) : grey(0.93, 0.03); p.lineWidth = k ? thick * 5 : thick * (i ? 0.7 : 1); p.beginPath(); p.moveTo(s * a[0], a[1] + k * thick * 2.6); p.lineTo(s * b[0], b[1] + k * thick * 2.6); p.stroke(); }
+      // The rim curls up a little and catches the light.
+      p.strokeStyle = tilt ? facing(s * 0.75, 0.25) : grey(1.0, 0.03); p.lineWidth = thick * 2.6; outline(p, half, s); p.stroke();
+      p.restore();
+    }
+    if (!tilt) { p.strokeStyle = grey(0.95, 0.04); p.lineWidth = thick * 1.5; p.beginPath(); p.moveTo(0, 0); p.lineTo(0, 0.93); p.stroke(); }
+  });
+  {
+    // Birch: a triangle with a drawn-out tip and doubly toothed sides, inside the kite that carries it.
+    const half: number[][] = [[0, 0.045]], n = 26, kite = (y: number) => (y < 0.36 ? y / 0.36 : (1 - y) / 0.64) * 0.5;
+    for (let i = 0; i <= n; i++) { const y = 0.09 + 0.89 * (i / n), tooth = i % 2 ? 0.80 : 0.94 + (i % 6 === 0 ? 0.04 : 0); half.push([kite(y) * tooth * (y > 0.62 ? 0.80 + 0.2 * (1 - y) / 0.38 : 1), y - (i % 2 ? 0.006 : 0)]); }
+    half.push([0, 0.995]); blade('birch', half, Array.from({ length: 6 }, (_, i) => [[0, 0.13 + i * 0.115], [0.42 - i * 0.045, 0.33 + i * 0.125]]), 0.010);
+  }
+  // Maple: five lobes with a few long teeth, round bays between them.
+  blade('maple', [[0, 0.10], [0.10, 0.045], [0.21, 0.015], [0.22, 0.075], [0.33, 0.09], [0.30, 0.17], [0.215, 0.235], [0.33, 0.30], [0.415, 0.325], [0.495, 0.43], [0.44, 0.455], [0.455, 0.545], [0.385, 0.53], [0.375, 0.625], [0.27, 0.55], [0.165, 0.50], [0.155, 0.56], [0.20, 0.68], [0.265, 0.72], [0.195, 0.765], [0.17, 0.85], [0.095, 0.845], [0, 0.995]],
+    [[[0, 0.10], [0.46, 0.50]], [[0, 0.10], [0.28, 0.07]], [[0.0, 0.42], [0.20, 0.70]], [[0.20, 0.27], [0.42, 0.36]], [[0.24, 0.31], [0.37, 0.60]], [[0, 0.60], [0.15, 0.83]]], 0.009);
+  /** An outline with teeth: `n` of them up each side, `d` deep. */
+  const toothed = (half: number[][], n: number, d: number) => { const p = new THREE.SplineCurve(half.map(([x, y]) => new THREE.Vector2(x, y))), out: number[][] = []; for (let i = 0; i <= n * 2; i++) { const q = p.getPoint(i / (n * 2)); out.push([Math.max(0, Math.min(0.5, q.x * (i % 2 ? 1 : 1 - d))), Math.max(0, Math.min(0.995, q.y - (i % 2 ? 0 : d * 0.08)))]); } out[0][0] = out[out.length - 1][0] = 0; return out; };
+  /** Veins on one side: `n`, from the lowest to the highest, how steep, how long. */
+  const veins = (n: number, from: number, to: number, steep: number, long: number) => Array.from({ length: n }, (_, i) => { const y = from + ((to - from) * i) / (n - 1), l = long * (1 - 0.6 * (i / n) ** 2); return [[0, y], [l, y + l * steep]]; });
+  blade('linden', toothed([[0, 0.13], [0.12, 0.04], [0.30, 0.04], [0.45, 0.17], [0.49, 0.36], [0.42, 0.57], [0.26, 0.75], [0.09, 0.88], [0, 0.99]], 20, 0.07), [[[0, 0.13], [0.40, 0.12]], [[0, 0.14], [0.46, 0.38]], ...veins(4, 0.30, 0.70, 0.75, 0.38)], 0.009);
+  blade('aspen', toothed([[0, 0.10], [0.20, 0.09], [0.40, 0.21], [0.49, 0.41], [0.46, 0.62], [0.31, 0.81], [0.12, 0.92], [0, 0.98]], 8, 0.11), [[[0, 0.11], [0.44, 0.34]], ...veins(4, 0.24, 0.70, 0.65, 0.38)], 0.009);
+  blade('oak', [[0, 0.03], [0.05, 0.05], [0.09, 0.15], [0.21, 0.19], [0.25, 0.26], [0.16, 0.33], [0.20, 0.38], [0.36, 0.41], [0.41, 0.50], [0.27, 0.55], [0.30, 0.60], [0.46, 0.65], [0.48, 0.75], [0.31, 0.76], [0.31, 0.82], [0.34, 0.90], [0.20, 0.95], [0.10, 0.93], [0, 0.99]], [[[0, 0.10], [0.20, 0.23]], [[0, 0.26], [0.36, 0.46]], [[0, 0.44], [0.43, 0.70]], [[0, 0.62], [0.30, 0.88]]], 0.010);
+  blade('alder', toothed([[0, 0.05], [0.13, 0.13], [0.34, 0.34], [0.47, 0.58], [0.46, 0.80], [0.30, 0.94], [0.12, 0.98], [0, 0.90]], 17, 0.09), veins(6, 0.16, 0.76, 0.62, 0.42), 0.010);
+  blade('willow', toothed([[0, 0.02], [0.16, 0.10], [0.40, 0.30], [0.48, 0.52], [0.40, 0.72], [0.18, 0.90], [0, 0.995]], 24, 0.05), veins(8, 0.10, 0.80, 0.28, 0.40), 0.007);
+  blade('oval', toothed([[0, 0.05], [0.20, 0.09], [0.42, 0.28], [0.49, 0.50], [0.43, 0.70], [0.22, 0.89], [0, 0.99]], 18, 0.08), veins(6, 0.14, 0.74, 0.55, 0.42), 0.009);
+  // Rowan: seven pairs of toothed leaflets and one at the end; the cell is twice as long as it is wide in nature.
+  both('rowan', (p, tilt) => {
+    if (!tilt) { p.strokeStyle = grey(0.62, 0.06); p.lineWidth = 0.016; p.beginPath(); p.moveTo(0, 0); p.lineTo(0, 0.86); p.stroke(); }
+    for (let i = 0; i < 15; i++) {
+      const end = i === 14, s = end ? 0 : i % 2 ? 1 : -1, y = end ? 0.80 : 0.17 + 0.092 * (i >> 1), long = (end ? 0.19 : 0.47 * (1 - 0.35 * Math.abs((i >> 1) - 3) / 3.5)), k = 0.70 + 0.24 * ((i * 37) % 7) / 7;
+      p.save(); p.translate(0, y); if (!end) p.transform(s, 0.32, 0, 1, 0, 0); else p.rotate(Math.PI / 2);
+      for (const h of [-1, 1]) { p.fillStyle = tilt ? facing(s * 0.2, h * 0.45) : grey(k * (h > 0 ? 1.08 : 0.90)); p.beginPath(); p.moveTo(0.01, 0); for (let q = 1; q <= 9; q++) p.lineTo(long * (q / 9.5), h * 0.043 * Math.sin(Math.PI * (q / 9.5) ** 0.85) * (q % 2 ? 1 : 0.84)); p.lineTo(long, 0); p.closePath(); p.fill(); }
+      if (!tilt) { p.strokeStyle = grey(0.97, 0.04); p.lineWidth = 0.006; p.beginPath(); p.moveTo(0, 0); p.lineTo(long * 0.9, 0); p.stroke(); } p.restore();
+    }
+  });
+  // Shoots, measured in mm: how long and wide the cell is there.
+  const shoot = (t: Twig, long: number, wide: number, n: number, needle: number, open: number, thick: number) => both(t, (p, tilt) => {
+    p.scale(1 / wide, 1 / long);
+    if (!tilt) { p.strokeStyle = grey(0.40, 0.09); p.lineWidth = thick * 1.9; p.beginPath(); p.moveTo(0, 0); p.lineTo(0, long * 0.86); p.stroke(); }
+    const q = rng(71 + CELL[t]); for (let i = 0; i < n; i++) {
+      const u = 0.02 + 0.86 * (i / n), side = i % 2 ? 1 : -1, a = side * open * (0.35 + 0.85 * q()) * (1 - 0.55 * u ** 3), l = needle * (0.75 + 0.35 * q()) * (u > 0.8 ? 0.85 : 1), t1 = (q() - 0.5) * 1.4, t2 = (q() - 0.5) * 0.8, k = (0.50 + 0.40 * q()) * (0.86 + 0.2 * u), bow = side * l * 0.08, y = u * long;
+      p.strokeStyle = tilt ? facing(t1, t2) : grey(k, 0.01); p.lineWidth = thick; p.beginPath(); p.moveTo(0, y); p.quadraticCurveTo(Math.sin(a) * l * 0.5 + bow, y + Math.cos(a) * l * 0.5, Math.sin(a) * l, Math.min(long * 0.995, y + Math.cos(a) * l)); p.stroke();
+    }
+  });
+  shoot('pine', 200, 130, 92, 62, 0.98, 1.9); shoot('spruce', 170, 48, 210, 19, 0.86, 1.9);
+
+  // Whole twigs, from the back to the front.
+  const one = document.createElement('canvas'); one.width = one.height = H; const o = one.getContext('2d')!;
+  for (const t of Object.keys(CELL) as Twig[]) {
+    const { blades, stems } = twigShape(t), [x0, y0] = corner(COLUMN.unit, t), [sx, sy] = corner(COLUMN.single, t);
+    for (const p of [g, g2]) { p.save(); p.beginPath(); p.rect(x0 + 3, y0 + 3, H - 6, H - 6); p.clip(); }
+    const parts = [...stems.map((s) => ({ z: s.from.z, draw: () => { g.strokeStyle = grey(0.34, 0.06); g.lineWidth = Math.max(2, s.wide * H); g.beginPath(); g.moveTo(x0 + (0.5 + s.from.x) * H, y0 + (1 - s.from.y) * H); g.lineTo(x0 + (0.5 + s.to.x) * H, y0 + (1 - s.to.y) * H); g.stroke(); } })),
+      ...blades.filter((b) => !b.more).map((b) => ({ z: b.at.z + b.y.z * b.long * 0.5, draw: () => {
+        const x = b.y.clone().cross(b.z), up = b.z.z < 0 ? -1 : 1, ex = b.at.x - x.x * b.wide * 0.5 + b.y.x * b.long, ey = b.at.y - x.y * b.wide * 0.5 + b.y.y * b.long, dark = 1 - Math.min(1, b.tone * (0.80 + 0.22 * Math.abs(b.z.z)));
+        for (const [p, look] of [[g, `rgba(0,0,0,${dark.toFixed(3)})`], [g2, facing(b.z.x * up, b.z.y * up)]] as const) {
+          o.globalCompositeOperation = 'copy'; o.drawImage(c, sx, sy, H, H, 0, 0, H, H); o.globalCompositeOperation = 'source-atop'; o.fillStyle = look; o.fillRect(0, 0, H, H);
+          p.save(); p.transform(x.x * b.wide, -x.y * b.wide, -b.y.x * b.long, b.y.y * b.long, x0 + (0.5 + ex) * H, y0 + (1 - ey) * H); p.drawImage(one, 0, 0); p.restore();
+        }
+      } }))];
+    parts.sort((a, b) => a.z - b.z).forEach((q) => q.draw());
+    g.restore(); g2.restore();
+  }
+}
 
 export function foliageTexture(): { colour: THREE.DataTexture; facing: THREE.Texture } {
   const c = document.createElement('canvas');
@@ -25,100 +103,7 @@ export function foliageTexture(): { colour: THREE.DataTexture; facing: THREE.Tex
   const facing = (x: number, y: number) => `rgb(${Math.round(128 + 120 * Math.max(-1, Math.min(1, x)))},${Math.round(128 + 120 * Math.max(-1, Math.min(1, y)))},255)`;
   const grey = (k: number, warm = 0) => `rgb(${[k + warm, k + warm * 0.6, k - warm].map((v) => Math.max(0, Math.min(255, v * 255))).join()})`;
 
-  /** One leaf: two halves shaded differently, a pale rib, and a stem. */
-  const leaf = (x: number, y: number, a: number, l: number, w: number, k: number) => {
-    g.save(); g.translate(x, y); g.rotate(a); g2.save(); g2.translate(x, y); g2.rotate(a);
-    const tx = (r() - 0.5) * 0.9, ty = (r() - 0.5) * 0.9;
-    for (const s of [-1, 1]) {
-      // The halves fold up from the rib. The canvas counts down, the strip up.
-      g2.fillStyle = facing(tx + s * 0.5 * Math.sin(a), ty + s * 0.5 * Math.cos(a));
-      g2.beginPath(); g2.moveTo(0, 0); g2.bezierCurveTo(l * 0.25, s * w, l * 0.7, s * w * 0.85, l, 0); g2.closePath(); g2.fill();
-      g.fillStyle = grey(k * (s > 0 ? 1.06 : 0.88), 0.02 * r());
-      g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(l * 0.25, s * w, l * 0.7, s * w * 0.85, l, 0); g.closePath(); g.fill();
-    }
-    g.strokeStyle = grey(k * 1.18, 0.05); g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, 0); g.lineTo(l * 0.92, 0); g.stroke();
-    g.restore(); g2.restore();
-  };
-  /** One twig with leaves at both sides, and smaller twigs of its own while `depth` lasts. */
-  const twig = (x: number, y: number, a: number, len: number, l: number, w: number, step: number, depth: number) => {
-    const n = Math.max(2, Math.round(len / step)), bend = (r() - 0.5) * 0.08, tone = 0.86 + 0.2 * r();
-    for (let i = 0; i < n; i++) {
-      const nx = x + Math.cos(a) * step, ny = y + Math.sin(a) * step;
-      g.strokeStyle = grey(0.42, 0.06); g.lineWidth = (depth ? 4.5 : 2.2) * (1 - i / n) + 1; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
-      x = nx; y = ny; a += bend;
-      const side = i % 2 ? 1 : -1;
-      if (depth && i % 2 === 0 && i > 1) twig(x, y, a + side * (0.6 + 0.4 * r()), len * (0.42 - 0.22 * (i / n)), l, w, step, depth - 1);
-      for (const s of [side, -side]) {
-        if (r() < (s !== side ? 0.55 : 0.12)) continue;
-        const size = l * (0.7 + 0.5 * r());
-        leaf(x, y, a + s * (0.7 + 0.6 * r()), size, w * (size / l) * (0.7 + 0.4 * r()), tone * (0.60 + 0.34 * r()));
-      }
-    }
-    leaf(x, y, a, l, w, 0.95);
-  };
-  /** A loose cluster of twigs with no outline of its own: ragged at the rim, open here and there. */
-  const spray = (col: number, twigs: number, l: number, w: number, step: number) => {
-    const cx = SIZE * (col + 0.5), cy = SIZE * 0.5, main = Array.from({ length: 5 }, () => [r() * 6.283, 0.22 + 0.16 * r()]);
-    for (const [a, d] of main) { g.strokeStyle = grey(0.36, 0.06); g.lineWidth = 6; g.beginPath(); g.moveTo(cx, SIZE * 0.86); g.quadraticCurveTo(cx + 40 * Math.sin(a), cy + 60, cx + Math.cos(a) * d * SIZE, cy + Math.sin(a) * d * SIZE * 0.8); g.stroke(); }
-    for (let t = 0; t < twigs; t++) {
-      const a = t * 2.4 + r() * 0.5, d = Math.sqrt((t + 0.5) / twigs) * (0.72 + 0.36 * r()), x = cx + Math.cos(a) * d * SIZE * 0.36, y = cy + Math.sin(a) * d * SIZE * 0.36;
-      // Outwards, and drooping a little.
-      twig(x, y, Math.atan2(y - cy + 90, x - cx) + (r() - 0.5) * 1.5, SIZE * (0.07 + 0.09 * r()), l, w, step, 1);
-    }
-  };
-  spray(COLUMN.leaf, 34, 46, 17, 24);
-  spray(COLUMN.birch, 40, 31, 13, 20);
-
-  /** One needle, round, so that it is lit from one side. */
-  const needle = (x: number, y: number, q: number, l: number, wide: number, k: number) => {
-    const u = x + Math.cos(q) * l, v = y + Math.sin(q) * l, t = (r() - 0.5) * 1.5;
-    for (const [to, look] of [[g, grey(k, 0.01)], [g2, facing(t * Math.sin(q), t * Math.cos(q))]] as const) { to.strokeStyle = look; to.lineWidth = wide; to.beginPath(); to.moveTo(x, y); to.lineTo(u, v); to.stroke(); }
-  };
-  // A spruce branch seen from above: a stem with side twigs, thick with needles.
-  const needles = (x0: number, y0: number, x1: number, y1: number, len: number, density: number, spread: number, k0: number) => {
-    const d = Math.hypot(x1 - x0, y1 - y0), a = Math.atan2(y1 - y0, x1 - x0);
-    g.strokeStyle = grey(0.36, 0.07); g.lineWidth = 2.6; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
-    for (let i = 0; i < d * density; i++) {
-      const t = i / (d * density), x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, s = i % 2 ? 1 : -1, q = a + s * (spread + 0.35 * r()), l = len * (0.75 + 0.4 * r());
-      // Old needles dark and dull, those of this spring pale at the tip of the shoot.
-      needle(x, y, q, l, 1.9, k0 * (0.45 + 0.70 * r()) + t * t * 0.26);
-    }
-  };
-  {
-    // Side shoots with short ones of their own, never quite opposite and never the same length, so that it does not turn into a fern.
-    const x = SIZE * (COLUMN.spruce + 0.5), top = 16, bottom = SIZE - 4;
-    for (let y = bottom - 26; y > top + 60; y -= 34 + 34 * r()) {
-      const t = (bottom - y) / (bottom - top), s = r() < 0.5 ? -1 : 1;
-      for (const side of r() < 0.25 ? [s] : [s, -s]) {
-        const long = SIZE * (0.40 * Math.sin(Math.PI * Math.min(1, 0.22 + t * 0.80)) ** 0.8 + 0.05) * (0.45 + 0.62 * r()), bent = (r() - 0.5) * 0.5; let a = -Math.PI / 2 + side * (0.98 - 0.30 * t + 0.34 * (r() - 0.5)), px = x, py = y - 18 * r();
-        const k = 0.50 + 0.26 * r(), parts = 5;
-        for (let i = 0; i < parts; i++) {
-          const qx = px + Math.cos(a) * long / parts, qy = py + Math.sin(a) * long / parts;
-          for (const q of [-1, 1]) if (i && r() < 0.86) { const b = a + q * (0.60 + 0.35 * r()), len = (0.30 * long * (1 - i / parts) + 20) * (0.5 + 0.8 * r()); needles(px, py, px + Math.cos(b) * len, py + Math.sin(b) * len, 15, 0.42, 0.72, k * (0.86 + 0.30 * r())); }
-          needles(px, py, qx, qy, 16, 0.46, 0.74, k * (1 + 0.05 * i)); px = qx; py = qy; a += bent / parts - side * 0.03;
-        }
-      }
-    }
-    needles(x, bottom, x, top, 16, 0.8, 0.66, 0.66);
-  }
-  // Pine: a few forked twigs, each ending in brushes of long needles with sky between them.
-  {
-    const cx = SIZE * (COLUMN.pine + 0.5), cy = SIZE / 2;
-    const shoot = (x: number, y: number, dir: number, len: number) => {
-      const bend = (r() - 0.5) * 0.9, k = 0.50 + 0.26 * r(), n = Math.round(len * 0.55), at = (t: number) => { const a = dir + bend * t; return [x + Math.cos(a) * len * t, y + Math.sin(a) * len * t, a]; };
-      g.strokeStyle = grey(0.42, 0.10); g.lineWidth = 4; g.beginPath(); g.moveTo(x, y); for (let t = 0.1; t <= 1; t += 0.1) g.lineTo(at(t)[0], at(t)[1]); g.stroke();
-      // Older needles stand out from the twig, the youngest point ahead. Some are short, some reach far out: a brush, not a leaf.
-      for (let i = 0; i < n; i++) {
-        const t = 0.05 + 0.95 * (i / n), [u, v, a] = at(t), side = i % 2 ? 1 : -1, open = (1.30 - 0.85 * t ** 2) * (0.25 + 0.85 * r());
-        needle(u, v, a + side * open, (50 + 75 * r()) * (1 - 0.15 * t), 2.3, k * (0.42 + 0.80 * r()) + 0.16 * t);
-      }
-    };
-    for (let i = 0; i < 11; i++) {
-      const a = i * 2.4 + (r() - 0.5) * 0.7, d = SIZE * (0.03 + 0.27 * Math.sqrt((i + 0.5) / 11)), x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
-      g.strokeStyle = grey(0.38, 0.09); g.lineWidth = 6; g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke();
-      for (const s of i % 3 ? [-0.55, 0.6] : [-0.95, 0, 0.9]) shoot(x, y, a + s + (r() - 0.5) * 0.6, SIZE * (0.08 + 0.09 * r()));
-    }
-  }
+  twigs(g, g2, c, facing, grey);
   const img = g.getImageData(0, 0, c.width, c.height), d = img.data;
   // Bark, tiling up the trunk: furrows, and white birch with dark scars.
   // Tiling noise: `nu` by `nv` cells round and up the trunk.

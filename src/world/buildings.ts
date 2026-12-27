@@ -734,7 +734,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             // From afar single bricks melt into one tone; without this the pattern shows as blotches that repeat.
             if (layer == ${LAYER.brick}) { float far_ = 0.72 * smoothstep(0.012, 0.060, fw); vec3 mean = textureLod(uColour, vec3(p / 2.1, float(layer)), 7.0).rgb; s.colour = mix(s.colour, mean * mean * 0.94, far_); s.height = mix(s.height, 0.62, far_); s.normal = normalize(mix(s.normal, vec3(0.0, 0.0, 1.0), far_)); }
             if (plinth) c = mix(vec3(0.27, 0.262, 0.25), c, 0.22) * s.colour * 2.0;
-            else if (tex == 9) c *= mix(0.80, 1.0, smoothstep(0.30, 0.50, s.height)) * (0.97 + 0.05 * fine.r); // painted over: only the joints show
+            else if (tex == 9) { c *= mix(0.97, 1.0, smoothstep(0.30, 0.50, s.height)) * (0.97 + 0.05 * fine.r); s.open = mix(s.open, 1.0, 0.7); s.normal = normalize(vec3(s.normal.xy * 0.7, s.normal.z)); } // painted over, joints and all: only light from the side shows them
             else if (layer == ${LAYER.brick}) c = mix(s.colour * 0.92, c * s.colour * 2.1, smoothstep(0.34, 0.50, s.height));
             else if (layer == ${LAYER.rock}) c = s.colour * (vStyle.z > 1.0 ? c * 4.0 : vec3(1.05)); // stones with a colour of their own have a seed above 1
             else c *= s.colour * 2.0;
@@ -792,6 +792,20 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               vec2 f = vec2(fract(p.x / vWall.z), fract(p.y / vWall.w)) * vWall.zw, d = min(f, vWall.zw - f); float seam = smoothstep(0.012 + fw, 0.008, min(d.x, d.y)) * clamp(1.0 - fw * 5.0, 0.0, 1.0);
               c *= (0.94 + 0.12 * rnd(floor(p / vWall.zw) + 3.0)) * (1.0 - 0.65 * seam); gOpen *= 1.0 - 0.5 * seam;
               float bevel = clamp(1.0 - fw * 40.0, 0.0, 1.0); n.xy += bevel * vec2(d.x < 0.022 ? (f.x < d.x + 0.001 ? -0.5 : 0.5) : 0.0, d.y < 0.022 ? (f.y < d.y + 0.001 ? -0.5 : 0.5) : 0.0);
+            }
+            if (tex == 10) {
+              // Bare concrete: the boards it was cast in, water that has run down from the edge above, lime washed out in pale runs and patches.
+              vec2 o = p + vStyle.z * vec2(37.0, 11.0); float board = floor(o.x / 0.145), at = abs(fract(o.x / 0.145) - 0.5) * 0.145, fade_ = clamp(1.0 - fw * 9.0, 0.0, 1.0), bn = texture2D(uNoise, vec2(board * 0.173, o.y * 0.09)).g;
+              c *= mix(1.0, 0.975 + 0.05 * rnd(vec2(board, 5.0)) + 0.05 * (bn - 0.5), fade_); c *= 1.0 - 0.10 * smoothstep(0.066, 0.0715, at) * fade_ * smoothstep(0.35, 0.6, bn);
+              float patchy = texture2D(uNoise, o * 0.083 + 0.2).r * 0.6 + texture2D(uNoise, o * 0.31).g * 0.4; c *= mix(vec3(0.86, 0.845, 0.82), vec3(1.09, 1.08, 1.07), smoothstep(0.36, 0.62, patchy));
+              if (abs(N.y) < 0.6 && vWall.w > 0.8) {
+                float down = max(vWall.w - p.y, 0.0), tall = clamp(vWall.w / 5.0, 0.25, 1.0), wet = drips(o.x * 0.42, down, 0.21 + vStyle.z, 5.0 * tall) * smoothstep(0.47, 0.60, texture2D(uNoise, vec2(o.x * 0.083, 0.3)).g), wide = smoothstep(0.42, 0.62, texture2D(uNoise, vec2(o.x * 0.13, 0.7)).r) * exp(-down * 0.55);
+                c = mix(c, c * vec3(0.46, 0.44, 0.41), 0.75 * wet); c = mix(c, c * vec3(0.62, 0.60, 0.57), 0.5 * tall * wide * smoothstep(0.0, 0.05, down));
+                c = mix(c, c * 1.22, 0.45 * drips(o.x * 0.5 + 5.3, max(down - 0.8, 0.0), 0.63 + vStyle.z, 2.6) * (1.0 - wet));
+              } else if (N.y < -0.4) {
+                // Below: damp has come through and spread along the boards.
+                float damp = smoothstep(0.50, 0.66, texture2D(uNoise, o * vec2(0.42, 0.10)).g * 0.6 + texture2D(uNoise, o * vec2(1.7, 0.21) + 0.4).b * 0.4); c = mix(c, c * vec3(0.55, 0.47, 0.38), 0.7 * damp);
+              }
             }
             // Rain streaks from above, splashed dirt from below, soot under the eaves.
             weather(c, n, gRough, p, N, vStyle.z, away, tex == 1 || tex == 7 ? 0.0 : tex == 3 || tex == 4 ? 0.45 : 1.0);

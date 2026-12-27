@@ -1,11 +1,16 @@
 // Skate places, padel courts and toilets: the right shape in the right place, solid where they are solid and open where one goes in.
 import { AREAS } from '../src/areas';
 import { Walker } from '../src/game/walker';
+import { homes } from '../src/game/waterfowl';
+import { outline, pitchesOf } from '../src/world/pitches';
 import { Obstacles } from '../src/world/obstacles';
 import { courtsOf, onCourt, padelLines } from '../src/world/padel';
+import { settle } from '../src/world/props';
+import { lanesNear, waysNear } from '../src/world/signs';
 import { curve, isLow, placeOn, skateLines, type Placed } from '../src/world/skate';
 import { parkShape } from '../src/world/skateDraw';
 import { inRing, Terrain } from '../src/world/terrain';
+import { railLines, treads } from '../src/world/steps';
 import { cabinLines } from '../src/world/toilets';
 import { BUILT, mapOf } from './maps';
 
@@ -42,6 +47,45 @@ describe.each(BUILT.map((a) => a.id))('%s', (id) => {
   });
   it('has its toilets where the map has a hut, or room for cabins', () => {
     for (const w of hand.toilets ?? []) if (w.cabins) expect(world.buildings.some((b) => inRing(...w.at, b.p))).toBe(false); else expect(world.buildings.filter((b) => inRing(...w.at, b.p)), `${w.at}`).toHaveLength(1);
+  });
+  it('has no lamps, bins, benches or shelters where cars and cyclists drive', () => {
+    // On asphalt in the way of anybody, or on whatever ground right in the line of a car or a cyclist. Posts on islands and pavements beside the line may stay, though the map's width of a street says otherwise.
+    const w = structuredClone(world); settle(w, t);
+    const car = lanesNear(w), bike = lanesNear(w, true), way = waysNear(w), bad: string[] = [];
+    for (const [k, list] of Object.entries({ lamps: w.lamps, bins: w.bins, benches: w.benches, shelters: w.shelters })) for (const [x, z] of list as number[][]) if (t.deck(x, z) == null && (car(x, z) || bike(x, z) || ([1, 16].includes(t.surface(x, z)) && way(x, z)))) bad.push(`${k} ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    expect(bad).toEqual([]);
+  });
+  it('has no lamp just behind the wall of a house', () => {
+    const w = structuredClone(world); settle(w, t); const solid = (x: number, z: number) => t.surface(x, z) >= 128 && t.surface(x, z) < 255;
+    const bad = w.lamps.filter(([x, z]) => t.deck(x, z) == null && solid(x, z) && [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([u, v]) => !solid(x + u, z + v)) && world.buildings.some((b) => b.h > 6 && inRing(x, z, b.p)));
+    expect(bad.map(([x, z]) => `${x}, ${z}`)).toEqual([]);
+  });
+  it('has no geese on courts and skate places', () => {
+    const { swans, loops } = hand; for (const h of homes(world, t, { swans, loops })) if (h.kind === 'goose') expect(t.parks.some((p) => p.covers(h.x, h.z)), `${h.x}, ${h.z}`).toBe(false);
+  });
+  it('lies its lanes, mats and rings clear of every way', () => {
+    const { lanes = [], mats = [], rings = [] } = pitchesOf(world), all = [...lanes.map(outline), ...mats.map((m) => m.o), ...rings.map(([x, z]): [number, number][] => [[x - 1, z], [x, z + 1], [x + 1, z], [x, z - 1]])];
+    for (const e of world.edges) if (e.d == null) for (const [x, z] of e.p) expect(all.some((o) => inRing(x, z, o)), `${x}, ${z}`).toBe(false);
+  });
+  it('has no rail of one flight of steps across another', () => {
+    const bad: string[] = [];
+    for (const f of t.laid) for (const [[ax, az], [bx, bz]] of railLines([f])) { const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.2); for (const g of t.laid) if (g !== f && Array.from({ length: n + 1 }, (_, i) => i / n).some((k) => treads(g, ax + (bx - ax) * k, az + (bz - az) * k))) bad.push(`${ax.toFixed(1)}, ${az.toFixed(1)}`); }
+    expect(bad).toEqual([]);
+  });
+  it('has no slab standing over a way', () => {
+    // Along every way near one, at its middle and both edges: no step higher than a kerb where a slab begins, nor between the middle and the edges.
+    const LEDGE = 0.2, bad: string[] = [], over = (x: number, z: number) => t.parks.find((p) => p.covers(x, z)), near = (x: number, z: number) => t.parks.some((p) => x > p.x0 - 3 && x < p.x1 + 3 && z > p.z0 - 3 && z < p.z1 + 3);
+    // At bends and junctions the whole width counts all round: a turn cuts across the corner.
+    for (const e of [...world.edges, ...(world.drives ?? [])]) if (e.d == null) for (const [x, z] of e.p) if (near(x, z)) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * (e.w / 2 + 0.2), v = z + Math.sin(a) * (e.w / 2 + 0.2); if (over(x, z) !== over(u, v) && Math.abs(t.ground(x, z) - t.ground(u, v)) > LEDGE) bad.push(`${u.toFixed(1)},${v.toFixed(1)} round a bend`); }
+    for (const e of [...world.edges, ...(world.drives ?? [])]) if (e.d == null) for (let i = 1; i < e.p.length; i++) {
+      const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], l = Math.hypot(bx - ax, bz - az), n = Math.ceil(l / 0.25), ox = -(bz - az) / l, oz = (bx - ax) / l; if (!l) continue;
+      for (let k = 0; k <= n; k++) {
+        const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n; if (!near(x, z)) continue;
+        for (const o of [-e.w / 2, e.w / 2]) { const u = x + ox * o, v = z + oz * o; if (over(x, z) !== over(u, v) && Math.abs(t.ground(x, z) - t.ground(u, v)) > LEDGE) bad.push(`${u.toFixed(1)},${v.toFixed(1)} beside`); }
+        if (k) for (const o of [-e.w / 2, 0, e.w / 2]) { const u = x + ox * o, v = z + oz * o, p = u - (bx - ax) / n, q = v - (bz - az) / n; if (over(u, v) !== over(p, q) && Math.abs(t.ground(u, v) - t.ground(p, q)) > LEDGE) bad.push(`${u.toFixed(1)},${v.toFixed(1)} along`); }
+      }
+    }
+    expect(bad).toEqual([]);
   });
   if (id === 'lauttasaari') {
     it('has a bowl one rolls into from the path and does not climb out of', () => { expect(walk([[-746, -612.5], [-745.5, -606], [-746.5, -600]])).toBeLessThan(0.3); expect(walk([[-746.5, -600], [-746.5, -594.5]])).toBeGreaterThan(1.2); });

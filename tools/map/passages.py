@@ -79,3 +79,15 @@ def cut(buildings, ways, width, num, driven, closed=()):
                 beyond = LineString([pts[0] - us[0] * REACH, *pts, pts[-1] + us[-1] * REACH])
                 opened.append(beyond.buffer(here / 2, cap_style="flat", join_style="mitre").intersection(whole.buffer(0.05)))
     return unary_union(opened) if opened else Polygon(), sorted(shut, reverse=True)
+
+
+def fit(edges, buildings, say):
+    """A way is no wider in a house than the opening it goes through."""
+    rows, found = [r for b in buildings for r in b.get("t", [])], 0
+    tree = shapely.STRtree([LineString([r[:2], r[2:4]]).buffer(0.5) for r in rows])
+    for e in edges:
+        line = LineString(e["p"])
+        for k in tree.query(line, predicate="intersects") if "d" not in e else ():
+            if e["w"] > rows[k][4] and line.intersection(tree.geometries[k]).length > 0.7 * line.length:
+                e["w"], found = rows[k][4], found + 1
+    say("ways as narrow as their passage", found)

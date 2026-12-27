@@ -29,8 +29,8 @@ const LINE = 4.4;
 const LONG = 26;
 /** A tram's length, how fast it and a walker clear a junction, m and m/s. */
 const TRAM = 27, TRAM_PACE = 8, WALK_PACE = 1.1;
-/** Nearer than this to the line they are over it, m from their middle (a tram: from its nose). */
-const OVER: Record<Goer, number> = { car: 1.6, bike: 0.6, foot: 0.12, tram: 0.3 };
+/** Nearer than this to the line they are over it, m from their middle (a tram: from its nose). Small for those who stop right at it: with more, they forgot the line while still braking. */
+const OVER: Record<Goer, number> = { car: 1.6, bike: 0.05, foot: 0.02, tram: 0.3 };
 /** How hard they brake at most for an amber light, m/s². */
 const EASY = 2.4;
 const CARS = new Set(['trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street', 'motorway_link']);
@@ -177,7 +177,7 @@ const WALKS = [...round(0.017, 0.004, 0.066, 10), ...stroke([[0.002, 0.045], [-0
 const BICYCLE = [...ring(0.021, 0.006, -0.034, -0.014), ...ring(0.021, 0.006, 0.034, -0.014), ...stroke([[-0.034, -0.014], [-0.013, 0.018], [0.022, 0.018], [0.002, -0.014], [-0.034, -0.014]], 0.006), ...stroke([[0.002, -0.014], [-0.015, 0.026]], 0.006), ...stroke([[-0.024, 0.027], [-0.007, 0.027]], 0.007), ...stroke([[0.034, -0.014], [0.02, 0.03], [0.032, 0.032]], 0.006)];
 const STOP_S = stroke([[0.035, 0.045], [0, 0.058], [-0.034, 0.038], [-0.022, 0.008], [0.022, -0.008], [0.034, -0.038], [0, -0.058], [-0.035, -0.045]], 0.018), GO = [...stroke([[0, -0.06], [0, 0.03]], 0.018), ...([[-0.034, 0.018], [0.034, 0.018], [0, 0.066]] as Flat)], WAIT_BAR = stroke([[-0.05, 0], [0.05, 0]], 0.02);
 type Hue = 'red' | 'amber' | 'green' | 'white';
-const HUE: Record<Hue, [number, number, number]> = { red: [1, 0.035, 0.012], amber: [1, 0.36, 0.01], green: [0.02, 1, 0.42], white: [0.95, 0.95, 0.9] };
+const HUE: Record<Hue, [number, number, number]> = { red: [1, 0.008, 0.004], amber: [1, 0.36, 0.01], green: [0.02, 1, 0.42], white: [0.95, 0.95, 0.9] };
 /** What each head shows: height of the lamp in it, its shape, its colour and when it is lit. */
 const LAMPS: Record<Head['look'], [number, Flat, Hue, (s: Show) => boolean][]> = {
   car: [[0.28, round(0.1), 'red', (s) => s === 'red' || s === 'ready'], [0, round(0.1), 'amber', (s) => s === 'amber' || s === 'ready'], [-0.28, round(0.1), 'green', (s) => s === 'green']],
@@ -187,7 +187,7 @@ const LAMPS: Record<Head['look'], [number, Flat, Hue, (s: Show) => boolean][]> =
 };
 const SIZE: Record<Head['look'], [number, number]> = { car: [0.3, 0.88], walk: [0.24, 0.5], bike: [0.18, 0.4], tram: [0.24, 0.52] };
 type Show = 'red' | 'ready' | 'green' | 'amber' | 'blink' | 'dark';
-const BODY: Stuff = ['#17191a', 0.55, 0, 0], POST = painted('#565c5f', 0.5);
+const BODY: Stuff = ['#17191a', 0.92, 0, 0], POST = painted('#565c5f', 0.5);
 
 function solidOf(j: Junction, t: Terrain): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
@@ -198,8 +198,8 @@ function solidOf(j: Junction, t: Terrain): THREE.BufferGeometry {
     for (const h of p.heads) {
       const [w, tall] = SIZE[h.look], box = [soft(w, tall, 0.14, 0, 0, 0, BODY, 0.02)];
       if (h.y - y > 4) box.push(soft(w + 0.24, tall + 0.24, 0.012, 0, 0, -0.03, BODY, 0.005));
-      // A hood over each lamp.
-      for (const [up] of LAMPS[h.look]) { const q = h.look === 'car' ? 0.112 : h.look === 'bike' ? 0.058 : 0.1, g = new THREE.CylinderGeometry(q, q, h.look === 'car' ? 0.17 : 0.08, 12, 1, true, Math.PI * 0.42, Math.PI * 1.16); box.push(dress(g.rotateX(Math.PI / 2).translate(0, up, h.look === 'car' ? 0.15 : 0.11), BODY)); }
+      // A hood over each lamp, which leaves the whole disc in sight from below and from the side.
+      for (const [up] of LAMPS[h.look]) { const q = h.look === 'car' ? 0.122 : h.look === 'bike' ? 0.058 : 0.1, g = new THREE.CylinderGeometry(q, q, h.look === 'car' ? 0.12 : 0.07, 12, 1, true, Math.PI * 0.64, Math.PI * 0.72); box.push(dress(g.rotateX(Math.PI / 2).translate(0, up, h.look === 'car' ? 0.125 : 0.1), BODY)); }
       parts.push(...box.map((g) => g.rotateY(h.a).translate(h.x - j.x, h.y, h.z - j.z)));
     }
   }
@@ -211,7 +211,7 @@ export class Signals {
   readonly group = new THREE.Group(); readonly list: Junction[]; readonly solid: number[][];
   /** The turn each junction is at, and since how many seconds. */
   private at: { turn: number; t: number; asked: boolean; drawn: string }[];
-  private lamps: { from: number; count: number; hue: Hue; on: (s: Show) => boolean; turn: number }[][] = []; private colours: THREE.BufferAttribute[] = [];
+  private lamps: { from: number; count: number; /** A round lens, brighter in its middle: the first corner of each triangle. */ disc: boolean; hue: Hue; on: (s: Show) => boolean; turn: number }[][] = []; private colours: THREE.BufferAttribute[] = [];
   private glow = { value: 1 };
 
   constructor(world: World, t: Terrain, stuff?: THREE.Material) {
@@ -219,12 +219,12 @@ export class Signals {
     // Neighbours do not change in step.
     this.at = this.list.map((j) => { const turn = Math.abs(Math.round(j.x + j.z * 3)) % j.turns.length; return { turn: j.turns[turn].asked ? (turn + 1) % j.turns.length : turn, t: Math.abs(j.x * 1.7) % 9, asked: false, drawn: '' }; });
     if (!stuff) return;
-    const shine = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35 });
-    shine.onBeforeCompile = (s) => { s.uniforms.uGlow = this.glow; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor * uGlow * smoothstep(0.2, 0.5, max(vColor.r, vColor.g));'); };
+    const shine = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    shine.onBeforeCompile = (s) => { s.uniforms.uGlow = this.glow; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGlow;').replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 0.4; reflectedLight.directSpecular *= 0.08; // a lens swallows the light of the helmet lamp, or red and green would both turn white').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * uGlow * smoothstep(0.2, 0.5, max(vColor.r, vColor.g));'); };
     shine.customProgramCacheKey = () => 'traffic light';
     this.list.forEach((j) => {
       const pos: number[] = [], nor: number[] = [], own: Signals['lamps'][number] = [];
-      for (const p of j.posts) for (const h of p.heads) { const s = Math.sin(h.a), c = Math.cos(h.a); for (const [up, shape, hue, on] of LAMPS[h.look]) { own.push({ from: pos.length / 3, count: shape.length, hue, on, turn: h.turn }); for (const [u, v] of shape) { pos.push(h.x - j.x + c * u + s * 0.074, h.y + up + v, h.z - j.z - s * u + c * 0.074); nor.push(s, 0, c); } } }
+      for (const p of j.posts) for (const h of p.heads) { const s = Math.sin(h.a), c = Math.cos(h.a); for (const [up, shape, hue, on] of LAMPS[h.look]) { own.push({ from: pos.length / 3, count: shape.length, disc: h.look === 'car', hue, on, turn: h.turn }); for (const [u, v] of shape) { pos.push(h.x - j.x + c * u + s * 0.074, h.y + up + v, h.z - j.z - s * u + c * 0.074); nor.push(s, 0, c); } } }
       const g = new THREE.BufferGeometry(), colour = new THREE.BufferAttribute(new Float32Array(pos.length), 3); colour.setUsage(THREE.DynamicDrawUsage); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', colour); this.lamps.push(own); this.colours.push(colour);
       if (!pos.length) return; const body = new THREE.Mesh(solidOf(j, t), stuff), light = new THREE.Mesh(g, shine); body.castShadow = body.receiveShadow = true;
       const one = new THREE.Group(); one.add(body, light); one.position.set(j.x, 0, j.z); one.userData.at = [j.x, j.z]; this.group.add(one);
@@ -251,7 +251,7 @@ export class Signals {
   private paint() {
     this.list.forEach((j, i) => {
       const now = j.turns.map((_, k) => this.show(i, k)), key = now.join(); if (key === this.at[i].drawn) return; this.at[i].drawn = key;
-      const to = this.colours[i].array as Float32Array; for (const l of this.lamps[i]) { const lit = l.on(now[l.turn]) ? 1 : 0.035; for (let k = l.from; k < l.from + l.count; k++) for (let c = 0; c < 3; c++) to[k * 3 + c] = HUE[l.hue][c] * lit; } this.colours[i].needsUpdate = true;
+      const to = this.colours[i].array as Float32Array; for (const l of this.lamps[i]) { const lit = l.on(now[l.turn]) ? 1 : 0.035; for (let k = l.from; k < l.from + l.count; k++) for (let c = 0; c < 3; c++) to[k * 3 + c] = HUE[l.hue][c] * lit * (l.disc && (k - l.from) % 3 ? 0.55 : 1); } this.colours[i].needsUpdate = true;
     });
   }
 

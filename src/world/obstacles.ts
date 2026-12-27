@@ -33,7 +33,7 @@ export class Obstacles {
   /** Lamps are still being moved out of the roadway when this is made, so what stands in the street is entered at the first question. */
   private late: (() => void) | null;
 
-  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = []) {
+  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges' | 'bridges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = []) {
     const solid = (ax: number, az: number, bx: number, bz: number) => this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     for (const b of world.buildings) {
       if ((b.lo ?? 0) > HEADROOM || (perch && b.n === TOWER)) continue;
@@ -70,7 +70,8 @@ export class Obstacles {
     // Bushes and saplings give way, and a fallen trunk can be stepped over.
     for (const t of world.trees) if (t[3] > 2.5 || t[2] === 'snag') { const { trunk } = shapeOf(t); if (trunk) post(t[0], t[1], Math.max(0.08, trunk)); }
     this.late = () => {
-      for (const [x, z] of world.lamps) post(x, z, 0.08);
+      // A lamp on a bridge is not in the way of those beneath; on top it stands at the railing.
+      for (const [x, z] of world.lamps) if (!world.bridges?.some((b) => inRing(x, z, b.o))) post(x, z, 0.08);
       const more = world.edges && LATER.get(world.edges); for (const [x, z, r] of more?.posts ?? []) post(x, z, r); for (const [ax, az, bx, bz] of more?.lines ?? []) low([ax, az, bx, bz, -99, 99]);
     };
     for (const [x, z, r] of world.stacks) if (!perch?.covers(x, z)) post(x, z, r);

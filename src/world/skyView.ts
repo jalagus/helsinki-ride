@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { MapData } from './data';
+import { SOLID } from './surfaces';
 
 /** Metres between points, metres in the maps of what stands in the way, and heights above the ground. */
 export const STEP = 4, LEVELS = [0.6, 4, 9, 16, 26, 45];
@@ -13,20 +14,24 @@ const FINE = 2;
 const CROWN = { leaf: [0.30, 0.28, 0.13], birch: [0.20, 0.30, 0.10], pine: [0.19, 0.55, 0.13], spruce: [0.17, 0.06, 0.24], alder: [0.22, 0.22, 0.13], apple: [0.38, 0.26, 0.12], bush: [0.4, 0, 0], log: [0, 0, 0], snag: [0, 0, 0] } as const;
 
 const QUAD = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+/** What stands at a spot: `uTop` holds the top of the house there and, where one can go beneath it, the height of its underside. */
+export const SHUT = `/** Is a point inside a house? Beneath what hangs (a porch, a passage, a carport) it is not. */
+  bool shut(float y, vec2 house) { return y < house.r && y > house.g; }`;
 const LOOK = `varying vec2 vUv; uniform sampler2D uTop, uWood, uLand; uniform float uHalf, uSize, uLevel;
+  ${SHUT}
   float land(vec2 p) { return textureLod(uLand, ((p + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r; }
   float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   void main() {
     vec2 here = (vUv * 2.0 - 1.0) * uHalf; vec3 at = vec3(here.x, land(here) + uLevel, here.y); vec4 sum = vec4(0.0);
     // Inside a house there is nothing to see; such points are filled from their neighbours afterwards.
-    if (textureLod(uTop, vUv, 0.0).r > at.y + 0.3) { gl_FragColor = vec4(0.0); return; }
+    if (shut(at.y + 0.3, textureLod(uTop, vUv, 0.0).rg)) { gl_FragColor = vec4(0.0); return; }
     float turn = hash(gl_FragCoord.xy + uLevel * 7.0);
     for (int a = 0; a < 8; a++) for (int e = 0; e < 4; e++) {
       // Even over the half sphere above.
       float phi = (float(a) + turn + float(e) * 0.37) * 0.7853982, up = (float(e) + 0.5) / 4.0, flat_ = sqrt(1.0 - up * up), seen = 1.0, t = 2.2; vec3 d = vec3(cos(phi) * flat_, up, sin(phi) * flat_);
       for (int k = 0; k < 14; k++) {
         vec3 p = at + d * t; if (p.y > 95.0) break; vec2 uv = p.xz / (2.0 * uHalf) + 0.5;
-        if (p.y < max(textureLod(uTop, uv, 0.0).r, land(p.xz))) { seen = 0.0; break; }
+        if (p.y < land(p.xz) || shut(p.y, textureLod(uTop, uv, 0.0).rg)) { seen = 0.0; break; }
         vec3 w = textureLod(uWood, uv, 0.0).rgb; if (p.y < w.r && p.y > w.g) seen *= exp(-w.b * min(t * 0.32, 7.0));
         t *= 1.32;
       }
@@ -88,7 +93,11 @@ const MIRROR = `#ifndef MIRROR_MOST
     }
     // Nothing in the way: the sky, if that part of it is in the picture.
     vec4 c = uLastView * vec4(d, 0.0); vec2 uv = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
-    vec4 s = textureLod(uLast, uv, 0.0); vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return s.a > 29000.0 ? vec4(bleached(s.rgb), e.x * e.y) : vec4(0.0);
+    vec4 s = textureLod(uLast, uv, 0.0); vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); float sky = e.x * e.y;
+    #ifdef STILL_WATER
+      sky = -sky; // whether something stands in front of it is not known here
+    #endif
+    return s.a > 29000.0 ? vec4(bleached(s.rgb), sky) : vec4(0.0);
   }`;
 /** After Three has added up its light. \`w\` is the place and \`n\` the direction of the surface; \`inBore\` (lamplight.ts) is how much gets into an underpass. */
 const LIGHT = `
@@ -100,9 +109,12 @@ const LIGHT = `
     open = mix(open, v.x, smoothstep(0.0, -0.8, n.y)); mirror = mirror * mirror;
     // Among houses and trees a level look meets them, not the bright rim of the sky.
     mirror *= mix(smoothstep(-0.10, 0.50, r.y), 1.0, smoothstep(0.55, 0.92, v.x));
+    // Without a picture to mirror (Low) a pond would show bare sky down to its rim: what stands on the banks is dark.
+    if (MIRROR_PALE > 0.0 && uLastOn <= 0.0) mirror *= mix(0.18, 1.0, smoothstep(0.05, 0.42, r.y));
     // What hides the sky throws back some light of its own, warmer than the sky's.
     // Further off than is worked out, a fixed guess.
-    vec3 thrown = lessGreen(mean + 2.0 * (n * way)), old = reflectedLight.indirectDiffuse * (vec3(0.235, 0.215, 0.185) + 0.79 * open);
+    // Ceilings of porches and undersides of bridges get more than was worked out: chosen by eye after photographs, in which they are never near black.
+    vec3 thrown = lessGreen(mean + 2.0 * (n * way)) * mix(1.0, 1.6, smoothstep(-0.5, -0.8, n.y)), old = reflectedLight.indirectDiffuse * (vec3(0.235, 0.215, 0.185) + 0.79 * open);
     vec3 fresh = max(reflectedLight.indirectDiffuse - material.diffuseColor * uBelowSky * inBore * (0.5 - 0.5 * n.y), 0.0) * open + material.diffuseColor * max(thrown, mean * 0.25);
     reflectedLight.indirectDiffuse = mix(old, fresh, real);
     reflectedLight.indirectSpecular *= mix(0.16, 0.0, real) + mix(0.84, 1.0, real) * mirror;
@@ -122,6 +134,11 @@ const LIGHT = `
       #ifdef USE_CLEARCOAT
         if (material.clearcoat > 0.3 && material.clearcoatRoughness < 0.25) {
           vec3 cn = normalize(geometryClearcoatNormal * mat3(viewMatrix)); vec4 m = mirrored(w + cn * 0.06, reflect(eye, cn));
+          #ifdef STILL_WATER
+            // Ponds: first the sky, before it what stands round the water (waterMirror.ts), and before that what is near.
+            vec4 s = uStillAt.w > 0.0 && abs(uStillAt.x - w.y) < 0.05 ? stillAt(w, distance(w, cameraPosition), reflect(eye, cn), 0.012) : vec4(0.0); s.rgb = bleached(s.rgb);
+            if (m.a <= 0.0) { float a = -m.a * (1.0 - s.a), all = a + s.a; m = vec4((m.rgb * a + s.rgb) / max(all, 1e-4), all); } else { float a = s.a * (1.0 - m.a), all = m.a + a; m = vec4((m.rgb * m.a + s.rgb * (1.0 - m.a)) / max(all, 1e-4), all); }
+          #endif
           clearcoatSpecularIndirect = mix(clearcoatSpecularIndirect, m.rgb * EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, material.clearcoatF0, material.clearcoatF90, material.clearcoatRoughness), m.a);
         }
       #else
@@ -129,6 +146,13 @@ const LIGHT = `
       #endif
     }
   }`;
+
+/** Which squares of FINE metres one can walk over: at least three of their four square metres are no ground of a house. */
+export function passable(surface: ArrayLike<number>, half: number, m: number): Uint8Array {
+  const wide = 2 * half, out = new Uint8Array(m * m);
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) { let n = 0; for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (surface[(j * 2 + b) * wide + i * 2 + a] < SOLID) n++; out[j * m + i] = n > 2 ? 255 : 0; }
+  return out;
+}
 
 export class SkyView {
   readonly pars = `${PARS}\n${MIRROR}`;
@@ -145,14 +169,23 @@ export class SkyView {
     land.minFilter = land.magFilter = THREE.LinearFilter; land.needsUpdate = true;
 
     // Houses from above, as heights.
-    const top = new THREE.WebGLRenderTarget(m, m, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+    const heights = () => new THREE.WebGLRenderTarget(m, m, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false }), roofs = heights(), under = heights(), top = heights();
     const above = new THREE.OrthographicCamera(half, -half, half, -half, 1, 600), scene = new THREE.Scene(), home = houses.parent;
     above.up.set(0, 0, 1); above.position.set(0, 400, 0); above.lookAt(0, 0, 0);
     // Seen from above with south up, so that rows run the way z does. That would mirror x, so left and right are swapped above.
     scene.add(houses);
     scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'varying float vY; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying float vY; void main() { gl_FragColor = vec4(vY, 0.0, 0.0, 1.0); }' });
     const colour = r.getClearColor(new THREE.Color()).clone(), alpha = r.getClearAlpha();
-    r.setClearColor('#000000', 1); r.setRenderTarget(top); r.render(scene, above); 
+    r.setClearColor('#000000', 1); r.setRenderTarget(roofs); r.render(scene, above);
+    // And from below: the lowest side that faces down, higher than a door. Only what is no ground of a house itself is open beneath it.
+    const below = new THREE.OrthographicCamera(-half, half, half, -half, 1, 900); below.up.set(0, 0, 1); below.position.set(0, -200, 0); below.lookAt(0, 0, 0); scene.overrideMaterial.dispose();
+    scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size } }, vertexShader: 'varying vec3 vP; varying float vN; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal).y; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `varying vec3 vP; varying float vN; uniform sampler2D uLand; uniform float uHalf, uSize; void main() { if (vN > -0.5 || vP.y < textureLod(uLand, ((vP.xz + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r + 1.9) discard; gl_FragColor = vec4(vP.y, 0.0, 0.0, 1.0); }` });
+    r.setRenderTarget(under); r.render(scene, below);
+    const free = new THREE.DataTexture(passable(data.surface, half, m), m, m, THREE.RedFormat); free.needsUpdate = true;
+    const both = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, depthTest: false, depthWrite: false, uniforms: { uRoofs: { value: roofs.texture }, uUnder: { value: under.texture }, uFree: { value: free } },
+      fragmentShader: 'varying vec2 vUv; uniform sampler2D uRoofs, uUnder, uFree; void main() { float a = texture2D(uRoofs, vUv).r, b = texture2D(uUnder, vUv).r; gl_FragColor = vec4(a, texture2D(uFree, vUv).r > 0.5 && a > 0.0 ? (b > 0.0 ? b : a - 0.4) : -1000.0, 0.0, 1.0); }' }));
+    r.setRenderTarget(top); both.render(r); (both.material as THREE.Material).dispose(); both.dispose(); free.dispose(); roofs.dispose(); under.dispose();
     // The colours of the walls, folded inwards so that they can be seen from above.
     const walls = new THREE.WebGLRenderTarget(m, m, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false }); scene.overrideMaterial.dispose();
     scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'attribute vec3 color; attribute vec4 aWall; varying vec4 vC; void main() { vec3 n = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); w.xz -= normalize(n.xz + 1e-5) * clamp(aWall.y, -0.5, 5.0); vC = vec4(color, abs(n.y)); gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying vec4 vC; void main() { if (vC.a > 0.3) discard; gl_FragColor = vec4(vC.rgb, 1.0); }' });

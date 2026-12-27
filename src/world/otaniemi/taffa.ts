@@ -11,7 +11,7 @@ import { STYLE, TEXTURE } from '../styles';
 import type { Terrain } from '../terrain';
 import { MEASURED } from './measured';
 
-const CAST = [STYLE.plain, TEXTURE.concrete, 0.55], WOOD = [STYLE.plain, TEXTURE.wood, 0.3], RAW = C('#7f7e7b'), PIER = C('#8a8884'), PATCH = C('#9b9994'), SEAM = C('#575248'), COPING = C('#b9bbb8'), GREEN = C('#4f5527'), LEAF = C('#66755a'), DARK = C('#3b4045');
+const CAST = [STYLE.plain, TEXTURE.cast, 0.55], WOOD = [STYLE.plain, TEXTURE.wood, 0.3], RAW = C('#8c877e'), PIER = C('#97928a'), PATCH = C('#aca79e'), SEAM = C('#575248'), COPING = C('#b9bbb8'), GREEN = C('#4f5527'), LEAF = C('#66755a'), DARK = C('#3b4045');
 /** Top of the high part, of the low part with its terrace, and the level at which the concrete was poured in two lifts. */
 const TOP = 19.11, LOW = 15.19, LIFT = 14.75;
 /** Foot of the piers by the door, left and right as one goes in, and the point of the canopy. */
@@ -35,7 +35,7 @@ export function taffa(m: Mesher, _b: Building, t: Terrain) {
     const len = Math.hypot(x1 - x0, z1 - z0); if (len < 0.05) continue;
     const mid: P2 = [(x0 + x1) / 2, (z0 + z1) / 2], s = side([x0, z0], [x1, z1], [mid[0] + (z0 - z1) / len, mid[1] + (x1 - x0) / len]), y0 = on ?? Math.min(t.ground(x0, z0), t.ground(x1, z1)) - 1.2;
     if (Math.hypot(mid[0] - (LEFT[0] + RIGHT[0]) / 2, mid[1] - (LEFT[1] + RIGHT[1]) / 2) < 0.3) continue; // the door
-    pane(m, s, 0, len, y0, a, 0, RAW.clone().multiplyScalar(0.93 + 0.14 * chance(mid[0], 3)), CAST); joints(m, s, y0, a, 1.16, [LIFT], SEAM);
+    pane(m, s, 0, len, y0, a, 0, RAW.clone().multiplyScalar(0.93 + 0.14 * chance(mid[0], 3)), [STYLE.plain, TEXTURE.cast, 0.05 + 0.9 * chance(mid[0], 9)]); joints(m, s, y0, a, 1.16, [LIFT], SEAM);
     beam(m, s, -0.03, len + 0.03, -0.42, 0.05, a - 0.02, a + 0.12, COPING, METAL);
     // Paler places where the concrete was mended.
     const foot = on ?? y0 + 1.6; for (let k = 0; k < len / 4 && len > 1.5; k++) { const u = chance(mid[0] + k, 5) * (len - 0.7), y = foot + chance(mid[1] + k, 7) * (a - foot - 0.8); pane(f, s, u, u + 0.25 + 0.35 * chance(k, mid[0]), y, y + 0.2 + 0.4 * chance(k, mid[1]), 0.004, PATCH, CAST); }
@@ -69,7 +69,7 @@ function prow(m: Mesher, f: Mesher, t: Terrain) {
   const both = (v: number[][], c = PIER, style = CAST) => { m.face(v, c, style, false); m.face([...v].reverse(), c, style, false); };
   const l = door.at(a - 0.04, -0.9, 0), r = door.at(b + 0.04, -0.9, 0), up = TOP + 0.95, at = (x: number, z: number, h: number) => [x, h, z], [p, e] = TIP;
   const T = [at(l[0], l[2], top), at(r[0], r[2], top), at(...e, up), at(...p, up)], U = [at(l[0], l[2], head), at(r[0], r[2], head), at(...e, up - 0.32), at(...p, up - 0.32)];
-  both(U, C('#75736f')); m.face(T, C('#7c7a74'), [STYLE.roof, 0, 0.2]); both([U[0], T[0], T[3], U[3]]); both([U[1], T[1], T[2], U[2]]); both([U[2], T[2], T[3], U[3]]);
+  { const wide = Math.hypot(U[1][0] - U[0][0], U[1][2] - U[0][2]), out = Math.hypot(U[3][0] - U[0][0], U[3][2] - U[0][2]), w = [[0, 0], [wide, 0], [wide * 0.75, out], [wide * 0.25, out]]; m.face(U, C('#8a7f70'), CAST, false, w); m.face([...U].reverse(), C('#8a7f70'), CAST, false, [...w].reverse()); } m.face(T, C('#7c7a74'), [STYLE.roof, 0, 0.2]); both([U[0], T[0], T[3], U[3]]); both([U[1], T[1], T[2], U[2]]); both([U[2], T[2], T[3], U[3]]);
   // Its pale coping follows the three free edges.
   for (const [i, j] of [[0, 3], [3, 2], [2, 1]]) { const lift = (v: number[], h: number) => [v[0], v[1] + h, v[2]], mid = [302.9, top, -499.2], inner = (v: number[]) => { const d = Math.hypot(mid[0] - v[0], mid[2] - v[2]) || 1; return [v[0] + ((mid[0] - v[0]) / d) * 0.35, v[1] + 0.1, v[2] + ((mid[2] - v[2]) / d) * 0.35]; }; both([lift(T[i], -0.06), lift(T[i], 0.1), lift(T[j], 0.1), lift(T[j], -0.06)], COPING, METAL); both([lift(T[i], 0.1), lift(T[j], 0.1), inner(T[j]), inner(T[i])], COPING, METAL); }
   const mix = (i: number, j: number) => [0, 1, 2].map((k) => { const v = U[0][k] + (U[3][k] - U[0][k]) * j, o = U[1][k] + (U[2][k] - U[1][k]) * j; return v + (o - v) * i - (k === 1 ? 0.02 : 0); });

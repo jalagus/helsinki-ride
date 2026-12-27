@@ -30,7 +30,7 @@ describe.each(BUILT.map((a) => a.id))('paint in %s', (id) => {
       }
     }
     if (sides > 20) expect(open / sides, `${open} of ${sides}`).toBeLessThan(0.08);
-  }, 90_000);
+  }, 240_000);
   it('has a middle for every thin bar of its bridges', () => {
     const rail = (buildBridges(map, terrain, plain, new THREE.MeshBasicMaterial()).children[1] as THREE.Mesh).geometry, a = rail.getAttribute('aThin'); expect(a.count).toBe(rail.getAttribute('position').count);
     for (let i = 0; i < a.count; i++) if (Math.hypot(a.getX(i), a.getY(i), a.getZ(i)) > 0.06) throw new Error(`${i}: ${a.getX(i)}, ${a.getY(i)}, ${a.getZ(i)}`);

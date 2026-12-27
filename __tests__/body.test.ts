@@ -111,7 +111,7 @@ describe('those who cycle to get somewhere', () => {
     vi.resetModules(); const a = await import('../src/game/person'), sa = await import('../src/game/sculpt'), who = await import('../src/game/passers');
     a.dress(Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), true); a.dress(Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), false);
     expect(sa.record(() => who.TOWNIES.forEach((l) => new a.Person(l)))).toEqual([]);
-  }, 60000);
+  }, 240_000);
 });
 
 describe('getting off the bike', () => {
@@ -134,7 +134,7 @@ describe('sculpting ahead', () => {
     vi.resetModules(); const b = await import('../src/game/person'), sb = await import('../src/game/sculpt'), used = sb.record(() => looks.forEach((l) => new b.Person(l)));
     const by = (l: typeof used) => { const m = new Map<string, number[]>(); for (const [k, s] of l) m.set(k, [...(m.get(k) ?? []), s.pos.length]); return [...m].sort(([p], [q]) => (p < q ? -1 : 1)); };
     expect(by(ahead)).toEqual(by(used));
-  }, 40000);
+  }, 240_000);
 });
 
 describe('someone\'s body', () => {

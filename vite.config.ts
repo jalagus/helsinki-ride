@@ -7,6 +7,6 @@ export default defineConfig({
   base: './',
   // Bluetooth permissions and localStorage belong to the origin, so never drift to another port.
   server: { port: 5173, strictPort: true },
-  // The map tests take 3 s on the laptop and over twice that on GitHub's machines.
-  test: { globals: true, include: ['__tests__/**/*.test.ts'], testTimeout: 30_000 },
+  // The longest tests ride a whole map: 10 to 20 s on the laptop, several times that on GitHub's machines.
+  test: { globals: true, include: ['__tests__/**/*.test.ts'], testTimeout: process.env.CI ? 240_000 : 30_000 },
 });

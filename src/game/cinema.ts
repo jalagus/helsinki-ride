@@ -49,7 +49,7 @@ export function crowns(world: Pick<World, 'trees'>, terrain: Pick<Terrain, 'grou
 }
 
 export class Cinema {
-  t = 0;
+  t = 0; private end = LASTS;
   private takes = TAKES; private n = -1; private take = 'above'; private side = 1; private start = { x: 0, y: 0, z: 0, h: 0 };
 
   private others: Passer[] = [];
@@ -68,28 +68,27 @@ export class Cinema {
   cut(r: Star, sun: { x: number; z: number }, first = false, foot = false, others: Passer[] = []) {
     this.others = others;
     this.takes = foot ? ON_FOOT : TAKES; const order: readonly string[] = foot ? FOOT_ORDER : ORDER;
-    this.t = 0; this.n = first ? 0 : this.n + 1; this.start = { x: r.x, y: r.y, z: r.z, h: r.heading };
+    this.t = 0; this.end = LASTS; this.n = first ? 0 : this.n + 1; this.start = { x: r.x, y: r.y, z: r.z, h: r.heading };
     // The next take in turn that sees the rider all the way, from whichever side is clearer.
     for (let i = 0; i < order.length; i++) for (const side of foot ? [-1, 1] : [1, -1]) {
-      const name = order[(this.n + i) % order.length]; if (!this.clear(name, side, r)) continue;
-      this.take = name; this.side = name === 'above' ? this.lookout(sun) : side; this.n += i; return;
+      const name = order[(this.n + i) % order.length]; if (name === 'above' ? this.lookout(sun).hidden : !this.clear(name, side, r)) continue;
+      this.take = name; this.side = name === 'above' ? this.lookout(sun).a : side; this.n += i; return;
     }
-    this.take = 'above'; this.side = this.lookout(sun);
+    this.take = 'above'; this.side = this.lookout(sun).a;
   }
 
-  /** The direction to see the place from: few houses in front, and the sun not in the lens. */
+  /** The direction to see the place from: no house in front if that can be, few beyond, and the sun not in the lens. The line of sight sinks by about one in two, so a house within 40 m of the rider hides them. */
   private lookout(sun: { x: number; z: number }) {
-    let best = 0, top = -9;
+    let best = 0, top = -99, hidden = true;
     for (let k = 0; k < 16; k++) {
-      const a = (k / 16) * 2 * Math.PI, x = Math.sin(a), z = Math.cos(a), s = this.start; let houses = 0; for (let d = 8; d < 66; d += 6) if (this.walls.indoors(s.x + x * d, s.z + z * d)) houses += d > 40 ? 2 : 1;
+      const a = (k / 16) * 2 * Math.PI, x = Math.sin(a), z = Math.cos(a), s = this.start; let houses = 0, near = 0; for (let d = 3; d < 66; d += 3) if (this.walls.indoors(s.x + x * d, s.z + z * d)) { if (d > 40) houses++; else near++; }
       if (this.leaves.size) houses += this.foliage([s.x + x * 56, s.y + 30, s.z + z * 56], [s.x, s.y + 1.2, s.z]) * 0.5; // crowns hide them as well
-      const score = -houses * 0.25 + 0.6 * (x * sun.x + z * sun.z) + 0.3 * Math.cos(a - s.h - 2.6); if (score > top) { top = score; best = a; }
+      const score = -near * 4 - houses * 0.25 + 0.6 * (x * sun.x + z * sun.z) + 0.3 * Math.cos(a - s.h - 2.6); if (score > top) { top = score; best = a; hidden = near > 0; }
     }
-    return best;
+    return { a: best, hidden };
   }
 
   private clear(name: string, side: number, r: Star): boolean {
-    if (name === 'above') return true;
     const out = { x: 0, z: 0 }; let hidden = 0;
     for (let k = 0; k <= 48; k++) {
       const t = (LASTS * k) / 48;
@@ -107,8 +106,18 @@ export class Cinema {
   }
 
   /** How dark the picture is, 0 to 1: every shot fades in and out. */
-  get dark() { return 1 - Math.min(1, this.t / FADE, Math.max(0, LASTS - this.t) / FADE); }
-  get over() { return this.t >= LASTS; }
+  get dark() { return 1 - Math.min(1, this.t / FADE, Math.max(0, this.end - this.t) / FADE); }
+  get over() { return this.t >= this.end; }
+
+  /** Fade out from here, from however bright it is by now. */
+  leave() { this.end = Math.min(this.end, this.t + Math.min(FADE, this.t)); }
+
+  /** Somebody comes at the camera after all, for they turn and brake as they like: fade out before they are there. */
+  mind(others: Passer[]) {
+    if (this.take === 'above') return; const [x, , z] = this.eye;
+    for (const o of others) for (const s of [0, 0.4, 0.8, 1.1]) if (Math.hypot(o.x + Math.sin(o.heading) * o.v * s - x, o.z + Math.cos(o.heading) * o.v * s - z) < o.r + 0.8) return this.leave();
+  }
+  private eye: Shot['eye'] = [1e9, 0, 1e9];
 
   shot(dt: number, r: { x: number; y: number; z: number; heading: number }): Shot {
     this.t += dt;
@@ -117,6 +126,7 @@ export class Cinema {
     const sway = 0.012, eye: Shot['eye'] = [ex + sway * Math.sin(this.t * 0.9), ey + sway * Math.sin(this.t * 1.3 + 1), ez + sway * Math.sin(this.t * 0.7 + 2)], far = Math.hypot(lx - ex, ly - ey, lz - ez);
     // The menu stands on the left, so the rider belongs right of the middle.
     const wide = Math.tan((s.fov * Math.PI) / 360) * 1.78, off = far * wide * (this.take === 'above' ? 0.15 : 0.34), nx = (lz - ez) / Math.hypot(lx - ex, lz - ez), nz = -(lx - ex) / Math.hypot(lx - ex, lz - ez);
+    this.eye = eye;
     return { eye, look: [lx + nx * off, ly, lz + nz * off], fov: s.fov, focus: far, blur: s.blur };
   }
 }

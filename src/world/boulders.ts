@@ -39,11 +39,16 @@ export function scatterBoulders(world: World, terrain: Terrain): Boulder[] {
   // Banks of blasted stone, laid by lorry: split blocks of one size, so close that no ground shows between them, down into the water.
   for (const ring of world.rubble ?? []) {
     const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]), step = 0.72, x1 = Math.max(...xs), z1 = Math.max(...zs), laid = new Set([...bed, SURFACES.indexOf('yard')]);
-    for (let u = Math.min(...xs); u < x1; u += step) for (let v = Math.min(...zs); v < z1; v += step) {
-      const x = u + (rand() - 0.5) * 0.5, z = v + (rand() - 0.5) * 0.5, r = 0.36 + 0.30 * rand() ** 2; if (!inRing(x, z, ring) || !laid.has(terrain.surface(x, z))) continue;
-      if (terrain.surface(x, z) === WATER ? (SeaBed.of(terrain)?.at(x, z)?.y ?? -1) < -0.9 : ![0, 1.57, 3.14, 4.71].every((k) => laid.has(terrain.surface(x + Math.cos(k) * 0.45, z + Math.sin(k) * 0.45)))) continue;
-      banked.push({ x, z, r, turn: rand() * 6.283, shape: rand() < 0.85 ? ROUND + Math.floor(rand() * (SHAPES - ROUND)) : Math.floor(rand() * ROUND) });
-    }
+    const put = (u: number, v: number, dice: () => number) => {
+      const x = u + (dice() - 0.5) * 0.5, z = v + (dice() - 0.5) * 0.5, r = 0.36 + 0.30 * dice() ** 2; if (!inRing(x, z, ring) || !laid.has(terrain.surface(x, z))) return;
+      if (terrain.surface(x, z) === WATER ? (SeaBed.of(terrain)?.at(x, z)?.y ?? -1) < -0.9 : ![0, 1.57, 3.14, 4.71].every((k) => laid.has(terrain.surface(x + Math.cos(k) * 0.45, z + Math.sin(k) * 0.45)))) return;
+      banked.push({ x, z, r, turn: dice() * 6.283, shape: dice() < 0.85 ? ROUND + Math.floor(dice() * (SHAPES - ROUND)) : Math.floor(dice() * ROUND) });
+    };
+    for (let u = Math.min(...xs); u < x1; u += step) for (let v = Math.min(...zs); v < z1; v += step) put(u, v, rand);
+    // Seen from above, a steep bank has room for more of them. They have dice of their own, so that no other stone moves.
+    let own = 97;
+    const more = () => { own = (Math.imul(own, 1664525) + 1013904223) >>> 0; return own / 4294967296; }, g = (x: number, z: number) => terrain.ground(x, z);
+    for (let u = Math.min(...xs) + step / 2; u < x1; u += step) for (let v = Math.min(...zs) + step / 2; v < z1; v += step) for (let k = Math.min(2, Math.round(Math.hypot(g(u + 0.6, v) - g(u - 0.6, v), g(u, v + 0.6) - g(u, v - 0.6)) / 1.2)); k > 0; k--) put(u, v, more);
   }
   // Left behind by the ice, in small groups.
   const h = world.half - 20;

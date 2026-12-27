@@ -29,12 +29,13 @@ describe.each(BUILT.map((a) => a.id))('the map of %s', (id) => {
     expect(bad.slice(0, 8)).toEqual([]);
   });
   it.runIf(isNew(id))('keeps streets as wide just before a bridge as on it', () => {
-    const bad: string[] = [], ends = new Map<number, true>(); for (const e of w.edges) if (e.d != null && ['secondary', 'tertiary', 'residential', 'unclassified'].includes(e.k)) { ends.set(e.a, true); ends.set(e.b, true); }
+    const bad: string[] = [], ends = new Map<number, number>(); for (const e of w.edges) if (e.d != null && ['secondary', 'tertiary', 'residential', 'unclassified'].includes(e.k)) { ends.set(e.a, e.w); ends.set(e.b, e.w); }
     for (const e of w.edges) if (e.d == null && !e.t && ['secondary', 'tertiary', 'residential', 'unclassified'].includes(e.k)) for (const [n, p] of [[e.a, e.p], [e.b, [...e.p].reverse()]] as [number, P[]][]) if (ends.has(n))
       for (const [x, z, dx, dz] of along(p, 1).slice(2, 24)) {
         // How much carriageway lies to both sides of the line, up to 9 m each way.
         let free = 0; for (const side of [1, -1]) for (let r = 0.25; r < 9 && ([1, 16].includes(terrain.surface(x - dz * r * side, z + dx * r * side)) || terrain.deck(x - dz * r * side, z + dx * r * side) != null); r += 0.5) free += 0.5;
-        if (free > 0 && free < 0.6 * e.w) { bad.push(`${e.n} ${Math.round(x)},${Math.round(z)}: ${free} m of ${e.w}`); break; }
+        const wide = Math.min(e.w, ends.get(n)!); // a narrow bridge narrows the road before it, too: Lehtisaarentie counts as 8 m, but is 5 m wide where Kaskisaari's bridge begins
+        if (free > 0 && free < 0.6 * wide) { bad.push(`${e.n} ${Math.round(x)},${Math.round(z)}: ${free} m of ${wide}`); break; }
       }
     expect(bad).toEqual([]);
   });

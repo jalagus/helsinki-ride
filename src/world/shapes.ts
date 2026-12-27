@@ -94,6 +94,7 @@ export const clockwise = (ring: P2[]) => (area(ring) > 0 ? ring : [...ring].reve
 
 /** A flat piece on a wall. With `bay` and `floor` it is glass divided into panes of that size. */
 export function pane(m: Mesher, s: Side, u0: number, u1: number, y0: number, y1: number, o: number, c: THREE.Color, style: number[], bay = 0, floor = 3) {
+  if (style[1] === TEXTURE.cast) floor = y1 - y0;
   const b = bay ? (u1 - u0) / Math.max(1, Math.round((u1 - u0) / bay)) : 0;
   m.quad([s.at(u0, o, y0), s.at(u0, o, y1), s.at(u1, o, y1), s.at(u1, o, y0)], [-s.dz, 0, s.dx], c, [[0.001, 0.001, b, floor], [0.001, y1 - y0, b, floor], [u1 - u0, y1 - y0, b, floor], [u1 - u0, 0.001, b, floor]], style);
 }
@@ -104,11 +105,11 @@ export function beam(m: Mesher, s: Side, u0: number, u1: number, o0: number, o1:
   // What stands on the wall reaches a little into it: a back in the wall's own plane would flicker through it.
   if (o0 === 0) o0 = -0.03;
   if (style[1] === TEXTURE.rock) { const [x, , z] = s.at(u0, o1, y0); style = [style[0], style[1], ownStone(style[0], style[1], style[2], x, z, y0)]; }
-  const p = (u: number, o: number, y: number) => s.at(u, o, y), L = u1 - u0, H = y1 - y0, D = o1 - o0;
-  m.face([p(u0, o1, y0), p(u0, o1, y1), p(u1, o1, y1), p(u1, o1, y0)], c, style, false, [[0, 0], [0, H], [L, H], [L, 0]]);
-  m.face([p(u1, o0, y0), p(u1, o0, y1), p(u0, o0, y1), p(u0, o0, y0)], c, style, false, [[0, 0], [0, H], [L, H], [L, 0]]);
-  m.face([p(u0, o0, y0), p(u0, o0, y1), p(u0, o1, y1), p(u0, o1, y0)], c, style, false, [[0, 0], [0, H], [D, H], [D, 0]]);
-  m.face([p(u1, o1, y0), p(u1, o1, y1), p(u1, o0, y1), p(u1, o0, y0)], c, style, false, [[0, 0], [0, H], [D, H], [D, 0]]);
+  const p = (u: number, o: number, y: number) => s.at(u, o, y), L = u1 - u0, H = y1 - y0, D = o1 - o0, T = style[1] === TEXTURE.cast ? H : 0;
+  m.face([p(u0, o1, y0), p(u0, o1, y1), p(u1, o1, y1), p(u1, o1, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [L, H, 0, T], [L, 0, 0, T]]);
+  m.face([p(u1, o0, y0), p(u1, o0, y1), p(u0, o0, y1), p(u0, o0, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [L, H, 0, T], [L, 0, 0, T]]);
+  m.face([p(u0, o0, y0), p(u0, o0, y1), p(u0, o1, y1), p(u0, o1, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [D, H, 0, T], [D, 0, 0, T]]);
+  m.face([p(u1, o1, y0), p(u1, o1, y1), p(u1, o0, y1), p(u1, o0, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [D, H, 0, T], [D, 0, 0, T]]);
   m.face([p(u0, o0, y1), p(u1, o0, y1), p(u1, o1, y1), p(u0, o1, y1)], c, style);
   m.face([p(u0, o1, y0), p(u1, o1, y0), p(u1, o0, y0), p(u0, o0, y0)], c, style, false);
 }

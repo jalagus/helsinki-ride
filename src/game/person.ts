@@ -94,18 +94,33 @@ const CUT: Record<Top, { rows: Row[]; sleeve: number; r: [number, number, number
   kit: { rows: [[0.90, 0.172, 0.120, -0.006], [0.98, 0.171, 0.119, -0.006], [1.06, 0.158, 0.110, 0.002], [1.14, 0.156, 0.110, 0.006], [1.24, 0.168, 0.117, 0.004], [1.33, 0.170, 0.119, -0.006], [1.40, 0.150, 0.106, -0.022], [1.45, 0.098, 0.086, -0.036], [1.52, 0.068, 0.068, -0.030]], sleeve: 0.66, r: [0.052, 0.050, 0.046], hem: 0.928, collar: 1.505, fold: 0.6 },
 };
 
+/** A top without its folds, as the trunk and the sleeve apart. Beyond the armpit the cloth is split where the two are equally near, or a raised arm pulls out a wing; `SPLIT` is where on the upper arm that begins. */
+const SPLIT = (t: number) => S(0.12, 0.32, t);
+function halves(kind: Top, j: Joints): { trunk: Field; sleeve: Field } {
+  const c = CUT[kind], kit = kind === 'kit', bare = bareTrunk(j.shoulder), arm = armField(j, 0), neck = throat(0), tee = tube(c.rows), A = j.shoulder, E = j.elbow, W = j.wrist, [r0, r1, r2] = c.r, wear = kind === 'coat' || kind === 'blouse', inner = mid(A, E, 0.45), cuff = mid(E, W, c.sleeve - 1);
+  return {
+    trunk: (x, y, z) => {
+      const X = Math.abs(x); if (kit) { const d = bare(x, y, z) - 0.0045 - 0.004 * S(1.16, 1.00, y) - 0.0025 * S(1.00, 0.95, y); return y > 1.4 ? melt(d, neck(x, y, z) - 0.0050, 0.012) : d; }
+      let d = tee(x, y, z);
+      // From the neck the muscle falls to the tip of the shoulder.
+      if (y > 1.2) d = melt(d, rod(X, y, z, [0.030, 1.440, -0.030], [A[0] - 0.008, A[1] - 0.020, A[2]], (kind === 'blouse' ? 0.050 : 0.045) + 0.005 * c.fold, r0 - (r0 > 0.06 ? 0.026 : 0.015)), 0.030);
+      return wear ? melt(d, ball(X, y, z, [0.070, 1.285, 0.092], [0.060, 0.062, 0.050]), 0.05) : d;
+    },
+    sleeve: (x, y, z) => {
+      const X = Math.abs(x), s = kit ? arm(X, y, z) - 0.0035 - 0.002 * S(0.3, 0.7, share(X, y, z, A, E)) : melt(rod(X, y, z, [A[0] - 0.002, A[1] - 0.014, A[2]], inner, r0 - 0.026, r0 - 0.007), rod(X, y, z, inner, E, r0 - 0.006, r1), 0.01);
+      return c.sleeve > 1 ? melt(s, rod(X, y, z, E, cuff, r1, r2), 0.02) : s;
+    },
+  };
+}
 /** `far` is for the coarse shape: openings are closed there, since cloth thinner than its cells comes out in rags. */
 const topField = (kind: Top, j: Joints, far_ = false): Field => {
-  const c = CUT[kind], kit = kind === 'kit', bare = bareTrunk(j.shoulder), arm = armField(j, 0), neck = throat(0), trunk: Field = kit ? (x, y, z) => { const d = bare(x, y, z) - 0.0045 - 0.004 * S(1.16, 1.00, y) - 0.0025 * S(1.00, 0.95, y); return y > 1.4 ? melt(d, neck(x, y, z) - 0.0050, 0.012) : d; } : tube(c.rows), A = j.shoulder, E = j.elbow, W = j.wrist, [r0, r1, r2] = c.r, wear = kind === 'coat' || kind === 'blouse' ? 1 : 0, end = c.sleeve;
-  const rim = c.rows[c.rows.length - 1][1], stiff = kind === 'jacket' || kind === 'coat' || kind === 'shirt', inner = mid(A, E, 0.45), cuff = mid(E, W, end - 1), in0 = end > 1 ? mid(E, W, end - 1.14) : mid(A, E, end - 0.13), in1 = end > 1 ? mid(E, W, end - 0.8) : mid(A, E, end + 0.2);
+  const c = CUT[kind], kit = kind === 'kit', { trunk, sleeve } = halves(kind, j), A = j.shoulder, E = j.elbow, W = j.wrist, [, r1, r2] = c.r, end = c.sleeve;
+  const rim = c.rows[c.rows.length - 1][1], stiff = kind === 'jacket' || kind === 'coat' || kind === 'shirt', in0 = end > 1 ? mid(E, W, end - 1.14) : mid(A, E, end - 0.13), in1 = end > 1 ? mid(E, W, end - 0.8) : mid(A, E, end + 0.2);
   return (x, y, z) => {
-    const X = Math.abs(x), side = x > 0 ? 1.7 : 5.3; let d = trunk(x, y, z);
-    if (y > 1.2 && !kit) d = melt(d, rod(X, y, z, [0.030, 1.436, -0.030], [A[0] - 0.010, A[1] - 0.002, A[2]], (kind === 'blouse' ? 0.050 : 0.045) + 0.005 * c.fold, r0 - (r0 > 0.06 ? 0.019 : 0.011)), 0.045);
-    if (wear) d = melt(d, ball(X, y, z, [0.070, 1.285, 0.092], [0.060, 0.062, 0.050]), 0.05);
+    const X = Math.abs(x), side = x > 0 ? 1.7 : 5.3, plain_ = trunk(x, y, z); let d = plain_, apart = -1;
     const t = share(X, y, z, A, E), u = share(X, y, z, E, W), far = X > 0.12 && y < 1.52;
     if (far) {
-      let s = kit ? arm(X, y, z) - 0.0035 - 0.002 * S(0.3, 0.7, t) : melt(rod(X, y, z, [A[0] - 0.004, A[1] - 0.005, A[2]], inner, r0 - 0.023, r0 - 0.007), rod(X, y, z, inner, E, r0 - 0.006, r1), 0.01);
-      if (end > 1) s = melt(s, rod(X, y, z, E, cuff, r1, r2), 0.02);
+      let s = sleeve(x, y, z); apart = SPLIT(t) * 0.066 - 0.05 - Math.abs(plain_ - s);
       // Folds and openings only matter near the surface.
       if (Math.abs(s) < 0.035) {
       // Cloth gathers on the inside of the elbow and slides down to the wrist.
@@ -114,7 +129,7 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
       s = cut(s, end > 1 ? (u - (end - 1)) * 0.265 : (t - end) * 0.285, 0.005);
       if (!far_ && !kit) s = Math.max(s, -(end > 1 ? rod(X, y, z, in0, in1, r2 - 0.012, r2 - 0.011) : rod(X, y, z, in0, in1, r1 - 0.013, r1 - 0.011)));
       } else s = Math.max(s, end > 1 ? (u - (end - 1)) * 0.265 : (t - end) * 0.285);
-      d = melt(d, s, kit ? 0.040 : 0.028 + 0.032 * S(-0.015, 0.03, y - A[1])); // wide over the shoulder, narrow in the armpit
+      d = Math.max(melt(d, s, (kit ? 0.032 : 0.028) * (1 - 0.85 * SPLIT(t))), apart);
     }
     // The hood lies on the back, well outside the trunk.
     const hood = kind === 'hoodie' && z < 0.03 && y > 1.36 ? cut(ball(x, y, z, [0, 1.452, -0.108], [0.115, 0.078, 0.060]) - 0.006 * ridge(noise(x * 14, y * 30, 3)), -ball(x, y, z, [0, 1.538, -0.045], [0.070, 0.070, 0.070]), 0.018) : 1;
@@ -147,7 +162,7 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
     if (kind === 'kit' && z < 0 && y < 1.10) d -= 0.0050 * S(0.124, 0.100, X) * S(1.082, 1.078, y) * (1 - 0.8 * Math.exp(-(((X - 0.037) / 0.003) ** 2)));
     d = cut(d, c.hem + (kind === 'shirt' ? 0.018 * S(0.10, 0.19, X) : kit ? 0.016 * S(-0.06, 0.09, z) : 0) - y, 0.005);
     if (kind === 'coat' && !far_) d = Math.max(d, -Math.max(trunk(x, y, z) + 0.014, y - 0.74));
-    return d;
+    return Math.max(d, apart); // the folds may not close it again
   };
 };
 
@@ -268,11 +283,11 @@ function lowerOf(j: Joints, loose: boolean, worn = false, follow = 1, tight = fa
   };
 }
 /** Bones of a sleeve or an arm, and of the trunk it hangs on. `body` tells the side of the trunk from the sleeve that hangs close to it, or a raised arm pulls out a wing of cloth. */
-function upperOf(j: Joints, bare: boolean, below: ((x: number, y: number, z: number) => Shares) | null, body?: { trunk: Field; r: number }) {
+function upperOf(j: Joints, bare: boolean, below: ((x: number, y: number, z: number) => Shares) | null, body?: { trunk: Field; sleeve: Field }) {
   return (x: number, y: number, z: number): Shares => {
     const X = Math.abs(x), o = ARMS + LR(x) * 3, up = share(X, y, z, j.shoulder, j.elbow), low = share(X, y, z, j.elbow, j.wrist), c = Math.max(0, Math.min(1, up)), off = Math.hypot(X - mid(j.shoulder, j.elbow, c)[0], y - mid(j.shoulder, j.elbow, c)[1], z - mid(j.shoulder, j.elbow, c)[2]);
     const lowFar = Math.hypot(X - mid(j.elbow, j.wrist, Math.max(0, Math.min(1, low)))[0], z - j.elbow[2]);
-    const arm = bare ? S(-0.2, 0.2, up) : low > 0.05 && lowFar < 0.09 && X > j.shoulder[0] + 0.045 ? 1 : S(-0.30, 0.42, up) * (1 - S(0.080, 0.125, off)) * (body ? 1 - S(-0.012, 0.020, off - body.r - body.trunk(x, y, z)) * S(0.25, 0.55, up) : 1), fore = S(-0.15, 0.15, low), hand = S(0.90, 1.05, low);
+    const arm = bare ? S(-0.2, 0.2, up) : (low > 0.05 && lowFar < 0.09 && X > j.shoulder[0] + 0.045 ? 1 : S(-0.30, 0.42, up - (body ? 0.35 * S(0.000, 0.035, y - j.shoulder[1]) * S(0.5, 0.1, up) : 0)) * (1 - S(0.080, 0.125, off))) * (body ? 1 - S(-0.003, 0.003, body.sleeve(x, y, z) - body.trunk(x, y, z)) * SPLIT(up) : 1), fore = S(-0.15, 0.15, low), hand = S(0.90, 1.05, low);
     const rest = below ? below(x, y, z) : trunkOf(y);
     return [...rest.map(([b, w]): [number, number] => [b, w * (1 - arm)]), [o, arm * (1 - fore)], [o + 1, arm * fore * (1 - hand)], [o + 2, arm * fore * hand]];
   };
@@ -296,7 +311,7 @@ function pieces(l: Look, coarse: number, only?: (key: string) => boolean): Piece
   });
   if (l.cap) keep('cap', () => [piece(plain(sculpt(capField, [-0.11, 1.60, 0.09], [0.11, 1.75, 0.45], 0.0055 * coarse), HEAD_SHIFT), CAP, headOnly)]);
   keep(`top ${l.top} ${f}`, () => {
-    const c = CUT[l.top], coat = l.top === 'coat', e = (c.sleeve > 1 ? mid(j.elbow, j.wrist, c.sleeve - 1) : mid(j.shoulder, j.elbow, c.sleeve))[0] + 0.075, field = topField(l.top, j, !fine), move = upperOf(j, false, lowerOf(j, coat, true, coat ? 1 : l.top === 'kit' ? 0.35 : 0.85), { trunk: tube(c.rows), r: c.r[0] - 0.006 });
+    const c = CUT[l.top], coat = l.top === 'coat', e = (c.sleeve > 1 ? mid(j.elbow, j.wrist, c.sleeve - 1) : mid(j.shoulder, j.elbow, c.sleeve))[0] + 0.075, field = topField(l.top, j, !fine), move = upperOf(j, false, lowerOf(j, coat, true, coat ? 1 : l.top === 'kit' ? 0.35 : 0.85), halves(l.top, j));
     return [piece(lay(field, [-e, c.hem - 0.03, -0.21], [e, 1.60, 0.21], l.top === 'kit' ? 0.0065 : 0.0080), TOP, move, (x, y, z) => { const X = Math.abs(x), t = share(X, y, z, j.shoulder, j.elbow); const far = t < 1 ? t : 1 + Math.max(0, share(X, y, z, j.elbow, j.wrist)); return X > j.shoulder[0] + 0.02 && t > 0.05 && far < c.sleeve + 0.06 ? far : 0; })];
   });
   const sleeve = CUT[l.top].sleeve, reach = j.wrist[0] + 0.05;

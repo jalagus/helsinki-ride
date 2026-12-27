@@ -24,7 +24,8 @@ export function underpass(m: Mesher, b: Bore, t: Terrain) {
     }
   }
   const roof = side(b.at(0, 0) as P2, b.at(b.len, 0) as P2, b.at(b.len / 2, 1) as P2);
-  beam(m, roof, 0, b.len, -h - 0.1, h + 0.1, c, c + 0.35, PALE, CAST);
+  // The ground above keeps 0.42 m over the ceiling, but a carriageway lies a kerb lower: any thicker, and the roof comes through the lanes.
+  beam(m, roof, 0, b.len, -h - 0.1, h + 0.1, c, c + 0.26, PALE, CAST);
   for (let s = LAMPS / 2; s < b.len; s += LAMPS) {
     const u = Math.abs(roof.at(0, 0, 0)[0] - b.at(0, 0)[0]) + Math.abs(roof.at(0, 0, 0)[2] - b.at(0, 0)[1]) < 0.01 ? s : b.len - s;
     beam(m, roof, u - 0.6, u + 0.6, -0.09, 0.09, c - 0.08, c + 0.02, LAMP, METAL);

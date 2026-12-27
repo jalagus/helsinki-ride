@@ -46,7 +46,8 @@ describe('the Lauttasaari map', () => {
       offers++;
       expect(r.route.turnIn).toBeCloseTo(offer.distance);
       r.route.advance(offer.distance + 0.1);
-      expect(graph.leadsTo({ edge: graph.edges.indexOf(r.route.edge), dir: 1 }).split(' to ')[0].split(',')[0]).toBe(offer.to.split(' to ')[0].split(',')[0]);
+      const plain = (s: string) => s.replace(/( to .*|, dead end| (north|south|east|west)[a-z-]*)$/, '');
+      expect(plain(graph.leadsTo({ edge: graph.edges.indexOf(r.route.edge), dir: 1 }))).toBe(plain(offer.to));
     }
     expect(offers).toBeGreaterThan(200);
   });

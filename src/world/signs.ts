@@ -27,15 +27,15 @@ export function waysNear(world: World) {
   const all = world.edges.filter((e) => e.d == null && !e.t), near = lineNear(all.map((e) => e.p as [number, number][]), all.map((e) => (SOFT.has(e.k) ? Math.min(2, e.w * 0.28) + 0.55 : e.k === 'service' ? 1.7 : 2.6)));
   return (x: number, z: number, more = 0) => near(x, z, more);
 }
-/** Is somewhere in the way of cars that keep to their lanes? */
-export function lanesNear(world: World) {
+/** Is somewhere in the way of cars that keep to their lanes, or with `bikes` of cyclists on theirs? */
+export function lanesNear(world: World, bikes = false) {
   const lines: [number, number][][] = [];
   for (const e of world.edges) if (e.l && !e.x && !e.t && e.d == null && (BIG.has(e.k) || SMALL.has(e.k))) for (const way of e.o ? [1] : [1, -1]) {
-    const m = e.l[way > 0 ? 0 : 1], at = e.p.reduce<number[]>((s, q, i) => [...s, i ? s[i - 1] + Math.hypot(q[0] - e.p[i - 1][0], q[1] - e.p[i - 1][1]) : 0], []), long = at[at.length - 1] || 1, line: [number, number][] = []; if (!m?.length) continue;
+    const m = e.l[(way > 0 ? 0 : 1) + (bikes ? 2 : 0)], at = e.p.reduce<number[]>((s, q, i) => [...s, i ? s[i - 1] + Math.hypot(q[0] - e.p[i - 1][0], q[1] - e.p[i - 1][1]) : 0], []), long = at[at.length - 1] || 1, line: [number, number][] = []; if (!m?.length) continue;
     for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], l = at[i] - at[i - 1] || 1, n = Math.max(1, Math.ceil(l / 2)); for (let k = 0; k <= n; k++) { const u = ((at[i - 1] + (l * k) / n) / long) * (m.length - 1), j = Math.min(m.length - 1, Math.floor(u)), o = ((m[j] + (m[Math.min(m.length - 1, j + 1)] - m[j]) * (u - j)) / 100) * way; line.push([ax + ((bx - ax) * k) / n - ((bz - az) / l) * o, az + ((bz - az) * k) / n + ((bx - ax) / l) * o]); } }
     lines.push(line);
   }
-  const near = lineNear(lines); return (x: number, z: number) => near(x, z, 1.2);
+  const near = lineNear(lines); return (x: number, z: number) => near(x, z, bikes ? 0.75 : 1.2);
 }
 
 /** `taken` are masts that stand already: x, z. */
@@ -45,7 +45,7 @@ export function poles(world: World, t: Terrain, taken: number[][] = []): Pole[] 
   const around = (m: Map<string, number[][]>, x: number, z: number) => [-20, 0, 20].flatMap((i) => [-20, 0, 20].flatMap((j) => m.get(cell(x + i, z + j)) ?? []));
   for (const [x, z, k] of world.trees) put(things, cell(x, z), [x, z, k === 'bush' ? 1.1 : 0.7]); for (const [x, z] of world.lamps) put(things, cell(x, z), [x, z, 0.7]); for (const [x, z] of world.shelters) put(things, cell(x, z), [x, z, 3.4]); for (const [x, z] of world.benches) put(things, cell(x, z), [x, z, 1.4]); for (const [x, z] of world.cars ?? []) put(things, cell(x, z), [x, z, 2.6]);
   for (const h of hang(world, t)) for (const [x, z] of h.poles) put(things, cell(x, z), [x, z, 0.8]);
-  for (const [x, z] of taken) put(things, cell(x, z), [x, z, 0.8]);
+  for (const [x, z] of taken) put(things, cell(x, z), [x, z, 2.2]); // or a plate hides the lamps
   const fence = fences(world), rail = railsNear(world), lane = lanesNear(world), way = waysNear(world);
   const hard = (x: number, z: number) => { const c = t.surface(x, z); return c === ROAD || c === PAINT; };
   const free = (x: number, z: number) => [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].every(([i, j]) => { const c = t.surface(x + i, z + j); return c < SOLID && c !== WATER && c !== ROAD && c !== PAINT && c !== KERB && c !== RUBBER; })
@@ -108,12 +108,17 @@ function sheet(names: string[]) {
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping; return { map, width };
 }
 
+/** About the most light on a plate at night. */
+const HELD = '0.12';
 /** The plates of each map square, and the material they share. */
 export function plates(list: Pole[], y: (x: number, z: number) => number, size: number) {
   const names = [...new Set(list.flatMap((p) => p.plates.flatMap((q) => (q.name ? [q.name] : []))))].sort(), { map, width } = sheet(names), squares = new Map<string, { p: number[]; uv: number[]; n: number[] }>();
   const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.42, side: THREE.DoubleSide });
   // The backs are bare aluminium.
-  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.36, 0.37, 0.38);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gl_FrontFacing ? 0.0 : 0.6;'); };
+  const night = { value: 0 }; m.userData.night = night;
+  // After dark a plate stands out, but the lamp on the helmet must not burn its colours out: what falls on it straight is held back, the more the stronger it is.
+  m.onBeforeCompile = (s) => { s.uniforms.uNight = night; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;').replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+    { float falls = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(material.diffuseColor, vec3(1.0)), 0.02), held = mix(1.0, 1.0 / (1.0 + falls / ${HELD}), uNight); reflectedLight.directDiffuse *= held; reflectedLight.directSpecular *= held * mix(1.0, 0.3, uNight); }`).replace('#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.36, 0.37, 0.38);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gl_FrontFacing ? 0.0 : 0.6;'); };
   m.customProgramCacheKey = () => 'sign plate';
   for (const p of list) {
     const k = `${Math.floor(p.x / size)},${Math.floor(p.z / size)}`; let g = squares.get(k); if (!g) squares.set(k, (g = { p: [], uv: [], n: [] })); const g0 = y(p.x, p.z);

@@ -164,8 +164,11 @@ const besideLoop = (loops: Loop[], x: number, z: number) => Math.min(...loops.fl
 
 /** What an area says about them: bays where mute swans live and how many, and the ways of its boats. */
 export interface Bays { swans?: [number, number, number][]; loops?: Loop[] }
+type Ground = Pick<Terrain, 'surface' | 'deck'> & Partial<Pick<Terrain, 'parks'>>;
+/** Grass for geese: not the slabs of courts and skate places, which the map may have as lawn. */
+const grass = (t: Ground, x: number, z: number) => t.surface(x, z) === LAWN && !t.parks?.some((p) => p.covers(x, z));
 /** Places for all of them, the same every time. */
-export function homes(world: Pick<World, 'shore' | 'half'>, t: Pick<Terrain, 'surface' | 'deck'>, { swans = [], loops = [] }: Bays = {}): Home[] {
+export function homes(world: Pick<World, 'shore' | 'half'>, t: Ground, { swans = [], loops = [] }: Bays = {}): Home[] {
   const out: Home[] = [], rand = chance(4711), apart = (x: number, z: number, kinds: Fowl[], d: number) => !out.some((h) => kinds.includes(h.kind) && Math.hypot(h.x - x, h.z - z) < d), inside = world.half - 70;
   swans.forEach(([x, z, count], k) => out.push({ kind: 'swan', x, z, count, seed: 90 + k }));
   const spots: { x: number; z: number; far: number; key: number }[] = [];
@@ -181,7 +184,7 @@ export function homes(world: Pick<World, 'shore' | 'half'>, t: Pick<Terrain, 'su
   }
   // Goldeneyes keep further out, and geese graze where a lawn is wide and the water near.
   for (const p of spots) { const a = rand() * 6.28, x = p.x + Math.cos(a) * 45, z = p.z + Math.sin(a) * 45; if (apart(x, z, ['goldeneye'], 520) && open(t, x, z, 20) && open(t, x, z, 11) && besideLoop(loops, x, z) > 45 && Math.max(Math.abs(x), Math.abs(z)) < inside) out.push({ kind: 'goldeneye', x, z, count: 2 + Math.floor(rand() * 2), seed: Math.floor(rand() * 1e9) }); }
-  for (const p of spots) { const a = rand() * 6.28, d = 20 + rand() * 40, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d; let lawn = 0; for (let k = 0; k < 24; k++) lawn += t.surface(x + Math.cos(k * 0.785) * (4 + 4 * (k % 3)), z + Math.sin(k * 0.785) * (4 + 4 * (k % 3))) === LAWN ? 1 : 0; if (lawn > 20 && apart(x, z, ['goose'], 520)) out.push({ kind: 'goose', x, z, count: 6 + Math.floor(rand() * 7), seed: Math.floor(rand() * 1e9) }); }
+  for (const p of spots) { const a = rand() * 6.28, d = 20 + rand() * 40, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d; let lawn = 0; for (let k = 0; k < 24; k++) lawn += grass(t, x + Math.cos(k * 0.785) * (4 + 4 * (k % 3)), z + Math.sin(k * 0.785) * (4 + 4 * (k % 3))) ? 1 : 0; if (lawn > 20 && apart(x, z, ['goose'], 520)) out.push({ kind: 'goose', x, z, count: 6 + Math.floor(rand() * 7), seed: Math.floor(rand() * 1e9) }); }
   return out;
 }
 
@@ -255,7 +258,7 @@ export class Waterfowl {
     f.rest = home.kind === 'mallard' && rand() < 0.6 ? this.bank(f) : null; const ashore = f.rest ? Math.floor(rand() * 0.8 * home.count + 0.5) : 0;
     for (let k = 0; k < home.count; k++) {
       const young = home.kind === 'swan' && k > 1, land = home.kind === 'goose' || k < ashore, [cx, cz] = land && f.rest ? f.rest : [home.x, home.z]; let x = cx, z = cz;
-      for (let q = 0; q < 30; q++) { const a = rand() * 6.283, d = (land && f.rest ? 0.5 + k * 0.25 : home.kind === 'goose' ? 1 + 6 * rand() : 0.6 + 0.6 * k) + rand(); x = cx + Math.cos(a) * d; z = cz + Math.sin(a) * d; if ((land ? this.t.surface(x, z) !== WATER && !this.hits(x, z, 0.4) : this.free(f, x, z)) && !f.birds.some((b) => Math.hypot(b.x - x, b.z - z) < (home.kind === 'swan' ? 1.1 : home.kind === 'goose' ? 0.9 : 0.45))) break; }
+      for (let q = 0; q < 30; q++) { const a = rand() * 6.283, d = (land && f.rest ? 0.5 + k * 0.25 : home.kind === 'goose' ? 1 + 6 * rand() : 0.6 + 0.6 * k) + rand(); x = cx + Math.cos(a) * d; z = cz + Math.sin(a) * d; if ((land ? this.t.surface(x, z) !== WATER && (home.kind !== 'goose' || grass(this.t, x, z)) && !this.hits(x, z, 0.4) : this.free(f, x, z)) && !f.birds.some((b) => Math.hypot(b.x - x, b.z - z) < (home.kind === 'swan' ? 1.1 : home.kind === 'goose' ? 0.9 : 0.45))) break; }
       const look: Look = home.kind === 'mallard' ? (k % 2 ? 'duck' : 'drake') : home.kind;
       f.birds.push({ look, size: (young ? 0.55 : home.kind === 'goldeneye' ? 0.84 : 1) * (0.95 + rand() * 0.1), x, z, y: 0, a: rand() * 6.283, v: 0, state: land ? (home.kind === 'goose' ? 'graze' : rand() < 0.6 ? 'sleep' : 'stand') : 'swim', left: rand() * 8, tx: x, tz: z, seen: 0, pose: [0, 0, 0, 0], move: [0, 0, land ? 1 : 0, 0], tip: 0, roll: 0, stir: 0, own: rand() * 100, ...(young ? { young: true as const } : {}) });
     }
@@ -285,7 +288,7 @@ export class Waterfowl {
   /** The flock's middle strolls along the shore, and everyone keeps loosely to it. */
   private lead(f: Flock, dt: number) {
     if ((f.wander -= dt) > 0) return; f.wander = 14 + f.rand() * 30;
-    if (f.home.kind === 'goose') { const a = f.rand() * 6.283, x = f.home.x + Math.cos(a) * 5 * f.rand(), z = f.home.z + Math.sin(a) * 5 * f.rand(); if (this.t.surface(x, z) === LAWN) { f.x = x; f.z = z; } return; }
+    if (f.home.kind === 'goose') { const a = f.rand() * 6.283, x = f.home.x + Math.cos(a) * 5 * f.rand(), z = f.home.z + Math.sin(a) * 5 * f.rand(); if (grass(this.t, x, z)) { f.x = x; f.z = z; } return; }
     const p = this.spot(f, f.home.x, f.home.z, 0, f.home.kind === 'mallard' ? 16 : 24); if (p) [f.x, f.z] = p;
   }
 
@@ -316,7 +319,7 @@ export class Waterfowl {
     // Room for each other.
     if (b.state === 'swim' || b.state === 'walk' || b.state === 'graze') for (const o of f.birds) if (o !== b && o.state !== 'fly') { const dx = b.x - o.x, dz = b.z - o.z, room = swan ? 1.0 : goose ? 0.7 : 0.5, d = Math.hypot(dx, dz); if (d < room && d > 1e-3) { b.x += (dx / d) * (room - d) * dt * 2.2; b.z += (dz / d) * (room - d) * dt * 2.2; } }
     b.v += (pace - b.v) * Math.min(1, dt * (land ? 6 : 1.4));
-    const nx = b.x + Math.sin(b.a) * b.v * dt, nz = b.z + Math.cos(b.a) * b.v * dt, wet = this.t.surface(nx, nz) === WATER, ok = goose ? this.t.surface(nx, nz) === LAWN && !this.hits(nx, nz, 0.2) : wet ? this.free(f, nx, nz) || !this.free(f, b.x, b.z) : (land || b.state === 'walk') && (!this.hits(nx, nz, 0.2) || this.hits(b.x, b.z, 0.2));
+    const nx = b.x + Math.sin(b.a) * b.v * dt, nz = b.z + Math.cos(b.a) * b.v * dt, wet = this.t.surface(nx, nz) === WATER, ok = goose ? grass(this.t, nx, nz) && !this.hits(nx, nz, 0.2) : wet ? this.free(f, nx, nz) || !this.free(f, b.x, b.z) : (land || b.state === 'walk') && (!this.hits(nx, nz, 0.2) || this.hits(b.x, b.z, 0.2));
     if (ok) { b.x = nx; b.z = nz; } else { b.v *= 1 - Math.min(1, dt * 4); b.a += dt * 0.9 * (b.own % 2 > 1 ? 1 : -1); if (b.left > 2) b.left = 2; if (b.state === 'swim') { b.tx = f.x; b.tz = f.z; } }
     const lies = b.state === 'sleep', g = !land ? 0 : lies ? Math.min(...[[0, 0], [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]].map(([u, w]) => this.t.ground(b.x + u, b.z + w))) : this.t.ground(b.x, b.z), build = goose ? GOOSE : DUCK, up = land ? g + (lies ? 0.03 : build.leg) * b.size : sea.lift(b.x, b.z) + (b.state === 'dabble' && !swan ? -0.03 : -0.006) + 0.005 * bob;
     b.y += (up - b.y) * (b.y === 0 ? 1 : Math.min(1, dt * (land ? 9 : 14))); if (land && b.v > 0.03) b.move[3] += b.v * dt * (goose ? 13 : 24); else if (land) b.move[3] *= 1 - Math.min(1, dt * 6); if (!land && b.move[2] > 0.5) b.stir = 0.6;

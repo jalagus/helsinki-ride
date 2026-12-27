@@ -214,6 +214,25 @@ def the_ground(world, g, cls):
     rises = apart(rises, 15)
     show("FAULT", "humps in a way at a bridge, up and down again within 15 m, metres high", [r for r in rises if "bridge" in r[1]])
     show("LOOK", "the same away from bridges", [r for r in rises if "bridge" not in r[1]])
+    # A way that hangs down a bank or over a wall on one side.
+    hangs, paved_ = [], np.isin(g["surface"], [1, 2, 3, 4, 13])
+    for e in world["edges"]:
+        q = LineString(e["p"])
+        if "d" in e or e.get("t") or e["k"] in ("steps", "path", "track") or q.length < 4:
+            continue
+        p = shapely.get_coordinates(shapely.line_interpolate_point(q, np.arange(1, q.length - 1, 1.0)))
+        v = np.gradient(p, axis=0) if len(p) > 1 else np.array([[1.0, 0.0]])
+        v = v / np.maximum(np.linalg.norm(v, axis=1), 1e-6)[:, None]
+        side = np.arange(-e["w"] / 2, e["w"] / 2 + 0.01, 0.5)
+        x, z = p[:, :1] - v[:, 1:] * side, p[:, 1:] + v[:, :1] * side
+        inside = (np.abs(x) < HALF - 2) & (np.abs(z) < HALF - 2)
+        h = np.where(inside, at(np.clip(x, -HALF + 2, HALF - 2), np.clip(z, -HALF + 2, HALF - 2)), np.nan)
+        hard = paved_[np.clip((z + HALF).astype(int), 0, 2 * HALF - 1), np.clip((x + HALF).astype(int), 0, 2 * HALF - 1)]
+        fall = np.where(hard[:, 2:] & hard[:, :-2], np.abs(h[:, 2:] - h[:, :-2]), 0)
+        for m in np.flatnonzero(np.nan_to_num(fall).max(1) > 0.67) if fall.size else []:
+            if not len(decks.query(Point(p[m]), predicate="dwithin", distance=2)) and not len(bores.query(Point(p[m]), predicate="dwithin", distance=4)):
+                hangs.append((float(np.nanmax(fall[m])), e.get("n") or e["k"], tuple(p[m])))
+    show("LOOK", "ways steeper than 1 in 1.5 across, inside their own width, metres in one", apart(hangs, 12), 12)
     # Lumps and pits in paving, away from walls.
     paved = np.isin(g["surface"], [1, 2, 3, 4, 13])[:n, :n]
     off = np.zeros_like(c)

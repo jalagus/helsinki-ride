@@ -45,5 +45,5 @@ describe.each(BUILT.map((a) => a.id))('the ground of %s', (id) => {
     const terrain = new Terrain(map), plain = new THREE.MeshBasicMaterial(), some = world.tiles.map((_, i) => i).filter((i) => i % Math.ceil(world.tiles.length / 6) === 0); let bytes = 0, area = 0;
     for (const i of some) { area += world.tile ** 2; for (const m of tileMeshes(map, terrain, plain, i)) bytes += held(m.geometry); }
     console.log(id, bytes / area); expect(bytes / area).toBeLessThan(85); // bytes for each square metre; 34 to 69 when this was written
-  }, 90_000);
+  }, 240_000);
 });

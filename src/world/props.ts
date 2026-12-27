@@ -184,7 +184,7 @@ interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE
 export class Props {
   readonly group = new THREE.Group();
   readonly time = { value: 0 };
-  readonly signals: Signals;
+  readonly signals: Signals; private plates?: { value: number };
   private chunks: Chunk[] = [];
   /** How far hedges have leaves, m; set by the game. */
   leaves = 240;
@@ -213,7 +213,7 @@ export class Props {
     scattered(this.group, shelter(), world.shelters, mat, y, 130, this.chunks, 0, 60);
     scattered(this.group, farShelter(), world.shelters, mat, y, 700, this.chunks, 130, 60);
     this.signals = new Signals(world, terrain, propMaterial(true)); this.group.add(this.signals.group);
-    const signs = poles(world, terrain, this.signals.solid), flat = plates(signs, y, 100);
+    const signs = poles(world, terrain, this.signals.solid), flat = plates(signs, y, 100); this.plates = flat.material.userData.night;
     scattered(this.group, pole(), signs.map((p) => [p.x, p.z, p.plates[0].a]), mat, y, 260, this.chunks, 0, 100);
     for (const q of flat.squares) { const mesh = new THREE.Mesh(q.geometry, flat.material); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 260, from: 0, mesh }); }
     if (world.rails?.length) { const iron = propMaterial(true); for (const q of railPieces(world, terrain)) { const mesh = q.thin ? strung(q.geometry) : new THREE.Mesh(q.geometry, iron); mesh.position.set(q.x, 0, q.z); mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: q.range, from: 0, mesh }); } }
@@ -231,7 +231,7 @@ export class Props {
   }
 
   /** Street lamps, 0 to 1. */
-  light(on: number) { this.bulbs.emissiveIntensity = on * 7; this.signals.night = on; }
+  light(on: number) { this.bulbs.emissiveIntensity = on * 7; this.signals.night = on; if (this.plates) this.plates.value = on; }
 
   update(x: number, z: number) {
     for (const c of this.chunks) { const d = Math.hypot(c.x - x, c.z - z); c.mesh.visible = d < c.range && d >= (c.leaves ? this.leaves - 70 : c.from); }
@@ -367,10 +367,23 @@ const SLIDES = Array.from({ length: 41 * 41 }, (_, k): [number, number] => [(k %
 export function settle(world: World, t: Terrain) {
   const bad = (x: number, z: number) => { const c = t.surface(x, z); return t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
   const ways = world.edges.filter((e) => e.d == null && !e.t).map((e) => ({ p: e.p, k: e.k, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
-  const rail = railsNear(world), lane = lanesNear(world);
-  /** Is a lamp here in the way of a tram, a car in its lane, or someone who follows the middle of a street or path? */
-  const blocks = (x: number, z: number) => rail(x, z, TRAM_ROOM) || lane(x, z) || ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? Math.min(2, e.w * 0.28) + 0.55 : e.k === 'service' ? 1.7 : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
-  for (const s of world.lamps) if (t.deck(s[0], s[1]) == null && blocks(s[0], s[1])) find: for (let r = 0.4; r < 9; r += 0.4) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = s[0] + Math.cos(a) * r, v = s[1] + Math.sin(a) * r; if (!bad(u, v) && t.surface(u, v) !== 12 && !blocks(u, v)) { s[0] = u; s[1] = v; break find; } }
+  const rail = railsNear(world), lane = lanesNear(world), cycled = lanesNear(world, true);
+  /** Is a lamp here in the way of a tram, a car or a cyclist in their lanes, or someone who follows the middle of a street or path? */
+  const blocks = (x: number, z: number) => rail(x, z, TRAM_ROOM) || lane(x, z) || cycled(x, z) || ways.some((e) => { if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false; const near = e.soft ? Math.min(2, e.w * 0.28) + 0.55 : e.k === 'service' ? 1.7 : 2.6; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); if (Math.hypot(x - ax - ux * k, z - az - uz * k) < near) return true; } return false; });
+  /** Inside a house? A lamp on a low deck of a car park stands right. */
+  const behind = (x: number, z: number) => t.surface(x, z) >= SOLID && world.buildings.some((b) => b.h > 6 && inRing(x, z, b.p));
+  // To the nearest place beside the way; in a yard that is asphalt all over, to asphalt that nobody drives on, or it is left out. An island in the middle of a street keeps its lamps.
+  for (let i = world.lamps.length - 1; i >= 0; i--) {
+    const s = world.lamps[i], [x, z] = s, inside = behind(x, z); if (t.deck(x, z) != null || (!inside && !blocks(x, z))) continue;
+    const move = (far: number, free: (u: number, v: number) => boolean) => { for (let r = 0.4; r < far; r += 0.4) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (free(u, v)) { s[0] = u; s[1] = v; return true; } } return false; };
+    const round = (u: number, v: number, r: number, f: (u: number, v: number) => boolean) => [0, 1, 2, 3, 4, 5, 6, 7].every((k) => f(u + Math.cos(k * 0.785) * r, v + Math.sin(k * 0.785) * r)), beside = (u: number, v: number) => !bad(u, v) && t.surface(u, v) !== 12;
+    // Just behind a wall its head would stick out of the house; deep inside nobody sees it.
+    if (inside) { move(5, (u, v) => beside(u, v) && !blocks(u, v)); continue; }
+    // With an arm's length to spare if there is room for that.
+    if (move(5, (u, v) => beside(u, v) && !blocks(u, v) && round(u, v, 0.3, (p, q) => !blocks(p, q))) || move(9, (u, v) => beside(u, v) && !blocks(u, v))) continue;
+    if (!bad(x, z)) { move(5, (u, v) => beside(u, v) && !lane(u, v) && !cycled(u, v) && round(u, v, 0.9, beside)); continue; } // on an island: away from its ends
+    if (!move(9, (u, v) => t.surface(u, v) < SOLID && !blocks(u, v))) world.lamps.splice(i, 1);
+  }
   // Bins and benches stand beside the way, not on it: a step to the nearest free place, or gone.
   for (const list of [world.bins, world.benches] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
     const s = list[i], [x, z] = s; if (t.deck(x, z) != null || !blocks(x, z)) continue;

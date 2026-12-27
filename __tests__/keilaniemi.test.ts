@@ -15,7 +15,7 @@ it('every measured office has a dress and a name', () => { expect(Object.keys(DR
 describe.runIf(isBuilt('otaniemi'))('Keilaniemi', () => {
   const data = mapOf('otaniemi'), { world } = data, terrain = new Terrain(data), named = (n: string) => world.buildings.filter((b) => b.n === n);
 
-  it.runIf(isNew('otaniemi'))('has one building for each model', () => { for (const n of Object.keys(KEILANIEMI)) expect(named(n), n).toHaveLength(1); });
+  it.runIf(isNew('otaniemi'))('has one building for each model, and six huts by the lagoon', () => { for (const n of Object.keys(KEILANIEMI)) expect(named(n), n).toHaveLength(n === 'Laguuni' ? 6 : 1); });
 
   it('has nothing else standing inside a tower', () => {
     for (const [n, x, z] of [['Finago Tower', 207, 728], ['Kone Building', 91, 1040], ['Keilasatama 5', 173, 960], ['Keilaniemen Portti', 30, 990], ['Keilaniementori 3', 266, 711]] as const) expect(world.buildings.filter((b) => inRing(x, z, b.p)).map((b) => b.n), n).toEqual([n]);

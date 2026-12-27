@@ -47,14 +47,33 @@ const manor: Make = (m, b, t) => {
   part(0, 11, 0, D, 4.7, [[0.8, 3.1]]); part(35.4, L, 0, D, 4.7, [[0.8, 3.1]]); part(11, 35.4, 0.02, D - 0.02, 8.9, [[0.8, 3.1], [4.9, 7.4]]);
   part(18.2, 28.1, D - 0.02, D + 4.4, 4.2, [[0.6, 3.2]]);
   a.box(m, 23.2, 6, 5.2, 2.2, y + 8.88, y + 9.5, C('#3f3c39'), STYLE.sheet);
+  // The place of this door, the middle of the wall, is a guess.
   const s = a.sides(11, 35.4, 0.02, D)[0]; portal(m, s, s.len / 2, 1.9, t.ground(...(s.at(s.len / 2, 1, 0).filter((_, i) => i !== 1) as P2)), C('#5b4a38'), 0, 2.4);
 };
 
+/** The white brick wall round the Aaltos' yard, with its gateway. It clads the plain wall of the map, which is what stops people: the lines are those of `BARRIERS` in `tools/map/munkkiniemi.py`. */
+const YARD: P2[][] = [[[48.0, 145.6], [51.6, 139.0], [55.9, 140.3], [55.8, 141.1], [56.6, 141.3]], [[58.4, 141.8], [58.8, 141.3], [63.6, 142.6], [63.5, 143.4], [65.4, 144.0], [65.6, 143.4], [69.4, 144.4], [66.4, 148.0]]];
+function yardWall(m: Mesher, t: Terrain, c: THREE.Color, style: number[]) {
+  const HALF = 0.19, HIGH = 2.15;
+  for (const line of YARD) for (let i = 1; i < line.length; i++) {
+    const [ax, az] = line[i - 1], [bx, bz] = line[i], len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len, n = Math.max(1, Math.round(len / 1.5)), from = -HALF, to = len + HALF;
+    const low = (u: number) => { const x = ax + ux * u, z = az + uz * u; return Math.min(...[-0.6, -0.2, 0.2, 0.6].map((o) => t.ground(x - uz * o, z + ux * o))); }, p = (u: number, o: number, y: number) => [ax + ux * u - uz * o, y, az + uz * u + ux * o];
+    for (let k = 0; k < n; k++) {
+      const u = from + ((to - from) * k) / n, v = from + ((to - from) * (k + 1)) / n, y0 = low(u), y1 = low(v), base = Math.min(y0, y1) - 0.3, a = y0 + HIGH, b = y1 + HIGH, up = (y: number) => y - base;
+      m.face([p(u, HALF, base), p(v, HALF, base), p(v, HALF, b), p(u, HALF, a)], c, style, false, [[u, 0], [v, 0], [v, up(b)], [u, up(a)]]);
+      m.face([p(v, -HALF, base), p(u, -HALF, base), p(u, -HALF, a), p(v, -HALF, b)], c, style, false, [[v, 0], [u, 0], [u, up(a)], [v, up(b)]]);
+      m.face([p(u, HALF, a), p(v, HALF, b), p(v, -HALF, b), p(u, -HALF, a)], c, style, true, [[u, 0], [v, 0], [v, 0.38], [u, 0.38]]);
+      for (const [end, w, y, d] of [[k === 0, u, a, 1], [k === n - 1, v, b, -1]] as const) if (end) m.face([p(w, -HALF * d, base), p(w, HALF * d, base), p(w, HALF * d, y), p(w, -HALF * d, y)], c, style, false, [[0, 0], [0.38, 0], [0.38, up(y)], [0, up(y)]]);
+    }
+  }
+}
+
 /** The Aaltos' own house: limewashed brick towards the street, dark battens above the garden, flat roofs. */
 const home: Make = (m, b, t) => {
-  const r = clockwise(b.p as P2[]), [lo, hi] = ground(b.p, t), y = hi + 0.12, white = look('#e9e6dd', PAINTED, '#6e5a45', undefined, 0.1), wood = look('#3a2d24', TEXTURE.wood, '#6e5a45', undefined, 0.08), f = m.fine ?? m;
+  const r = clockwise(b.p as P2[]), [lo, hi] = ground(b.p, t), y = hi + 0.12, white = look('#f6f5f1', PAINTED, '#6e5a45', undefined, 0.1), wood = look('#3a2d24', TEXTURE.wood, '#6e5a45', undefined, 0.08), f = m.fine ?? m;
+  yardWall(m, t, white.c, white.style);
   // The street side, wall by wall from photographs: a dark box of boards above the entrance and the yard, a blank white wall with one wide window, and the garage under its own small roof.
-  const oak = look('#e9e6dd', PAINTED, '#b98a4f', undefined, 0.1), boards = C('#b98647'), plank = [STYLE.plain, TEXTURE.wood, 0.4];
+  const oak = look('#f6f5f1', PAINTED, '#b98a4f', undefined, 0.1), boards = C('#b98647'), plank = [STYLE.plain, TEXTURE.wood, 0.4];
   const door = (s: Side, u: number, w: number, foot: number, top: number) => {
     beam(m, s, u - w / 2 - 0.08, u + w / 2 + 0.08, 0, 0.05, foot, top + 0.08, C('#8f6534'), plank); beam(m, s, u - w / 2, u + w / 2, 0.03, 0.07, foot + 0.04, top - 0.52, boards, plank); glass(m, s, u - w / 2 + 0.04, u + w / 2 - 0.04, top - 0.46, top, 0.06, w, 0.5); beam(f, s, u + w / 2 - 0.16, u + w / 2 - 0.12, 0.07, 0.12, foot + 0.95, foot + 1.2, C('#8d8a80'), METAL);
     // Stone steps down to the ground.
@@ -74,7 +93,7 @@ const home: Make = (m, b, t) => {
     } else front(m, s, y, y + 6.3, [[s.len / 2 + 0.1, 2.5, y + 0.95, y + 2.1, 3]], oak);
   };
   for (const s of sidesOf(r)) {
-    const [nx, nz] = faces(s), garden = nz > 0.3 || nx > 0.75, big = garden && s.len > 6, on = (x: number, z: number) => { const a = s.at(0, 0, 0), b = s.at(s.len, 0, 0); return Math.abs((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])) / s.len < 0.3; };
+    const [nx, nz] = faces(s), garden = s.len > 1.5 && (nz > 0.3 || nx > 0.75), big = garden && s.len > 6, on = (x: number, z: number) => { const a = s.at(0, 0, 0), b = s.at(s.len, 0, 0); return Math.abs((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])) / s.len < 0.3; };
     plinth(m, s, lo - 0.5, y, C('#77736b'), TEXTURE.concrete);
     if (s.len > 2.5 && nz < -0.7 && nx > 0.2) { street(s, on); continue; }
     front(m, s, y, y + 3.0, s.len < 1.5 ? [] : big ? even(s, 3.4, 2.7, y + 0.5, y + 2.4, 3) : even(s, 4.6, 0.9, y + 1.3, y + 2.2, 1, 1, 0.8), white);
@@ -90,12 +109,13 @@ const home: Make = (m, b, t) => {
 
 /** The studio: whitewashed brick folded round a hollow garden whose wall curves like the seats in it. */
 const studio: Make = (m, b, t) => {
-  const r = clockwise(b.p as P2[]), [lo, hi] = ground(b.p, t), y = hi + 0.1, white = look('#eae8e1', PAINTED, '#d9d4c6', undefined, 0.1), h = 5.4, f = m.fine ?? m, mid: P2 = [-341.5, -0.7];
+  const r = clockwise(b.p as P2[]), [lo, hi] = ground(b.p, t), y = hi + 0.1, white = look('#f4f3ee', PAINTED, '#d9d4c6', undefined, 0.1), h = 5.4, f = m.fine ?? m, mid: P2 = [-341.5, -0.7];
   for (const s of sidesOf(r)) {
     const [x, , z] = s.at(s.len / 2, 0, 0), away = Math.hypot(x - mid[0], z - mid[1]), [nx, nz] = faces(s), inward = nx * (mid[0] - x) + nz * (mid[1] - z) > 0 && away < 16, bend = inward && away > 11;
     plinth(m, s, lo - 0.5, y, C('#d8d5cc'), PAINTED);
     if (s.len < 1.2) { front(m, s, y, y + h, [], white); continue; }
-    if (!inward && s.len > 18 && nx < -0.5) { const u = s.len * 0.62; beam(m, s, u - 0.62, u + 0.62, 0, 0.05, y, y + 2.3, C('#d9d4c6')); beam(m, s, u - 0.5, u + 0.5, 0.04, 0.08, y + 0.04, y + 2.2, C('#a9783f'), [STYLE.plain, TEXTURE.wood, 0.4]); beam(f, s, u + 0.34, u + 0.38, 0.08, 0.13, y + 0.9, y + 1.25, C('#8d8a80'), METAL); beam(m, s, u - 0.9, u + 0.9, 0, 1.1, y - 0.5, y, C('#8d8a83'), [STYLE.plain, TEXTURE.concrete, 0.4]); beam(m, s, u - 0.9, u + 0.9, 0, 1.0, y + 2.5, y + 2.58, C('#c9c6bd')); }
+    // The ground falls along this wall; the door stands on it. Its place is a guess: no photograph of this side was at hand.
+    if (!inward && s.len > 18 && nx < -0.5) { const u = s.len * 0.62; const [px, , pz] = s.at(u, 0.9, 0), foot = t.ground(px, pz) + 0.16; beam(m, s, u - 0.62, u + 0.62, 0, 0.05, foot, foot + 2.3, C('#d9d4c6')); beam(m, s, u - 0.5, u + 0.5, 0.04, 0.08, foot + 0.04, foot + 2.2, C('#a9783f'), [STYLE.plain, TEXTURE.wood, 0.4]); beam(f, s, u + 0.34, u + 0.38, 0.08, 0.13, foot + 0.9, foot + 1.25, C('#8d8a80'), METAL); beam(m, s, u - 0.9, u + 0.9, 0, 1.1, foot - 0.5, foot, C('#8d8a83'), [STYLE.plain, TEXTURE.concrete, 0.4]); beam(m, s, u - 0.9, u + 0.9, 0, 1.0, foot + 2.5, foot + 2.58, C('#c9c6bd')); }
     // A band of low windows along the curve; elsewhere a strip under the eaves.
     front(m, s, y, y + h, bend ? [[s.len / 2, s.len - 0.25, y + 0.95, y + 2.05, Math.max(1, Math.round(s.len / 1.1))]] : inward ? even(s, 2.4, 2.1, y + 1.0, y + 2.4, 2) : s.len > 5 ? [...even(s, 2.5, 2.2, y + 3.7, y + 4.8, 2), ...even(s, 7.5, 0.9, y + 1.3, y + 2.1, 1)] : [], white);
     if (!inward && s.len > 8) for (let u = 1.2; u < s.len - 1; u += 0.16) beam(f, s, u, u + 0.03, 0.05, 0.11, y + 3.6, y + 4.9, C('#cfcabd'));
@@ -185,18 +205,26 @@ const TERRACE: [P2, P2][] = [[[-107.2, 59.9], [-105.22, 60.74]], [[-103.33, 61.5
 /** The feet of its flights. */
 const FEET: P2[] = [[-105.65, 72.25], [-103.58, 59.99], [-105.55, 63.13]];
 const church: Make = (m, b, t) => {
-  const hall = clockwise(HALL), wing = clockwise(WING), [lo, hi] = ground(b.p, t), y = Math.min(hi, 5.75) + 0.1, pale = look('#c4bdb0', TEXTURE.brick, '#6f6a5f', undefined, 0.12), grey = look('#b5ab9b', TEXTURE.brick, '#6f6a5f', undefined, 0.12), eave = C('#cfcabf'), felt = C('#4a4a49'), glass = y + 3.0;
+  const hall = clockwise(HALL), wing = clockwise(WING), [lo, hi] = ground(b.p, t), y = Math.min(hi, 5.75) + 0.1, pale = look('#c4bdb0', TEXTURE.brick, '#6f6a5f', undefined, 0.12), grey = look('#b5ab9b', TEXTURE.brick, '#6f6a5f', undefined, 0.12), eave = C('#cfcabf'), felt = C('#4a4a49'), glass = y + 3.0, copper = C('#a86a45');
   for (const s of sidesOf(hall)) {
     // Glass from floor to eave towards the square; brick with a strip of windows towards the street.
     const [nx, nz] = faces(s), open = nx + nz > 0.9 && s.len > 3, way = nx > 0.8 && s.len > 8;
     front(m, s, lo - 0.8, glass, open ? [[s.len / 2, s.len - 0.7, y + 0.12, y + 2.85, Math.max(2, Math.round(s.len / 1.45))]] : s.len > 9 ? even(s, 2.2, 1.9, y + 1.5, y + 2.6, 2) : [], open ? look('#8f897d', TEXTURE.concrete, '#4d4336') : pale);
-    if (way) portal(m, s, s.len / 2, 2.8, y - 0.1, C('#4a3a2c'), 0.02, 2.4);
+    if (way) {
+      // The front, after a photograph: a pier of pale brick that rises above the fascia, the doors beside it, and a cross over them.
+      portal(m, s, 2.75, 3.0, y - 0.1, C('#6f7473'), 0.02, 2.4); beam(m, s, 0.35, 0.95, 0, 1.28, lo - 0.6, glass + 1.35, C('#c9c0ae'), [STYLE.plain, TEXTURE.brick, 0.4]); beam(m, s, 0.31, 0.99, 0, 1.32, glass + 1.35, glass + 1.41, copper, METAL);
+      beam(m, s, 2.72, 2.79, 1.17, 1.21, glass + 0.08, glass + 0.86, C('#2c2b2a'), METAL); beam(m, s, 2.5, 3.01, 1.17, 1.21, glass + 0.56, glass + 0.63, C('#2c2b2a'), METAL);
+    }
   }
-  const over = grow(hall, 1.15); cap(m, over, glass, C('#8d8573'), STYLE.plain, false); for (const s of sidesOf(over)) beam(m, s, 0, s.len, -0.2, 0, glass - 0.02, glass + 0.95, eave, [STYLE.plain, TEXTURE.concrete, 0.4]); cap(m, over, glass + 0.93, felt);
+  const over = grow(hall, 1.15); cap(m, over, glass, C('#8d8573'), STYLE.plain, false); for (const s of sidesOf(over)) {
+    beam(m, s, 0, s.len, -0.2, 0, glass - 0.02, glass + 0.95, eave, [STYLE.balcony, TEXTURE.concrete, 0.4]); beam(m, s, -0.02, s.len + 0.02, -0.24, 0.03, glass + 0.95, glass + 1.01, copper, METAL);
+    // Rain has drawn dark streaks down the concrete from its edge, some longer than others.
+    for (let u = 0.1, k = 0; u < s.len - 0.1; k++) { const v = (i: number) => { const w = Math.sin((s.len * 7.3 + k * 12.9898 + i * 78.233) * 1.7) * 43758.5453; return w - Math.floor(w); }, w = 0.05 + 0.13 * v(1), long = 0.12 + 0.62 * v(2) ** 2; for (const [part, tone] of [[0.55, '#a19b8c'], [1, '#bab4a5']] as const) m.face([s.at(u, 0.006 - 0.002 * part, glass + 0.94 - long * part), s.at(u, 0.006 - 0.002 * part, glass + 0.95), s.at(Math.min(s.len, u + w), 0.006 - 0.002 * part, glass + 0.95), s.at(Math.min(s.len, u + w * 0.8), 0.006 - 0.002 * part, glass + 0.94 - long * part * 0.85)], C(tone), [STYLE.plain, TEXTURE.concrete, 0.4], false, [[u, 1], [u, 2], [u + w, 2], [u + w, 1]]); u += w + 0.02 + 0.22 * v(3); }
+  } cap(m, over, glass + 0.93, felt);
   const nave = clockwise(NAVE); for (const s of sidesOf(nave)) front(m, s, glass + 0.9, glass + 2.9, s.len > 5 ? [[s.len / 2, s.len - 1, glass + 1.5, glass + 2.5, Math.round(s.len / 1.6)]] : [], pale); cap(m, nave, glass + 2.9, felt); edge(m, nave, glass + 2.9, 0.18, eave);
   body(m, wing, lo - 0.6, y + 6.6, grey, (s) => (s.len > 9 ? [...even(s, 2.7, 1.5, y + 0.9, y + 2.3, 2), ...even(s, 2.7, 1.5, y + 4.0, y + 5.4, 2)] : [])); cap(m, wing, y + 6.6, C('#c9c9c6')); edge(m, wing, y + 6.6, 0.2, C('#8d8779'));
-  // The terrace's wall: rough brown render with a coping.
-  const red = C('#998579'), stone = [STYLE.plain, TEXTURE.concrete, 0.4]; for (const [p, q] of TERRACE) { const s = side(p, q, [-115, 68]), low = Math.min(...[0, 0.5, 1].map((k) => { const [x, , z] = s.at(s.len * k, 0.8, 0); return t.ground(x, z); })); beam(m, s, -0.1, s.len + 0.1, -0.32, 0.03, low - 0.6, 6.15, red, stone); beam(m, s, -0.13, s.len + 0.13, -0.37, 0.08, 6.15, 6.27, C('#9c8f86')); }
+  // The terrace's wall: concrete whose brown stones the weather has laid bare, with a coping.
+  const earth = C('#73685f'), stone = [STYLE.plain, TEXTURE.pebble, 0.4]; for (const [p, q] of TERRACE) { const s = side(p, q, [-115, 68]), low = Math.min(...[0, 0.5, 1].map((k) => { const [x, , z] = s.at(s.len * k, 0.8, 0); return t.ground(x, z); })); beam(m, s, -0.1, s.len + 0.1, -0.32, 0.03, low - 0.6, 6.15, earth, stone); beam(m, s, -0.13, s.len + 0.13, -0.37, 0.08, 6.15, 6.27, C('#85766a')); }
   for (const [fx, fz] of FEET) { const up = t.flights.find((f) => Math.hypot(f.a[0] - fx, f.a[1] - fz) < 0.3); if (up) flight(m, up, up.w > 3 ? [-2.1, 2.1] : [-0.72, 0.72], C('#a39a90')); }
   const x = -102.95, z = 63.6, g = t.ground(x, z), a = new Plan([x, z], [x + 21.9, z + 12.6]), steel = C('#3a3d3f'), brown = C('#54342a');
   // A thin slab of concrete and two steel posts carry them; a frame above holds the cross.
@@ -209,6 +237,7 @@ const church: Make = (m, b, t) => {
 /** Munkkivuori church (1963): blank brick, a strip of windows beneath a copper roof that rises to one point, and a slender bell tower of concrete. */
 const hill: Make = (m, b, t) => {
   const r = clockwise([[-37.21, -883.8], [-7.58, -883.8], [-7.45, -860.37], [-37.14, -867.42]] as P2[]), [lo, hi] = ground(b.p, t), y = hi + 0.1, l = look('#cfc6b6', TEXTURE.brick, '#4a5250', undefined, 0.12), h = 8.6, band = 1.5, copper = C('#7fb09c'), peak = [-28, y + h + band + 3.6, -875.5];
+  // The place of the door in the south wall is a guess.
   for (const s of sidesOf(r)) { const south = faces(s)[1] > 0.6; front(m, s, lo - 0.6, y + h, south ? [[2.6, 3.2, y + 0.15, y + 2.7, 4]] : [], l); front(m, s, y + h, y + h + band, [[s.len / 2, s.len - 0.5, y + h + 0.12, y + h + band - 0.05, Math.round(s.len / 1.4)]], look('#4a5250', TEXTURE.metal, '#d8d6cd')); if (south) portal(m, s, s.len - 3.4, 2.6, t.ground(-10, -859), C('#4a3a2c')); }
   const e = grow(r, 0.9), Y = y + h + band; e.forEach((p, i) => { const q = e[(i + 1) % e.length], w = Math.hypot(q[0] - p[0], q[1] - p[1]), d = Math.abs((q[0] - p[0]) * (peak[2] - p[1]) - (q[1] - p[1]) * (peak[0] - p[0])) / w, o = ((peak[0] - p[0]) * (q[0] - p[0]) + (peak[2] - p[1]) * (q[1] - p[1])) / w; m.face([[p[0], Y, p[1]], [q[0], Y, q[1]], peak], copper, [STYLE.sheet, 0, 0.3], true, [[0, 0], [w, 0], [o, d]]); });
   cap(m, e, Y - 0.16, C('#d9d5c9'), STYLE.plain, false); ledge(m, e, 0.02, Y - 0.18, Y + 0.05, C('#6f9d8b'));
@@ -284,6 +313,7 @@ const pension: Make = (m, b, t) => {
   }
   roof(m, T, 1.1, W - 1.1, 1.1, D - 1.1, L1, { ...red, pitch: 0.6, hip: [3.8, 3.8], over: 0.6 }); chimney(m, T, 12.6, 2.2, 0.9, 0.9, L1, L1 + 3.1, C('#d49a6a'), false);
   for (const [a, u, v] of [[north, 8, -5], [north, 27, -7], [one, 10, -5], [one, 24, -7], [two, 12, -6], [two, 30, -6.5]] as [Plan, number, number][]) chimney(m, a, u, v, 1.3, 0.7, r0 - 1, r0 + 1.1, C('#a5553f'));
+  // The place of this door, the middle of the wing, is a guess.
   const s = one.sides(0, 33, -11.9, 0)[2], door = s.at(s.len / 2, 1, 0); portal(m, s, s.len / 2, 1.7, t.ground(door[0], door[2]), white, 0, 2.5);
 };
 

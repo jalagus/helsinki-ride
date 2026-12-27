@@ -16,7 +16,7 @@ LOW = 0.15   # how far a wall with a rail on it stands above the paving
 
 def rails(barriers, drops, H, surface, room, say):
     """Rails for the stretches of walls (`barriers`) and of steps in the survey (`drops`) behind which paving lies `FALL` or more above the ground before them, unless something stands there already.
-    `room` is what those who ride need: nothing is closed there. A plain wall gives up its own top for the rail."""
+    `room` is what those who ride need: nothing new is closed there. A plain wall gives up its own top for the rail."""
     level = lambda q: ndimage.map_coordinates(H, [q[:, 1] + HALF, q[:, 0] + HALF], order=1, mode="nearest")
     kind = lambda q: surface[np.clip((q[:, 1] + HALF).astype(int), 0, 2 * HALF - 1), np.clip((q[:, 0] + HALF).astype(int), 0, 2 * HALF - 1)]
     tree = STRtree([LineString(b["p"]) for b in barriers if b["k"] in ("fence", "rail", "hedge") or b["k"] == "wall" and (b.get("h") or 0) > 1.4])
@@ -37,7 +37,7 @@ def rails(barriers, drops, H, surface, room, say):
         for k in range(1, many + 1):
             at = np.flatnonzero(label == k) * line.length / (len(q) - 1)
             piece = substring(line, max(0, at[0] - 0.3), min(line.length, at[-1] + 0.3))
-            for r in lines_of(piece.difference(room)) if piece.length > 2 else []:
+            for r in lines_of(piece if b is not None else piece.difference(room)) if piece.length > 2 else []:  # on a wall it closes nothing that was open
                 if r.length > 1.8:
                     out.append({"k": "rail", "p": np.round(np.array(r.coords), 2).tolist(), "h": 1})
                     got += r.length

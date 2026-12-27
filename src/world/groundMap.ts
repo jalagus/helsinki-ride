@@ -6,8 +6,10 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { SURFACES } from './surfaces';
 
 /** Metres and pixels across: a sharp map close by and a coarse one around it. `step`: metres moved before it is drawn again. */
-const MAPS = [{ span: 128, pixels: 2048, step: 10, jumps: [16, 8, 4, 2, 1, 1] }, { span: 640, pixels: 2048, step: 60, jumps: [4, 2, 1, 1] }] as const;
+const MAPS = [{ span: 128, pixels: 2048, step: 10, jumps: [64, 32, 16, 8, 4, 2, 1, 1] }, { span: 640, pixels: 2048, step: 60, jumps: [16, 8, 4, 2, 1, 1] }] as const;
 const FAR = 2; // metres; borders further away do not matter
+/** The same distance once more, coarser but further: where in its lane a point of the road lies. */
+const BROAD = 8;
 
 /** How far each surface reaches into its neighbours, in metres. 0 keeps a sharp edge. Same order as SURFACES. */
 const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 0, 0.2, 0.9, 0, 0, 0.12, 0, 0, 0];
@@ -22,6 +24,13 @@ export const EDGE_GLSL = `
     vec4 m = texelFetch(uGroundMap, ivec3(ivec2(floor(p * pixels)), layer), 0);
     return vec4(floor(m.r * 255.0 + 0.5) - 1.0, floor(m.g * 255.0 + 0.5) - 1.0, mix(mix(a, b, f.x), mix(c, d, f.x), f.y) * ${FAR.toFixed(1)}, 1.0);
   }
+  /** Metres to the nearest other surface, up to ${BROAD}. */
+  float broad(vec2 p) {
+    vec2 q = p - uNearAt; int layer = 0; float span = ${MAPS[0].span.toFixed(1)}; if (max(abs(q.x), abs(q.y)) >= ${(MAPS[0].span / 2 - 2).toFixed(1)}) { q = p - uFarAt; layer = 1; span = ${MAPS[1].span.toFixed(1)}; if (max(abs(q.x), abs(q.y)) >= ${(MAPS[1].span / 2 - 4).toFixed(1)}) return ${BROAD.toFixed(1)}; }
+    return texelFetch(uGroundMap, ivec3(ivec2(floor((vec2(q.x, -q.y) / span + 0.5) * ${MAPS[0].pixels.toFixed(1)})), layer), 0).a * ${BROAD.toFixed(1)};
+  }
+  /** Is this the edge of a path or road that nothing holds in: grass on one side, asphalt or gravel on the other? */
+  bool frayed(int a, int b) { int lo = min(a, b), hi = max(a, b); return (hi == 6 || hi == 7 || hi == 8 || hi == 14) && (lo == 1 || lo == 2 || lo == 5) || lo == 0 && (hi == 1 || hi == 2 || hi == 5 || hi == 13) || hi == 13 && (lo == 6 || lo == 7 || lo == 8); }
   /** Surface at a point, the nearest other one, metres to it; w is 0 outside the maps. */
   vec4 around(vec2 p) {
     vec2 q = p - uNearAt; if (max(abs(q.x), abs(q.y)) < ${(MAPS[0].span / 2 - 2).toFixed(1)}) return mapped(0, vec2(q.x, -q.y) / ${MAPS[0].span.toFixed(1)} + 0.5, ${MAPS[0].pixels.toFixed(1)});
@@ -34,6 +43,8 @@ export const EDGE_GLSL = `
     float w = a == 17 || b == 17 ? 0.07 : 0.5 * (SOFT[a] + SOFT[b]), t = m.z / w; if (t > 1.6) return 9.0;
     vec4 n = texture2D(uNoise, p * 0.021 / w), k = texture2D(uNoise, p.yx * 0.075 / w + 0.31);
     float g = (n.g - 0.5) * 1.7 + (n.b - 0.5) * 0.9 + (k.g - 0.5) * 0.8;
+    // Feet, rain and the mower wear the edge of a path in long, shallow curves, and grass and grit mingle across a hand's breadth. Notches of its own width look like a saw.
+    if (frayed(a, b)) { vec4 l = texture2D(uNoise, p * 0.018 + 0.13), f = texture2D(uNoise, p * 0.17); g = ((l.r - 0.5) * 1.3 + (l.g - 0.5) * 0.35) * 0.22 / w + ((f.g - 0.5) * 0.5 + (f.b - 0.5) * 0.7) * 0.10 / w; relief *= 1.4; }
     // Setts and slabs are cut and laid to a line against other hard ground.
     bool laid = a == 3 || a == 4 || b == 3 || b == 4, hard = max(a, b) < 5 && min(a, b) > 0 || max(a, b) == 13 && min(a, b) < 5 && min(a, b) > 0; if (laid && hard) { g *= 0.12; relief *= 0.10; }
     return t + (a < b ? g : -g) + relief;
@@ -62,7 +73,7 @@ const DONE = `uniform sampler2D uMap, uSeeds; uniform float uSize;
     ivec2 p = ivec2(gl_FragCoord.xy); float own = texelFetch(uMap, p, 0).r; vec4 s = texelFetch(uSeeds, p, 0);
     if (s.b == 0.0) { gl_FragColor = vec4(own, 0.0, 1.0, 1.0); return; }
     vec2 d = floor(s.rg * 255.0 + 0.5) - 128.0; float away = length(d) + (s.b == own ? 0.5 : -0.5);
-    gl_FragColor = vec4(own, s.b == own ? s.a : s.b, clamp(away * uSize / ${FAR.toFixed(1)}, 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(own, s.b == own ? s.a : s.b, clamp(away * uSize / ${FAR.toFixed(1)}, 0.0, 1.0), clamp(away * uSize / ${BROAD.toFixed(1)}, 0.0, 1.0));
   }`;
 
 const flat = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false };

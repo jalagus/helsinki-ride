@@ -10,6 +10,8 @@ import type { Terrain } from '../terrain';
 const topOf = (p: Part) => p.r[0][0][2];
 /** The bridge of glass between two houses at Maarintie: its two sides, roof and underside. */
 const GLASS = { top: 10.38, under: 6.85, sides: [[[-379.9, -622.86], [-366.9, -620.45]], [[-380.4, -620.91], [-367.3, -618.49]]] as [P2, P2][] };
+/** The bridge ends in a niche of the house. The survey has only its roof there, so the wall below is given here. */
+const NICHE: Part = { r: [[[-379.42, -623.12, 10.38], [-380.38, -620.4, 10.38], [-384.41, -621.15, 10.38], [-383.72, -624.01, 10.38]]], w: [[-379.42, -623.12, 10.38, -380.38, -620.4, 10.38]] };
 function glassBridge(m: Mesher) {
   const f = near(m), { top, under, sides: [a, b] } = GLASS, mid: P2 = [-373.6, -620.7], ring: P2[] = [a[0], a[1], b[1], b[0]], white = C('#dadcd9');
   cap(m, clockwise(ring), top, C('#8d8f8c')); cap(m, clockwise(ring), under, C('#c9cbc8'), STYLE.plain, false); cap(m, clockwise(ring), under + 0.45, C('#77746e'), STYLE.plain);
@@ -37,7 +39,7 @@ function wing(m: Mesher, t: Terrain) {
 
 /** Takes the hanging parts out of a building's measured walls and draws what is beneath and between; the walls above go on being dressed as before. */
 export function raised(m: Mesher, t: Terrain, name: string, parts: Part[]): Part[] {
-  if (name === 'TUAS-talo') { glassBridge(m); return parts.filter((p) => Math.abs(topOf(p) - GLASS.top) > 0.02); }
+  if (name === 'TUAS-talo') { glassBridge(m); return [...parts.filter((p) => Math.abs(topOf(p) - GLASS.top) > 0.02), NICHE]; }
   if (name !== 'Radisson Otaniemi') return parts;
   wing(m, t); const on = WING.under + 0.6;
   return parts.map((p) => (Math.abs(topOf(p) - WING.top) > 0.02 ? p : { ...p, w: p.w.flatMap((w): Part['w'] => {

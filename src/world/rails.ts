@@ -19,10 +19,10 @@ const bend = (p: Pose, q: Pose) => Math.abs(Math.atan2(p.dx * q.dz - p.dz * q.dx
 /** A place on a track: its middle, the way it runs, and how much it rises for each metre to the right. */
 export interface Pose { x: number; y: number; z: number; dx: number; dz: number; lean?: number }
 /** How far to each side heights are evened out, and how far a lift for ground that stands higher is spread, m. */
-const EVEN = 7, NEAR = 8;
+const EVEN = 4, NEAR = 4;
 /** How far one rail may lie over the other, m. */
 const CANT = 0.08;
-/** Heights every metre made into a line a tram can follow: bumps and kerbs evened out, then lifted gently where the ground would still hide the rails. */
+/** Heights every metre made into a line a tram can follow: bumps and kerbs evened out, then lifted gently where the ground would still hide the rails. It is worked out in one go, so the line can never stand higher over the ground than the ground itself goes up and down there. */
 export function graded(raw: number[]): Float32Array {
   const last = raw.length - 1;
   // Beyond the ends the line goes on as it came, so that a slope is not flattened there.
@@ -40,7 +40,8 @@ export class Track {
     const n = Math.ceil(s) + 2, raws: number[][] = [[], []]; this.wet = new Uint8Array(n);
     for (let k = 0; k < n; k++) { const [x, z, dx, dz] = this.flat(k); this.wet[k] = terrain.deck(x, z) == null && terrain.surface(x, z) === WATER ? 1 : 0; [-GAUGE / 2, GAUGE / 2].forEach((o, i) => raws[i].push(floor(terrain, x - dz * o, z + dx * o))); }
     for (const raw of raws) for (let k = 0; k < n; k++) if (this.wet[k]) { let a = k, b = k; while (a >= 0 && this.wet[a]) a--; while (b < n && this.wet[b]) b++; const y0 = a < 0 ? raw[b] : raw[a], y1 = b >= n ? raw[a] : raw[b]; for (let j = Math.max(0, a + 1); j < Math.min(n, b); j++) raw[j] = y0 == null ? 0 : y0 + (((y1 ?? y0) - y0) * (j - a)) / (b - a); k = b; }
-    const [l, r] = raws.map(graded); for (let k = 0; k < n; k++) { l[k] = Math.max(l[k], r[k] - CANT); r[k] = Math.max(r[k], l[k] - CANT); }
+    // Paving whose edge runs along a rail is a stair in the map's squares: a single metre that stands up is none of the ground's.
+    const [l, r] = raws.map((raw) => graded(raw.map((y, k) => (k && k < n - 1 ? Math.min(y, Math.max(raw[k - 1], raw[k + 1]) + 0.02) : y)))); for (let k = 0; k < n; k++) { l[k] = Math.max(l[k], r[k] - CANT); r[k] = Math.max(r[k], l[k] - CANT); }
     this.ys = l.map((y, k) => (y + r[k]) / 2); this.leans = l.map((y, k) => (r[k] - y) / GAUGE);
   }
   /** Whether there is land or a deck to carry the rails between two points: none are drawn over open water. */
@@ -130,7 +131,7 @@ export function railPieces(world: World, terrain: Terrain): Piece[] {
     for (const [ex, ey, ez] of h.ends) l.wires.push(wire([[h.x, h.y, h.z], [(h.x + ex) / 2, (h.y + ey) / 2 - 0.1, (h.z + ez) / 2], [ex, ey, ez]], 0.007, COPPER));
     // Hangers from the span down to each wire.
     for (const t of tracksOf(world, terrain)) { let best = 5, o = 0; for (let s = 0; s <= t.length; s += 0.5) { const p = t.pose(s), on = (p.x - h.x) * sx + (p.z - h.z) * sz, d = Math.abs((p.x - h.x) * sz - (p.z - h.z) * sx); if (Math.abs(on) < 5 && d < best) { best = d; o = on; } } if (best < 0.6) l.wires.push(wire([[h.x + sx * o, h.y - 0.01, h.z + sz * o], [h.x + sx * o, h.y - 0.54, h.z + sz * o]], 0.012, COPPER)); }
-    for (const [x, z] of h.poles) { const at = terrain.ground(x, z), eye = h.ends.find((e) => e[0] === x && e[2] === z)![1] - at; l.high.push(turned([[0, -0.4], [0.13, -0.4], [0.13, 0.9], [0.1, 0.95], [0.075, eye + 0.25], [0, eye + 0.3]], POST, x, z, 10).translate(0, at, 0)); }
+    for (const [x, z] of h.poles) { const at = terrain.deck(x, z) ?? terrain.ground(x, z), eye = h.ends.find((e) => e[0] === x && e[2] === z)![1] - at; l.high.push(turned([[0, -0.4], [0.13, -0.4], [0.13, 0.9], [0.1, 0.95], [0.075, eye + 0.25], [0, eye + 0.3]], POST, x, z, 10).translate(0, at, 0)); }
   }
   return [...squares.values()].flatMap((q) => ([[q.low, 260, false], [q.high, 420, false], [q.wires, 420, true]] as const).flatMap(([l, range, thin]) => (l.length ? [{ x: q.x, z: q.z, geometry: join([...l]).translate(-q.x, 0, -q.z), range, thin }] : [])));
 }

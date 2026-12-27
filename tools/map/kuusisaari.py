@@ -37,7 +37,7 @@ FACTS = [         # what a building really is, by a point in it: (x, z, {field: 
 ]
 OWN_PLOTS = [     # plots whose edge to the street is drawn by hand
     [(556, -540), (583, -566), (606, -592), (606, -616), (690, -560), (690, -490), (590, -470)],  # German embassy
-    [(-8, -515), (98, -515), (98, -400), (-8, -400)], [(-245, -405), (-140, -405), (-140, -295), (-245, -295)],  # the two museums
+    [(-8, -515), (98, -515), (98, -400), (60, -400), (33, -441), (-8, -441)], [(-245, -405), (-140, -405), (-140, -295), (-245, -295)],  # the two museums, each only on its own side of the street: the villas across get paths to their doors
 ]
 KERBLESS = [      # streets whose asphalt runs straight into the grass
     [(150, 600), (460, 600), (460, 1062), (150, 1062)],
@@ -80,6 +80,8 @@ MAPPED_WALLS = MAPPED_WALLS.union(lehtisaari.MAPPED_WALLS)
 # The south cape of Lehtisaari: below the gravel promenade the shore is rubble and grass, not a quay (city's photo of 2026).
 _cape = Polygon([(20, 789), (40, 785.8), (48, 787.2), (55, 788.2), (58, 788), (58, 792), (40, 792), (20, 800)])
 BASE = BASE + [(7, _cape)]
+# The causeway to Otaniemi is paved from the road to the rail: no strip of grass beside the shared path. Only gaps are filled, since ways lie on top.
+BASE = BASE + [(2, Polygon([(-787.5, 36), (-713.7, 17.6), (-643, 0.7), (-643, 8), (-717.6, 26.4), (-787, 43.2)]))]
 GROUND = GROUND + [(7, _cape)]
 # The promenade falls to the boards of the deck: the survey took the deck for ground, a metre too high.
 DUG = DUG + [([(33, 779), (45, 779.3), (52, 780.5), (59, 782), (60, 790), (50, 789.2), (40, 788), (33, 787)],
@@ -97,7 +99,7 @@ RUBBLE = [[(-790, 24), (-770, 20), (-745, 13.5), (-720, 6), (-720, 11), (-745, 1
           [(22, 727), (28, 731), (34, 735.5), (40, 739), (49, 744.5), (62, 747), (62, 750), (49, 747.5), (40, 742.5), (35.6, 740), (31, 739), (24, 733)], [(49.5, 779), (52.5, 771), (57, 768), (58, 776), (60, 782), (57, 783.4), (50, 782.4)],
           [(38, 776.5), (42.5, 777), (42.5, 780), (38, 779.6)], [(36, 786.6), (48, 787.5), (57, 788.4), (57, 791), (36, 791)],
           # The north bank of the causeway goes on eastwards; the bank beside the bridge to Laukkaluoto.
-          [(-721, 6.5), (-709, 7.5), (-703, 6.5), (-692, 2.8), (-687, 1.5), (-687, 4.5), (-699, 8.8), (-706, 11), (-721, 13)], [(297.4, 1098.5), (299.6, 1100), (301.2, 1106), (301.6, 1116), (299.6, 1116), (298.6, 1110), (297, 1106)]]
+          [(-721, 6.5), (-709, 7.5), (-703, 6.5), (-692, 2.8), (-687, 1.5), (-687, 4.5), (-699, 8.8), (-706, 11), (-721, 13)], [(292.6, 1094.6), (295, 1094.6), (299.6, 1100), (301.2, 1106), (301.6, 1116), (299.6, 1116), (298.6, 1110), (297, 1104), (293, 1100)]]
 # Bare rock on the islets, which the survey of the ground is too coarse or too old to show (city's photo of 2026).
 ROCKS = [
     [(-285, 70.4), (-277, 69.6), (-269.5, 69.4), (-269, 71.6), (-277, 72.2), (-285, 73)], [(-363.5, 95.5), (-360.5, 95), (-360.8, 98.6), (-362.6, 101), (-365, 100)],  # beside the streets of Lehtisaari

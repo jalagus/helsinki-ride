@@ -1,7 +1,7 @@
 // Outdoor steps mapped as lines (tools/map/steps.py): `layOut` fits flights and landings to the slope of the ground, `drawSteps` draws them. Those modelled by hand are in `world.stairs`.
 import { box, type Mesher } from './buildings';
 import type { Stairs, World } from './data';
-import { C, FLAT, STEEL, type P2 } from './shapes';
+import { C, STEEL, type P2 } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 
 type Rail = [number, number, number];
@@ -21,7 +21,7 @@ export function layOut(steps: NonNullable<World['steps']>, y: (x: number, z: num
     return known;
   };
   const near = (f: Stairs) => { const l = new Set<World['edges'][number]>(), r = f.w / 2 + 3; for (let x = Math.floor((Math.min(f.a[0], f.b[0]) - r) / 32); x <= Math.floor((Math.max(f.a[0], f.b[0]) + r) / 32); x++) for (let z = Math.floor((Math.min(f.a[1], f.b[1]) - r) / 32); z <= Math.floor((Math.max(f.a[1], f.b[1]) + r) / 32); z++) for (const e of ways().get(x * 4096 + z) ?? []) l.add(e); return [...l]; };
-  const later = (f: () => Laid) => { let l: Rail[] | undefined; return () => (l ??= f().r ? railsOf(f(), near(f())) : []); };
+  const later = (f: () => Laid) => { let l: Rail[] | undefined; return () => (l ??= f().r ? railsOf(f(), near(f()), out) : []); };
   for (const { p: mapped, w, m, n, r } of steps) {
     const p = housed ? outside(mapped, housed) : mapped; if (p.length < 2) continue;
     // Heights along the middle; the highest across the width, so that no ground shows on the treads.
@@ -72,11 +72,17 @@ function outside(p: P2[], housed: (x: number, z: number) => boolean): P2[] {
   return cut(cut(p).slice().reverse()).slice().reverse();
 }
 
-/** The rails of a flight, open where a way crosses it. A way that only ends at the foot or the top does not count. */
-function railsOf({ a, b, w }: Stairs, edges: World['edges']): Rail[] {
+/** Is a point in the room of someone on a flight, or stepping on or off it? Its own rails and those of a flight in the same line stand outside. */
+export function treads({ a, b, w }: Stairs, x: number, z: number): boolean {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l, s = (x - a[0]) * ux + (z - a[1]) * uz;
+  return s > -0.9 && s < l + 0.9 && Math.abs((z - a[1]) * ux - (x - a[0]) * uz) < w / 2 - 0.2;
+}
+/** The rails of a flight, open where a way or another flight crosses it. A way that only ends at the foot or the top does not count. */
+function railsOf(own: Stairs, edges: World['edges'], flights: Stairs[]): Rail[] {
+  const { a, b, w } = own, others = flights.filter((f) => f !== own && Math.min(Math.hypot(f.a[0] - a[0], f.a[1] - a[1]), Math.hypot(f.b[0] - b[0], f.b[1] - b[1]), Math.hypot(f.a[0] - b[0], f.a[1] - b[1]), Math.hypot(f.b[0] - a[0], f.b[1] - a[1])) < 30);
   const l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l, n = Math.max(1, Math.round(l / 0.1)), out: Rail[] = [];
   for (const o of sidesOf(w)) {
-    const crossed = (s: number) => { const x = a[0] + ux * s - uz * o, z = a[1] + uz * s + ux * o; return edges.some((e) => e.p.some((q, i) => { const c = e.p[i + 1]; if (!c) return false; const dx = c[0] - q[0], dz = c[1] - q[1], d = dx * dx + dz * dz, t = d ? ((x - q[0]) * dx + (z - q[1]) * dz) / d : -1; return t >= 0 && t <= 1 && Math.hypot(x - q[0] - dx * t, z - q[1] - dz * t) < Math.min(e.w * 0.28, 2) + 0.45; })); };
+    const crossed = (s: number) => { const x = a[0] + ux * s - uz * o, z = a[1] + uz * s + ux * o; return others.some((f) => treads(f, x, z)) || edges.some((e) => e.p.some((q, i) => { const c = e.p[i + 1]; if (!c) return false; const dx = c[0] - q[0], dz = c[1] - q[1], d = dx * dx + dz * dz, t = d ? ((x - q[0]) * dx + (z - q[1]) * dz) / d : -1; return t >= 0 && t <= 1 && Math.hypot(x - q[0] - dx * t, z - q[1] - dz * t) < Math.min(e.w * 0.28, 2) + 0.45; })); };
     let from = -1; for (let k = 0; k <= n + 1; k++) { const open = k > n || crossed((l * k) / n); if (!open && from < 0) from = k; if (open && from >= 0) { if (((k - 1 - from) * l) / n > 0.6) out.push([o, (l * from) / n, (l * (k - 1)) / n]); from = -1; } }
   }
   return out;
@@ -95,7 +101,7 @@ function smoothed(p: P2[], w: number, y: (x: number, z: number) => number, house
   }
 }
 
-const COLOUR = { stone: ['#8d8a84', '#97948d', '#85837f'].map(C), concrete: ['#a09d95', '#a6a39b', '#9a978f'].map(C), wood: ['#85765f', '#7a6c57', '#8f8069'].map(C) }, NOSE = C('#6b6965');
+const COLOUR = { stone: ['#8d8a84', '#97948d', '#85837f'].map(C), concrete: ['#a09d95', '#a6a39b', '#9a978f'].map(C), wood: ['#85765f', '#7a6c57', '#8f8069'].map(C) };
 
 /** Each flight in the piece of the town that `at` gives for its place. */
 export function drawSteps(flights: Laid[], at: (p: P2) => Mesher) {
@@ -104,11 +110,10 @@ export function drawSteps(flights: Laid[], at: (p: P2) => Mesher) {
     for (let i = 0; i < n; i++) {
       const y = a[2] + rise * (i + 1), t = (i + 0.5) * run, c = COLOUR[m][(i * 7 + f) % 3], x = a[0] + ux * t, z = a[1] + uz * t;
       if (m === 'wood') { for (const s of [-0.25, 0.25]) box(to, x + ux * run * s, z + uz * run * s, ux, uz, Math.min(0.15, run * 0.235), w / 2, y - 0.045, y, c, 0.3, STYLE.timber); continue; }
-      // A block to each step, its front edge in shadow; long blocks of stone have joints.
+      // Each step is a block of its full height, or a flight looks like loose planks; long blocks of stone have joints, with the body showing dark in them.
       const blocks = m === 'stone' ? Math.max(1, Math.round(w / 1.4)) : 1;
-      box(to, x + ux * 0.02, z + uz * 0.02, ux, uz, run / 2, w / 2 - 0.012, y - Math.max(0.45, rise + 0.25) - deep, y - 0.035, c.clone().multiplyScalar(0.86), 0.2, STYLE.plain);
-      for (let q = 0; q < blocks; q++) { const o = ((q + 0.5) / blocks - 0.5) * w; box(to, x - uz * o + ux * 0.004, z + ux * o + uz * 0.004, ux, uz, run / 2 + 0.012, w / blocks / 2 - 0.004, y - 0.045, y, c.clone().multiplyScalar(0.95 + 0.1 * Math.abs(Math.sin(q * 3.1 + i * 1.7))), 0.2, STYLE.plain); }
-      box(to, a[0] + ux * (i * run + 0.012), a[1] + uz * (i * run + 0.012), ux, uz, 0.012, w / 2 - 0.02, y - 0.062, y - 0.044, NOSE, 0.2, FLAT[0]);
+      box(to, x + ux * 0.02, z + uz * 0.02, ux, uz, run / 2, w / 2 - 0.012, y - Math.max(0.45, rise + 0.25) - deep, y - 0.012, c.clone().multiplyScalar(0.7), 0.2, STYLE.plain);
+      for (let q = 0; q < blocks; q++) { const o = ((q + 0.5) / blocks - 0.5) * w; box(to, x - uz * o + ux * 0.004, z + ux * o + uz * 0.004, ux, uz, run / 2 + 0.012, w / blocks / 2 - 0.003, y - Math.max(0.45, rise + 0.25) - deep, y, c.clone().multiplyScalar(0.95 + 0.1 * Math.abs(Math.sin(q * 3.1 + i * 1.7))), 0.2, STYLE.plain); }
     }
     if (m === 'wood') for (const o of [-w / 2 + 0.12, w / 2 - 0.12]) bar(to, [a[0] - uz * o, a[2] + rise - 0.13, a[1] + ux * o], [b[0] - uz * o, b[2] - 0.13, b[1] + ux * o], 0.04, 0.08, COLOUR.wood[1], STYLE.timber);
     for (const [o, s0, s1] of rails()) {

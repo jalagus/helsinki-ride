@@ -12,7 +12,7 @@ from shapely.geometry import Point, Polygon
 # How the lines of a front run, which one sees further than its colour: (direction, colour of the glass, its share of the front, metres from one line to the next, colour of the narrow ends if they are another).
 # "level": ribbons of windows, "upright": ribs from the ground to the roof, "sheer": glass from edge to edge, which needs nothing more.
 SHEER = ("sheer",)
-NOKIA = ("level", "#6f8d92", 0.5, 3.85)
+NOKIA = ("level", "#4f7286", 0.5, 3.85)
 
 # area, point in it, height, material as in farShore.ts, colour, outline where the open map has none or a wrong one, lines
 KNOWN = [
@@ -22,7 +22,7 @@ KNOWN = [
     ("otaniemi", (91, 1040), 72.6, "glass", "#5aa6bd", None, SHEER),  # Kone Building
     ("otaniemi", (205.5, 620), 45, "metal", "#2f58a6", None, ("upright", "#56708a", 0.55, 2.6, "#cfd0cb")),  # Keilaranta 1: panels of blue between the windows, pale at its ends
     ("otaniemi", (14, 1025), 56, "metal", "#a5824a", None, ("upright", "#4e5f63", 0.6, 3.0)),  # Keilaniemen Portti, behind a frame of gilded wood
-    *[("otaniemi", p, 33, "glass", "#b4c4bf", None, NOKIA) for p in [(76, 1137.3), (92.3, 1301.5)]],  # Nokia House, glass with a pale print
+    *[("otaniemi", p, 33, "glass", "#a3b7bc", None, NOKIA) for p in [(76, 1137.3), (92.3, 1301.5)]],  # Nokia House, glass with a pale print
     ("otaniemi", (164, 827), 16, "concrete", "#d0d3d0", None, ("level", "#4b6b7a", 0.6, 3.9)),  # Keilalampi
     *[("otaniemi", p, None, "concrete", "#e3e4e0", None, ("level", "#5b6d74", 0.45, 3.6)) for p in [(299.4, 563.4), (353.7, 546), (403.9, 530.4), (294.7, 469.7), (353.6, 453.8), (411.7, 413.2)]],  # the white offices of Keilaranta
 ]

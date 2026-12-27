@@ -7,7 +7,7 @@ import { ball, melt, rod, sculpt, type Vec } from './sculpt';
 
 const SKIN = ['#d9a98a', '#c98f6b', '#e2b496', '#8a5a3c', '#cf9f80', '#dba888', '#a56f4b'], HAIR = ['#3a2a1e', '#8b6a42', '#1c1410', '#9a9791', '#6b4326', '#b08a55'], TOP = ['#39424f', '#8f3b33', '#c9c4b6', '#4a5a4c', '#27496d', '#1f2226', '#7d6b50', '#9fb0bb', '#5b3a4a'];
 /** From the hip: where the hands hold the wheel, which stands this far ahead of the hips. */
-const AHEAD = 0.45, HAND: Vec = [0.172, 0.275, AHEAD - 0.03], ELBOW: Vec = [0.262, 0.205, 0.145], SHOULDER: Vec = [0.182, 0.485, -0.115];
+const AHEAD = 0.45, HAND: Vec = [0.172, 0.385, AHEAD - 0.03], ELBOW: Vec = [0.262, 0.275, 0.135], SHOULDER: Vec = [0.182, 0.485, -0.115];
 
 /** 0 skin, 1 hair, 2 what covers the upper body, 3 trousers. */
 function body(): THREE.BufferGeometry {
@@ -18,13 +18,17 @@ function body(): THREE.BufferGeometry {
   const top = (x: number, y: number, z: number) => { const X = Math.abs(x); let d = melt(ball(x, y, z, [0, 0.08, -0.01], [0.168, 0.15, 0.125]), ball(x, y, z, [0, 0.335, -0.095], [0.172, 0.20, 0.118]), 0.12); d = melt(d, rod(X, y, z, [0.03, 0.520, -0.115], SHOULDER, 0.050, 0.064), 0.06); d = melt(d, rod(X, y, z, SHOULDER, ELBOW, 0.060, 0.046), 0.035); return melt(d, rod(X, y, z, ELBOW, [HAND[0] + 0.014, HAND[1] - 0.014, HAND[2] - 0.075], 0.046, 0.034), 0.02) + 0.003 * Math.sin(y * 70 + x * 31) * Math.sin(z * 47); };
   const legs = (x: number, y: number, z: number) => melt(rod(Math.abs(x), y, z, [0.085, 0.01, 0.0], [0.125, 0.105, 0.42], 0.082, 0.060), ball(x, y, z, [0, 0, -0.02], [0.17, 0.09, 0.12]), 0.06);
   const pos: number[] = [], nor: number[] = [], part: number[] = [], idx: number[] = [];
-  [sculpt(bare, [-0.24, 0.20, -0.2], [0.24, 0.87, AHEAD + 0.05], 0.0085), sculpt(hair, [-0.1, 0.62, -0.2], [0.1, 0.87, 0.04], 0.009), sculpt(top, [-0.34, -0.09, -0.24], [0.34, 0.6, AHEAD], 0.016), sculpt(legs, [-0.22, -0.11, -0.16], [0.22, 0.2, 0.5], 0.02)].forEach((g, k) => { const from = pos.length / 3, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); part.push(k); } for (const i of g.index!.array) idx.push(from + i); g.dispose(); });
+  [sculpt(bare, [-0.24, 0.31, -0.2], [0.24, 0.87, AHEAD + 0.05], 0.0085), sculpt(hair, [-0.1, 0.62, -0.2], [0.1, 0.87, 0.04], 0.009), sculpt(top, [-0.34, -0.09, -0.24], [0.34, 0.6, AHEAD], 0.016), sculpt(legs, [-0.22, -0.11, -0.16], [0.22, 0.2, 0.5], 0.02)].forEach((g, k) => { const from = pos.length / 3, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); part.push(k); } for (const i of g.index!.array) idx.push(from + i); g.dispose(); });
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1)); g.setIndex(idx); return g;
 }
 
-const SEATS: Partial<Record<CarKind, THREE.Vector3>> = {};
-/** Where the hips of a driver are in each kind of car: so far behind the wheel that the arms reach it, on the seat as `carBody.ts` makes it. */
-const seat = (kind: CarKind) => (SEATS[kind] ??= (() => { const { form, screen } = STYLES[kind]; return new THREE.Vector3(form.wide * 0.21, new Skin(form).belt(0) - 0.29, screen[0] - 0.74 - AHEAD); })());
+/** Height of the crown above the hips as shaped. */
+const CROWN = 0.856;
+const SEATS: Partial<Record<CarKind, THREE.Vector4>> = {};
+/** Where the hips of a driver are in each kind of car: so far behind the wheel that the arms reach it, sunk into the seat that `carBody.ts` makes. The fourth number is how tall they may be to have a hand's breadth under the roof. */
+const seat = (kind: CarKind) => (SEATS[kind] ??= (() => { const { form, screen } = STYLES[kind], skin = new Skin(form), x = form.wide * 0.21, y = skin.belt(0) - 0.40, z = screen[0] - 0.74 - AHEAD, roof = Math.min(...[-0.17, -0.07, 0.03].flatMap((d) => [x - 0.08, x, x + 0.08].map((u) => skin.roof(u, z + d)))); return new THREE.Vector4(x, y, z, (roof - 0.075 - y) / CROWN); })());
+/** Highest point of a driver, for the test. */
+export const crown = (kind: CarKind) => { const s = seat(kind); return { x: s.x, y: s.y + CROWN * Math.min(s.w, 0.978), z: s.z - 0.086 }; };
 
 export class Drivers {
   readonly mesh: THREE.InstancedMesh;
@@ -38,7 +42,7 @@ export class Drivers {
   begin() { this.n = 0; }
   /** Puts the driver of car `number` into it: place and lean as handed to `CarSet.put`. */
   put(x: number, y: number, z: number, heading: number, lean: number, number: number) {
-    if (this.n >= this.mesh.instanceMatrix.count) return; const p = seat(CarSet.kind(number)), who = number * 7 + (number >> 3), tall = 0.93 + (who % 5) * 0.012;
+    if (this.n >= this.mesh.instanceMatrix.count) return; const p = seat(CarSet.kind(number)), who = number * 7 + (number >> 3), tall = Math.min(p.w, 0.93 + (who % 5) * 0.012);
     this.m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, heading, 0, 'YXZ')), this.one).multiply(this.at.makeTranslation(p.x, p.y, p.z)).multiply(this.at.makeScale(1, tall, 1));
     this.mesh.setMatrixAt(this.n, this.m); this.mesh.setColorAt(this.n, this.c.set(TOP[who % TOP.length])); this.c.set(SKIN[who % SKIN.length]).toArray(this.skin.array, this.n * 3); this.c.set(HAIR[who % HAIR.length]).toArray(this.hair.array, this.n * 3); this.n++;
   }

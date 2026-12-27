@@ -117,8 +117,9 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
         float lot(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         /** Repairs: squares of newer asphalt with a sealed edge. Slope of the edge, how much of it is new, and the tar. */
         vec4 repairs(vec2 p) {
-          vec2 q = mat2(0.94, 0.34, -0.34, 0.94) * p / 9.0, i = floor(q); if (lot(i) < 0.72) return vec4(0.0);
-          vec2 size = vec2(0.5 + 1.3 * lot(i + 3.0), 0.4 + 0.7 * lot(i + 5.0)), d = (q - i - 0.3 - 0.4 * vec2(lot(i + 7.0), lot(i + 9.0))) * 9.0, a = abs(d) - size;
+          vec2 q = mat2(0.94, 0.34, -0.34, 0.94) * p / 9.0, i = floor(q); if (lot(i) < 0.56) return vec4(0.0);
+          // Some are trenches, long and narrow.
+          vec2 size = lot(i + 2.0) > 0.6 ? vec2(4.4, 0.30 + 0.35 * lot(i + 5.0)) : vec2(0.5 + 1.3 * lot(i + 3.0), 0.4 + 0.7 * lot(i + 5.0)), d = (q - i - 0.3 - 0.4 * vec2(lot(i + 7.0), lot(i + 9.0))) * 9.0, a = abs(d) - size;
           float e = max(a.x, a.y) + 0.05 * (texture2D(uNoise, p * 0.9).g - 0.5), lip = smoothstep(0.05, 0.0, abs(e)); vec2 out_ = a.x > a.y ? vec2(sign(d.x), 0.0) : vec2(0.0, sign(d.y));
           return vec4((out_ * mat2(0.94, 0.34, -0.34, 0.94)) * lip * -0.22, smoothstep(0.02, -0.02, e), lip);
         }
@@ -138,6 +139,8 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           float much = kind == 0 ? 0.42 : kind == 3 ? 1.0 : k == 3 ? 0.22 : k == 4 || k == 12 ? 0.10 : k == 18 ? 0.22 : k > 17 ? 0.0 : k == 15 || k == 17 ? 0.0 : k == 6 ? 0.55 : k == 10 ? 0.22 : k == 5 ? 0.45 : 0.85;
           vec4 bumps = lump(kind, p, px, py) * much; if (k == 18) bumps.w = 0.0;
           if (layer == ${LAYER.asphalt} && k != 17) {
+            // Seen from the saddle single stones hardly show: the sharp ones are worn off and the pores are full of dust.
+            { vec3 even = textureLod(uColour, vec3(p / SPAN[layer].xy, float(layer)), 6.0).rgb; c = mix(c, even * even, k == 13 ? 0.35 : 0.45); s.normal.xy *= 0.80; }
             c *= k == 1 ? vec3(1.62, 1.62, 1.60) : k == 2 ? vec3(2.35, 2.30, 2.22) : vec3(1.75, 1.75, 1.72);
             c *= 0.84 + 0.18 * mid.r + 0.26 * (big.r - 0.5) + 0.12 * (fine.g - 0.5);
             // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.
@@ -283,7 +286,7 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             // Bridges lie over other ground than their own.
             if (int(m.x) == vClass && other >= 0 && border(m, vW.xz, 0.0) < 0.75) {
               Skin o = skin(other, N, p, px, py, e, sun, away);
-              float f = smoothstep(0.16, -0.16, border(m, vW.xz, 0.55 * (s.height - o.height)));
+              float soft_ = frayed(vClass, other) ? 0.34 : 0.16, f = smoothstep(soft_, -soft_, border(m, vW.xz, 0.55 * (s.height - o.height)));
               s.colour = mix(s.colour, o.colour, f); s.normal = normalize(mix(s.normal, o.normal, f)); s.rough = mix(s.rough, o.rough, f); s.open = mix(s.open, o.open, f); s.lit = mix(s.lit, o.lit, f);
             }
             if (m.w > 0.5 && int(m.x) == vClass && other >= 0) {
@@ -293,11 +296,32 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
               if (vClass == 9 && g1) { s.colour = mix(s.colour, vec3(0.060, 0.082, 0.026) * (0.6 + q.b), 0.75 * smoothstep(1.7, 0.1, m.z + 1.6 * (q.r - 0.5)) * smoothstep(0.35, 0.6, q.g + 0.2 * (0.5 - s.height)) * smoothstep(0.55, 0.9, N.y)); s.open *= 1.0 - 0.30 * exp(-m.z / 0.35); }
               // Sand and grit washed to the kerb, and a damp line right in the corner.
               if (vClass == 1 && other == 12) { float dusty = exp(-m.z / 0.30) * smoothstep(0.22, 0.62, q.g + 0.3 * (q.b - 0.5)); s.colour = mix(s.colour, vec3(0.30, 0.265, 0.215) * (0.6 + 0.8 * q.b), 0.55 * dusty); s.colour *= 1.0 - 0.45 * exp(-m.z / 0.035); }
-              // Two bands along the kerb where wheels run have worn smooth; the strip between them and the kerb keeps its grit.
-              if (vClass == 1 && other == 12) { float track = smoothstep(0.34, 0.10, abs(m.z - 1.15 - 0.25 * (q.r - 0.5))); s.colour *= 1.0 - 0.10 * track; s.rough -= 0.09 * track; s.normal.xy *= 1.0 - 0.35 * track; }
+              // Grit and crumbs from the path lie in the worn edge, on both sides of it.
+              if (away < 16.0 && m.z < 0.6 && frayed(vClass, other)) for (int k = 0; k < 2; k++) {
+                vec2 c_ = vW.xz / (k == 0 ? 0.030 : 0.052) + 17.0 * float(k), i = floor(c_), f = fract(c_) - 0.5 - 0.35 * (vec2(lot(i + 1.7), lot(i + 5.3)) - 0.5); float one = lot(i + 9.1), size = 0.16 + 0.20 * lot(i + 3.9);
+                float stone = step(one, (g0 ? 0.42 : 0.30) * exp(-m.z / (g0 ? 0.13 : 0.20)) * smoothstep(0.30, 0.55, q.b)) * smoothstep(size, size - 0.10, length(f * vec2(1.0, 0.8 + 0.6 * lot(i + 4.4)))) * smoothstep(16.0, 8.0, away);
+                s.colour = mix(s.colour, vec3(0.190, 0.178, 0.160) * (0.55 + 0.9 * lot(i + 2.2)), stone); s.normal = normalize(vec3(mix(s.normal.xy, f * 1.6, stone), s.normal.z)); s.lit = mix(s.lit, 1.0, stone);
+              }
+              if (vClass == 1) {
+                // Wheels keep to the same two bands of every lane and polish them; oil drips between them. The strip along the kerb keeps its grit.
+                vec4 w1 = texture2D(uNoise, vW.xz * 0.011 + 0.4), w2 = texture2D(uNoise, vW.xz * 0.05); float d = broad(vW.xz) + 0.35 * (w1.r - 0.5) + 0.10 * (w2.g - 0.5), lane = mod(d, 3.4), use = smoothstep(7.8, 6.6, d) * smoothstep(0.30, 0.55, w1.g * 0.5 + w1.b * 0.2 + 0.18) * smoothstep(140.0, 60.0, away);
+                float track = use * (exp(-pow((lane - 0.98) / 0.27, 2.0)) + exp(-pow((lane - 2.48) / 0.27, 2.0))), oil = use * exp(-pow((lane - 1.73) / 0.22, 2.0)) * smoothstep(0.35, 0.65, w2.r);
+                s.colour *= (1.0 - 0.23 * track) * (1.0 - 0.20 * oil); s.colour = mix(s.colour, vec3(dot(s.colour, vec3(0.33))) * vec3(0.98, 1.0, 1.03), 0.5 * track); s.rough -= 0.20 * track + 0.08 * oil; s.normal.xy *= 1.0 - 0.60 * track;
+                // Hollows near the kerb that dry last.
+                float damp = smoothstep(0.57, 0.68, w2.r * 0.55 + w1.b * 0.45) * smoothstep(2.6, 0.6, d); s.colour *= 1.0 - 0.42 * damp; s.rough = mix(s.rough, 0.42, 0.8 * damp); s.normal.xy *= 1.0 - 0.6 * damp;
+              }
+              // Fallen leaves, seeds and catkins: a few anywhere, more where the wind drops them against a kerb.
+              if (!g0 && away < 26.0 && vClass != 9 && vClass != 10) {
+                float drift = (other == 12 ? 0.60 * exp(-m.z / 0.13) : g1 ? 0.14 * exp(-m.z / 0.30) : 0.0) * smoothstep(0.40, 0.62, q.r) + 0.008 * smoothstep(0.5, 0.7, q.g);
+                for (int k = 0; k < 2; k++) {
+                  vec2 c_ = vW.xz / 0.060 + 31.0 * float(k), i = floor(c_); if (lot(i + 6.6) > drift) continue; vec2 f = fract(c_) - 0.5 - 0.4 * (vec2(lot(i + 1.3), lot(i + 8.2)) - 0.5); float a = 6.28 * lot(i + 2.9); f = mat2(cos(a), sin(a), -sin(a), cos(a)) * f;
+                  float half_ = (0.15 + 0.08 * lot(i + 4.1)) * (1.0 - pow(abs(f.y) / 0.40, 1.6)), leaf = smoothstep(0.0, -0.03 - fwidth(f.x), abs(f.x) - half_) * step(abs(f.y), 0.40) * smoothstep(26.0, 14.0, away), sort = lot(i + 5.5);
+                  s.colour = mix(s.colour, (sort < 0.35 ? vec3(0.17, 0.13, 0.05) : sort < 0.75 ? vec3(0.105, 0.075, 0.045) : vec3(0.085, 0.11, 0.035)) * (0.7 + 0.6 * lot(i + 7.7)) * (1.0 - 0.25 * smoothstep(0.03, 0.0, abs(f.x))), leaf); s.normal = normalize(vec3(mix(s.normal.xy, vec2(sign(f.x) * 0.25, 0.1), leaf), s.normal.z)); s.rough = mix(s.rough, 0.7, leaf); s.lit = mix(s.lit, 1.0, leaf);
+                }
+              }
               // Feet and wheels press the middle of a gravel way hard and pale, and push the loose stones to its sides.
               if (vClass == 5) { float trod = smoothstep(0.25, 1.3, m.z + 0.9 * (q.g - 0.5)); s.colour = mix(s.colour, vec3(0.275, 0.245, 0.200) * (0.72 + 0.35 * s.height + 0.30 * q.b), 0.55 * trod); s.normal = normalize(vec3(s.normal.xy * (1.0 - 0.45 * trod), s.normal.z)); }
-              if (g0 && !g1 && other != 12) s.colour = mix(s.colour, vec3(0.135, 0.108, 0.070) * (0.5 + s.height), 0.60 * exp(-m.z / 0.20) * smoothstep(0.35, 0.62, q.g));
+              if (g0 && !g1 && other != 12) s.colour = mix(s.colour, vec3(0.135, 0.108, 0.070) * (0.5 + s.height), 0.70 * exp(-m.z / 0.26) * smoothstep(0.30, 0.58, q.g));
             }
           }
           }

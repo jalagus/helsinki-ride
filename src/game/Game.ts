@@ -11,14 +11,16 @@ import { Grass } from '../world/grass';
 import { GroundMap } from '../world/groundMap';
 import { Tracks } from '../world/tracks';
 import { Plants } from '../world/plants';
+import { TreesAhead } from '../world/treesAhead';
 import { Post } from '../world/post';
 import { padelGlow, padelLines } from '../world/padel';
 import { padelCourts } from '../world/padelDraw';
+import { pitchCovers, pitches } from '../world/pitchDraw';
 import { Props } from '../world/props';
 import { skateLines } from '../world/skate';
 import { parkCovers, skatePlaces } from '../world/skateDraw';
 import { cabinLines, wcCovers, wcGlow } from '../world/toilets';
-import { Sky } from '../world/sky';
+import { Sky, SKY_LOOKUP } from '../world/sky';
 import { SkyView } from '../world/skyView';
 import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
 import { FarShore } from '../world/farShore';
@@ -35,6 +37,7 @@ import { inRing, Terrain } from '../world/terrain';
 import { surfaceTextures } from '../world/textures';
 import { Bounce } from '../world/bounce';
 import { shelter, Waves } from '../world/waves';
+import { MIRRORED, WaterMirror, waterInView } from '../world/waterMirror';
 import { Sailing } from '../world/sailing';
 import { Trams } from '../world/trams';
 import { BikeModel } from './bikeModel';
@@ -44,7 +47,7 @@ import { Sound } from './sound';
 import { type Area, areaBy, areaHere, type Scene, type Sight, startIn } from '../areas';
 import { restock } from './sculpt';
 import { mapImage } from './mapImage';
-import { Cinema, crowns, FADE, LASTS } from './cinema';
+import { Cinema, crowns, LASTS } from './cinema';
 import type { Pedestrian } from './pedestrian';
 import { HEAD, undress } from './person';
 import { ASIDE, FOOT_DOWN, MOUNT_TIME } from './mount';
@@ -159,7 +162,7 @@ export class Game {
   /** Stops before each of STEPS, and in the middle of long ones. */
   private *build(settings: Settings): Generator<[Exclude<Step, 'ready'>, number] | Promise<unknown>, void> {
     const { canvas, data } = this, { hand } = this.area; restock(); undress();
-    const bodies = shapesAhead(), tiles = this.tiles = new GroundAhead(data, () => this.terrain);
+    const bodies = shapesAhead(), tiles = this.tiles = new GroundAhead(data, () => this.terrain), trees = this.trees = new TreesAhead();
     yield ['land', 0];
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.canvas.addEventListener('webglcontextlost', this.lost);
@@ -176,7 +179,7 @@ export class Game {
     const noise = noiseTexture();
     this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), this.sky.dir);
     const land = new THREE.Group();
-    this.around = new GroundMap(land, [...this.terrain.deckCovers(), ...this.terrain.stepCovers(), ...parkCovers(this.terrain), ...wcCovers(hand.toilets, data.world.buildings), ...(hand.covers?.(data.world, this.terrain) ?? [])]); this.tracks = new Tracks(this.terrain);
+    this.around = new GroundMap(land, [...this.terrain.deckCovers(), ...this.terrain.stepCovers(), ...parkCovers(this.terrain), ...pitchCovers(data.world), ...wcCovers(hand.toilets, data.world.buildings), ...(hand.covers?.(data.world, this.terrain) ?? [])]); this.tracks = new Tracks(this.terrain);
     const ground = groundMaterial(noise, this.surfaces, this.around.uniforms, this.tracks.uniforms);
     this.facade = facadeMaterial(noise, this.surfaces);
     this.waves = new Waves(shelter(data.surface, data.world.half, WATER));
@@ -192,10 +195,11 @@ export class Game {
     yield ['houses', 0];
     const sender = new Sender(this.renderer), houses = buildBuildings(data.world, this.terrain, this.facade, hand, sender.add); sender.end();
     yield ['trees', 0];
-    this.plants = new Plants(data.world, this.terrain, this.renderer, this.surfaces);
+    yield trees.ready;
+    this.plants = new Plants(data.world, this.terrain, this.renderer, this.surfaces, trees);
     this.boulders = new Boulders(stones, this.terrain, ground);
     this.scenes = (hand.scenes ?? []).map((make) => make({ world: data.world, terrain: this.terrain, facade: this.facade, ground, time: this.plants.time }));
-    const mats = sportsMats(data.world, this.terrain, hand.floods); for (const s of [mats, skatePlaces(data.world, this.terrain), padelCourts(data.world, this.terrain)]) if (s) this.scenes.push(s);
+    const mats = sportsMats(data.world, this.terrain, hand.floods); for (const s of [mats, skatePlaces(data.world, this.terrain), padelCourts(data.world, this.terrain), pitches(data.world, this.terrain)]) if (s) this.scenes.push(s);
     this.grass = new Grass(data, this.terrain, this.around.uniforms, noise);
     for (let from = performance.now(); ; ) {
       const done = tiles.done(); yield ['ground', done]; if (done === 1) break;
@@ -225,7 +229,7 @@ export class Game {
     slim(land, shore, bridges, houses, this.props.group, this.plants.group, this.boulders.group, this.farShore.group, ...this.scenes.map((s) => s.group)); // before anything of it is drawn
     yield ['light', 0];
     const open = new SkyView(this.renderer, data, houses, (x, z) => this.terrain.ground(x, z));
-    this.lamplight = new Lamplight(data.world, this.terrain, open, [...(hand.glow?.(this.terrain) ?? []), ...padelGlow(data.world, (x, z) => this.terrain.ground(x, z)), ...wcGlow(hand.toilets, data.world.buildings, this.terrain)]); this.bounce = new Bounce(this.renderer, data, this.sky, open); this.post.mirror = open.uniforms; this.bounce.lamps = this.post.lamps.map = this.lamplight.map;
+    this.lamplight = new Lamplight(data.world, this.terrain, open, [...(hand.glow?.(this.terrain) ?? []), ...padelGlow(data.world, (x, z) => this.terrain.ground(x, z)), ...wcGlow(hand.toilets, data.world.buildings, this.terrain)]); this.bounce = new Bounce(this.renderer, data, this.sky, open); this.post.mirror = open.uniforms; this.mirrorAll(land, shore, bridges, houses); this.bounce.lamps = this.post.lamps.map = this.lamplight.map;
     this.scene.add(this.headlight, this.headlight.target);
     this.map = mapImage(data);
     this.preview(settings.start);
@@ -265,15 +269,22 @@ export class Game {
     this.sky.aim(this.hour, this.facade);
     const on = this.sky.look.lamps, dark = on > 0.5; if (dark !== this.dark) { this.dark = dark; this.lampOn = dark; }
     this.props.light(on); this.lamplight.power = this.post.lamps.power = on; this.life.night = this.sailing.night = this.farShore.night = on; if (this.trams) this.trams.night = on;
-    if (atOnce) this.sky.repaint(); else this.sky.follow();
+    if (atOnce) { this.sky.repaint(); this.post.air.restart(); } else this.sky.follow();
+  }
+  /** What stands still by the water, and boats, is drawn once more for its mirror image; people, cars and trees close by are found in the picture. */
+  private mirrorAll(...still: THREE.Object3D[]) {
+    const mirror = new WaterMirror(this.sky, SKY_LOOKUP), way = new THREE.Vector3();
+    for (const g of [...still, ...this.scenes.map((s) => s.group), this.props.group, this.boulders.group, this.reeds.group, this.farShore.group, this.sailing.group, ...this.plants.pictures]) g.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); });
+    mirror.around = (on) => this.plants.onlyPictures(on);
+    this.post.water = { mirror, level: () => waterInView(this.camera.position, this.camera.getWorldDirection(way), Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect), (x, z) => (this.waves.at(x, z)[0] > 0 ? this.terrain.pond(x, z) ?? 0.02 : null)) };
   }
   private quality?: Settings['quality'];
   apply(s: Settings) {
     const q = {
-      low: { px: 0.8, shadow: 1024, reach: 160, near: 35, far: 800, grass: [], post: { samples: 2, occlusion: false, reflections: false, bounce: false, steady: false } },
-      medium: { px: 1, shadow: 2048, reach: 260, near: 55, far: 1200, grass: [{ step: 0.14, from: 0, to: 14, blades: 3 }, { step: 0.34, from: 10, to: 34, blades: 4 }], post: { samples: 0, occlusion: true, reflections: true, bounce: false, steady: true } },
-      high: { px: 1.2, shadow: 3072, reach: 420, near: 75, far: 2400, grass: [{ step: 0.09, from: 0, to: 13, blades: 3 }, { step: 0.22, from: 9.5, to: 30, blades: 4 }, { step: 0.5, from: 22, to: 60, blades: 5 }], post: { samples: 0, occlusion: true, reflections: true, bounce: true, steady: true } },
-      ultra: { px: 1.5, shadow: 4096, reach: 420, near: 110, far: 3200, grass: [{ step: 0.075, from: 0, to: 15, blades: 3 }, { step: 0.17, from: 11, to: 36, blades: 4 }, { step: 0.40, from: 28, to: 85, blades: 5 }], post: { samples: 0, occlusion: true, reflections: true, bounce: true, steady: true } },
+      low: { px: 0.8, shadow: 1024, reach: 160, near: 35, far: 800, grass: [], post: { samples: 2, occlusion: false, reflections: false, bounce: false, steady: false, mirror: false } },
+      medium: { px: 1, shadow: 2048, reach: 260, near: 55, far: 1200, grass: [{ step: 0.14, from: 0, to: 14, blades: 3 }, { step: 0.34, from: 10, to: 34, blades: 4 }], post: { samples: 0, occlusion: true, reflections: true, bounce: false, steady: true, mirror: false } },
+      high: { px: 1.2, shadow: 3072, reach: 420, near: 75, far: 2400, grass: [{ step: 0.09, from: 0, to: 13, blades: 3 }, { step: 0.22, from: 9.5, to: 30, blades: 4 }, { step: 0.5, from: 22, to: 60, blades: 5 }], post: { samples: 0, occlusion: true, reflections: true, bounce: true, steady: true, mirror: true } },
+      ultra: { px: 1.5, shadow: 4096, reach: 420, near: 110, far: 3200, grass: [{ step: 0.075, from: 0, to: 15, blades: 4 }, { step: 0.17, from: 11, to: 36, blades: 4 }, { step: 0.40, from: 28, to: 85, blades: 5 }], post: { samples: 0, occlusion: true, reflections: true, bounce: true, steady: true, mirror: true } },
     }[s.quality];
     this.surfaces.uDeep.value = s.quality === 'low' ? 0 : 1;
     // The size that was found to suit this machine stays until something else is asked for.
@@ -284,7 +295,7 @@ export class Game {
     this.sky.shadows(q.shadow, q.reach);
     this.post.setQuality(q.post); this.plants.grain = q.post.samples === 0;
     this.plants.nearDistance = q.near; this.plants.farDistance = q.far; this.props.leaves = q.far * 0.2; this.boulders.reach = Math.min(420, q.far * 0.18); for (const s of this.scenes) if (s.reach !== undefined) s.reach = Math.min(150, q.near * 1.6);
-    if (s.quality !== this.quality) { this.quality = s.quality; this.grass.setRings(q.grass); }
+    if (s.quality !== this.quality) { this.quality = s.quality; this.grass.setRings(q.grass, q.near >= 70); }
     this.bike.setJersey(s.jersey);
     this.rider.riderKg = s.riderKg;
     this.roads = s.mode === 'road'; if (this.mode !== 'menu' && this.rider.setFollow(this.roads)) this.cutTo();
@@ -309,7 +320,7 @@ export class Game {
   preview(id: string) {
     this.wanted = id;
     if (this.shown === id && !this.next) return;
-    if (!this.shown) this.film(id, true); else { this.next = id; this.cinema.t = Math.max(this.cinema.t, LASTS - FADE * (1 - this.cinema.dark)); }
+    if (!this.shown) this.film(id, true); else { this.next = id; this.cinema.leave(); }
   }
   private stroll: Stroll | null = null;
   private film(id: string, first: boolean) {
@@ -495,12 +506,12 @@ export class Game {
     return n.distance < 18 ? this.graph.edges[n.edge].n : undefined;
   }
 
-  private tiles?: GroundAhead;
+  private tiles?: GroundAhead; private trees?: TreesAhead;
   dispose() {
     cancelAnimationFrame(this.frame);
     window.removeEventListener('resize', this.resize);
     // Left in the middle of being built, some of it may not be there yet.
-    this.tiles?.dismiss(); this.sound?.dispose();
+    this.tiles?.dismiss(); this.trees?.dismiss(); this.sound?.dispose();
     this.post?.dispose(); this.sky?.aurora.dispose();
     this.scene?.traverse((o) => {
       if (o instanceof THREE.InstancedMesh || o instanceof THREE.SkinnedMesh) o.dispose();
@@ -631,7 +642,7 @@ export class Game {
     r.dodge = this.life.amount ? this.life.dodge(me, r.swung) : 0;
     // On the road the bike eases off by itself behind whoever cannot be passed.
     const hold = this.life.amount && r.follow ? this.life.hold({ ...me, path: this.path() }) : Infinity;
-    for (let i = 0; i < n; i++) { const over = r.speed - hold; if (hold < 0.1 && r.speed < 1) r.speed = 0; r.update(dt / n, { powerW: over > 0 || hold < 0.1 ? 0 : this.power, steer, brake: k.brake ? 1 : over > 0 ? Math.min(1, 0.3 + 0.5 * over) : 0 }); }
+    for (let i = 0; i < n; i++) { const over = r.speed - hold; if (hold < 0.1 && r.speed < 1) r.speed = Math.max(0, r.speed - (6 * dt) / n); r.update(dt / n, { powerW: over > 0 || hold < 0.1 ? 0 : this.power, steer, brake: k.brake ? 1 : over > 0 ? Math.min(1, 0.3 + 0.5 * over) : 0 }); }
     if (real && this.clock - this.sentAt > 0.5) {
       this.sentAt = this.clock;
       // In small steps, also after a jump to another place: pedals must never lock up or give way.
@@ -656,7 +667,7 @@ export class Game {
       c.up.set(0, 1, 0);
       c.lookAt(x + s * flat, y + Math.sin(w.tilt), z + k * flat);
     } else if (this.mode === 'menu') {
-      const q = this.cinema.shot(dt, this.stroll ?? this.rider); fov = q.fov; this.from = null;
+      this.cinema.mind(this.life.about()); const q = this.cinema.shot(dt, this.stroll ?? this.rider); fov = q.fov; this.from = null;
       c.up.set(0, 1, 0); c.position.set(...q.eye); c.lookAt(...q.look); this.post.focus = { at: q.focus, blur: q.blur }; this.cut = true;
     } else this.chase(dt);
     if (f) {

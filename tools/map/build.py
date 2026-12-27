@@ -19,7 +19,7 @@ import struct
 import sys
 import time
 import itertools
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from importlib import import_module
 
@@ -928,7 +928,9 @@ def footings(raw, surface, by_hand, edges, mapped):
     at = lambda d: (np.clip(np.round(nj[strip] + dj * d), 0, n - 1).astype(int), np.clip(np.round(ni[strip] + di * d), 0, n - 1).astype(int))
     near, far = at(3.6), at(5.2)
     # Out there the ground has to be open and nearly level, or this is a bank that goes on.
-    open_ = ~house[near] & ~house[far] & (away[near] > 3) & (np.abs(raw[near] - raw[far]) < 0.45)
+    # Where bare rock comes up to the wall, what looks like a heap is the rock the house stands on.
+    rock = ndimage.binary_dilation(surface == ROCK, iterations=3)[strip]
+    open_ = ~house[near] & ~house[far] & (away[near] > 3) & (np.abs(raw[near] - raw[far]) < 0.45) & ~rock
     over = np.zeros((n, n), np.float32)
     over[strip] = np.where(open_, np.clip(raw[strip] - raw[near] - 0.12, 0, 6), 0)
     kept = by_hand > 0
@@ -990,6 +992,28 @@ def level_mouth(b, H, paved, cuts, edges):
     return done
 
 
+def held_up(raw, survey):
+    """Retaining walls that an area's module gives by hand, where neither the map nor the survey has the wall: `WALLS`, a list of lines of (x, z, height above, height below), the higher ground on the left as one goes along.
+    The ground on both sides gets its height right up to the line, 1.2 m wide, and runs into the survey over 1.3 m more. Changes both in place and returns the lines."""
+    for line in given("WALLS"):
+        q = np.asarray(line, float)
+        w = LineString(q[:, :2])
+        x0, z0, x1, z1 = (int(math.floor(v)) for v in w.buffer(3).bounds)
+        px, pz = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(z0, z1 + 1) + 0.5)
+        at = shapely.points(px, pz)
+        far, s = shapely.distance(w, at), shapely.line_locate_point(w, at)
+        d = shapely.get_coordinates(shapely.line_interpolate_point(w, np.minimum(s + 0.2, w.length)).ravel()) - shapely.get_coordinates(shapely.line_interpolate_point(w, np.maximum(s - 0.2, 0)).ravel())
+        o = np.column_stack([px.ravel(), pz.ravel()]) - shapely.get_coordinates(shapely.line_interpolate_point(w, s).ravel())
+        left = (d[:, 0] * o[:, 1] - d[:, 1] * o[:, 0]).reshape(px.shape) < 0  # z runs downwards on the map
+        k = shapely.line_locate_point(w, shapely.points(q[:, :2]))
+        y = np.where(left, np.interp(s, k, q[:, 2]), np.interp(s, k, q[:, 3]))
+        t = np.clip((2.5 - far) / 1.3, 0, 1) * ((s > 0) & (s < w.length))
+        box = (slice(z0 + HALF, z1 + HALF + 1), slice(x0 + HALF, x1 + HALF + 1))
+        raw[box] += (y - raw[box]) * t
+        survey[box] += (y - survey[box]) * t
+    return [np.asarray(line, float)[:, :2] for line in given("WALLS")]
+
+
 def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surface, mapped, decks, sea, sandy, stone=lambda p: False, kerbs=(), lakes=(), mouths=None):
     """The ground as the 1 m survey has it, as a 4 m grid and, wherever that misses the shape by more than NEAR, the differences from it every metre.
 
@@ -1015,6 +1039,7 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
             box = (slice(z0 + HALF, z1 + HALF + 1), slice(x0 + HALF, x1 + HALF + 1))
             tidy[box] = np.where(shapely.contains_xy(p, px, pz), raw[box], tidy[box])
     raw, survey = tidy, survey + ndimage.gaussian_filter(tidy - raw, 0.55)
+    held = held_up(raw, survey)
     # Retaining walls: near what is built, but not where the ground is made by hand, nor through bare rock.
     may = (by_hand == 0) & ~ndimage.binary_dilation(wet, iterations=2) & ~ndimage.binary_dilation(surface == ROCK, iterations=2)
     may &= ndimage.binary_dilation((built & ~wet) & (surface != GRAVEL), iterations=4)
@@ -1026,6 +1051,10 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
     free = lambda p: may[tuple(np.clip(np.floor(walls.along(p)[0]).astype(int) + HALF, 0, n - 1).T[::-1])].mean() > 0.8
     mapped = [walls.fitted(p, raw, HALF) if len(p) > 1 and free(p) else np.asarray(p, float) for p in mapped]
     lines, known = walls.seams(raw, mapped, may, surface >= SOLID, HALF)
+    if held:  # the lines set by hand instead of what was found there; they come first, so that no other takes their cells
+        ours = union([LineString(p).buffer(1.5, cap_style="flat") for p in held])
+        kept_ = [[q for q in lines_of(LineString(p).difference(ours)) if q.length > 1] if LineString(p).intersects(ours) else [LineString(p)] for p in lines]
+        known, lines = sum(map(len, kept_[:known])), [shapely.get_coordinates(q) for part in kept_ for q in part]
     # Ways that cross a wall go through it, and none is walled in along its middle.
     ways = [LineString(e["p"]) for e in edges if not e.get("t")]
     wide = [e["w"] for e in edges if not e.get("t")]
@@ -1060,7 +1089,8 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
         rest = [shapely.get_coordinates(q) for q in lines_of(line.difference(union(hit)) if hit else line) if q.length > 2]
         count += len(rest) if at < known else 0
         open_ += rest
-    cut = walls.Cuts(open_, HALF, count)
+    # Those set by hand stand beside their way on purpose: nothing opens them.
+    cut = walls.Cuts(open_[:count] + held + open_[count:], HALF, count)
     say("walls m", round(sum(LineString(p).length for p in open_)), "of them mapped", round(sum(LineString(p).length for p in open_[:count])), "square metres cut", len(cut.cells))
     i, j = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
     k = np.arange(n + 1, dtype=np.float32) - 0.5
@@ -2455,6 +2485,8 @@ def main():
     mats = sports.lay(osm.areas, say)
     sea = union([g for _, g in load("Merialue_kantakartasta")]).intersection(AREA)
     dem, lakes = flown_heights(osm), []
+    if not HOME:
+        say("lanes above underpasses made level, m2", underpass.level_roads(osm, dem, way_width, driving.STREETS | {f"{k}{l}" for k in ("motorway", "trunk", "primary") for l in ("", "_link")}))
     if not HOME:  # Lauttasaari's pond and stream are made by hand
         sea, lakes = ponds.split(sea, osm.areas, dem, union([g for t, g in osm.areas if t.get("building") not in (None, "no")]).buffer(0.6), AREA, HALF, say)
     sea = sea.union(union([LineString(p).buffer(half, cap_style="flat") for p, half in given("STRAITS") or []])).intersection(AREA)
@@ -2663,6 +2695,7 @@ def main():
     solid = [clean(Polygon(b["p"], b.get("i", [])).buffer(0).difference(opened)) if "t" in b else clean(Polygon(b["p"], b.get("i", []))) for b in bldg if b.get("lo", 0) < 2.5]
     nodes, edges, drives = graph(osm, decks, sea, solid, bores, lambda x, z: float(height_at(h, x, z)))
     say("road graph", len(nodes), len(edges), "for cars only", len(drives), "m", round(sum(LineString(e["p"]).length for e in drives)))
+    passages.fit(edges, bldg, say)
     # Houses in gardens: what their roofs are, and which way the street lies. Without the photo nothing of this is known, and all stays as the register has it.
     # Not on Lauttasaari: the photo is not fetched, as hardly any house there is a villa in a garden (10 of kind "house"). So its roofs, fronts, paths to doors and hedges stay plain.
     image, homes = None if HOME else plots.photo(), plots.Villas(bldg)
@@ -2710,7 +2743,7 @@ def main():
     say("markings", len(paint))
     if not HOME:
         low = shore_gaps(land, sea, low + green) + low
-    sandy = union([g for c, g in low + green if c == SAND])
+    sandy = union([g for c, g in low + green + (sights.GROUND if HOME else []) if c == SAND])  # sand laid by hand runs out into the water too
     stony, strand = stony_shore(sea, wild, union([all_ways.buffer(3.5), solid_all.buffer(4), sandy.buffer(4), bare.buffer(0.5), deck_all.buffer(3)]))
     strand = union([strand.intersection(wild), rubble.intersection(land)]).difference(union([all_ways.buffer(1), bare]))
     for g in polys(rubble.intersection(land)):
@@ -2739,7 +2772,9 @@ def main():
     room, laid, lanes = below_decks(osm, decks, road, kerb, land)
     shapely.prepare(room)
     first = next((i for i, (c, _) in enumerate(layers) if c == PAINT), len(layers))
-    layers = layers[:first] + [(GRAVEL, p) for p in polys(room)] + laid + [(c, q) for c, g in layers[first:] for q in (polys(g.difference(room.difference(lanes))) if c == PAINT and room.intersects(g) else [g])]
+    # Streets and paths that an area lays by hand may run beneath a bridge too.
+    by_hand_ = [] if HOME else [(c, q) for c, g in sights.GROUND if c in (ROAD, PATH) for q in polys(g.intersection(room))]
+    layers = layers[:first] + [(GRAVEL, p) for p in polys(room)] + laid + by_hand_ + [(c, q) for c, g in layers[first:] for q in (polys(g.difference(room.difference(lanes))) if c == PAINT and room.intersects(g) else [g])]
     say("ground beneath bridges m2", round(room.area), "of it carriageway", round(lanes.area))
     layers = no_scraps(layers, deck_all.buffer(3))
     layers = no_islets(layers, polys(footprints), deck_all.buffer(3))
@@ -3052,10 +3087,17 @@ def main():
         mats["lines"] = mats.get("lines", []) + bay_marks
     say("lines between bays", len(bay_marks))
     parked, mats["lines"] = bays_.lay(given("BAYS"), parked, mats.get("lines", []), [(p.x, p.y) for p in lamps + bins + benches + shelters] + [t[:2] for t in trees if t[2] != "bush"], say)
+    # A bay read from the photo may reach into the lane between the rows: no car there.
+    bay_parks = [Polygon(p["o"]) for p in given("BAYS")]
+    if bay_parks:
+        lane_, many_ = riding_room(edges, -0.3), len(parked)  # the wheels and shoulders of who rides there, no more
+        parked = [c for c in parked if not any(g.contains(Point(c[:2])) for g in bay_parks) or not lane_.intersects(Polygon(car_parks.box(*c[:3])))]
+        say("cars in bays that stood in the lane", many_ - len(parked))
     # None stands across a wall or on a bank.
     level = lambda c: (lambda y: max(y) - min(y) < 0.9)([float(fine[int(round(z)) + HALF, int(round(x)) + HALF]) for x, z in car_parks.box(*c[:3])])
     parked = [c for c in parked if level(c) and not len(faces.query(Polygon(car_parks.box(*c[:3])), predicate="intersects"))]
     flights = steps.collect([w for w in osm.ways if w["id"] not in given("SHUT")], way_width, AREA.buffer(-3).difference(sea), [s.EDGE.buffer(3).union(s.UPPER) for s in SITES] + [church.AREA.buffer(3), bjerges.PLOT.buffer(1), sights.TOWER, deck_all] + [Polygon(p) for p in given("OWN_PLOTS")], [Polygon(b["p"]) for b in bldg], stairs, say)
+    steps.beside(flights, edges, say)
     # Places built by hand have their own rails.
     own_rails = union([s.EDGE.buffer(4).union(s.UPPER) for s in SITES] + [church.AREA.buffer(4), bjerges.PLOT.buffer(2), sights.TOWER.buffer(2)] + [Polygon(p) for p in given("OWN_PLOTS")])
     barriers += [b for b in guards.rails(barriers, drops, fine, surface, riding_room(edges).union(tram_room), say) if not own_rails.intersects(LineString(b["p"]))]
@@ -3066,10 +3108,26 @@ def main():
     held = STRtree([Point(p) for r in roofs for p in r["s"]])
     parked = [c for c in parked if not len(held.query(Polygon(car_parks.box(*c[:3])), predicate="dwithin", distance=0.15))]
     say("open roofs", len(roofs), "with posts", sum(len(r["s"]) for r in roofs), "bus shelters only the open map has", len(stops))
+    # Not half on the grass: with the smaller patches of paving, under carports for instance, the middle of a car says little.
+    def on_soft(c):
+        sx, cx = math.sin(c[2]), math.cos(c[2])
+        at_ = [surface[min(2 * HALF - 1, int(c[1] + cx * u - sx * v + HALF)), min(2 * HALF - 1, int(c[0] + sx * u + cx * v + HALF))] for u, v in ((0, 0), (1.8, 0.7), (1.8, -0.7), (-1.8, 0.7), (-1.8, -0.7))]
+        return sum(q >= SOLID or q in (YARD, PATH, LAWN, MEADOW, FOREST, ROCK, SAND, PLANTS, REED) for q in at_) > 1
+    many_ = len(parked)
+    parked = [c for c in parked if not on_soft(c)]
+    say("cars half on the grass left out", many_ - len(parked))
     if not HOME:  # nobody stops beside a motorway or its ramps, nor on the paving between them
         fast = STRtree([LineString(e["p"]).buffer(e["w"] / 2 + 1) for e in [*edges, *drives] if e["k"].startswith(("motorway", "trunk", "primary"))])
         parked = [c for c in parked if not len(fast.query(Polygon(car_parks.box(*c[:3])), predicate="intersects"))]
     say("parked cars", len(parked))
+    # A street may run on for some metres over the end of a footbridge: two lanes do not fit between its rails, so cars turn before it.
+    narrow = STRtree([d["outline"] for d in decks if d["body"].area / max(1, d["axis"].length) < 5 and not any(w["t"]["highway"] in driving.STREETS for w in d["ways"])] or [Polygon()])
+    many = Counter(n for e in edges + drives if e["k"] in driving.STREETS for n in (e["a"], e["b"]))
+    # Only where the street itself comes to its end there: others run through beneath the bridge.
+    ends_ = [e for e in edges + drives if e["k"] in driving.STREETS and "d" not in e and not e.get("t") and any(many[e[k]] == 1 and len(narrow.query(Point(e["p"][q]), predicate="dwithin", distance=0.3)) for k, q in (("a", 0), ("b", -1)))]
+    for e in ends_:
+        e["x"] = 1
+    say("streets that end on a footbridge, closed to cars", [e.get("n", "-") for e in ends_])
     driving.lay(edges + drives, drivable, union([cycle_lanes] + bays), [Polygon(car_parks.box(x, z, a, 0.2)) for x, z, a, _ in parked] + [Point(t[0], t[1]).buffer(0.35) for t in trees if t[2] != "bush"] + [LineString(b["p"]).buffer(0.2) for b in barriers if b["k"] != "gate"], say)
 
     # Lamps by rule come last, so that what is known keeps its place. Not among what is made by hand on Lauttasaari.

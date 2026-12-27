@@ -13,7 +13,7 @@ import type { Terrain } from '../terrain';
 import { burnt } from './campus';
 import { MEASURED } from './measured';
 
-const BRICK = [STYLE.plain, TEXTURE.brick, 0.3], CAST = [STYLE.plain, TEXTURE.concrete, 0.4], EDGE = C('#453c36'), PALE = C('#aaa498'), PANEL = C('#3f322b'), BLIND = C('#d3d5d2');
+const BRICK = [STYLE.plain, TEXTURE.brick, 0.3], CAST = [STYLE.plain, TEXTURE.cast, 0.4], EDGE = C('#453c36'), PALE = C('#aaa498'), PANEL = C('#3f322b'), BLIND = C('#d3d5d2');
 
 /** A measured wall as seen from outside, the heights of its two upper corners and what it stands on. */
 export interface Wall { s: Side; ha: number; hb: number; top: number; foot: number; low: number; on?: number; out: P2; mid: P2 }
@@ -48,6 +48,8 @@ function wall(m: Mesher, t: Terrain, raw: number[], c: ReturnType<typeof C>, b: 
   if (w.on == null && s.len > 0.6) beam(m, s, 0, s.len, 0, 0.05, y0, w.foot + 0.32, PALE, CAST);
   if (b && s.len > 3.5) bands(m, w, c, b);
 }
+/** A measured wall that stops above a passage goes on down to the ground: the survey leaves out what the bridge covers, and one would look into the house. */
+const down = (w: number[]) => (w[6] != null && (Math.abs(w[6] - BRIDGE.top) < 0.02 || Math.abs(w[6] - CORRIDOR.top) < 0.02) && Math.hypot(w[3] - w[0], w[4] - w[1]) < 3.5 ? w.slice(0, 6) : w);
 /** The roofs alone of measured parts. */
 export const lids = (m: Mesher, t: Terrain, parts: Part[], roof: string) => dressed(m, t, parts.map((p) => ({ ...p, w: [] })), { wall: '#80503f', glass: '#56666b', blind: true, roof, slope: 'metal', sloped: roof });
 
@@ -112,11 +114,11 @@ function hall(m: Mesher, t: Terrain, c: ReturnType<typeof C>) {
     if (open) beam(m, s, -0.01, s.len + 0.01, -0.4, 0.05, SOFFIT - 0.12, SOFFIT, PALE, CAST); else beam(m, s, -0.01, s.len + 0.01, -0.4, 0.06, y0, g(FRONT.at((k0 + k1) / 2, 1)) + 1.0, PALE, CAST);
   }
   // Tall narrow windows, one above the other.
-  const slit = (k: number, rows: [number, number][]) => { const e = 0.24 / (k < 1 ? FRONT.first : FRONT.rest), s = side(FRONT.at(k - e), FRONT.at(k + e), inside); for (const [d0, d1] of rows) { const y1 = top(k) - d0, y0 = top(k) - d1; beam(m, s, 0, s.len, 0, 0.05, y0, y1, C('#2b2522'), METAL); pane(m, s, 0.07, s.len - 0.07, y0 + 0.08, y1 - 0.08, 0.06, C('#4d5f69'), [STYLE.glazed, 3, 0.4], 0.4, 1.9); } };
+  const slit = (k: number, rows: [number, number][]) => { const e = 0.17 / (k < 1 ? FRONT.first : FRONT.rest), s = side(FRONT.at(k - e), FRONT.at(k + e), inside); for (const [d0, d1] of rows) { const y1 = top(k) - d0, y0 = top(k) - d1; beam(m, s, 0, s.len, 0, 0.03, y0, y1, C('#15110e'), [STYLE.plain, 0, 0.2]); pane(m, s, 0.05, s.len - 0.05, y0 + 0.06, y1 - 0.06, 0.04, C('#20282c'), [STYLE.glazed, 3, 0.4], 0.4, 1.9); } };
   slit(0.07, [[1.5, 3.3], [3.5, 4.9]]); for (const d of [4.3, 13.6, 22.9]) slit(1 + d / FRONT.rest, [[2.1, 4.0], [4.1, 5.8], [6.7, 8.4], [8.5, 10.2]]);
   // The ceiling of boarded concrete leans down to the doors.
   const n = 14, up = (k: number): [number[], number[]] => { const p = FRONT.at(k, -0.05), q = inner(k); return [[p[0], SOFFIT - 0.1, p[1]], [q[0], INSIDE, q[1]]]; };
-  for (let i = 0; i < n; i++) { const [a, b] = up(i / n), [d, e] = up((i + 1) / n), nrm = [0.25, -0.968, 0], w = (p: number[]) => [p[0] * 0.95 + p[2] * 0.3, p[2] * 0.95 - p[0] * 0.3, 0, 3]; for (const v of [[a, b, e, d], [d, e, b, a]]) m.quad(v, nrm, C('#a0927c'), v.map(w), [STYLE.plain, TEXTURE.wood, 0.4]); }
+  for (let i = 0; i < n; i++) { const [a, b] = up(i / n), [d, e] = up((i + 1) / n), nrm = [0.25, -0.968, 0], w = (p: number[]) => [p[0] * 0.95 + p[2] * 0.3, p[2] * 0.95 - p[0] * 0.3, 0, 3]; for (const v of [[a, b, e, d], [d, e, b, a]]) m.quad(v, nrm, C('#a0927c'), v.map(w), [STYLE.plain, TEXTURE.cast, 0.4]); }
   for (const k of ROWS) {
     const p = FRONT.at(k, -0.45), [x, z] = inner(0.12 + k * 0.85), q: P2 = [x - 0.7, z - 0.35], l = Math.hypot(q[0] - p[0], q[1] - p[1]), s = side([p[0] - 0, p[1]], q, [p[0] + (q[1] - p[1]), p[1] - (q[0] - p[0])]), far = Math.hypot(s.at(0, 0, 0)[0] - p[0], s.at(0, 0, 0)[2] - p[1]) > 0.01, u = (d: number) => (far ? l - d : d), h = (d: number) => SOFFIT - 0.15 + ((INSIDE - SOFFIT + 0.15) * d) / l;
     const block = (d0: number, d1: number, y0: number, y1: number) => beam(m, s, Math.min(u(d0), u(d1)), Math.max(u(d0), u(d1)), -0.27, 0.27, y0, y1, cast, CAST);
@@ -141,9 +143,10 @@ function hall(m: Mesher, t: Terrain, c: ReturnType<typeof C>) {
 
 /** The A Grid. */
 export function agrid(m: Mesher, _b: Building, t: Terrain) {
-  const parts = MEASURED['Otakaari 5'], c = C(burnt('#935340')), dark = C(burnt('#75432f'));
+  const parts = MEASURED['Otakaari 5'], c = C(burnt('#a65239')), dark = C(burnt('#82452f'));
   lids(m, t, parts, '#7f7b74'); hall(m, t, c); corridor(m, t);
-  for (const p of parts) for (const w of p.w) {
+  wall(m, t, [306.38, -913.13, 19.24, 306.55, -913.13, 19.24], c, null, false); // the step between two walls that the survey leaves open
+  for (const p of parts) for (const w of p.w.map(down)) {
     const l = Math.hypot(w[3] - w[0], w[4] - w[1]), x = (w[0] + w[3]) / 2, z = (w[1] + w[4]) / 2, nz = Math.abs((w[0] - w[3]) / l), top = Math.min(w[2], w[5]);
     if (Math.abs(top - CORRIDOR.top) < 0.02 && x > 284 && x < 307 && z < -909.5 && z > -913.6 && nz > 0.7) continue; // drawn by `corridor`
     if (p.s && w[6] == null && x < 187) continue; // the front and the sides of the hall
@@ -156,9 +159,9 @@ export function agrid(m: Mesher, _b: Building, t: Terrain) {
 
 /** Otakaari 7: the same bands behind upright brick, a closed storey on top towards the yard; the bridge to the A Grid is drawn with it. */
 export function seven(m: Mesher, _b: Building, t: Terrain) {
-  const parts = MEASURED['Otakaari 7'].filter((p) => Math.abs(p.r[0][0][2] - BRIDGE.top) > 0.03), c = C(burnt('#8b4d3a'));
+  const parts = MEASURED['Otakaari 7'].filter((p) => Math.abs(p.r[0][0][2] - BRIDGE.top) > 0.03), c = C(burnt('#9b4d38'));
   lids(m, t, parts, '#8b857c'); bridge(m);
-  for (const p of parts) for (const w of p.w) {
+  for (const p of parts) for (const w of p.w.map(down)) {
     const l = Math.hypot(w[3] - w[0], w[4] - w[1]), nz = Math.abs((w[0] - w[3]) / l), nx = (w[4] - w[1]) / l, top = Math.min(w[2], w[5]);
     wall(m, t, w, c, top > 24 || nz > 0.7 || l < 9 ? null : { head: nx < 0 && top > 21 ? 4.9 : 1.6, high: 1.35, pitch: 3.4, piers: 7.2 }, !!p.s);
   }

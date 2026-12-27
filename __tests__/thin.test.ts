@@ -5,7 +5,7 @@ import { painted, wire } from '../src/world/propKit';
 import { ownStone } from '../src/world/buildings';
 import { STYLE, TEXTURE } from '../src/world/styles';
 import { coverOf, THIN, thinMeshes, WIRE } from '../src/world/thin';
-import { treeModel } from '../src/world/treeModels';
+import { grow } from '../src/world/crowns';
 
 const FINE = (2 * Math.tan((60 * Math.PI) / 360)) / 1080;
 
@@ -33,12 +33,10 @@ describe('thin things', () => {
 });
 
 describe('hedges', () => {
-  it.each([false, true])('are of leaves only, at their ends too (close: %s)', (close) => {
-    for (const v of [0, 1]) {
-      const g = treeModel('hedge', v, close), p = g.getAttribute('position'), n = g.getAttribute('normal'), soft = g.getAttribute('aSoft'); let bark = 0; const ends = [0, 0];
-      for (let i = 0; i < p.count; i++) { if (soft.getX(i) < 0.5) bark++; if (Math.abs(p.getX(i)) > 0.36 && n.getX(i) * p.getX(i) > 0.3) ends[p.getX(i) > 0 ? 1 : 0]++; }
-      expect(bark).toBe(0); expect(Math.min(...ends)).toBeGreaterThan(60);
-    }
+  it('are of leaves only, at their ends too', () => {
+    const { mid: g, wood, places } = grow('hedge', 0), p = g.getAttribute('position'), n = g.getAttribute('normal'), soft = g.getAttribute('aSoft'), ends = [0, 0];
+    for (let i = 0; i < p.count; i++) { expect(soft.getX(i)).toBe(1); if (Math.abs(p.getX(i)) > 0.36 && n.getX(i) * p.getX(i) > 0.3) ends[p.getX(i) > 0 ? 1 : 0]++; }
+    expect(wood.index?.count ?? 0).toBe(0); expect(Math.min(...ends)).toBeGreaterThan(60); expect(places.length).toBeGreaterThan(250);
   });
 });
 

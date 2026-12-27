@@ -50,7 +50,7 @@ HOME = ID == "lauttasaari"  # the first one: it has modules of its own (see hand
 # - Ponds (ponds.py), ground from KERBLESS and GROUND: the pond and the stream here are made by hand (manor.py, brook.py).
 # - Beaches out to the shoreline, gaps at the shore, gangways to platforms: the beach and the café at Kasinonranta were fitted by hand to the shore as it is (beach.test.ts).
 # Never tried here, so nothing is known against them; try each alone, and compare the pictures before and after:
-# - footings of houses, roads levelled beneath bridges (in the survey; the surfaces there are on), motorways as the main way of a deck, streets beyond the edge (far.py);
+# - lanes made level above underpasses (underpass.level_roads), roads levelled beneath bridges (in the survey; the surfaces there are on), motorways as the main way of a deck, streets beyond the edge (far.py);
 # - the beds under tram tracks, bollards among lamps;
 # - cars on the motorway (`only`: Länsiväylä is empty here), lanes held within the width (lanes.py), low trees where nothing tall was measured (woods.py);
 # - ways cleared to their edge of walls that run along them, bins and benches moved out of houses, lamps by rule on dark squares (lights.py).

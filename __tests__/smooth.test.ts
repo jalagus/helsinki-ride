@@ -46,6 +46,21 @@ it.each(BUILT.map((a) => [a.id, a] as const))('rides calmly behind the menu, and
   expect(wild).toEqual([]);
 });
 
+it('fades the film out before a car reaches the camera, without a jump in the light', () => {
+  const open = { ground: () => 0, ride: () => 0, wet: () => false } as unknown as Terrain, free = { sight: () => 1, push: () => false, indoors: () => false } as unknown as Obstacles, film = new Cinema(open, free);
+  const star = { x: 0, y: 0, z: 0, heading: 0, speed: 0, foresee: () => ({ x: 0, z: 0 }) }; film.cut(star, { x: 0, z: 1 }, true);
+  let dark = film.dark; const [ex, , ez] = film.shot(1 / 60, star).eye, car = { x: ex, z: ez + 40, heading: Math.PI, v: 10, r: 2.2 };
+  for (let i = 0; i < 600 && !film.over; i++) { car.z -= car.v / 60; film.mind([car]); film.shot(1 / 60, star); expect(Math.abs(film.dark - dark)).toBeLessThan(0.05); dark = film.dark; if (!film.over) expect(Math.hypot(car.x - ex, car.z - ez)).toBeGreaterThan(car.r); }
+  expect(film.over).toBe(true); expect(film.t).toBeLessThan(LASTS - 1);
+});
+
+it('looks down on the rider from where no house stands in between', () => {
+  // Houses all round but for one street to the east.
+  const open = { ground: () => 0, ride: () => 0, wet: () => false } as unknown as Terrain, town = { sight: () => 0, push: () => true, indoors: (x: number, z: number) => Math.hypot(x, z) > 6 && !(x > 0 && Math.abs(z) < 8) } as unknown as Obstacles, film = new Cinema(open, town);
+  const star = { x: 0, y: 0, z: 0, heading: 0, speed: 0, foresee: () => ({ x: 0, z: 0 }) }; film.cut(star, { x: -1, z: 0 }, true);
+  const { eye } = film.shot(1 / 60, star); expect(eye[1]).toBeGreaterThan(20); for (let f = 0.05; f < 0.7; f += 0.05) expect(town.indoors(eye[0] * f, eye[2] * f)).toBe(false);
+});
+
 it('strolls along dry sand', () => {
   const terrain = new Terrain(map), s = STARTS.find((q) => q.walk)!; if (!s.walk) throw new Error('no walk');
   const stroll = new Stroll(s.walk, (x, z) => terrain.ground(x, z)); let turn = 0;

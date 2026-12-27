@@ -16,11 +16,11 @@ export const footSide = SIDE.foot;
 /** Ways that link two of one's own, and the most metres one goes along them: across a street to the next path, or down a main road to the next quiet one. */
 const LINKS: Record<Kind, Record<string, number>> = { car: {}, foot: { residential: 80, living_street: 120, unclassified: 80, tertiary: 40, service: 90 }, bike: { secondary: 400, service: 110, track: 110, footway: 60, path: 60 } };
 /** Cars that come this near the edge of the map, metres, drive on out of it. */
-const RIM = 60;
+export const RIM = 60;
 
 /** The ways one kind of traveller may use. */
 export class Ways {
-  readonly list: number[];
+  list: number[];
   private near = new Map<number, Leg[]>();
   readonly length: number[];
   /** Legs from which one can go on. Nobody drives a car into a street that they could only vanish in. */
@@ -36,9 +36,14 @@ export class Ways {
     this.list = edges.flatMap((e, i) => ((WAYS[kind].has(e.k) || (kind === 'foot' && e.x)) && !(kind === 'car' && e.x) && !e.t && !closed(e) ? [i] : []));
     for (const i of this.list) for (const [n, dir] of [[edges[i].a, 1], [edges[i].b, -1]] as const) if (!(kind === 'car' && edges[i].o && dir < 0)) this.near.set(n, [...(this.near.get(n) ?? []), { e: i, dir }]);
     if (kind !== 'car') { this.link(closed); this.mark(); return; }
-    const rim = Math.max(...this.list.flatMap((i) => edges[i].p.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z))))) - RIM, legs = [...this.near.values()].flat(), open = (this.open = new Set(legs.map((l) => this.key(l))));
-    for (let gone = 1; gone;) { gone = 0; for (const l of legs) if (open.has(this.key(l)) && !this.onwards(l).length) { const p = this.pose(l, 1e9); if (Math.max(Math.abs(p.x), Math.abs(p.z)) < rim) { open.delete(this.key(l)); gone++; } } }
-    this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1)); this.mark();
+    const rim = Math.max(...this.list.flatMap((i) => edges[i].p.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z))))) - RIM;
+    this.open = new Set([...this.near.values()].flat().map((l) => this.key(l))); this.prune((l) => { const p = this.pose(l, 1e9); return Math.max(Math.abs(p.x), Math.abs(p.z)) >= rim; });
+  }
+  /** Close the legs that end where nobody gets `out`, and those that lead to nothing else. */
+  prune(out: (l: Leg) => boolean) {
+    const open = this.open!, legs = [...this.near.values()].flat(), known = new Map<number, boolean>(), free = (l: Leg) => { const k = this.key(l); let f = known.get(k); if (f === undefined) known.set(k, (f = out(l))); return f; };
+    for (let gone = 1; gone;) { gone = 0; for (const l of legs) if (open.has(this.key(l)) && !this.onwards(l).length && !free(l)) { open.delete(this.key(l)); gone++; } }
+    this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1)); this.places.clear(); this.mark();
   }
   /** Finds the stretches of other ways, up to three long, that lead from one of their own to another. */
   private link(closed: (e: Edge) => boolean) {
@@ -185,8 +190,9 @@ export class Drive {
   private point(s: number) { const u = Math.max(0, Math.min(this.fine.length - 1.001, s / GAP)), i = Math.floor(u), t = u - i, a = this.fine[i], b = this.fine[Math.min(i + 1, this.fine.length - 1)]; return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }; }
   /** Where they will be `ahead` metres on, `aside` metres to the right of their lane: both axles stand on the line. */
   at(ahead: number, aside = 0): At {
-    if (ahead > 0) this.grow(ahead + 3); const half = EVEN[this.ways.kind === 'bike' ? 'bike' : 'car'][2], s = this.s + ahead, a = this.point(s - half), b = this.point(s + half), l = Math.hypot(b.x - a.x, b.z - a.z);
-    if (l < 0.05) { const p = this.ways.pose(this.leg, 0); return { ...p, x: a.x, z: a.z }; }
+    if (ahead > 0) this.grow(ahead + 3); const half = EVEN[this.ways.kind === 'bike' ? 'bike' : 'car'][2], s = this.s + ahead, mid = this.point(s); let a = this.point(s - half), b = this.point(s + half), l = Math.hypot(b.x - a.x, b.z - a.z);
+    // Where the line folds back on itself, they turn from where they came to where they go.
+    if (l < 0.3) { const c = this.point(s - half - 1.5), k = 1 - l / 0.3, dx = (mid.x - c.x) || 1e-3, dz = mid.z - c.z, q = (k * 0.3) / Math.hypot(dx, dz); a = { x: a.x - dx * q, z: a.z - dz * q }; b = { x: b.x + dx * q, z: b.z + dz * q }; l = Math.hypot(b.x - a.x, b.z - a.z) || 1; }
     const dx = (b.x - a.x) / l, dz = (b.z - a.z) / l; return { x: (a.x + b.x) / 2 - dz * aside, z: (a.z + b.z) / 2 + dx * aside, dx, dz };
   }
   /** How sharply the line turns `ahead` metres on, radians a metre. */

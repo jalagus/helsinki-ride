@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- it looks into what the graph keeps to itself */
 // Looks at every turn that can be taken at every junction, from the lines alone and without riding: does the line of the bike turn in one smooth curve, and is there a kerb across it? Used by riding.ts and by the tests.
-import { keepRight } from '../src/game/rider';
-import { roomInside, ROADS, type RoadGraph } from '../src/game/roads';
+import type { Lanes } from '../src/game/lane';
+import { beside, CUT, LATE, placeOn, steer } from '../src/game/rider';
+import { ROADS, type RoadGraph, Route } from '../src/game/roads';
+import { about, bearings, swing } from '../src/game/swing';
 import type { World } from '../src/world/data';
 import type { Terrain } from '../src/world/terrain';
 
@@ -15,8 +17,10 @@ export interface Turning {
   /** Degrees between the heading before the junction and after it, and how much the line turns the other way on the way there. */ net: number; wrong: number;
   /** The same for the middle of the ways themselves, with corners rounded alike. */ given: number;
   /** One over the radius of the tightest circle on the line, in metres. */ tight: number; givenTight: number;
+  /** What was asked for; degrees that the line swings one way and then back within 18 m, and that it turns in all within 25 m, and where. */ ask: 'left' | 'right' | null; sway: number; about: number; /** And at once, within ON_THE_SPOT metres. */ spot: number; at: Point;
 }
-const STEP = 0.4, SPAN = 22, HALF = 16, deg = (a: number) => (a * 180) / Math.PI, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const PACE = 5, ON_THE_SPOT = 1.2; // m/s and metres
+const STEP = 0.4, SPAN = 34, deg = (a: number) => (a * 180) / Math.PI, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** Turns of a line: to the lesser side, over all, and the tightest circle. */
 function shape(l: Point[]) {
@@ -29,35 +33,59 @@ function shape(l: Point[]) {
   return { wrong: deg(Math.min(left, right)), net: deg(left - right), tight };
 }
 
-/** Every turn a player can take, by pedalling or by asking. */
-export function turnings(graph: RoadGraph, world: Pick<World, 'nodes' | 'half'>): Turning[] {
+/** Every turn a player can take, by pedalling or by asking, at every junction or at one in `every`. Make a `Rider` on the graph first: it tells where there is room to widen a corner, and without it the lines are smoother than those ridden. */
+export function turnings(graph: RoadGraph, world: Pick<World, 'nodes' | 'half'>, lanes?: Lanes, every = 1): Turning[] {
   const near = (graph as any).near as Leg[][], out: Turning[] = [], rim = world.half - 60, len = graph.length;
   const before = (f: Leg) => { const legs = [f]; let d = len[f.edge]; while (d < SPAN + 2 && legs.length < 9) {
     const l = legs[0], n = l.dir === 1 ? graph.edges[l.edge].a : graph.edges[l.edge].b;
-    const prev = near[n].filter((q) => q.edge !== l.edge).map((q): Leg => ({ edge: q.edge, dir: q.dir === 1 ? -1 : 1 })).filter((q) => graph.choose(q, null).leg.edge === l.edge).sort((p, q) => Math.abs(graph.angle(p, l)) - Math.abs(graph.angle(q, l)))[0];
-    if (!prev) break; legs.unshift(prev); d += len[prev.edge]; } return legs; };
-  near.forEach((there, n) => { const [x, z] = world.nodes[n]; if (Math.max(Math.abs(x), Math.abs(z)) > rim) return; for (const i of there) {
-    const f: Leg = { edge: i.edge, dir: i.dir === 1 ? -1 : 1 }, past = before(f), seen = new Set<number>();
+    const prev = near[n].filter((q) => q.edge !== l.edge).map((q): Leg => ({ edge: q.edge, dir: q.dir === 1 ? -1 : 1 })).filter((q) => !graph.against(q) && graph.choose(q, null).leg.edge === l.edge).sort((p, q) => Math.abs(graph.angle(p, l)) - Math.abs(graph.angle(q, l)))[0];
+    if (!prev) break; legs.unshift(prev); d += len[prev.edge]; }
+    // Each step was chosen without what was ridden before it. Where that makes a difference, nobody comes from further back.
+    for (let k = legs.length - 2; k >= 0; k--) if (graph.choose(legs[k], null, undefined, legs.slice(0, k)).leg.edge !== legs[k + 1].edge) return legs.slice(k + 1); return legs; };
+  /** Does anybody ride this way, by pedalling or by asking? Links of a few metres between two streets may be on nobody's way in one direction. */
+  const into = (l: Leg) => near[l.dir === 1 ? graph.edges[l.edge].a : graph.edges[l.edge].b].filter((q) => q.edge !== l.edge).map((q): Leg => ({ edge: q.edge, dir: q.dir === 1 ? -1 : 1 }));
+  const taken = (f: Leg, past: Leg[]) => past.length > 1 || len[f.edge] > 15 || !into(f).length || [...into(f), ...into(f).flatMap(into)].some((q) => !graph.against(q) && ([null, 'left', 'right'] as const).some((ask) => graph.choose(q, ask).way.some((l) => l.edge === f.edge && l.dir === f.dir)));
+  near.forEach((there, n) => { if (n % every) return; const [x, z] = world.nodes[n]; if (Math.max(Math.abs(x), Math.abs(z)) > rim) return; for (const i of there) {
+    const f: Leg = { edge: i.edge, dir: i.dir === 1 ? -1 : 1 }, past = before(f), seen = new Set<string>(); if (graph.against(f) || !taken(f, past)) continue; // nobody comes that way
     for (const ask of [null, 'left', 'right'] as const) {
-      const { leg } = graph.choose(f, ask, undefined, past.slice(0, -1)); if (leg.edge === f.edge || seen.has(leg.edge)) continue; seen.add(leg.edge);
-      const legs = [...past, leg]; let on = len[leg.edge]; while (on < SPAN + 2 && legs.length < 16) { const c = graph.choose(legs[legs.length - 1], null, undefined, legs.slice(-9, -1)).leg; if (c.edge === legs[legs.length - 1].edge) break; legs.push(c); on += len[c.edge]; }
+      const { leg, way } = graph.choose(f, ask, undefined, past.slice(0, -1)), key = way.map((l) => l.edge).join(); if (leg.edge === f.edge || seen.has(key)) continue; seen.add(key);
+      const legs = [...past, ...way]; let on = way.reduce((s, l) => s + len[l.edge], 0); while (on < SPAN + 2 && legs.length < 16) { const c = graph.choose(legs[legs.length - 1], null, undefined, legs.slice(-9, -1)).leg; if (c.edge === legs[legs.length - 1].edge) break; legs.push(c); on += len[c.edge]; }
       const at: number[] = []; let all = 0; for (const l of legs) { at.push(all); all += len[l.edge]; } const node = at[past.length], a = Math.max(0, node - SPAN), N = Math.floor((Math.min(all, node + SPAN) - a) / STEP); if (N < 40) continue;
-      let q = 0; const fine = Array.from({ length: N * 4 + 1 }, (_, k) => { const s = a + (k * STEP) / 4; while (q < legs.length - 1 && s > at[q + 1]) q++; return { ...graph.pose(legs[q], s - at[q]), e: graph.edges[legs[q].edge] }; }), R = (k: number) => fine[Math.max(0, Math.min(N, k)) * 4];
-      // The place on the road, changed as the rider changes it.
-      let off = keepRight(fine[0].e); const offs = Array.from({ length: N + 1 }, (_, k) => {
-        let most = Infinity, least = -Infinity; for (let j = k - HALF; j <= k + 40; j += 2) { const p = R(j - 8), r = R(j + 8), t = Math.atan2(p.dx * r.dz - p.dz * r.dx, p.dx * r.dx + p.dz * r.dz); if (t > 0.9) most = Math.min(most, roomInside(t)); else if (t < -0.9) least = Math.max(least, -roomInside(-t)); }
-        const e = R(k).e, usual = keepRight(e), edge = Math.max(0.3, e.w / 2 - 0.3), to = Math.max(-edge, Math.min(edge, least > most ? (least + most) / 2 : Math.max(least, Math.min(most, usual))));
-        off += Math.max(-0.24, Math.min(0.24, (to - off) * (Math.abs(to - usual) > 0.05 ? 0.45 : 0.15))) * STEP; return off; });
-      const round = (side: (k: number) => number) => Array.from({ length: N + 1 - 2 * HALF }, (_, k): Point => { let px = 0, pz = 0, w = 0; const o = side(k + HALF); for (let j = -4 * HALF; j <= 4 * HALF; j++) { const p = fine[(k + HALF) * 4 + j], v = 1 - Math.abs(j) / (4 * HALF + 1); px += (p.x - p.dz * o) * v; pz += (p.z + p.dx * o) * v; w += v; } return [px / w, pz / w]; });
-      const line = round((k) => offs[k]), s = shape(line), g = shape(round(() => 0));
-      out.push({ x, z, from: f.edge, to: leg.edge, street: ROADS.has(graph.edges[f.edge].k) || ROADS.has(graph.edges[leg.edge].k), legs, line, net: s.net, wrong: s.wrong, given: g.wrong, tight: s.tight, givenTight: g.tight });
+      // Ridden by a route as the game's own, with the place on the road changed as the rider changes it.
+      const ride = (inTheMiddle: boolean) => {
+        const p = graph.pose(legs[0], a), route = new Route(graph, p.x, p.z, 0), own = route as any; own.legs = legs.map((l) => ({ ...l })); own.index = 0; own.s = a; own.soft = []; own.checked = -a; own.gone = 0; own.plan();
+        const l: Point[] = [], usual = () => placeOn(route, graph, lanes), wish = () => { const [least, most] = route.corner(CUT), u = usual(), edge = Math.max(0.3, u, route.edge.w / 2 - 0.3); return [u, Math.max(-edge, Math.min(edge, least > most ? (least + most) / 2 : Math.max(least, Math.min(most, u))))]; };
+        let off = inTheMiddle ? 0 : wish()[1], veer = 0; for (let k = 0; k < N; k++) { const q = route.sample(0, () => off, 16); l.push([q.x, q.z]); route.advance(STEP); if (!inTheMiddle) { const [u, to] = wish(), wide = Math.abs(to - u) > 0.05; veer = steer(off, veer, to, wide ? route.corner(LATE) : [-Infinity, Infinity], beside(route.edge, off, to) ? 2 : wide ? 1 : 0, 0, PACE, STEP); off += veer * STEP; } }
+        return l;
+      };
+      const line = ride(false), s = shape(line), g = shape(ride(true)), b = bearings(line), from = b.s.findIndex((d) => d > node - a - 10), sw = swing(b.h, b.s, undefined, from), ab = about(b.h, b.s, undefined, from);
+      out.push({ x, z, from: f.edge, to: leg.edge, ask, sway: sw.least, about: ab.most, spot: about(b.h, b.s, ON_THE_SPOT, from).most, at: line[b.i[sw.least > 60 ? sw.at[1] : ab.at] ?? 0], street: ROADS.has(graph.edges[f.edge].k) || ROADS.has(graph.edges[leg.edge].k), legs, line, net: s.net, wrong: s.wrong, given: g.wrong, tight: s.tight, givenTight: g.tight });
     }
   } });
   return out;
 }
 
-/** Does the bike turn on the spot, fold back or swerve in a way that the map's own line does not? A turn right round, a corner of over 120 degrees and a zigzag that is on the ground are what they are. */
-export const isHook = (t: Turning) => (t.tight > 2.5 || t.wrong - t.given > 30) && Math.abs(t.net) < 125 && t.given < 60 && t.givenTight < 1.2;
+/** Real hairpins and drives, each looked at from above: [x, z, metres round it]. */
+export const REAL: Partial<Record<string, [number, number, number, string][]>> = {
+  // Forks, triangles and rounds that riders take by themselves stay here: a rule that kept them out sent them into dead ends more often than play.test.ts allows.
+  kuusisaari: [[209, 732, 12, 'turning circle'], [-121, -376, 14, 'turning circle']],
+  munkkiniemi: [
+    [354, 659, 16, 'ramps of a yard, drawn with hairpins'], [329, 686, 12, 'the lower end of the same'], [406, -1116, 10, 'fork of two cycle paths'],
+    [-263, -1123, 10, 'fork of two footpaths'], [479, 184, 10, 'cycle crossing in the middle of a wide junction'], [-279, -1140, 12, 'paths in a triangle'],
+    [-183, -1114, 14, 'end of a street with a path back into it'], [-291, 163, 14, 'drive round a car park'], [817, -1028, 10, 'fork of two footpaths'], [765, -548, 10, 'path beside a court'], [-663, -637, 10, 'path that turns back above a slope'],
+    [1140, 727, 10, 'path that starts across a drive'], [-966, -362, 10, 'fork of two paths'], [805, -1044, 8, 'sharp fork of two footpaths, one of which ends'], [-99, -881, 8, 'cycle path that bends to a crossing before it meets the street'],
+  ],
+  otaniemi: [
+    [51, 338, 14, 'turning circle'], [500, 312, 16, 'round a yard'], [526, 406, 12, 'loading yard'], [90, -328, 12, 'drives in a yard'],
+    [578, -503, 14, 'path behind a yard'], [-540, -654, 20, 'round a car park'], [177, 757, 16, 'turning circle of a square'], [188, 343, 12, 'cycle ramp up to a bridge'], [-533, -392, 12, 'yard'], [-83, 878, 12, 'drive to a yard'], [-629, -36, 10, 'link from a street back to the path along the shore'],
+  ],
+  lauttasaari: [ [-1361, 253, 14, 'path between allotments'], [-230, 1387, 20, 'path round a small lawn'], [499, -354, 22, 'yard with short drives'], [386, -272, 14, 'turning circle'], [1336, -1043, 14, 'turning place'], [1306, -660, 18, 'round a square'], [251, -668, 14, 'turning circle'],
+    [-1144, 464, 14, 'path round a hut'], [1270, -904, 14, 'turning circle of a square'], [-332, 1273, 12, 'path up a slope'], [787, -307, 12, 'drive round a house'], [664, -149, 12, 'drive to a yard'], [-535, -315, 10, 'fork of two paths'], [-1135, -1220, 10, 'path that joins a street backwards'], [-767, -106, 10, 'fork of two paths'], [-909, -720, 10, 'fork of two drives'], [8, 1120, 20, 'path round a rock'], [-1055, 482, 10, 'paths in a triangle'], [140, -168, 10, 'path that ends at a drive beside a street'], [-1257, 349, 10, 'path round allotments'], [474, 1238, 10, 'link between two paths'], [178, 533, 14, 'drive round a small island'],
+    [7, -273, 10, 'drive that jogs over a pavement'], [576, 648, 10, 'cycle path that joins a street over its forecourt'],
+  ],
+};
+/** Does the bike swing far one way and then back, go round in a loop, or turn on the spot? Nothing is left out because the map draws it so: it is the way through the junction that must make sense. */
+export const isHook = (t: Turning, area = '') => (t.sway >= 70 || t.about > 200 || t.spot > 100) && !(REAL[area] ?? []).some(([x, z, r]) => Math.hypot(x - t.at[0], z - t.at[1]) < r);
 
 export interface Stray { x: number; z: number; h: number; kind: 'across' | 'strip' | 'crumb'; e: number }
 /** Kerbs in the way: across the line that is ridden, standing along the middle of a street, or round a crumb of ground lying in the asphalt (then `h` is its area). */

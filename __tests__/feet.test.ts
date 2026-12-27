@@ -24,6 +24,13 @@ it('covers as much ground in a step as the body does, at any walking pace', () =
   }
 });
 
+// Measured on the finished body, since the hips decide what becomes of the knees, and always together with the bob of the head: either one alone is easily put right at the cost of the other.
+it.each([1.1, 1.4, 1.6])('lands on a nearly straight leg and still bobs, at %s m/s', (v) => {
+  const all = Array.from({ length: 80 }, (_, k) => walk({ strides: k / 80, going: 1, run: 0, dir: { x: 0, z: 1 }, time: 0, down: 0, stride: strideLength(v) })), knee = all.map(({ legs: [l] }) => (l.knee.clone().sub(l.hip).angleTo(l.ankle.clone().sub(l.knee)) * 180) / Math.PI), span = (a: number, b: number) => knee.slice(Math.round(a * 80), Math.round(b * 80) + 1), head = all.map((p) => p.trunk[4].at.y);
+  expect(knee[0]).toBeLessThan(12); expect(Math.max(...span(0.05, 0.2))).toBeGreaterThan(12); expect(Math.max(...span(0, 0.4))).toBeLessThan(25); expect(Math.min(...span(0.25, 0.45))).toBeLessThan(13); expect(Math.max(...span(0.6, 0.85))).toBeGreaterThan(55); expect(Math.max(...knee)).toBeLessThan(74);
+  const bob = Math.max(...head) - Math.min(...head); expect(bob).toBeGreaterThan(0.018 * v); expect(bob).toBeLessThan(0.055);
+});
+
 describe('sound', () => {
   it('keeps the pitch of the freewheel nearly level whatever the speed', () => {
     for (let n = 24; n < 384; n *= 1.13) { const g = gearing(n); expect(g.reduce((s, q) => s + q.share, 0)).toBeCloseTo(1); for (const q of g) if (q.share > 0.5) { expect(q.rate).toBeLessThan(1.45); expect(q.rate).toBeGreaterThan(0.69); } }

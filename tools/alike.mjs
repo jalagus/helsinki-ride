@@ -1,0 +1,74 @@
+// Is the picture of a tree as bright and as green as the tree it stands for? Needs `npm run dev` and Chrome; takes some ten minutes.
+//   node tools/alike.mjs [out.json] [kinds…]      kinds as 'leaf 1'; GAME=… and CHROME=… as in look.mjs
+// The same grove at the same place, drawn as leaves, as the middle model and as pictures: in full sun and in the shade of a cloud, with the sun behind the viewer, beside and behind the trees.
+// Fails when a kind is off by more than KIND, or all together by more than ALL. The remedy is EVEN in src/world/plants.ts. With out.json the cut-outs are kept as well.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const KIND = 0.08, ALL = 0.04, URL_ = process.env.GAME ?? 'http://localhost:5173', wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function open(quality = 'ultra', area = 'lauttasaari', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'alike-'));
+  const b = spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', `--window-size=${w},${h}`, 'about:blank'], { stdio: 'ignore' });
+ process.on('exit', () => b.kill()); // never leave a browser behind, whatever goes wrong
+  const port = join(dir, 'DevToolsActivePort'); for (let i = 0; i < 200 && !existsSync(port); i++) await wait(100); await wait(200);
+  const page = (await (await fetch(`http://127.0.0.1:${readFileSync(port, 'utf8').split('\n')[0]}/json`)).json()).find((t) => t.type === 'page');
+  const ws = new WebSocket(page.webSocketDebuggerUrl), waiting = new Map(), log = []; let id = 0; await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type !== 'debug') log.push(`${m.params.type}: ${m.params.args.map((q) => q.value ?? q.description).join(' ').slice(0, 900)}`); else if (m.method === 'Runtime.exceptionThrown') log.push(`EXC: ${m.params.exceptionDetails.exception?.description?.slice(0, 800) ?? m.params.exceptionDetails.text}`); else if (m.method === 'Log.entryAdded') log.push(`LOG ${m.params.entry.level}: ${m.params.entry.text.slice(0, 500)}`); };
+  const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))); ws.send(JSON.stringify({ id, method, params })); });
+  const run = async (f, ...a) => { const r = await send('Runtime.evaluate', { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
+  await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable'); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile: false });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `if(!sessionStorage.x){sessionStorage.x=1;localStorage.setItem('settings.v3', ${JSON.stringify(JSON.stringify({ mode: 'road', quality, area, ...extra }))})}` });
+  const t0 = Date.now(); await send('Page.navigate', { url: URL_ });
+  const started = async (max = 600000) => { const a = Date.now(); while (Date.now() - a < max) { if (await run(() => !!document.querySelector('.places button') && !!window.game?.sky && !!window.game.frame).catch(() => false)) return Date.now() - t0; await wait(150); } throw new Error('no start: ' + JSON.stringify(log)); };
+  const took = await started();
+  const play = () => run(() => { [...document.querySelectorAll('button')].find((b) => b.matches('.places [aria-current=true]')).click(); const st = document.createElement('style'); st.textContent = '#root > * > *:not(canvas) { visibility: hidden !important }'; document.head.append(st); });
+  const shot = async (f) => writeFileSync(f, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const close = async () => { await new Promise((ok) => { b.once('exit', ok); b.kill(); setTimeout(ok, 5000); }); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); };
+  return { run, send, shot, close, log, took, started, play };
+}
+
+const [, , out, ...only] = process.argv, p = await open('ultra', 'otaniemi', { w: 1000, h: 570, dpr: 1.5 });
+let failed = 0;
+try { await p.play(); await wait(1500);
+  await p.run(() => { const g = window.game, step = g.step.bind(g), h = (x, z) => g.terrain.ground(x, z); window.cancelAnimationFrame(g.frame); g.border = () => {}; g.daylight = 'x'; g.measure = () => {}; g.pixels = 1.5; g.resize(); g.life.amount = 0; g.life.group.visible = false; window.plain = step; window.h = h; g.plants.group.visible = false;
+    g.step = (dt) => { step(dt); g.plants.group.visible = false; const v = window.view; if (!v) return; const c = g.camera; c.position.set(v[0], h(v[0], v[1]) + v[2], v[1]); c.up.set(0, 1, 0); c.fov = v[6]; c.updateProjectionMatrix(); c.lookAt(v[3], h(v[3], v[4]) + v[5], v[4]); c.updateMatrixWorld(); g.sky.update(c.position); g.around.update(c.position, g.renderer); g.bike.group.visible = false; g.plants.eye.value.copy(c.position); }; });
+  const res = await p.run(async (only) => {
+    const g = window.game, P = g.plants, T = await import('/src/world/treeModels.ts');
+    const { InstancedMesh, Matrix4 } = { InstancedMesh: P.near[0].mesh.mesh.constructor, Matrix4: g.camera.matrix.constructor }, MODELS = T.VARIANTS.flatMap(([k, n]) => Array.from({ length: n }, (_, v) => [k, v]));
+    const up = (x, z) => window.h(x, z) - 0.05, tint = [0.78, 0.74, 0.62], sunOf = () => { const d = g.sky.dir; return [d.x, d.z]; };
+    const frames = async (n) => { for (let i = 0; i < n; i++) { g.step(0.033); g.draw(); if (i % 5 === 0) await new Promise((ok) => setTimeout(ok, 4)); } };
+    const grab = () => { const c = document.createElement('canvas'), s = g.renderer.domElement; c.width = s.width; c.height = s.height; const x = c.getContext('2d', { willReadFrequently: true }); g.step(0.033); g.draw(); x.drawImage(s, 0, 0); return x.getImageData(0, 0, c.width, c.height); };
+    const cut = (d, box) => { const c = document.createElement('canvas'); c.width = box[2] - box[0]; c.height = box[3] - box[1]; const f = document.createElement('canvas'); f.width = d.width; f.height = d.height; f.getContext('2d').putImageData(d, 0, 0); c.getContext('2d').drawImage(f, -box[0], -box[1]); return c.toDataURL('image/jpeg', 0.92); };
+    const find = (i) => P.near.find((t) => t.mesh.list[0].model === i), rows = [];
+    /** Trees at the given places, as one of three looks. */
+    const put = (i, at, look) => { const t = find(i); if (!t) return null; const [kind] = MODELS[i], H = 12, wide = H, made = [], m = new Matrix4();
+      const fill = (mesh) => { at.forEach(([x, z], n) => { const a = n * 1.7 + 0.4, c = Math.cos(a) * wide, s = Math.sin(a) * wide; m.set(c, 0, s, x, 0, H, 0, up(x, z), -s, 0, c, z, 0, 0, 0, 1); mesh.setMatrixAt(n, m); mesh.instanceColor.array.set(tint, n * 3); }); mesh.count = at.length; mesh.frustumCulled = false; mesh.receiveShadow = true; g.scene.add(mesh); made.push(mesh); return mesh; };
+      const make = (geometry, material, shadow, per = 1) => { const mesh = new InstancedMesh(geometry, material, at.length); mesh.instanceColor = new t.mesh.mesh.instanceColor.constructor(new Float32Array(at.length * 3), 3); if (per > 1) mesh.instanceMatrix.meshPerAttribute = mesh.instanceColor.meshPerAttribute = per; fill(mesh); mesh.count = at.length * per; if (shadow) { mesh.castShadow = true; mesh.customDepthMaterial = shadow; } return mesh; };
+      if (look === 'picture') { const list = at.map(([x, z]) => [x, z, kind, H, up(x, z)]), mesh = P.beyond(list), k = mesh.geometry.attributes.aModel; k.array.fill(i); k.needsUpdate = true; mesh.renderOrder = 1; fill(mesh); mesh.castShadow = true; mesh.customDepthMaterial = P.far[0].mesh.customDepthMaterial; P.swap.value = 0.01; P.shade.value = 0.01; P.close.value = 0; }
+      else { P.swap.value = 1e4; P.shade.value = 1e4; P.close.value = look === 'leaves' ? 1e4 : 0; make(t.mesh.mesh.geometry, t.mesh.mesh.material, t.mesh.mesh.customDepthMaterial);
+        if (look === 'leaves') { make(t.close.mesh.geometry, t.close.mesh.material); if (t.half) { const n = t.half.mesh.instanceMatrix.meshPerAttribute; make(t.half.mesh.geometry, t.half.mesh.material, null, n); } } }
+      return () => { for (const q of made) { g.scene.remove(q); q.dispose(); } }; };
+    const keep = [P.swap.value, P.shade.value, P.close.value];
+    // The second place lies under a cloud.
+    for (const [X, Z, light, hours] of [[115, -335, 'sun', [13.6, 18.8]], [96, -415, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0); for (let k = 0; k < 10; k++) window.plain(0.05); const [sx, sz] = sunOf(), l = Math.hypot(sx, sz);
+      for (const [name, turn] of [['front', 0], ['side', Math.PI / 2], ['back', Math.PI]]) { if ((hour > 14 || light === 'cloud') && name === 'side') continue; const a = Math.atan2(sx / l, sz / l) + turn, D = 60, cx = X + Math.sin(a) * D, cz = Z + Math.cos(a) * D; window.view = [cx, cz, 1.7, X, Z, 6, 40];
+        const fx = Math.cos(a), fz = -Math.sin(a), bx = -Math.sin(a), bz = -Math.cos(a), grove = []; for (let r = 0; r < 3; r++) for (let q = -2; q <= 2; q++) grove.push([X + fx * (q * 5.2 + (r % 2) * 2.6) + bx * r * 5, Z + fz * (q * 5.2 + (r % 2) * 2.6) + bz * r * 5]);
+        await frames(50); const empty = grab();
+        for (let i = 0; i < MODELS.length; i++) { const id = MODELS[i].join(' '); if (['log', 'snag', 'hedge', 'bush'].includes(MODELS[i][0]) || only.length && !only.includes(id)) continue;
+          for (const [many, at] of [['grove', grove]]) { const seen = {}; for (const look of ['leaves', 'model', 'picture']) { const away = put(i, at, look); if (!away) continue; await frames(36); seen[look] = grab(); away(); }
+            if (!seen.model) continue; const W = empty.width, Hh = empty.height, E = empty.data, box = [Math.round(W * 0.2), 0, Math.round(W * 0.8), Math.round(Hh * 0.66)], differs = (d, o) => Math.abs(d[o] - E[o]) + Math.abs(d[o + 1] - E[o + 1]) + Math.abs(d[o + 2] - E[o + 2]) > 36;
+            const row = { light, hour, name, id, many }; for (const [look, img] of Object.entries(seen)) { const d = img.data; let n = 0, r = 0, gr = 0, b = 0, sq = 0, own = 0; const all = Object.values(seen); for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const o = (y * W + x) * 4; if (differs(d, o)) own++; if (!all.every((q) => differs(q.data, o))) continue; n++; r += d[o]; gr += d[o + 1]; b += d[o + 2]; const L = 0.3 * d[o] + 0.6 * d[o + 1] + 0.1 * d[o + 2]; sq += L * L; }
+              const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
+            rows.push(row); } } } }
+    [P.swap.value, P.shade.value, P.close.value] = keep; return rows;
+  }, only);
+  if (out) writeFileSync(out, JSON.stringify(res));
+  const mean = (a) => a.reduce((s, q) => s + q, 0) / a.length, off = {}, all = [];
+  for (const r of res) { if (r.many !== 'grove' || !r.leaves || !r.picture) continue; const by = r.picture.rgb.map((q, k) => q / r.leaves.rgb[k]); ((off[r.light] ??= {})[r.id] ??= []).push(mean(by)); all.push(mean(by)); }
+  for (const [light, kinds] of Object.entries(off)) for (const [id, a] of Object.entries(kinds)) { const by = mean(a), bad = Math.abs(by - 1) > KIND; if (bad) failed = 1; console.log(`${light.padEnd(6)} ${id.padEnd(9)} ${by.toFixed(2)}  (${a.map((q) => q.toFixed(2)).join(' ')})${bad ? '  <- off' : ''}`); }
+  const by = mean(all); if (!(Math.abs(by - 1) <= ALL)) failed = 1; console.log(`all together ${by.toFixed(3)}`);
+  const said = [...new Set(p.log)].filter((l) => !/DevTools|non-indexed/.test(l)); if (said.length) console.log(said.slice(0, 5));
+} catch (e) { failed = 1; console.error(e.message ?? e); } finally { await p.close(); }
+process.exit(failed);

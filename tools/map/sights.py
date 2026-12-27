@@ -68,6 +68,8 @@ GROUND += pyrkka.GROUND
 GROUND += [(ROAD, Polygon([(-1139.8, 253.5), (-1143.5, 258), (-1142.5, 263), (-1141, 266.5), (-1138, 268.3), (-1135.8, 265), (-1135.8, 260), (-1133, 254.5), (-1135, 250)]))]
 # Mown grass between the footway and the house at Katajaharju, mapped as nothing in particular.
 GROUND += [(LAWN, Polygon([(-1168.9, -953.2), (-1161, -953.2), (-1156, -928), (-1164.8, -928)]))]
+# Asphalt right up to the doors of the fire station, where the register leaves a strip; read from the city's photo.
+GROUND += [(ROAD, Polygon([(-57, -23.8), (-28.5, -17.6), (-28.8, -15.6), (-44, -18.2), (-57, -20.5)]))]
 # Mapped as a wall 4 m high beside Lauttasaarentie; the city's photo shows a wooded slope there and no shadow of a wall.
 MAPPED_WALLS = MAPPED_WALLS.union(LineString([(-864.06, -527.3), (-915.82, -536.69)]).buffer(0.8))
 # Grass right up to the skate bowl and the padel courts beside the running track; the slabs themselves are the game's (src/world/skate.ts, padel.ts).
@@ -77,3 +79,6 @@ CLEAR += [(-508, -153.5, 5)]  # the foot of the church's steps: no lamp by rule 
 CLEAR += [(-372, 1326.6, 3)]
 GROUND += [(GRAVEL, Polygon([(-374.6, 1322.5), (-368.6, 1323.5), (-369.4, 1328.4), (-373.9, 1329)]).buffer(0.6))]
 FLOORS, FLIGHTS, PLAYED, TRACK_LINES, OWN_STEPS, RUNWAYS, LAMPS = pyrkka.FLOORS, pyrkka.FLIGHTS, pyrkka.PLAYED, pyrkka.TRACK_LINES, pyrkka.OWN_STEPS, pyrkka.RUNWAYS, pyrkka.LAMPS
+# Only sand with tufts of grass round the mouth of the brook, where the shape of the ground looked like bare rock; from the city's photo.
+MADE = [[(-397, 271), (-391, 271.5), (-374, 277), (-366, 283), (-364, 291), (-372, 293), (-392, 293), (-397, 285)]]
+GROUND += [(10, Polygon(MADE[0]))]

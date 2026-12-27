@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { crown } from '../src/game/driver';
 import { buildCar, carLinesMap, FINENESS, KINDS, LINES, STYLES, type Bulk } from '../src/world/carBody';
 import { CarSet } from '../src/world/cars';
 import { lay, Skin } from '../src/world/carSurface';
@@ -9,6 +10,7 @@ const box = (parts: Bulk[], most = 1e9) => { const lo = [1e9, 1e9, 1e9], hi = [-
 describe('cars', () => {
   for (const kind of KINDS) describe(kind, () => {
     const f = STYLES[kind].form, skin = new Skin(f), models = ([0, 1, 2] as const).map((l) => buildCar(kind, l));
+    it('has room for the driver\'s head', () => { const c = crown(kind); expect(skin.roof(c.x, c.z) - c.y).toBeGreaterThan(0.06); expect(c.y).toBeGreaterThan(skin.belt(0) + 0.3); });
     it('has a skin without holes before the openings are cut', () => {
       for (const q of FINENESS) {
         const { net } = lay(skin, q), edges = new Map<string, number>(), at = (i: number) => net.p[i].map((v) => Math.round(v * 2e4)).join();

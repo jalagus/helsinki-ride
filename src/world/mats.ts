@@ -59,7 +59,7 @@ export function ribbon(line: P2[], wide: number, y: (x: number, z: number) => nu
   return out;
 }
 
-const geometry = (pos: number[], y: (x: number, z: number) => number) => {
+export const geometry = (pos: number[], y: (x: number, z: number) => number) => {
   const g = new THREE.BufferGeometry(), n: number[] = []; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   for (let i = 0; i < pos.length; i += 3) { const x = pos[i], z = pos[i + 2], a = y(x - 1, z) - y(x + 1, z), b = y(x, z - 1) - y(x, z + 1), l = Math.hypot(a, 2, b); n.push(a / l, 2 / l, b / l); }
   g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); return g;
@@ -93,6 +93,8 @@ const DYED = `float wide = cloud(vec3(p * 0.30, 1.0)), tuft = mix(0.5, cloud(vec
 const WORN = 'float worn = cloud(vec3(p * 9.0, 2.0)) * 0.6 + mix(0.5, cloud(vec3(p * 60.0, 5.0)), mid) * 0.4; c *= 0.72 + 0.32 * (1.0 - smoothstep(0.45, 0.85, worn)) + 0.06 * cloud(vec3(p * 0.8, 3.0));';
 
 export const turfMaterial = (colour: string, floods: Floods, dyed = false) => material(colour, dyed ? 'dyed' : 'turf', dyed ? DYED : TURF, PILE, floods);
+/** Stone dust laid on something else, with the grain of worn paint. */
+export const looseMaterial = (colour: string) => material(colour, 'line', WORN, '', { at: [], h: 1 });
 export const whiteLines = (floods: Floods) => material('#d9dad3', 'line', WORN, '', floods);
 
 /** Everything of the kind in the area, or nothing. Padel courts have their own (`padelDraw.ts`). */

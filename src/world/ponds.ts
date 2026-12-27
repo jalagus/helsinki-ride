@@ -2,16 +2,17 @@
 import * as THREE from 'three';
 import type { World } from './data';
 import { NOISE_GLSL } from './propKit';
+import { inMirror, STILL } from './waterMirror';
 
 /** Still water: it mirrors the sky at a low angle, shows its bed near the bank from above, and shivers a little in the wind. */
 function stillWater(time: { value: number }, pool: boolean) {
   const m = new THREE.MeshPhysicalMaterial({ color: pool ? '#3f8f9c' : '#1c2016', roughness: 0.06, metalness: 0, transparent: true, opacity: pool ? 0.55 : 0.86, clearcoat: 1, clearcoatRoughness: 0.03 });
   // As the sea in post.ts: see `MIRROR` in skyView.ts.
-  m.defines = { ...m.defines, MIRROR_MOST: '4.0', MIRROR_STEPS: '24', MIRROR_PALE: '0.9' };
+  m.defines = { ...m.defines, STILL_WATER: '', MIRROR_MOST: '4.0', MIRROR_STEPS: '24', MIRROR_PALE: '0.9' };
   m.onBeforeCompile = (s) => {
-    s.uniforms.uTime = time;
+    s.uniforms.uTime = time; Object.assign(s.uniforms, inMirror);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPond;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPond = position.xz;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uTime; varying vec2 vPond;\n${NOISE_GLSL}
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uTime; varying vec2 vPond;\n${NOISE_GLSL}\n${STILL}
       float shiver(vec2 p) { float calm = smoothstep(0.35, 0.7, cloud(vec3(p * 0.06, uTime * 0.05))); return calm * (cloud(vec3(p.x * 1.7 + uTime * 0.5, p.y * 2.3, uTime * 0.35)) * 0.6 + cloud(vec3(p.x * 4.3 + uTime * 0.9, p.y * 5.7, uTime * 0.6)) * 0.3); }`)
       .replace('#include <opaque_fragment>', 'diffuseColor.a += (1.0 - diffuseColor.a) * pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 4.0);\n#include <opaque_fragment>')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -65,7 +66,7 @@ export class Ponds {
       }
       if (!idx.length) continue;
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx);
-      const water = new THREE.Mesh(g, stillWater(time, pool)); water.receiveShadow = true; this.group.add(water);
+      const water = new THREE.Mesh(g, stillWater(time, pool)); water.receiveShadow = true; water.userData.pond = true; this.group.add(water);
     }
   }
 }

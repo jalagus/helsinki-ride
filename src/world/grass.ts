@@ -3,6 +3,7 @@
 // redrawn as the rider moves, to know what grows where, and the terrain grid
 // for height.
 import * as THREE from 'three';
+import { THROUGH } from './plants';
 import type { MapData } from './data';
 import { BORES, BORE_PARS, boreUniforms } from './lamplight';
 import { inRing, type Terrain } from './terrain';
@@ -63,7 +64,7 @@ export class Grass {
   }
 
   /** Rings of blades: spacing in metres and reach. Closer rings are denser. */
-  setRings(rings: { step: number; from: number; to: number; blades: number }[]) {
+  setRings(rings: { step: number; from: number; to: number; blades: number }[], round = false) {
     for (const m of [...this.group.children] as THREE.Mesh[]) { this.group.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
     this.squares = [];
     for (const r of rings) {
@@ -71,13 +72,14 @@ export class Grass {
       // Each blade: x is the side, y the height along it, z which blade in the tuft.
       for (let b = 0; b < r.blades; b++) {
         const o = pos.length / 3;
-        pos.push(-1, 0, b, 1, 0, b, -0.75, 0.5, b, 0.75, 0.5, b, 0, 1, b);
-        idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3, o + 2, o + 3, o + 4);
+        // The ring at the viewer's feet has two more corners, so that broad leaves are round there.
+        if (round && r === rings[0]) { pos.push(-1, 0, b, 1, 0, b, -0.92, 0.26, b, 0.92, 0.26, b, -0.70, 0.62, b, 0.70, 0.62, b, 0, 1, b); idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3, o + 2, o + 3, o + 4, o + 4, o + 3, o + 5, o + 4, o + 5, o + 6); }
+        else { pos.push(-1, 0, b, 1, 0, b, -0.75, 0.5, b, 0.75, 0.5, b, 0, 1, b); idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3, o + 2, o + 3, o + 4); }
       }
-      const position = new THREE.Float32BufferAttribute(pos, 3), normal = new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3), index = new THREE.BufferAttribute(new Uint16Array(idx), 1), material = this.material(n, side, r);
+      const position = new THREE.Float32BufferAttribute(pos, 3), normal = new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3), index = new THREE.BufferAttribute(new Uint16Array(idx), 1), material = this.material(n, side, { ...r, first: rings[0].step });
       for (let j = 0; j < SQUARES; j++) for (let i = 0; i < SQUARES; i++) {
         const x = ((i + 0.5) * side - n / 2) * r.step, z = ((j + 0.5) * side - n / 2) * r.step, half = side * r.step / 2, far = Math.hypot(Math.abs(x) + half, Math.abs(z) + half) + r.step, near = Math.hypot(Math.max(0, Math.abs(x) - half), Math.max(0, Math.abs(z) - half)) - r.step;
-        if (near > r.to || far < r.from) continue;
+        if (near > r.to || far < r.from * 0.55) continue;
         const g = new THREE.InstancedBufferGeometry();
         g.setAttribute('position', position); g.setAttribute('normal', normal); g.setIndex(index);
         g.setAttribute('aSquare', new THREE.InstancedBufferAttribute(new Float32Array([i * side, j * side]), 2, false, 1e6)); // the same for every blade of the square
@@ -90,13 +92,13 @@ export class Grass {
     }
   }
 
-  private material(n: number, side: number, ring: { step: number; from: number; to: number }) {
+  private material(n: number, side: number, ring: { step: number; from: number; to: number; first: number }) {
     const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.7 });
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, this.uniforms, { uStep: { value: ring.step }, uFrom: { value: ring.from }, uTo: { value: ring.to } });
+      Object.assign(s.uniforms, this.uniforms, { uStep: { value: ring.step }, uFrom: { value: ring.from }, uTo: { value: ring.to }, uFirst: { value: ring.first } });
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-          uniform sampler2D uHeights, uNoise; uniform vec3 uEye; uniform float uTime, uHalf, uGrid, uSize, uStep, uFrom, uTo;
-          attribute vec2 aSquare; varying vec3 vTint; varying float vUp; varying vec4 vHead;
+          uniform sampler2D uHeights, uNoise; uniform vec3 uEye; uniform float uTime, uHalf, uGrid, uSize, uStep, uFrom, uTo, uFirst;
+          attribute vec2 aSquare; varying vec3 vTint; varying float vUp; varying vec4 vHead; varying vec3 vBlade; varying float vAcross;
           ${GREEN_GLSL} ${EDGE_GLSL}
           float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
           uniform highp isampler2D uFine, uCuts; uniform highp usampler2D uCutAt; ${BORE_PARS}
@@ -135,16 +137,20 @@ export class Grass {
           vec4 m = around(root); float edge = border(m, root, 0.0); int kind = int(edge < 0.0 ? m.y : m.x);
           float r0 = h1(cell * 1.7 + position.z * 3.3), r1 = h1(cell.yx * 2.3 + position.z * 7.7);
           vec4 big = texture2D(uNoise, root * 0.006), mid = texture2D(uNoise, root * 0.045 + 0.37), fine = texture2D(uNoise, root * 0.31);
-          float tall = 0.0, thin = 0.0045, lean = 0.25 + 0.55 * r0, from = 0.0;
+          vBlade = vec3(0.0); float tall = 0.0, thin = 0.0045, lean = 0.25 + 0.55 * r0, from = 0.0;
           // Length of a leaf that lies out from its stem, for what is not grass; how steeply it rises; what blooms there.
-          float leaf = 0.0, rise = 0.0, deep = 0.22, f = h1(cell + 5.5 + position.z); vec3 bloom = vec3(0.0), own = vec3(1.0);
+          float stalk = 0.0, leaf = 0.0, rise = 0.0, deep = 0.22, f = h1(cell + 5.5 + position.z); vec3 bloom = vec3(0.0), own = vec3(1.0);
           if (kind == 6) {
             tall = (0.055 + 0.05 * r0) * (0.72 + 0.62 * mid.b);
             // Daisies, dandelions and white clover, each in its own patches.
             float where = big.b * 0.5 + mid.g * 0.5; if (f > 0.9965 - 0.016 * smoothstep(0.52, 0.66, where)) { leaf = 0.011; rise = 0.1; tall = 0.07 + 0.04 * r0; bloom = fine.g > 0.52 ? vec3(0.62, 0.62, 0.56) : mid.r > 0.5 ? vec3(0.66, 0.46, 0.02) : vec3(0.52, 0.47, 0.42); }
           }
           else if (kind == 0) tall = (0.05 + 0.09 * r0) * step(0.35, mid.r + 0.3 * r1);
-          else if (kind == 7) { tall = (0.12 + 0.46 * r0 * r0 + 0.10 * r1) * (0.35 + 1.25 * smoothstep(0.30, 0.72, mid.r * 0.55 + fine.g * 0.45)); thin = 0.0045; }
+          else if (kind == 7) { tall = (0.12 + 0.46 * r0 * r0 + 0.10 * r1) * (0.35 + 1.25 * smoothstep(0.30, 0.72, mid.r * 0.55 + fine.g * 0.45)); thin = 0.0045;
+            // It grows in tussocks, higher in the middle of each; above them stand single stalks with a loose head.
+            vec2 id = floor(root * 2.6), mid_ = (id + 0.25 + 0.5 * vec2(h1(id + 2.2), h1(id + 6.1))) / 2.6; float tuft = smoothstep(0.30, 0.04, distance(root, mid_)); tall *= 0.70 + 0.65 * tuft; lean *= 1.25 - 0.45 * tuft;
+            if (uStep < 0.2 && f > 0.86 && f < 0.90 && mid.r > 0.40) { stalk = 1.0; tall = (0.55 + 0.45 * r0) * (0.6 + 0.6 * mid.r); thin = 0.0030; lean = 0.10 + 0.22 * r1; }
+          }
           else if (kind == 8) {
             // On low, damp ground tall herbs: meadowsweet, nettles, raspberry and goutweed in thickets, some in white flower.
             float damp = smoothstep(7.5, 3.5, groundAt(root)) * smoothstep(0.45, 0.62, mid.g * 0.50 + big.r * 0.30 + fine.b * 0.22), stem = h1(cell + 3.1 + position.z * 2.0);
@@ -171,19 +177,30 @@ export class Grass {
             else if (r1 < 0.13) own = vec3(1.15, 1.0, 0.72);
           }
           // Trodden and cut short beside anything that is not green.
-          int beside = int(edge < 0.0 ? m.x : m.y); if (m.w > 0.5 && beside >= 0 && beside != 0 && beside != 6 && beside != 7 && beside != 8 && beside != 11 && beside != 14) tall *= mix(0.30, 1.0, smoothstep(0.0, kind == 6 ? 0.35 : 1.1, m.z * (0.6 + 0.8 * r1)));
-          float fade = smoothstep(uTo, uTo * 0.72, away) * step(uFrom, away);
-          tall *= fade; from *= fade; leaf *= fade * pow(uStep / 0.075, 0.7) * (0.85 + 0.01 * away);
-          // Blades cover more ground each where there are fewer of them.
-          thin *= (0.8 + 0.6 * r1) * (uStep / 0.09) * (0.75 + 0.02 * away);
+          int beside = int(edge < 0.0 ? m.x : m.y); vec2 over = vec2(0.0); if (m.w > 0.5 && beside >= 0 && beside != 0 && beside != 6 && beside != 7 && beside != 8 && beside != 11 && beside != 14) {
+            tall *= mix(r1 > 0.6 ? 0.85 : 0.40, 1.0, smoothstep(0.0, kind == 6 ? 0.35 : 1.1, m.z * (0.6 + 0.8 * r1)));
+            // At the very edge nothing holds the blades up on the one side: they lean out over the path.
+            if (m.z < 0.35 && uStep < 0.3) { vec2 up_ = vec2(around(root + vec2(0.13, 0.0)).z, around(root + vec2(0.0, 0.13)).z) - m.z; if (edge < 0.0) up_ = -up_; over = -up_ / max(length(up_), 0.02) * smoothstep(0.35, 0.05, m.z) * (0.45 + 0.75 * r0); }
+          }
+          float fade = smoothstep(uTo, uTo * 0.45, away) * (uFrom > 0.0 ? smoothstep(uFrom * 0.55, uFrom * 1.1, away) : 1.0); // a coarser ring comes in slowly, too: its plants are larger, and used to vanish all at once
+          // There are fewer plants further away, so each covers more ground. How much follows the distance alone, not the ring:
+          // where one ring takes over from another its plants are as large as those they replace, and nothing seems to shrink before the rider.
+          float wider = clamp(away / 7.0, 1.0, 6.0);
+          tall *= fade; from *= fade; leaf *= fade * pow(uFirst / 0.075 * wider, 0.7) * (0.85 + 0.01 * away);
+          thin *= (0.8 + 0.6 * r1) * (uFirst / 0.09) * wider * (0.75 + 0.02 * away);
           float turn = r1 * 6.2832, y = position.y; vec2 facing = vec2(cos(turn), sin(turn));
           vec2 wind = vec2(sin(uTime * 1.3 + root.x * 0.35 + root.y * 0.2), cos(uTime * 1.1 + root.y * 0.3)) * 0.16 + (texture2D(uNoise, root * 0.012 - uTime * 0.03).rg - 0.5) * 0.9;
-          vec2 bend = (vec2(-facing.y, facing.x) * lean + wind * (kind == 14 ? 0.35 : 1.0)) * tall * y * y; if (from > 0.0) bend += wind * 0.35 * from;
-          vec3 transformed = tall < 0.01 || byMouth(root) || groundAt(root) < 0.05 + 0.10 * r1 ? vec3(0.0, -100.0, 0.0) : vec3(root.x + facing.x * position.x * thin + bend.x, groundAt(root) + from + y * tall * 0.95 - 0.005, root.y + facing.y * position.x * thin + bend.y);
+          // A head on a stalk is a loose spindle; a blade keeps its width far up and ends in a point.
+          float across = position.x * thin * (stalk > 0.5 ? (y > 0.55 && y < 0.9 ? 4.2 : y > 0.9 ? 0.0 : 0.55) : 1.0); vAcross = leaf > 0.0 ? 0.0 : position.x;
+          vec2 bend = (vec2(-facing.y, facing.x) * lean + wind * (kind == 14 ? 0.35 : 1.0)) * tall * y * y + over * tall * y * (0.35 + 0.65 * y); if (from > 0.0) bend += wind * 0.35 * from;
+          vec3 transformed = tall < 0.01 || byMouth(root) || groundAt(root) < 0.05 + 0.10 * r1 ? vec3(0.0, -100.0, 0.0) : vec3(root.x + facing.x * across + bend.x, groundAt(root) + from + tall * (0.95 * y - 0.38 * min(lean, 1.0) * y * y * y) - 0.005, root.y + facing.y * across + bend.y);
           if (leaf > 0.0 && transformed.y > -50.0) {
             // Oval, on a stem too thin to see.
-            float side = position.x * (y < 0.25 ? 0.25 : 0.72) * leaf; vec2 along = vec2(-facing.y, facing.x);
+            float half_ = y < 0.1 ? 0.12 : y < 0.4 ? 0.66 : y < 0.55 ? 0.72 : 0.80; float side = position.x * half_ * leaf; vec2 along = vec2(-facing.y, facing.x);
             transformed = vec3(root.x, groundAt(root) + tall, root.y) + vec3(along.x, rise, along.y) * leaf * 2.0 * (y - 0.3 * step(0.001, bloom.g)) + vec3(facing.x, 0.25 * (r0 - 0.5), facing.y) * side; transformed.xz += wind * tall * 0.5;
+            // Broad leaves droop at the tip and catch the light each its own way; the picture of ribs and halves is drawn from vBlade.
+            transformed.y -= 0.45 * leaf * y * y; vec3 face = normalize(cross(vec3(along.x, rise - 0.9 * y, along.y), vec3(facing.x, 0.25 * (r0 - 0.5), facing.y))); if (face.y < 0.0) face = -face;
+            vNormal = normalize(normalMatrix * mix(vec3(0.0, 1.0, 0.0), face, 0.55)); vBlade = vec3(position.x * half_, y, bloom.g > 0.0 ? 0.0 : 1.0);
           }
           vec3 c = greenColour(max(kind, 0), big, mid, fine, texture2D(uNoise, root * 1.7)) * own;
           vTint = c * (0.75 + 0.6 * r0) * mix(vec3(1.0), vec3(1.35, 1.12, 0.6), step(0.86, r1) * 0.7);
@@ -192,14 +209,24 @@ export class Grass {
           else if (kind == 6 || kind == 0) vTint = mix(vTint, dot(vTint, vec3(0.3, 0.6, 0.1)) * vec3(1.20, 1.10, 0.55), 0.18 + 0.25 * step(0.8, r0));
           // Ears of grass bleach first; here and there something flowers.
           vHead = vec4(0.0); if (kind == 7) { vHead = vec4(c * vec3(1.9, 1.6, 1.25), step(0.55, r0)); if (f > 0.978 && mid.g > 0.46) { vHead = vec4(f > 0.992 ? vec3(0.50, 0.50, 0.46) : f > 0.985 ? vec3(0.42, 0.30, 0.02) : vec3(0.20, 0.09, 0.26), 1.0); } }
+          if (stalk > 0.5) { vTint = mix(vTint, vec3(0.20, 0.165, 0.075) * (0.8 + 0.4 * r1), 0.6); vHead = vec4(mix(vec3(0.225, 0.170, 0.100), vec3(0.170, 0.110, 0.095), r1) * (0.8 + 0.5 * r0), 1.0); }
           if (kind == 14 && from == 0.0) vHead = vec4(vec3(0.150, 0.098, 0.070) * (0.8 + 0.6 * r0), 1.0);
           // A leaf is as light at its foot as at its tip, but darker the deeper it sits in its plant.
           vUp = y; if (leaf > 0.0) { vUp = 0.18 + 0.82 * smoothstep(0.02, kind == 8 ? deep : 0.34, tall); if (bloom.g > 0.0) { vUp = 1.0; vHead = vec4(bloom * (0.8 + 0.4 * r0), 1.0); } }`)
         .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(transformed, 1.0);');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTint; varying float vUp; varying vec4 vHead;')
-        .replace('#include <color_fragment>', 'diffuseColor.rgb = mix(vTint * mix(0.34, 1.25, vUp), vHead.rgb, vHead.a * smoothstep(0.66, 0.86, vUp));')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTint; varying float vUp; varying vec4 vHead; varying vec3 vBlade; varying float vAcross;')
+        .replace('#include <color_fragment>', `diffuseColor.rgb = mix(vTint * mix(0.34, 1.25, vUp), vHead.rgb, vHead.a * smoothstep(0.66, 0.86, vUp));
+          { // a blade is folded along its rib: the rib pale, one half turned to the light
+            float px = max(fwidth(vAcross), 0.001), near = smoothstep(1.1, 0.25, px); diffuseColor.rgb *= 1.0 + near * (0.26 * smoothstep(0.16 + 0.5 * px, 0.04, abs(vAcross)) + 0.13 * clamp(vAcross / max(px, 0.10), -1.0, 1.0)) * step(vBlade.z, 0.5);
+          }
+          if (vBlade.z > 0.5) { // a pale rib, veins running forwards from it, and one half turned a little more to the light; all gone where they are finer than a pixel
+            float a = abs(vBlade.x), px = max(fwidth(vBlade.x), 0.001), near = smoothstep(0.30, 0.06, px), v = (vBlade.y - 0.55 * a) * 7.0, w = fwidth(v);
+            diffuseColor.rgb *= 1.0 + near * (0.34 * smoothstep(0.07 + px, 0.02, a) + 0.11 * (vBlade.x > 0.0 ? 1.0 : -1.0) * smoothstep(0.0, 0.06 + px, a) - 0.20 * smoothstep(0.34, 0.5, abs(fract(v) - 0.5)) * smoothstep(0.45, 0.12, w) * smoothstep(0.02, 0.10, a));
+          }`)
         // Blades all stand as level ground does to the light, so they would shine like one smooth sheet against the sun.
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.18; material.specularColorBlended *= 0.18; material.specularF90 = 0.18;')
+        // Against the sun it shines through the blades, most at their tips.
+        .replace('#include <lights_fragment_begin>', THROUGH('(0.15 + 0.85 * vUp)'))
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal); nonPerturbedNormal = normal;');
     };
     // Each ring has its own numbers written into the shader.

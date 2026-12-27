@@ -26,7 +26,9 @@ export const SKY_LOOKUP = `
     // Northern lights shine behind the clouds (aurora.ts; only in the northern half).
     if (uAuroraOn > 0.0 && d.z < 0.0) c += textureLod(uAurora, vec2(uv.x * 2.0, uv.y), max(lod - 2.0, 0.0)).rgb * uAuroraOn * s.a * sqrt(s.a);
     return c;
-  }`;
+  }
+  /** For haze and mist: between a yellow and a blue sky the mean is green, which air never is, and mist before a low sun is peach, not yellow. */
+  vec3 notGreen(vec3 c) { return vec3(c.r, min(c.g, 0.515 * (c.r + c.b)), c.b); }`;
 /** What to multiply the sky's light by. A camera is set for the light of the day, so shade looks only a little cool: most of the cast of the whole sky's
  * light on level ground is taken out, the same share of every colour, so that no colour can come out on top that was not there. */
 export const EVENED = `
@@ -236,6 +238,9 @@ export class Sky {
           float sunny = smoothstep(0.99992, 0.99997, dot(d, uSun));
           // Cloud in front hides the disc.
           if (sunny > 0.0) c += uDisc * sunny * pow(textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 0.0).a, 3.0);
+          // Round the sun the air itself is bright: a narrow glow from thin haze, and a wide one that fades out over some twenty degrees. Clouds in front dim it.
+          float off = sqrt(max(2.0 - 2.0 * dot(d, uSun), 0.0));
+          if (off < 1.2 && uDisc.r > 0.0) c += uDisc * (0.011 * exp(-off / 0.026) + 0.0024 * exp(-off / 0.085) + 0.0006 * exp(-off / 0.26)) * textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 2.0).a;
           if (uStars > 0.0 && d.y > 0.0) {
             float clear = pow(textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 0.0).a, 2.0) * uStars;
             // Stars on the faces of a cube around us, one in a few hundred squares.

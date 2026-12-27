@@ -46,7 +46,7 @@ Connect the trainer and controllers on the Bike screen.
 
 There are 82 sights to find, from the church and the manor to a concrete bear
 in a park. A short note appears when you reach one, and the map remembers it.
-Sound, traffic and people can be turned down or off in Settings.
+Sound, traffic and people can be turned down or off in Settings, and northern lights switched on for the nights.
 
 ## The map
 

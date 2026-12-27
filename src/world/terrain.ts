@@ -58,7 +58,7 @@ export function deckHeight(b: Pick<Bridge, 'p'>, x: number, z: number, ground?: 
 }
 
 /** Metres from a point on a deck to where the deck ends: the sides of its outline that lie across it, near the ends of its centre line. */
-function fromEnds(b: Pick<Bridge, 'o' | 'p'>, x: number, z: number): number {
+export function fromEnds(b: Pick<Bridge, 'o' | 'p'>, x: number, z: number): number {
   const n = b.p.length, [sx, sz] = b.p[0], [ex, ez] = b.p[n - 1], l = Math.hypot(ex - sx, ez - sz) || 1; let best = Infinity;
   b.o.forEach(([ax, az], i) => {
     const [bx, bz] = b.o[(i + 1) % b.o.length], dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz); if (len < 0.05 || Math.abs((dx * (ex - sx) + dz * (ez - sz)) / l / len) > 0.7) return;

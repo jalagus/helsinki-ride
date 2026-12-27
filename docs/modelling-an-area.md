@@ -145,11 +145,13 @@ npm run lint && npm run typecheck && npm test
 - **Tests that come by themselves** for every built map: riding with random turns, junctions, crossings, starts, sights near a way, boat routes, steps, lanes, trams, traffic, birds, ponds, paint, kerbs, barriers and the menu film. Write new ones over `BUILT` or `TRAMMED` from `__tests__/maps.ts`: a test of the first map alone let faults into every later one. A missing map must fail, not be skipped.
 - **Tests to write** for the area: places in the Python and TypeScript modules that must agree, things set by hand against water and trunks, stairs that can be walked, floors at the height they are drawn. See `north-museums.test.ts` and `pyrkka.test.ts`.
 - **Ride every street by script** again: `tools/ride.mjs`, then `audit.py`.
+- **Look at every sharp turn from above.** `tools/ride.mjs` lists turns that swing or go round. Draw each with the line that is ridden over the ground, and go through them one by one: turning circles, yards and forks one asks for may stay, everything else is mended by rule.
+- **Put the same views side by side** before and after every change of light, trees or ground, and measure the mean colour of the same patch in both: a gain close by has hidden a loss far away.
 - **Every start:** take a picture and ask whether its text is true. A start by a house or a sharp bend gets a `walk`, or the film behind the menu turns too sharply.
 - **Every main road at 23 h**, and shaded asphalt at every start at 9, 13.6 and 17 h: it should read 65-90 of 255.
 - **Menu, map, loading picture and one sight card** at 1280x720, 1512x860, 2560x1440 and 700x800. No straight coast may show where the map is cut on land: add the area's rim to `ui.test.ts`.
 - **Walk and ride through it** in the game, by day and by night, and once on Low, which must stay light.
-- **Weigh it.** Lauttasaari's map is 24 MB, the islands' 6 MB. Compare the time to load, the memory of the page at its peak and at rest, and the frame rate at the busiest place, with Lauttasaari's, on Low and on Ultra (`slim.test.ts`).
+- **Weigh it.** Lauttasaari's map is 24 MB, the islands' 6 MB. Compare the time to load and the memory of the page at its peak and at rest with Lauttasaari's (`slim.test.ts`). There are no goals for the frame rate: realism comes first, and Low and Medium keep the counts of triangles held by `grown.test.ts`.
 
 ### 7. Write down and publish
 
@@ -201,6 +203,8 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Grass or concrete was heaped against facades | The survey takes floors and decks for ground, a metre or two past the wall. Give the strip by the wall the height further out | In the build: `footings()` |
 | The land fell to the sea along the line where the map stops | The edge of the known land is not a shore. The land beyond starts at the edge's own height | In the build; `farShore.test.ts` |
 | A street between two houses ended at a wall, but in reality a bridge between them hangs there | A model of roofs has no undersides: whatever joins two houses is drawn down to the ground. Lay every mapped way over the outlines; where one crosses an arm of a house, look at the facade pictures or a photo, and give the arm its clear height | `PASSAGES` in the area's module; `src/world/passages.ts`; models draw their own (`hand`) |
+| Under an opened bridge one could see into both houses | Measured walls stop where the bridge covers them. Once a passage is open, draw those pieces down to the ground, and take a picture from below towards each end | `down()` in `agrid.ts`, `NICHE` in `raised.ts` |
+| A brutalist house looked freshly cast: smooth, cool and even | Bare concrete of the sixties carries the marks of its boards, runs of rain below every edge and paler patches. Lay the game's picture beside the photo at the same lens before choosing a grey | `TEXTURE.cast`; `pane` and `beam` tell the shader where the edge above is |
 | A tiny red brick house stood by a street where there is none | A mapped cabinet (`building=utility`, no height, no material) got the usual height and brick of a house. Such small ones are pale metal boxes. Lay all houses under 40 m2 over the newest photo and list in `GONE` those that are not there | In the build; `GONE` of the area's module |
 | A new student house was missing, or a nameless block | Registers and roof models lag a year or more. Before modelling, search the news of the owners, the city's permits and plans, and OpenStreetMap for `start_date` and `building=construction` of the last three years; list each with its source and whether it is finished | Step 1; names in the area's module, a model from the owner's photos |
 | A well-known house wore the dress of its neighbours | One dress for a whole campus is a guess for each house. Lay a game picture beside a photo from the same spot, from three sides, for every house with a name | Step 4 |
@@ -212,6 +216,16 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A "pond" ran over its bank, another had no reeds | Leave out a pond with lower ground along a quarter of its edge: it is a slope drawn as water. Read reeds from the photo | In the build: `ponds.py` |
 | A quay was full of lumps | The survey caught the machines on it. Lay a level slab in place of the ground, with its outline from the photo | `pads.ts` |
 | Small patches of bare rock rose to a point | The rule that adds ice-worn backs needs room for them. A patch under 2 m wide gets less height | `rockRise()` in `rock.ts` |
+| Two walls stood half a metre apart, with crumpled ground between | The map and the survey each gave one. Only the longer stays; after the fix look at the same view on the new map | In the build: `single_walls()`; the audit lists pairs |
+| Heights read beside a wall were wrong by a metre in a script | The cells a wall cuts hold two heights. Near walls ask the game's own `Terrain.ground()`, never the grid | Everywhere |
+| A mound where flat ground met flat ground more than 2 m lower | Look for a wall in the base map before drawing a bank | `WALLS` or `DUG` in the area's module |
+| A concrete face as high as a man where the photo has rock and wood | A step in the survey along woods is a natural bank until the photo shows a wall: list it in `NO_CUTS`, bare rock in `ROCKS` | In the area's module |
+| Something made by hand sank at its edge, or vanished beneath a bridge | A later rule had changed it. What is made by hand is kept in every later step (`KEPT`), and laid again after the general rules | In the build; print the ground at that place after each step before guessing |
+| Grass grew on jetties, and houses on them had no ground | The map has pontoons as land. Narrow land with water on both sides, where a pier is mapped, is paving | In the build: `land_piers()`; look at every house with more than one corner over water |
+| Houses seemed to stand in the sea | Some do: three blocks in Vattuniemi reach out over the water. Look at the photo before mending anything | Check |
+| An open parking deck lay in a hole | It was a house on the map, and the survey has a hole under decks. Whoever turns a house into open ground looks at the heights inside its outline first | `DUG` in the area's module |
+| Asphalt decks and car parks were lawn | "Yard" on the map is only what nobody described. Check every large yard and car park between flats against the photo, and give surface, outline and rows of bays | `GROUND` and `BAYS` in the area's module; `bays.py` |
+| Bare plates showed between the stones of a steep bank | Stones are strewn as seen from above, so steep ground needs more of them | `boulders.ts` |
 
 #### Roads, paths and kerbs
 
@@ -251,6 +265,20 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A tram climbed 11 % | The survey was flown while the line was being built. Lay one even slope between ground that was finished on both sides | `DUG`; `trams.test.ts` |
 | Cars drove over a walkway, or stood parked between motorway ramps | A street that the city draws as a walkway from end to end is closed to cars; nobody parks within a metre of a main road | In the build: `lanes.py`, `cars.py` |
 | A sunken slot of asphalt between two kerbs | Pave strips of carriageway narrower than 0.7 m | In the build: `no_slots()` |
+| Corners still turned 90° one way and almost 180° back, while a tool said there were none | The game chose link by link, and the tool measured the middle of the road and excused whatever the map draws so. Judge a turn as a whole, on the line that is ridden: 70° one way and back within 18 m, or over 200° within 25 m, is a fault. Exceptions only by place, each looked at from above | `REAL` in `tools/junctions.ts`; `node tools/ride.mjs` looks at every junction of a map, the test at every fifth |
+| Without being asked, the bike went round a small triangle of paths and back | A dead end counted for more than going round. A way that turns more than 180° within 25 m counts for more than a dead end worth riding, and is never offered as a turn | In the game: `roads.ts`; draw all excused places from above and look at each |
+| A turn was offered into a stub, or into a one-way street that ends | Offer a way only if one can leave it again riding the right way, or if it is long enough to be worth it | `stub()` in `roads.ts`; `habits.test.ts` |
+| The bike touched posts and rode beside a path after leaving a wide street | It came over to the path too late, and looked at three points only. Come in from the kerb before the corner, look closer together than the bike is long, and hold a line until past the thing | `placeOn()`, `clearSide()`, `keep()` in `rider.ts`; `tools/ride.mjs` |
+| A change of the riding line passed its tests and then met walls on the new maps | It had been tried on the old maps. Before such a change goes in, ride every installed map and compare the count with the one before, on the same streets | `tools/ride.mjs` |
+| Roundabouts and one-way streets were ridden the wrong way | `junction=roundabout` is one-way without saying so, and `oneway=-1` means against the drawing. When counting, leave out streets with `oneway:bicycle=no` | In the build: `graph()`, `Osm` |
+| Main junctions had no traffic lights | What the map has as a point must be drawn, or listed as left out | In the build: `signals.py`; `signals.ts`, `signals.test.ts` |
+| Kerbs ran out into a straight road | The city draws a road in pieces a hair apart, and each end was rounded. Close gaps before rounding | In the build: `cars_only` |
+| A ledge ran along a service way beside steps | Widths of steps and side ways are guesses. The steps get narrower first (1 m at least), then the way (1.8 m at least), never a street | In the build: `steps.beside()`; `tools/ride.mjs` |
+| Cars stood half on a lawn | Bays, kerbs and lawns come from different sources. A car with more than one of its five points on soft ground is left out | In the build: `on_soft()` |
+| Rails stood on the road like bars | Each rail follows the ground on its own side. Measure its height over the road beside it, not only steps along the line | `graded()` in `rails.ts`; `trams.test.ts` |
+| A contact wire bent in a curve with nothing holding it | A tight wire is straight between two holds: put them closer together in curves | `overhead()` in `rails.ts` |
+| Grass grew between a shared path and the road on a causeway | Look at strips of "yard" 1-2 m wide between path and road, and pave them under the ways where the photo shows no grass | `BASE` in the area's module |
+| A turn was offered that only led round a small triangle of paths and back | Never offer it. But a rider who only pedals may go round one where the other way is a dead end: forbidding it made them turn round at the ends of paths instead | `round`, `closes()` in `roads.ts`; `junctions.test.ts`, `play.test.ts` |
 
 #### Bridges and underpasses
 
@@ -275,6 +303,13 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | The street dips by a metre, or falls away, beside a bridge | The survey reaches the height of the deck only a little beyond its end: look up to 2.5 m further | In the build: `ramps()` |
 | A street fell into the mouth of a passage | The survey is cut through there. Fill the street with `DUG` first, then list the passage in `BORES`, then ride it | The area's module; `tools/ride.mjs` |
 | A path below two bridges was missing | A way mapped as a tunnel that lies wholly under mapped bridges is an open passage | In the build |
+| Cars drove through the rails of a footbridge | Every deck reaches some metres onto land, over the end of the street. A street whose last point lies on a narrow deck is closed to cars, but not one that runs through beneath | In the build: `lanes.py`; read the names a new rule prints, for every map |
+| A trench lay in the lanes beside an underpass | The survey sinks where the path runs beneath the road. Carry the lanes on level above every bore before the mouths are looked for | In the build: `level_roads()` in `underpass.py` |
+| Kerbs stood up like beams at the end of a bridge | A kerb comes down to the road over the last 2 m of a deck, unless one goes on ashore | `kerbTops()` in `ground.ts` |
+| One could drive over the edge of a parking deck | Paving beside a drop of 1 m or more gets a rail, unless a fence, hedge or high wall stands there | In the build: `guards.py`; `guards.test.ts` |
+| Lamp posts stood in the road of a bridge | On a deck the map's class is that of the ground below. Ask `Terrain.deck()` before placing anything by class | `rim()` in `hung.ts` |
+| A pavement ran into the lanes just before a bridge | A street is as wide just before a deck as on it | In the build: `full_width()`; `mapRules.test.ts` |
+| The rider brushed the wall where a passage begins | A way is no wider inside a house than its opening | In the build: `passages.fit()` |
 
 #### Steps
 
@@ -286,6 +321,8 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Steps at a wall were as steep as the wall | The survey jumps where real steps reach out from the foot of the wall. Give the flight the length its rise needs, on the lower side. Leave out copings and plants on it | `layOut()` in `steps.ts`, `Terrain.stepped()` |
 | Steps one could see but not climb | Barriers opened for ways, and steps were no ways. Cut walls and fences with every flight that crosses them, not with those beside them, then walk each up and down | In the build: `kerbside.open_steps`; `tools/ride.mjs` |
 | Mapped steps were missing, or a rail stood across a path | A mapped number of steps outranks a flat survey. Flights end at the edge of the way they meet, and rails open there | `steps.ts` |
+| Front steps ended in the grass | A door is served only by paving that is joined to a street | In the build: `joined()` in `plots.py` |
+| Wood and gravel flickered on one step | Two faces never share a plane: a filling begins behind the front board | Look from the foot of the flight |
 
 #### Buildings
 
@@ -325,6 +362,16 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A library and a school had shop windows from floor to roof | Large plain houses of the kind `work` get glass fronts by rule. Look at each named school, library and hall in a photo; long ribbons of low windows are in `ribbons()` | `schools.ts` |
 | A school of several parts had floors that did not meet | Parts of one building use one ground level, given by the outline of the lowest part | `schools.ts` |
 | A fault was reported that nobody can see | The camera stood inside a house, where walls and windows show their backs. Check that the spot is outside every outline before judging a picture | Every picture round |
+| One looked into empty roofs of houses in the shape of an L, T or U | Where the gable of one wing rises over the roof of another there was no wall. Close every step between two faces | `innerGables()` in `buildings.ts`; `houses.test.ts` |
+| A chimney stood in the yard | The middle of the rectangle round an L lies outside it. A chimney stands at least 1.2 m inside the walls | `buildings.ts` |
+| A famous house had no front door | Place door, garage and windows of a sight one by one from a photo of its street side, never evenly | Models made by hand |
+| Far towers looked all alike | From afar one sees which way the lines of a front run: give `lines` as well as material and colour | `tools/map/seen.py` |
+| The ceiling of a hall or porch was almost black | Light from the ground had no way in under a building. Ground one can walk on beneath a house is marked open. Compare the ceiling with a photo | `skyView.ts`; `skyView.test.ts` |
+| A white brick house showed a grey net | Painted brick is painted joints and all | Texture `PAINTED` in `buildings.ts` |
+| Carports stood on lawn | The ground under a carport is asphalt, joined to the nearest drive | In the build: `paved_floors()` in `roofs.py` |
+| A museum was right from the lawn and wrong from above | Check a house made by hand from the ground and from above | Check |
+| Villas across the street from a museum had steps but no path | `OWN_PLOTS` keeps the plot rules away from everything inside it, so it ends at the street. List the houses inside each such plot | The area's module |
+| A museum modelled by hand had the wrong roof, though its front was right | Check a house modelled by hand from above as well: a flat strip of roof is not seen from the lawn | City's photo beside a picture from the same height |
 
 #### Walls, fences and gates
 
@@ -347,6 +394,8 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Posts of a fence jumped between two levels at a wall | Ask the ground on both sides and stand on the upper one | `props.ts` |
 | A terrace set by hand lay across a footway | Its outline had been read from the fence of a building site. Compare it with the city's paving plan, the survey and every mapped way: if a way runs through it, suspect the outline | `tools/ride.mjs` |
 | A second wall stood across the stairs of a modelled one | The survey shows the same wall. Give its outline to `NO_CUTS` | The area's module |
+| Drops beside service ways had no rail | It was refused because it stood in the way's room, though the wall was there already. On a standing wall a rail closes nothing new | In the build: `guards.py` |
+| An open gate showed through its stone post | Hang leaves clear of the post by more than its stones stand out | Look at a gate from the street |
 
 #### Trees
 
@@ -357,6 +406,11 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Pines stood in an avenue of lindens | Canopy between registered trees takes their kind | In the build |
 | Young trees were 9 m high | Without a size and without canopy above it, a tree is young: 3 to 4 m | In the build |
 | Trees grew through sculptures | Everything set by hand needs a `CLEAR` wider than itself | The area's module, with a test |
+| A tree set by hand was missing without a word | Rules may not drop what is set by hand silently: the build prints it and the audit fails | In the build: `hand_set` |
+| Trees looked like furry clumps | Grow wood first, then places for twigs, and give each place a twig with real leaves close by and a picture of that same twig further off. Compare each kind with a photo at 2, 8, 20 and 60 m, with the sun behind and against it | `crowns.ts`; `grown.test.ts` |
+| Shrubs were a few tufts on bare stems | Among trees and from above they had looked passable. Judge a shrub alone and from eye height | `GROWN` in `crowns.ts` |
+| Rows of trees far away were darker than those close by | The far picture must have the mean colour and brightness of the tree it stands for, in sun and in shade. Measure the same band of trees before and after | Pictures of open fields and shores at 13.6 h |
+| Rows of trees became dark walls after new trees went in, although pictures and trees agreed | Compare with the state before as well, in the sun and under a cloud: two things can agree and both be too dark | `tools/alike.mjs`; pictures before and after |
 
 #### Sport and play
 
@@ -365,12 +419,17 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Playgrounds, courts and gyms were empty ground | Every mapped one is furnished by its kind and size | In the build: `yards.py`, `yards.ts` |
 | Cars parked on tennis courts | Asphalt with a court on it is no car park | In the build: `off_cars()` |
 | Skate ramps looked like stairs | They were rows of boxes. Anything curved is one smooth surface with a height at every point, drawn and ridden from the same function; never build a curve of blocks | `skate.ts`, `skateDraw.ts`; `places.test.ts` |
+| A slab stood half a metre high across a path | An outline read from a photo and a way from the map are each a little off. Lay both over the photo, then narrow the slab by the difference; no slab may make a step in a way | `places.test.ts` checks every skate place, court and pad |
+| A rail ran across the head of the next flight of steps | Each flight had its rails without knowing of the others. A rail ends where it would enter the room of another flight or its landing | `treads()` in `steps.ts`; `places.test.ts` |
+| Outdoor steps looked like loose planks | The tread was a thin slab over a darker body. Draw each step as a block of its full height; only wood has open treads | `drawSteps()` in `steps.ts` |
 | Every skate place had the same ramps, also one that was cleared years ago | Look at each one in the newest aerial photo and in the city's plans: bowl, plaza, painted ground or wooden ramp. Those read from a photo are listed by area, the others get a ramp by size, and a place that is gone stays empty | `skateParks.ts` |
 | Three padel courts were one, and green | One relation may hold several courts: each part is a yard. Courts of 10 x 20 m near a padel yard get glass, frame, net and lamps. The map does not know the colour of the turf: take it from the newest photo, and the word of someone who knows the place wins | In the build: `yards.py`; `padel.ts`, `padelCourts.ts` |
 | Some pitches stay plain ground | List pitches whose sport has no kind of its own, or no sport at all, and look at them in the photo | `KINDS` in `yards.py` |
+| A pitch was right in place but bare | Goals, hoops, lines, turf, throwing rings and minigolf lanes are read from the photo, listed by area, and drawn by kind. A field that is bare in the photo stays bare, and so does one whose photo is older than the field | `PITCHES` in `pitches.ts`; `pitchDraw.ts` |
 | Pitches were all gravel | The city's drawing calls pitches gravel, or whatever lies round them. Trust the map's surface, then the sport | In the build: `COURT` |
 | A running track was missing | Tracks are areas in the map, not ways. Give each its colour, true curves, lanes and white lines | In the build: `sports.py`; drawn by `mats.ts` |
 | A field's surface had the wrong colour or year | Compare the city's photos of several years: one odd year is often a repair or bad colour. Take what most of them show, and ask the person who knows the place | `aerial.py` |
+| A sandbox 5 m wide floated on one side | Whatever is over 2 m wide and stands level reaches at least 0.6 m into the ground | Look from the low side |
 
 #### Light and people
 
@@ -380,11 +439,22 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | The same person had two sizes | Whatever is modelled twice drifts apart. Picture both with the same camera and test that their measures agree | `pyrkka.test.ts`, "as broad on the bike as on foot" |
 | Squares, tram stops and lit paths lay in the dark | The registers have street lamps only. Add lamps on large paved places, at platforms and along ways tagged `lit` | In the build: `lights.py` |
 | Lamps in the data were not in the game | Count what is drawn against what is mapped | `hung.ts` |
+| Lamps stood in cycle lanes, in asphalt yards, and in the way of those who pass under a bridge | Check the lines of cyclists too, not only of cars. In a yard with no free verge a lamp goes to asphalt nobody drives on. What stands on a bridge blocks only up there | `settle()` in `props.ts`, `obstacles.ts`; `places.test.ts` counts them on every map |
+| Lamp heads stuck out of walls | The register is older than the house. A lamp just behind a wall moves out in front of it | `settle()` in `props.ts` |
 | Lamps, shelters and bins stood in ways and on tracks | One rule for all maps. Test the whole box of a thing against the room riders need, not its middle | In the game: `settle()` in `props.ts` |
 | A bus shelter stood on the asphalt of a wide street | Outside every lane is not enough: no corner may stand on the carriageway while there is pavement within reach | In the game: `settle()` in `props.ts` |
 | Things of the map were left out without a word | Every rule that places something needs a last resort, and a test that as many are drawn as are mapped | `hung.test.ts` |
 | Tram posts stood in cycleways | Keep clear of the way's edge, not of its middle | `trams.test.ts` |
 | Clouds were salmon pink in ponds | A weak mirror image keeps the warm tint that film bleaches out of bright things: pale it | `MIRROR_PALE` in `skyView.ts` |
+| Signs turned white in the light of the helmet lamp | Look at everything pale or shiny at 23.5 h from 3, 7 and 15 m with the lamp on | `post.ts` |
+| A signal lamp showed only a crescent | A hood may not cover what it shades: look at every lamp from below, from the side and once from 60 m | `signals.ts` |
+| Cars and people appeared or vanished in sight | At the end of a way they turn round or go on over the far land. Count arrivals and removals in a simulation, since a picture never shows them | `traffic.test.ts` |
+| Traffic stood locked for good | When two block each other, all behind one of them back off together. As the last thing before a step, check that the step itself does not lead into somebody | `traffic.test.ts` |
+| People walked with bent knees, or a raised arm pulled out a wing of cloth | Look at the height of the hips and at how far ahead the heel lands, and look at people with their arms up too | `feet.test.ts` |
+| Plants shrank or changed a few metres ahead of the rider | Nothing may switch at one distance: fade over a long way, and compare pictures one metre apart along a ride | Film from 30 to 8 m |
+| Cyclists braked for a red light and then rolled over the line | Whoever stops at a line must not lose sight of it on the last half metre. Test those still rolling, not only those far off | `OVER` in `signals.ts`; `signals.test.ts` |
+| Cars left a street 30 m before the edge of the map and drove straight through a bus shelter and towards a house | Every end of a street near the edge needs a way out that a car can really drive: along the street beyond the map, or round what stands there. Streets without one are closed to cars | `onward()` in `life.ts`, `prune()` in `ways.ts`; `traffic.test.ts` tries every end |
+| The menu showed the inside of a car, or only a roof | A camera that is not steered by the player looks out for traffic all the time, not only when the shot is chosen, and a shot from above needs a direction without a house in between | `mind()` and `lookout()` in `cinema.ts`; `smooth.test.ts` |
 
 #### Tools
 
@@ -401,6 +471,15 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A check said "The same." of two maps that differed | It read three of nine parts. Test a checking tool on a copy with one byte changed in every part | `compare.py`, `tools.test.ts` |
 | The drawn ground and the ground one rides on differed | A field of the map that `Terrain` starts to read must also be handed to the workers | `GroundData` in `groundAhead.ts` |
 | A name given in Python showed no model | The map must be rebuilt first | Rebuild, then run the area's test |
+| A checking tool missed what the owner saw | Try the tool on a known fault first, and measure what the player rides or sees, not what the map says | `junctions.test.ts` |
+| A rule was switched off for the first map as "never tried" and hid faults for a whole round | A rule for every new area is tried on the old maps in a trial build before it is switched off there | `HOME` in `area.py` |
+| A test asked for something a place made by hand draws itself | Count what is drawn by hand as well, and check that the test still fails on the old map | Tests over `BUILT` |
+| A material was missing because its shader did not compile | Types and tests do not compile shaders. Look at a new material in the running game before it goes in | `tools/look.mjs` |
+| A half finished change stopped a map from starting | Work in a copy and bring a change in as one patch, after the tests it touches and a start of every map | See "Several at once" |
+| A test of corners found fewer kinks than the game has | Set up a check as the game sets itself up: only a `Rider` tells the graph where there is room to widen a corner. Two tools that measure the same thing must give the same list | `junctions.test.ts` |
+| Bikes seemed to ride against one-way traffic for hundreds of metres | Cyclists may ride both ways in many one-way streets (`c` on the map). Ask `RoadGraph.against()`, never the flag `o` alone | `tools/ride.mjs` |
+| A limit was raised from 10 to 35 degrees to make a test pass | Before raising a limit, find out what the number is made of, and measure the parts apart | Review |
+| The list of accepted kinks grew with every map | An entry in `REAL` needs a look from above and a reason. After a change of the routing, take out what is no longer found | `tools/junctions.ts`; for a new area `node tools/ride.mjs` looks at every junction, the test at every fifth |
 
 ### What makes it look real
 

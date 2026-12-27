@@ -219,6 +219,17 @@ _BANKS = [
 ]
 _STRIPS = [LineString(p).buffer(r) for p, r in _BANKS]
 RUBBLE = [list(g.exterior.coords) for g in _STRIPS]
+# The way down to the cellar of Keilaterassi: from the street to a door 1.6 m lower, between a wall that holds the garden and a lower one. The survey has a slope of
+# rubble in its place, and spikes under the house. Kerbs, walls and lower edge as the city measured them.
+_CELLAR_WALL = [(153.7, 686.7), (156.4, 685.6), (161.9, 689.3), (165.8, 699.1), (166.2, 700.2)]
+DUG = DUG + [
+    ([(152.4, 685.6), (156.5, 683.8), (163.1, 688.3), (167.2, 698.6), (167.9, 701), (166, 704), (157, 704), (155.5, 697), (154, 691)], [(155, 687, 7.6), (157, 694, 7.6), (160, 690.5, 7.7), (160.3, 693, 7.7), (162, 696.7, 7.7), (160.6, 699.7, 7.52), (165.7, 699.6, 7.48), (158, 702, 7.55), (164, 702.5, 7.5)]),
+    ([(151, 678), (169, 675.5), (168.2, 683.5), (164.5, 688), (161.8, 689.9), (156.3, 686.1), (152.6, 687.4), (150.5, 686.5)], [(158.5, 685, 6.32), (156.4, 684.8, 6.35), (153, 685.5, 6.32), (153, 681, 6.2), (160, 681, 6.2), (166, 680, 6.2), (162, 688, 6.18), (161.5, 685.5, 6.22), (166.5, 683.5, 6.22)]),
+    ([(161.4, 689.0), (165.3, 699.2), (167, 704.5), (176, 701), (173.7, 696.2), (169.4, 685.6), (168, 682), (163, 686)], [(163.2, 689.6, 6.05), (168, 685.5, 6.05), (164.9, 693, 5.65), (170, 690.6, 5.65), (166.2, 696.4, 5.15), (171.6, 694.1, 5.15), (167, 699.7, 4.62), (173, 697.3, 4.62), (170, 698.5, 4.62), (168, 702.5, 4.6), (174, 700.2, 4.6)]),
+]
+_CELLAR = Polygon([(162.2, 689.4), (166.6, 700.4), (173.6, 697.7), (168.6, 685.6), (165.5, 686.4)])
+MADE = MADE + [list(_CELLAR.buffer(1.8).exterior.coords)]
+GROUND = GROUND + [(13, _CELLAR), (13, LineString([(x - 0.35, z + 0.5) for x, z in _CELLAR_WALL[1:4]]).buffer(0.55))]
 # Stones upon stones, with gravel in the gaps: nothing grows between them (`rubble` in src/world/boulders.ts).
 GROUND = GROUND + [(_GRAVEL, g) for g in _STRIPS]
 # The round fill off Nokia House is a deck of pale concrete.
