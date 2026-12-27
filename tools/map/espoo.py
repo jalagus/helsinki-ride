@@ -21,6 +21,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 
 import kinds
+import national
 from area import CACHE, E0, HALF, KNOWN, N0
 
 DIR = CACHE / "espoo"
@@ -32,15 +33,6 @@ LAYERS = ["GIS:Rakennukset", "GIS:InfStreet", "GIS:InfPark", "GIS:InfVegetationP
                                    "Lehtipuu", "Havupuu", "Kivi", "Polku", "Korkeuspiste", "Liikunta-alue", "Jyrkanne")), "bldg:building_lod2", "bldg:building_lod3", "frn:cityfurniture_lod3"]
 _x0, _x1 = (min(p[0] for p in KNOWN), max(p[0] for p in KNOWN)) if KNOWN else (-HALF, HALF)
 _box = f"{E0 + _x0 - 40},{N0 - HALF},{E0 + _x1 + 40},{N0 + HALF}"
-DEM = "https://www.nic.funet.fi/index/geodata/mml/dem2m/2008_latest/"
-
-
-def sheets(margin=0):
-    """Sheets of the elevation model that cover the map: name, west and north edge in EPSG:3067. Only those round Otaniemi are listed; the index is at the address above."""
-    from pyproj import Transformer
-    e, n = Transformer.from_crs(3879, 3067, always_xy=True).transform([E0 - HALF, E0 + HALF, E0 - HALF, E0 + HALF], [N0 - HALF, N0 - HALF, N0 + HALF, N0 + HALF])
-    known = {"L4131G": (374000, 6672000), "L4131H": (374000, 6678000), "L4133A": (380000, 6672000), "L4133B": (380000, 6678000), "L4132G": (374000, 6684000), "L4134A": (380000, 6684000)}
-    return {k: (a, b) for k, (a, b) in known.items() if a < max(e) + margin and a + 6000 > min(e) - margin and b > min(n) - margin and b - 6000 < max(n) + margin}
 
 
 def photo_url(e, n, size, px, year="2024"):
@@ -49,7 +41,7 @@ def photo_url(e, n, size, px, year="2024"):
 
 
 def jobs():
-    return [(DIR / f"{l.replace(':', '_')}.xml", WFS.format(l, _box), None) for l in LAYERS] + [(DIR / f"{k}.tif", f"{DEM}{k[:2]}/{k[:3]}/{k}.tif", None) for k in sheets(4600)]
+    return [(DIR / f"{l.replace(':', '_')}.xml", WFS.format(l, _box), None) for l in LAYERS] + [(DIR / f"{k}.tif", f"{national.URL}{k[:2]}/{k[:3]}/{k}.tif", None) for k in national.sheets(4600)]
 
 
 # ---- reading GML ---------------------------------------------------------------
@@ -182,21 +174,8 @@ def surveyed():
 
 def heights(dem, decks, say=print):
     """Fill what Helsinki's survey leaves unknown (below -50): the national model of 2 m, moved to the heights the city has measured on streets, paths and yards. `decks` are bridges: heights on them are no ground."""
-    import tifffile
-    from pyproj import Transformer
     n = 2 * HALF
-    to = Transformer.from_crs(3879, 3067, always_xy=True).transform
-    # The two systems differ by a turn and a scale that hardly change here: work out every 50 m and draw lines between.
-    k = np.arange(0, n + 1, 50)
-    e, no = to(*np.meshgrid(E0 - HALF + k, N0 + HALF - k))
-    j, i = np.meshgrid((np.arange(n) + 0.5) / 50, (np.arange(n) + 0.5) / 50, indexing="ij")
-    e, no = (ndimage.map_coordinates(g, [j, i], order=1) for g in (e, no))
-    unknown, land = dem < -50, np.full((n, n), np.nan, np.float32)
-    for name, (w, t) in sheets().items():
-        a = tifffile.imread(DIR / f"{name}.tif").astype(np.float32)
-        c, r = (e - w) / 2 - 0.5, (t - no) / 2 - 0.5
-        here = (c > -0.51) & (c < 2999.51) & (r > -0.51) & (r < 2999.51)
-        land[here] = ndimage.map_coordinates(np.where(a < -50, 0, a), [r[here], c[here]], order=1, mode="nearest")
+    unknown, land = dem < -50, national.ground()
     p = surveyed()
     p = p[(np.abs(p[:, 0]) < HALF - 1) & (np.abs(p[:, 1]) < HALF - 1)]
     shapely.prepare(decks)
@@ -246,7 +225,7 @@ def far(x, z):
     from pyproj import Transformer
     e, n = Transformer.from_crs(3879, 3067, always_xy=True).transform(E0 + x, N0 - z)
     out = np.full(x.shape, np.nan)
-    for name, (w, t) in sheets(4600).items():
+    for name, (w, t) in national.sheets(4600).items():
         if not (DIR / f"{name}.tif").exists():
             continue
         a = tifffile.imread(DIR / f"{name}.tif")

@@ -82,7 +82,7 @@ To check a map before it goes into `public/map`, give the tests its folder: `MAP
 **Far shores last.** `far.py` takes houses across the water from the neighbouring maps. When all maps are built, run it for each of them.
 
 **At a city border** the survey, the sea and the city's drawing all end. Set `surveyed` to where they end and `known` to how far the area is still drawn: between them the shore comes
-from OpenStreetMap and the ground carries on from the nearest known heights. Put `known` in the water, not across an island. `facades.py` reads a survey that covers Lauttasaari only; elsewhere walls get their colour from the register and OpenStreetMap.
+from OpenStreetMap and the ground from the national elevation model (`national.py`: 2 m, all of Finland, within some 15 cm of Helsinki's own survey on land). Only where that has nothing either does the ground carry on from the nearest known heights. Put `known` in the water, not across an island. `facades.py` reads a survey that covers Lauttasaari only; elsewhere walls get their colour from the register and OpenStreetMap.
 
 **Beyond Helsinki** the city's layers are empty, so check what covers the square before starting. For Espoo: heights every 2 m from the National Land Survey (open copy at CSC, `nic.funet.fi/index/geodata/mml/dem2m`);
 buildings with storeys, year, material and use from `GIS:Rakennukset`, and streets and parks, from the city's map service (`kartat.espoo.fi/teklaogcweb/wfs.ashx`, easting before northing in `bbox`);
@@ -96,6 +96,8 @@ a shopping centre that every web page describes had been pulled down. If the per
 Add the road to `BRIDGES` in `crossings.ts`: two points along it, how far from the first the map changes in each direction (at least 20 m apart), and `beside`, wide enough for the paths next to the road.
 Choose a place both maps draw, 25 m or more inside the edge of each, with a view of what is ahead. A bridge near the border needs its model in both maps (`north/spans.ts`).
 The points are in Lauttasaari's metres (add its offset from `OFFSET`), whichever two maps the bridge joins.
+Then draw the seam: a line in `SEAMS` (`src/world/plane.ts`) for each neighbour whose square overlaps, in the same metres. It says which map a place belongs to, so that each house, tree and piece of ground is there once.
+Keep it in the water, let it cross land and bridges only where both maps have the same, and never cut a house in two. `plane.test.ts` finds land that would be lost and steps along the line; put the new map's half width into `HALF`.
 Then ride over it both ways, with and without following the road. What both maps draw must be the same in both: houses, trees, colours, heights.
 
 ### 3. Find what is missing
@@ -197,6 +199,7 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Plants through boats and props, or a coloured edge round mats | Cover the ground through `covers`, add the place to `CLEAR`, and let mats reach 0.16 m past the surface below | The area's module |
 | Ground under raised stairs or a deck rose up to it | The survey may have been flown after they were built. Take the ground from the hillside at both sides (`DUG` without a height) | In the area's module, as in `pyrkka.py` |
 | Heights end at the city border | Each city surveys only itself. Look beyond the border for the neighbour's own data before anything is guessed | `fetch.py`; see "Beyond Helsinki" |
+| The same road lay 1.6 m higher on one map than on the next | One map's heights beyond the city border had been guessed from photos. Use the national model there, and compare both maps along every seam | In the build: `national.py`; `plane.test.ts` |
 | Ground metres wrong where building went on after the survey | List the city's own measured points there with their dates (kerbs, walls, stairs, spot heights) before guessing. Newer points win over the model, however far off they are: points more than 4 m off were once thrown away as errors | `heights()` in `espoo.py`; the audit compares the ground with measured heights |
 | A ridge of the old survey between two corrected pieces, or a wall in the ground where one ended | Corrected ground fades in over 1.5 m. Let two pieces overlap by 2-3 m, and end each on ground that was whole, with known heights along every edge | `DUG` in the area's module |
 | Ponds were lawn | The sea layer has only the sea. Every pond gets the level the survey shows; its class is the sea's, so ask `Terrain.pond()` to tell them apart | In the build: `ponds.py`; `ponds.test.ts` |

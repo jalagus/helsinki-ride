@@ -52,6 +52,7 @@ import roofs as open_roofs
 import signals
 import sports
 import steps
+import national
 import underpass
 import wings
 import walls
@@ -585,16 +586,9 @@ def terrain(sea, osm, dem):
         unknown = dem < -50
         inland = ~unknown & (dem > 0.3)
         last = dem[tuple(ndimage.distance_transform_edt(~inland, return_distances=False, return_indices=True))]
-        dem = np.where(unknown, np.minimum(ndimage.gaussian_filter(last, 6), 0.3 + 0.16 * shore), dem).astype(np.float32)
-        for line, half in given("BANKS") or []:  # roads whose height beyond the survey is known from elsewhere
-            path = LineString([p[:2] for p in line])
-            x0, z0, x1, z1 = (int(math.floor(v)) + HALF for v in path.buffer(half + 12).bounds)
-            x0, z0, x1, z1 = max(x0, 0), max(z0, 0), min(x1, n), min(z1, n)
-            at = shapely.points(*np.meshgrid(k[x0:x1], k[z0:z1]))
-            along = [0, *np.cumsum([math.dist(a[:2], b[:2]) for a, b in zip(line, line[1:])])]
-            bank = np.interp(shapely.line_locate_point(path, at), along, [p[2] for p in line]) - np.clip(shapely.distance(path, at) - half, 0, None) / 1.7
-            part = dem[z0:z1, x0:x1]
-            part[:] = np.where(unknown[z0:z1, x0:x1], np.maximum(part, bank), part)
+        nation = national.ground()
+        guess = np.minimum(ndimage.gaussian_filter(last, 6), 0.3 + 0.16 * shore)  # where even the national model has nothing, or only water
+        dem = np.where(unknown, np.where(np.isfinite(nation) & (nation > 0.3), nation, guess), dem).astype(np.float32)
     flown = dem.copy()  # with the bridges in it
     without_bridges(dem, osm)
     open_ends(dem, osm)

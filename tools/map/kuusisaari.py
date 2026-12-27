@@ -101,8 +101,6 @@ GROUND = GROUND + [(1, Polygon([(-286.3, 45.6), (-282.6, 45.6), (-281.9, 54.9), 
                    # From two doors along the house to its yard: walls close the plot off from the street.
                    (4, LineString([(332.1, 800), (333.4, 801.4), (332.8, 815), (333.1, 821.6)]).buffer(0.6)), (4, LineString([(331.2, 815), (332.8, 815)]).buffer(0.6))]
 CLEAR = CLEAR + [(32.7, 745, 2.2), (-658.4, -32.7, 2.6)]  # the seat on the cape; Neptune's board (north/planet.ts)
-# Kuusisaarentie climbs to Otaniemensilta where the city's survey has ended: heights guessed from photos of the bridge. (line with heights, half its width)
-BANKS = [([(-700, 20.2, 2.4), (-750, 32.2, 2.9), (-800, 44.3, 3.5)], 7.5)]
 # Banks of blasted stone: south of the road at the outer end of the causeway to Otaniemi.
 MADE = [[(-790, 10), (-690, -12), (-690, 45), (-745, 60), (-790, 60)], [(22, 726), (64, 745), (64, 756), (40, 756), (22, 750)], [(46, 768), (60, 768), (60, 785), (46, 785)]]  # ground made by people: no bare rock under it
 RUBBLE = [[(-790, 24), (-770, 20), (-745, 13.5), (-720, 6), (-720, 11), (-745, 19), (-770, 26), (-790, 31)], [(-790, 48), (-765, 45.5), (-745, 42.5), (-745, 52), (-770, 52), (-780, 57), (-790, 57)], [(885, 322), (905, 326), (920, 320), (925, 328), (905, 335), (893, 331)],

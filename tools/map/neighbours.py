@@ -31,6 +31,8 @@ def built(area):
 def measured():
     """Stretches of roof by the name of the building, from the files the *_roofs.py tools write: outline and height above the sea."""
     out = {}
+    if not (ROOT / "src" / "world").is_dir():  # a copy of the tools alone: hundreds of houses would be missing without a word
+        raise SystemExit(f"{ROOT}/src/world is missing: the measured shapes of houses are read from there")
     for path in ROOT.glob("src/world/*/measured.ts"):
         for name, parts in re.findall(r"^ {2}(\"(?:[^\"\\]|\\.)*\"): (\[.*\]),?$", path.read_text(), re.M):
             out[json.loads(name)] = [(Polygon([q[:2] for q in p["r"][0]]).buffer(0), max(q[2] for q in p["r"][0])) for p in json.loads(parts) if len(p["r"][0]) > 3]

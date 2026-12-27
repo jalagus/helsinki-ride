@@ -26,6 +26,8 @@ Run lint, typecheck and tests before declaring any task done.
   hand-made modules into nothing elsewhere; an area's own corrections are in the module with its name.
 - `src/areas/` lists what belongs to one area: starts, sights, boat routes (`loops`), swans, rubber patches, bells and models at fixed places. Modules in `src/world/` import only types from it: `Game` hands them what they need, so nothing of one area
   shows in another. Never write a position of one area into a shared module.
+- `plane.ts` makes one world of all areas, in Lauttasaari's metres: `SEAMS` says which map owns a place where two overlap, `Lands` asks the right `Terrain`. Areas keep their own metres. The game itself still loads one area at a time;
+  a continuous world is being built in steps (one plane, clean seams, loading in pieces, life across seams, light without an edge).
 - `crossings.ts` joins maps at bridges and causeways; every way over the line counts as cut there (`RoadGraph.over()`), so nobody is sent out who only pedals. `src/areas/usual.ts` has the scenes every new area takes. Each load has its own canvas and `Game`; `Game.dispose()` must leave nothing behind, so timers and module-level caches may not hold on to a game. Sculpted shapes stay in stock for the next one (`restock()`, `undress()`).
 
 ## Layout
@@ -180,7 +182,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `north/didrichsen.ts`, `north/gyllenberg.ts` and `north/sculptures.ts` hold the two museums on Kuusisaari; `tools/map/museums.py` has their outlines, ground, stairs and trees, and positions must match (`north-museums.test.ts`).
   `rooms()` in `didrichsen.ts` makes glass with a gallery of pictures behind it (`STYLE.glazed`, texture 2; texture 1 is the café). `BASE` in an area's Python module is ground that lies under paths.
 - `north/spans.ts` lists bridges with a model of their own (`north/bridges.ts`); `whole` leaves everything but the ends on land to the model. Riding and rails still come from the map's deck. The Laukkaluoto bridge is on two maps: one model, and its heights in `GIVEN` in `build.py`.
-- `deck_profile()` in `build.py` takes decks from the survey, `ramps()` restores the banks up to them, `OPEN` clears the ground beneath. `BANKS`, `STRAITS`, `WIDTHS` and `SHORTEST` in `kuusisaari.py` correct roads beyond the survey, water under bridges, widths of ways and the shortest bridge.
+- `deck_profile()` in `build.py` takes decks from the survey, `ramps()` restores the banks up to them, `OPEN` clears the ground beneath. `STRAITS`, `WIDTHS` and `SHORTEST` in `kuusisaari.py` correct water under bridges, widths of ways and the shortest bridge.
 - `north/jetties.ts` draws the islands' jetties; their top (0.75 m) must match `walker.ts`.
 - `tools/map/plots.py` reads the city's photo for villa areas: roofs, which way a house faces (`v`), houses built alike (`s`), hedges, low walls and gates along plots, and drives without kerbs. Lauttasaari does not use it.
 - `barriers.ts` has the outlines of barriers and gates without Three (for workers and collisions); `gates.ts` draws the gates. `north/villa.ts` draws every house for which `isVilla()` is true; `addBuilding` draws the rest.
@@ -191,6 +193,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `STAIRS` in the map tools only makes steps walkable; draw each with `flight()`. `FLOORS` also serves for slabs, not only boards. `cafe.ts` reads `terrain.floors[0]`, so Lauttasaari's café must stay first there.
 - Artificial turf and coloured rubber are thin meshes over the map's rubber, which is always red.
 - `north/shores.ts` holds the south cape's fence and seat and the boats on land; `shoreLines()` makes them solid. An area's module may give `RUBBLE`, `MADE`, `ROCKS`, `WOODS` and `BORES`, read by `given()` in `hand.py`.
+- `national.py` has the national elevation model on the map's grid: the ground wherever a city's survey has ended, for Helsinki's border and for all of Espoo. Do not guess heights where it has one.
 - `far.py` adds the streets beyond the map's edge outside Lauttasaari; `farShore.ts` keeps trees off everything in `far.spans`.
 - `riding_room()` in `build.py` is the space a rider needs along every way: `kerbside.clear()` bends barriers out of it and `behind_kerb()` trees (not on Lauttasaari). `frontage()` in `plots.py` places gates; `o` beyond ±1 means a sliding gate (`leaves()` in `barriers.ts`).
 - Paint is level with what it borders: `offRoad()` in `ground.ts` decides per line, and `build.py` marks its cells as path off the carriageway. `kerbFaces` must skip triangles without area, or faces go missing.
