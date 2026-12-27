@@ -170,6 +170,11 @@ const STEADY = `varying vec2 vUv; uniform float uBusy, uRollUp[${ROLLERS}]; unif
     // The road that a wheel has just left was not to be seen before: what the last picture shows there is the tyre.
     bool bared = body == 0.0 && !rolls && l.y < 0.4 && dot(l.xz, l.xz) < 16.0 && hidden((uWasInBike * vec4(uEyeWas, 1.0)).xyz, (uWasInBike * vec4(w, 1.0)).xyz) && !hidden((uInBike * vec4(uEye, 1.0)).xyz, l);
     vec4 q = uWas * vec4(w, 1.0); vec2 uv = q.xy / q.w * 0.5 + 0.5; float had = uKeep > 0.0 ? texture2D(uBefore, uv).a : 0.0;
+    if (bared) {
+      // Road like it lies beside the tyre and was in view: that is a better start than one grainy frame, which left a pale strip behind the wheel.
+      vec3 aside = 0.085 * vec3(uInBike[0][0], uInBike[1][0], uInBike[2][0]); vec3 eye = (uWasInBike * vec4(uEyeWas, 1.0)).xyz;
+      for (int e = 0; e < 2 && bared; e++) { vec3 b = w + (e == 0 ? aside : -aside); if (hidden(eye, (uWasInBike * vec4(b, 1.0)).xyz)) continue; w = b; q = uWas * vec4(w, 1.0); uv = q.xy / q.w * 0.5 + 0.5; had = uKeep > 0.0 ? min(texture2D(uBefore, uv).a, 4.0) : 0.0; bared = false; }
+    }
     if (q.w <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || bared) had = 0.0;
     if (had > 0.0 && body == 0.0) {
       // Someone or something moving stood in front of this a moment ago: all that was drawn here then was nearer. (Among leaves some of it was not.)
@@ -389,14 +394,14 @@ const COMPOSE = `${DEPTH} ${SKY_LOOKUP}
       if (uReflect > 0.0) {
         vec3 at = viewAt(vUv, hit / len), flatN = normalize(vec3(-s.x * 0.55, 1.0, -s.y * 0.55) + vec3(us.x, 0.0, us.y) * sigma * 0.30);
         vec3 q = reflect(-v, flatN); q.y = abs(q.y);
-        // Shores, houses and trees from the view drawn below the surface; what is near, and moves, from the picture itself.
+        // Whatever stands or moves there from the view drawn below the surface. Without that view, from the picture itself, which lacks what the thing in front hides: people came in pieces, a swan's bill as a long bar.
         bool still = uStillAt.w > 0.0 && abs(uStillAt.x - 0.02) < 0.05;
         if (still) { vec4 m = stillAt(w, hit, r, sigma); mirror = mirror * (1.0 - m.a) + m.rgb; hidden = m.a; }
-        vec3 found = trace(at, normalize(q * uToWorld), min(160.0 / max(q.y, 0.001), still ? 75.0 : 1e9)); // nothing stands higher
+        float lacks = still ? 1.0 - uStillAt.w : 1.0; vec3 found = lacks > 0.0 ? trace(at, normalize(q * uToWorld), min(160.0 / max(q.y, 0.001), 1e9)) : vec3(0.0); // nothing stands higher
         if (found.z > 0.0) {
           // Smeared upright by the waves too small to see.
           float o = min(sigma * 0.10, 0.018); vec3 m = vec3(0.0); for (int i = 0; i < 4; i++) m += min(textureLod(uColour, found.xy + vec2(0.0, (float(i) - 1.5) * o), 0.0).rgb, vec3(4.0));
-          float much = found.z * (1.0 - 0.35 * smoothstep(0.05, 0.16, sigma)); mirror = mix(mirror, m * 0.25, much); hidden = max(hidden, much);
+          float much = lacks * found.z * (1.0 - 0.35 * smoothstep(0.05, 0.16, sigma)); mirror = mix(mirror, m * 0.25, much); hidden = max(hidden, much);
         }
       }
       // Baltic water: greenish brown, clear for a metre or two; the bed is out of sight long before it ends.
@@ -534,7 +539,7 @@ const FINISH = `varying vec2 vUv; uniform sampler2D uImage, uBloom, uWide, uMete
     float l = dot(t, vec3(0.2126, 0.7152, 0.0722)); t = max(mix(vec3(l), t, mix(1.0, 0.84, smoothstep(2.2, 3.0, uExposure))), 0.0);
     vec3 g = pow(t, vec3(0.4545));
     // Cool shadows, warm highlights.
-    return g * mix(vec3(0.974, 0.997, 1.028), vec3(1.008, 1.0, 0.984), smoothstep(0.1, 0.8, dot(g, vec3(0.333))));
+    return g * mix(vec3(0.976, 0.982, 1.046), vec3(1.022, 1.0, 0.970), smoothstep(0.12, 0.72, dot(g, vec3(0.333))));
   }
   void main() {
     vec3 c = texture2D(uImage, vUv).rgb;

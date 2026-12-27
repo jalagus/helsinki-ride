@@ -27,4 +27,14 @@ describe.each(BUILT.map((a) => [a.id, a] as const))('riding in %s', (id, area) =
     }
     expect(sum.against).toBe(0); for (const k of ['rail', 'island', 'left'] as const) expect(sum[k] / sum.metres, k).toBeLessThan(0.015);
   });
+  it('and turns round on a one-way street where there is a way back beside it', () => {
+    const { graph } = g, inside = g.world.half - 200, streets = graph.edges.flatMap((e, i) => { const p = graph.pose({ edge: i, dir: 1 }, graph.length[i] / 2); return ROADS.has(e.k) && e.o && !e.c && graph.length[i] >= 14 && Math.max(Math.abs(p.x), Math.abs(p.z)) < inside ? [{ e, p }] : []; }); let against = 0, tried = 0;
+    for (const { e, p } of streets.filter((_, i) => i % 4 === 0)) {
+      const r = new Rider(g.terrain, graph, g.obstacles), inner = r as unknown as { turning: unknown }; r.place(p.x, p.z, Math.atan2(p.dx, p.dz), (q) => q === e); r.speed = 6; r.turnBack(); let m = 0, turned = false; tried++;
+      for (let k = 0, d = 0; k < 2100 && d < 40; k++) { r.update(1 / 30, { powerW: 130, steer: 0, brake: 0 }); if (inner.turning) turned = true; else if (turned) { d += r.speed / 30; if (r.route.against) m += r.speed / 30; } }
+      expect(turned, `${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBe(true); if (m > 3) against++;
+    }
+    // Some ramps and streets at the edge of the map have nothing beside them for 150 m.
+    expect(against).toBeLessThanOrEqual(tried * 0.12);
+  });
 });

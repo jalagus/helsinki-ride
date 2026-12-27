@@ -2,7 +2,7 @@
 // The same shapes lie at the piers: without people, with ropes ashore, and simpler ones to be seen from afar (`fine` false).
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CREAM, DARK, flag, guard, hull, join, type Lines, paint, rim, rod, sitter, soft, STEEL, TEAK, WHITE } from './boatKit';
+import { ball, CREAM, DARK, flag, guard, hull, join, type Lines, paint, rim, rod, sitter, soft, STEEL, TEAK, WHITE } from './boatKit';
 
 /** How a boat is shown: lying at a pier with nobody aboard, and whether its small parts are wanted. */
 export interface Shown { moored?: boolean; fine?: boolean }
@@ -51,6 +51,10 @@ export function rib(colour: string, { moored = false, fine = true }: Shown = {})
     ...(moored ? (fine ? ropes(l) : []) : [...sitter(0, 1.03, -0.62, 0, '#20262b', '#d9632c', '#2c2521'), ...sitter(0, 1.03, -1.2, 0, '#2f5d73', '#d9632c', '#8c6c45')])]);
 }
 
+/** Whoever steers the cabin boat, as far as one sees them through its dark panes: head and shoulders behind the side windows and the windscreen. */
+export const atHelm = (x: number) => [...both((s) => [ball(0.20, s * 1.128, 1.72, -0.12, '#3a4853', 0.09, 0.95, 1), ball(0.105, s * 1.086, 2.02, -0.08, '#7c5e4c', 0.12, 1.15, 0.95), ball(0.108, s * 1.078, 2.08, -0.11, '#3b2c22', 0.13, 0.7, 1)]),
+  ball(0.22, x, 1.70, 0.90, '#3a4853', 1.05, 0.8, 0.12), ball(0.105, x, 2.00, 0.60, '#7c5e4c', 0.95, 1.1, 0.28)];
+
 /** A cabin boat of nine metres. */
 export function cruiser(colour: string, { moored = false, fine = true }: Shown = {}): THREE.BufferGeometry {
   const l: Lines = { long: 4.4, wide: 1.5, side: [0.95, 1.08, 1.55], stern: 0.92, fine: 2.5, rake: 0.65 }, light = colour > '#a';
@@ -58,7 +62,7 @@ export function cruiser(colour: string, { moored = false, fine = true }: Shown =
   return join([...hull(l, colour, light ? '#27486f' : '#d9dcd9', CREAM, fine ? 30 : 9), ...house(low, 1.3, WHITE, { n: fine ? 8 : 4 }), ...house(top, 0.55, WHITE, { n: fine ? 8 : 4 }), ...glazed(top, 1.58, 2.28, 0.55, 0.25, [-0.75, 0.0], fine, 0.8), soft(2.25, 0.07, 2.35, 0, 2.46, -0.95, WHITE, 0.03),
     soft(2.1, 0.03, 2.1, 0, 1.06, -2.9, TEAK, 0.01), soft(2.1, 0.40, 0.5, 0, 1.24, -3.85, SEAT, 0.1), soft(1.9, 0.07, 0.6, 0, 0.32, -4.7, TEAK, 0.02),
     ...(fine ? [...guard(l, 0.52, 0.985, 6, 0.55), rod([[-0.5, 2.5, -1.6], [-0.42, 2.95, -1.85], [0.42, 2.95, -1.85], [0.5, 2.5, -1.6]], 0.035, WHITE, 6), rod([[0, 2.95, -1.85], [0, 3.6, -1.95]], 0.018, WHITE), paint(new THREE.CylinderGeometry(0.22, 0.24, 0.16, 14).translate(0, 3.05, -1.80), WHITE), ...both((s) => [rod([[s * 0.985, 1.24, 0.95], [s * 0.93, 1.25, 1.75]], 0.06, DARK, 6), rod([[s * 0.95, 2.52, -0.3], [s * 0.95, 2.52, -1.9]], 0.018, STEEL)]), soft(0.5, 0.03, 0.5, 0, 1.53, 1.35, DARK, 0.01), ...flag(1.1, -4.2, 0.85)] : []),
-    ...(moored ? (fine ? ropes(l) : []) : [...sitter(-0.55, 1.46, -3.75, 0, '#c9c4b6', '#37506b', '#8c6c45'), ...sitter(0.5, 1.46, -3.75, 0.2, '#a8473c', '#a8473c', '#33281f')])]);
+    ...(moored ? (fine ? ropes(l) : []) : [...atHelm(-0.42), ...sitter(-0.55, 1.46, -3.75, 0, '#c9c4b6', '#37506b', '#8c6c45'), ...sitter(0.5, 1.46, -3.75, 0.2, '#a8473c', '#a8473c', '#33281f')])]);
 }
 
 /** A motor yacht of twenty-one metres: two decks, a steering place on the roof and a bathing platform. */

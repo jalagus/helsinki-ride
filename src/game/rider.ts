@@ -20,6 +20,7 @@ const LEDGE = 0.9; // metres up or down in a single short step that no bike take
 const HAIRPIN = 2.6; // m/s in the sharpest bends
 const GRIP = 5.4, EASE = 1.8, HARD = 3.2; // m/s2: sideways in a corner, when slowing down ahead of one, and at most, when it comes as a surprise
 const ACROSS = 14, LEVEL = 0.5; // metres to a way beside a one-way street that one may cross over to when turning round, and up or down on the way there
+const SEEK = 150, SEEKING = 4.5; // metres to ride on for such a place, and how fast
 const SWING = 2.3, SLOW = 1.3; // seconds and speed of a turn on the road
 const ROOM = 6.6; // metres before a dead end where the bike turns, before its rounded line does
 const HEAD = 2.3, LOW = 2; // metres of room under a deck without which nobody rides there: at the end of the bridge, and anywhere
@@ -93,7 +94,7 @@ export class Rider {
 
   /** Put the rider on the road nearest to a point and start afresh from standstill. */
   place(x: number, z: number, heading = this.heading, accept?: (e: Edge) => boolean) {
-    this.route = new Route(this.graph, x, z, heading, accept, undefined, true); this.due = false; this.veer = 0; this.brakes = 0;
+    this.route = new Route(this.graph, x, z, heading, accept, undefined, true); this.due = false; this.seek = null; this.veer = 0; this.brakes = 0;
     let p = this.route.sample(0, () => this.lane(), 56);
     this.pull = { x: 0, z: 0 }; this.turning = null; this.spin = 0;
     this.y = this.level(p);
@@ -143,7 +144,7 @@ export class Rider {
     if (on === this.follow) return false;
     this.follow = on; this.still = this.spin = 0; this.turning = null;
     if (!on) return false;
-    this.route = new Route(this.graph, this.x, this.z, this.heading, undefined, this.route.past, true); this.due = false; this.veer = 0;
+    this.route = new Route(this.graph, this.x, this.z, this.heading, undefined, this.route.past, true); this.due = false; this.seek = null; this.veer = 0;
     this.offNow = this.usual = this.side();
     const p = this.route.sample(0, () => this.offNow, 56);
     this.pull = { x: this.x - p.x, z: this.z - p.z };
@@ -161,9 +162,10 @@ export class Rider {
     if (this.turning) return;
     // Slow down first.
     if (!dead && this.speed > HAIRPIN) { this.due = true; return; }
-    this.due = false;
+    // Where there is no way over to the other carriageway, on to the next place where there is one, if it comes soon.
+    const oneWay = this.route.edge.o && !this.route.edge.c, aside = oneWay ? this.beside() : null; if (oneWay && !aside && !dead && (this.seek ?? SEEK) > 0) { this.seek ??= SEEK; this.due = false; return; }
+    this.due = false; this.seek = null;
     // On a one-way street over to the other carriageway or the cycle path, if there is one within reach. Else back to the last corner, where the route leaves the street.
-    const aside = this.route.edge.o && !this.route.edge.c ? this.beside() : null;
     if (aside) this.route = aside; else this.route.turnBack(dead);
     this.swingTo();
   }
@@ -185,6 +187,8 @@ export class Rider {
   }
   /** Asked to turn round, but still too fast for it. */
   private due = false;
+  /** Metres left in which to look for a place to cross over to the other carriageway. */
+  private seek: number | null = null;
   /** Turning round on the road: seconds since it began, where from (seen from the new line), and which way and how wide. */
   private turning: { t: number; x: number; z: number; from: number; way: number; wide: number; long: number } | null = null;
   private spin = 0; // radians still to turn when riding freely
@@ -253,8 +257,9 @@ export class Rider {
       if (f != null) { if (f < ROOM) this.turnBack(true); }
     }
     // Slow down ahead of corners as a rider does, and never at a stroke.
-    const most = this.turning ? Infinity : this.due ? 0 : this.manageable(); this.brakes = this.speed > most ? Math.min(HARD, this.brakes + 9 * dt) : 0;
+    const most = this.turning ? Infinity : this.due ? 0 : this.seek !== null ? Math.min(SEEKING, this.manageable()) : this.manageable(); this.brakes = this.speed > most ? Math.min(HARD, this.brakes + 9 * dt) : 0;
     if (this.speed > most) this.speed = Math.max(most, this.speed - this.brakes * dt);
+    if (this.seek !== null && !this.due) { const was = this.seek; this.seek -= step; if (this.seek <= 0 || !this.route.edge.o || this.route.edge.c || (Math.floor(was / 3) !== Math.floor(this.seek / 3) && this.beside())) this.due = true; }
     if (this.due && this.speed <= HAIRPIN) this.turnBack();
     if (this.turning) { this.speed = Math.min(this.speed, Math.max(SLOW, this.speed - HARD * dt)); this.swingRound(dt); return; }
     // On the outside of a bend the line is longer than the way itself, and on the inside shorter.
@@ -384,6 +389,7 @@ export class Rider {
     return ahead < STEEP && ahead > -DROP;
   }
 
+  private trail: { x: number; z: number; heading: number }[] = []; // where the bike came from, riding freely
   private freely(step: number, dt: number) {
     const from = { x: this.x, z: this.z }, aloft = this.terrain.onDeck(this.x, this.z, this.y), tight = this.settle(0, aloft);
     let was = { x: this.x, z: this.z, heading: this.heading };
@@ -405,6 +411,13 @@ export class Rider {
       const high = this.terrain.ride(was.x, was.z, this.y);
       if ((this.settle(6, over) > Math.max(0.03, tight) || Math.abs(this.terrain.ride(this.x, this.z, high) - high) > LEDGE || (this.terrain.wet(this.x, this.z, this.y) && !this.terrain.wet(was.x, was.z, this.y)))) { undo(); break; }
       was = { x: this.x, z: this.z, heading: this.heading };
+    }
+    // Whoever walks the bike back and is held fast goes out the way they came in.
+    let last: { x: number; z: number; heading: number } | undefined = this.trail[this.trail.length - 1]; if (last && Math.hypot(last.x - from.x, last.z - from.z) > 3) { this.trail.length = 0; last = undefined; }
+    if (step >= 0) { if (!last || Math.hypot(last.x - this.x, last.z - this.z) > 0.4) { this.trail.push({ x: this.x, z: this.z, heading: this.heading }); if (this.trail.length > 12) this.trail.shift(); } }
+    else if (last && Math.hypot(this.x - from.x, this.z - from.z) < -step * 0.3) {
+      const dx = last.x - this.x, dz = last.z - this.z, d = Math.hypot(dx, dz), by = Math.min(1, -step / (d || 1)), a = last.heading - this.heading;
+      this.x += dx * by; this.z += dz * by; this.heading += Math.atan2(Math.sin(a), Math.cos(a)) * Math.min(1, dt * 3); if (d < 0.1) this.trail.pop();
     }
     const moved = Math.hypot(this.x - from.x, this.z - from.z);
     if (step >= 0 && moved < step * 0.95) this.speed = Math.max(moved / dt, this.speed * Math.exp(-dt * 8));

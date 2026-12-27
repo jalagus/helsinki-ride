@@ -28,7 +28,7 @@ export function pitches(world: World, t: Terrain): Scene | null {
     const rim = o.flatMap((a, i) => { const b = o[(i + 1) % o.length]; return [0, 0.25, 0.5, 0.75].map((f): P2 => [a[0] + (b[0] - a[0]) * f - mx, a[1] + (b[1] - a[1]) * f - mz]); }), sum = (f: (u: number, v: number, h: number) => number) => rim.reduce((q, [u, v]) => q + f(u, v, y(mx + u, mz + v)), 0) / rim.length;
     const mu = sum((u) => u), mv = sum((_, v) => v), mh = sum((_, __, h) => h), uu = sum((u) => (u - mu) ** 2), vv = sum((_, v) => (v - mv) ** 2), uv = sum((u, v) => (u - mu) * (v - mv)), uh = sum((u, _, h) => (u - mu) * (h - mh)), vh = sum((_, v, h) => (v - mv) * (h - mh)), det = uu * vv - uv * uv;
     const sx = det > 0.01 ? (uh * vv - vh * uv) / det : 0, sz = det > 0.01 ? (vh * uu - uh * uv) / det : 0, tilt = (x: number, z: number) => sx * (x - mx) + sz * (z - mz), up = Math.max(...rim.map(([u, v]) => y(mx + u, mz + v) - sx * u - sz * v));
-    const top = (x: number, z: number) => up + 0.05 + tilt(x, z), pos: number[] = [], side: number[] = [];
+    const top = (x: number, z: number) => up + 0.02 + tilt(x, z), pos: number[] = [], side: number[] = [];
     for (const tri of triangles(o)) { const [a, b, c] = tri, turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); for (const [x, z] of turn > 0 ? [a, c, b] : tri) pos.push(x, top(x, z), z); }
     o.forEach((a, i) => {
       const b = o[(i + 1) % o.length], p = [a[0], top(...a) - 0.004, a[1]], q = [b[0], top(...b) - 0.004, b[1]], u = [b[0], q[1] - 0.5, b[1]], v = [a[0], p[1] - 0.5, a[1]]; side.push(...p, ...q, ...u, ...p, ...u, ...v);

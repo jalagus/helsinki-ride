@@ -8,6 +8,7 @@ import { Pedestrian } from './pedestrian';
 import { Body, face, leg, OVER, posture, CRANK, CRANK_LEN, type Part } from './body';
 import { CREASE_GLSL, FACE_GLSL, hairField, hairMaterial, locks, NOISE_GLSL, SOFT_SKIN } from './head';
 import { laid } from './person';
+import { underTyres } from '../world/contact';
 import { ball, carve, melt, rod, sculpt, type Field, type Vec } from './sculpt';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -51,9 +52,11 @@ function loft(rings: [THREE.Vector3, number, number][], sides = 28, steps = 5): 
   return g;
 }
 
+/** How much the nap of a cloth shines. Little on the black shorts: they would take the blue of the sky on the seat and the green of the grass on the thighs. */
+export const SHEEN = { jersey: 0.5, bib: 0.08, tape: 0 };
 /** Knitted cloth: a fine weave, folds, and printed panels in the garment's own colours. */
 export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
-  const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.78, sheen: part === 'tape' ? 0 : 0.5, sheenRoughness: 0.45, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.5) });
+  const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.78, sheen: SHEEN[part], sheenRoughness: 0.45, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.5) });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -73,9 +76,9 @@ export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
           float sides = smoothstep(0.128, 0.131, abs(q.x) + 0.04 * sin(along * 9.0)) * step(abs(q.x), 0.24);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, sides * torso * smoothstep(0.281 + e, 0.281 - e, along));
           float band = smoothstep(0.280 - e, 0.280 + e, along) * smoothstep(0.337 + e, 0.337 - e, along) * torso, line = smoothstep(0.347 - e, 0.347 + e, along) * smoothstep(0.354 + e, 0.354 - e, along) * torso;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82), max(band, line) * step(abs(q.x), 0.24));
-          float hem = step(along, 0.004 + 0.064 * smoothstep(-0.24, 0.12, q.z)) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);
-          float up = (q.y - 1.448) * 0.892 + (q.z - 0.180) * 0.452, ahead = (q.z + 0.195) * 0.73 - (q.y - 1.085) * 0.68, neck = step(0.0, up) * step(abs(q.x), 0.085);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82), max(band, line) * smoothstep(0.180 + e, 0.180 - e, abs(q.x)));
+          float hem = step(along, -0.014 + 0.064 * smoothstep(-0.24, 0.12, q.z)) * torso; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), hem);
+          float up = (q.y - 1.448) * 0.892 + (q.z - 0.180) * 0.452, ahead = (q.z + 0.195) * 0.73 - (q.y - 1.085) * 0.68, neck = step(-0.007, up) * step(abs(q.x), 0.085);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.16, neck);
           float open_ = step(0.05, ahead) * torso * near; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), 0.85 * step(0.05, ahead) * torso * smoothstep(0.0032, 0.0022, abs(q.x))); diffuseColor.rgb *= 1.0 - open_ * (0.10 * smoothstep(0.0095, 0.0080, abs(q.x)) + 0.35 * smoothstep(0.0016, 0.0, abs(abs(q.x) - 0.0085)));
           gH += open_ * 0.0010 * smoothstep(0.0045, 0.0025, abs(q.x)) * (0.6 + 0.4 * sin(up * 2600.0));` : ''}
@@ -193,7 +196,7 @@ export class BikeModel {
       to.add(mesh);
       return mesh;
     };
-    this.group.add(this.tilt);
+    this.group.add(this.tilt, underTyres(0.5, -0.5));
 
     // Frame.
     const seatTop = V(0, 0.79, -0.24), head = V(0, 0.83, 0.34), headLow = V(0, 0.69, 0.39);

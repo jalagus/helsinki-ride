@@ -20,14 +20,17 @@ const REACH = 28, LEAD = 26; // metres past a junction by which a turn is judged
 const SWAY = 50, ROUND_ABOUT = 175; // degrees one way and then back, or in all, that no way through a junction may turn within a few metres (see `swing.ts`)
 const BACK = 150, WRONG = 35; // degrees from which a turn leads back, and that it may swing the wrong way first
 const SNAG = 2000; // metres of detour worth making to avoid a way at whose end there is no other
+const SMALL = 160, CLOSE = 30; // metres of a way that only leads back to where it began, and from there to where it comes out
+const LEFT = 500; // metres of detour that going round a turning circle clockwise counts for
+const POCKET = 250; // metres of ways at the end of a single way in, below which it is a dead end although one can go round there and come back: a fork with a small triangle
 const STUB = 12; // metres of a dead end too short to be offered as a turn
 const FOLLY = 5000, DEAD = 10000; // metres of detour that such a way counts for, and more by its degrees; and a way at whose end one has to turn round: a small hook is better than that, a large one is not
 /** A way through a junction, which may be drawn as several nodes and short links: every leg of it, to REACH metres on. */
-interface Through { legs: Leg[]; /** Degrees to the right from the heading before the junction to the one at the end. */ net: number; /** The furthest it swings to the left and to the right on the way. */ low: number; high: number; /** All turning, both ways. */ bends: number; /** How much worse than sane its line is; 0 for a good one. */ folly: number; /** It goes round and back to where one was: never offered as a turn. */ round: boolean }
+interface Through { legs: Leg[]; /** Degrees to the right from the heading before the junction to the one at the end. */ net: number; /** The furthest it swings to the left and to the right on the way. */ low: number; high: number; /** All turning, both ways. */ bends: number; /** How much worse than sane its line is; 0 for a good one. */ folly: number; /** It goes round and back to where one was: never offered as a turn. */ round: boolean; /** All that goes on from it soon comes back to the junction. */ idle?: boolean }
 const deg = (a: number) => (a * 180) / Math.PI;
-const FULL = 180, ALREADY = 40, WITHIN = 32; // degrees from which a way goes round and back rather than on, those of them at least that must come after the junction, and the metres they are turned in
+const FULL = 180, ALREADY = 40, WITHIN = 32, WIDELY = 40, BENT = 88, LOOP = 12000, SHORT = 40; // degrees from which a way goes round and back rather than on, those of them at least that must come after the junction, and the metres they are turned in, more of them where the way there was not BENT itself; its metres of detour, more than a dead end, wherever another way can be ridden for SHORT metres
 const ACROSS = 15; // metres of a link that would have saved the way round over two sides of a triangle
-const AGAINST = 20000; // metres of detour that a one-way street the wrong way counts for: nobody takes it who has another way
+const AGAINST = 100000; // metres of detour that a one-way street the wrong way counts for: nobody takes it who has another way, whatever else speaks against that one
 const SIGNED = 1500, POINTS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']; // metres within which a sign names the next street, and what it says otherwise
 const ABROAD = 1e5; // metres of detour that the way into another area counts for with someone who has not asked for it: they turn round first
 const WORLD = 800; // metres of ways that must lead on from a turn, round and round without turning back, for it to be more than a dead end
@@ -80,8 +83,10 @@ export class RoadGraph {
       degree[n]--; degree[other]--;
       if (degree[other] === 1) queue.push(other);
     }
+    this.pockets();
     this.onward = this.circuits(outward.length > 0 || !!world.half ? WORLD : 0);
     for (const { c, legs } of outward) this.lead(c.name, legs);
+    for (const i of this.ring) this.loops[i] = false; // no place to look for new ways
     const cell = (x: number, z: number) => Math.round(x / SHORE) * 4096 + Math.round(z / SHORE), wet = new Set<number>();
     for (const line of world.shore ?? []) line.forEach(([x, z], i) => {
       const [u, w] = line[Math.max(0, i - 1)], n = Math.ceil(Math.hypot(x - u, z - w) / 20) || 1;
@@ -94,9 +99,30 @@ export class RoadGraph {
   against(l: Leg) { const e = this.edges[l.edge]; return !!e.o && !e.c && l.dir === -1; }
   /** The ways that go on from the end of a leg, other than back. */
   after(l: Leg): Leg[] { return this.near[this.end(l)].filter((n) => n.edge !== l.edge); }
+  private into = new Set<string>();
+  private ring = new Set<number>();
+  /** Finds the pockets: small rings with one way in, where the only way on is round and back out. `into` are the legs that lead in, `ring` all that lies there. */
+  private pockets() {
+    const N = this.near.length, seen = new Int32Array(N).fill(-1), low = new Int32Array(N), below = new Float64Array(N), up: (Leg | null)[] = new Array<Leg | null>(N).fill(null); let count = 0;
+    const fill = (entry: Leg) => { this.into.add(`${entry.edge},${entry.dir}`); this.ring.add(entry.edge); const todo = [this.end(entry)]; for (let n = todo.pop(); n !== undefined; n = todo.pop()) for (const l of this.near[n]) if (this.loops[l.edge] && !this.ring.has(l.edge)) { this.ring.add(l.edge); todo.push(this.end(l)); } };
+    for (let s = 0; s < N; s++) {
+      if (seen[s] >= 0) continue; const order: number[] = [], work: [number, number][] = [[s, 0]]; seen[s] = low[s] = count++;
+      while (work.length) {
+        const top = work[work.length - 1], [n] = top;
+        if (top[1] < this.near[n].length) {
+          const l = this.near[n][top[1]++], m = this.end(l); if (!this.loops[l.edge] || l.edge === up[n]?.edge) continue;
+          if (seen[m] >= 0) { low[n] = Math.min(low[n], seen[m]); if (seen[m] < seen[n]) below[n] += this.length[l.edge]; } else { seen[m] = low[m] = count++; up[m] = l; work.push([m, 0]); }
+          continue;
+        }
+        work.pop(); order.push(n); const l = up[n]; if (l) { const p = this.start(l); low[p] = Math.min(low[p], low[n]); below[p] += below[n] + this.length[l.edge]; }
+      }
+      // A way that nothing goes round is the only one between its two sides.
+      for (const n of order) { const l = up[n]; if (!l || low[n] <= seen[this.start(l)]) continue; if (below[n] < POCKET) fill(l); else if (below[s] - below[n] - this.length[l.edge] < POCKET) fill({ edge: l.edge, dir: l.dir === 1 ? -1 : 1 }); }
+    }
+  }
   /** Finds the parts of the network that one can ride round in without turning back and never against the traffic, and which ways lead there. */
   private circuits(least: number): boolean[] {
-    const n = this.edges.length * 2, leg = (k: number): Leg => ({ edge: k >> 1, dir: k & 1 ? -1 : 1 }), key = (l: Leg) => 2 * l.edge + (l.dir === 1 ? 0 : 1), ok = (l: Leg) => this.loops[l.edge] && !this.against(l);
+    const n = this.edges.length * 2, leg = (k: number): Leg => ({ edge: k >> 1, dir: k & 1 ? -1 : 1 }), key = (l: Leg) => 2 * l.edge + (l.dir === 1 ? 0 : 1), ok = (l: Leg) => this.loops[l.edge] && !this.ring.has(l.edge) && !this.against(l);
     const next = Array.from({ length: n }, (_, k) => (ok(leg(k)) ? this.after(leg(k)).filter(ok).map(key) : [])), at = new Int32Array(n).fill(-1), low = new Int32Array(n), on = new Uint8Array(n), good = new Array<boolean>(n).fill(false), stack: number[] = []; let count = 0;
     // Tarjan's way of finding them, without recursion. Each group is finished after all that it leads to.
     for (let s = 0; s < n; s++) {
@@ -112,7 +138,7 @@ export class RoadGraph {
     }
     // Out of a dead end, too, one gets back to where it goes on.
     const back: number[] = []; for (let k = 0; k < n; k++) if (good[k]) back.push(k);
-    for (let k = back.pop(); k !== undefined; k = back.pop()) { const l = leg(k), node = l.dir === 1 ? this.edges[l.edge].a : this.edges[l.edge].b; for (const f of this.near[node]) { const to: Leg = { edge: f.edge, dir: f.dir === 1 ? -1 : 1 }; if (f.edge !== l.edge && !good[key(to)] && !this.against(to)) { good[key(to)] = true; back.push(key(to)); } } }
+    for (let k = back.pop(); k !== undefined; k = back.pop()) { const l = leg(k), node = l.dir === 1 ? this.edges[l.edge].a : this.edges[l.edge].b; for (const f of this.near[node]) { const to: Leg = { edge: f.edge, dir: f.dir === 1 ? -1 : 1 }; if (f.edge !== l.edge && !good[key(to)] && !this.into.has(`${to.edge},${to.dir}`) && !this.against(to)) { good[key(to)] = true; back.push(key(to)); } } }
     return good;
   }
   /** Does this way lead on, or only to a place where one has to turn round? */
@@ -175,10 +201,25 @@ export class RoadGraph {
     };
     on([], REACH, true); if (!found.length) on([], REACH, false);
     const start = -Math.min(LEAD + 6, Math.floor(lead)), behind: [number, number][] = []; { let i = past.length - 1, s = this.length[from.edge]; for (let d = 0; d >= start; d--) { while (s < 0 && i > 0) s += this.length[past[--i].edge]; behind.unshift(this.beside(past[i], s)); s--; } }
-    const out = found.map((legs) => { const t = this.judged(legs, behind); return this.closes(from, legs[0]) ? { ...t, round: true } : t; }); if (this.junctions.size > 6000) this.junctions.clear(); this.junctions.set(key, out); return out;
+    const out = found.map((legs) => { const t = this.judged(legs, behind); return { ...t, round: t.round || this.closes(from, legs[0]), idle: this.returns(from, legs) }; }); if (this.junctions.size > 6000) this.junctions.clear(); this.junctions.set(key, out); return out;
   }
   /** Two sides of a triangle of short links, whose third side leads straight to the same place. */
   private closes(from: Leg, to: Leg) { const a = this.start(from), b = this.end(to); return this.length[from.edge] < REACH && this.length[to.edge] < REACH && (a === b || this.near[a].some((l) => l.edge !== from.edge && l.edge !== to.edge && this.end(l) === b && this.length[l.edge] < ACROSS && !this.against(l))); }
+  /** Does everything that goes on from here come back to the junction, or to where one was just before or could have gone at once, within SMALL metres? */
+  private returns(from: Leg, legs: Leg[]): boolean {
+    const node = this.end(from), first = legs[0], direct = new Map<number, number>([[node, 0]]), near = [node];
+    for (let n = near.shift(); n !== undefined; n = near.shift()) for (const l of this.near[n]) { const m = this.end(l), d = direct.get(n)! + this.length[l.edge]; if (l.edge === first.edge || (l.edge !== from.edge && this.against(l)) || d > CLOSE || d >= (direct.get(m) ?? Infinity)) continue; direct.set(m, d); near.push(m); }
+    const seen = new Set<string>(), todo: { l: Leg; d: number }[] = [{ l: first, d: this.length[first.edge] }]; let back = false;
+    while (todo.length) {
+      const { l, d } = todo.pop()!, k = `${l.edge},${l.dir}`, m = this.end(l), short = direct.get(m); if (seen.has(k)) continue; seen.add(k);
+      if (this.out(l) || d > SMALL) return false; if (short !== undefined && short * 2 < d) { back = true; continue; }
+      for (const n of this.after(l)) if (!this.against(n) && this.goes(n) && !this.into.has(`${n.edge},${n.dir}`)) todo.push({ l: n, d: d + this.length[n.edge] });
+    }
+    return back;
+  }
+  /** Can one ride on for SHORT metres from the start of a leg before one has to turn round? */
+  private lasts(l: Leg, left = SHORT, deep = 0): boolean { const rest = left - this.length[l.edge]; return rest <= 0 || (deep < 8 && this.after(l).some((n) => !this.against(n) && this.lasts(n, rest, deep + 1))); }
+  private ends(legs: Leg[]) { const last = legs[legs.length - 1]; return !this.goes(last) && !this.outOf(legs) && !this.lasts(last); }
   private junctions = new Map<string, Through[]>();
   /** About where someone rides on a leg: a little right of its middle. */
   private beside(l: Leg, s: number): [number, number] { const p = this.pose(l, s), o = ROADS.has(this.edges[l.edge].k) ? 1.4 : 0.6; return [p.x - p.dz * o, p.z + p.dx * o]; }
@@ -190,8 +231,9 @@ export class RoadGraph {
     const from = Math.max(0, node - 10), base = h[from] ?? 0, end = Math.min(h.length - 1, node + REACH); let low = 0, high = 0, bends = 0; for (let k = from; k <= end; k++) { low = Math.min(low, h[k] - base); high = Math.max(high, h[k] - base); if (k > from) bends += Math.abs(h[k] - h[k - 1]); }
     const sway = swing(h, at, undefined, node + 1).least, turn = about(h, at, undefined, node + 1).most;
     // What was turned before the junction is no fault of the ways that go on from it. (Smoothing begins six points ahead of a corner.)
-    const all = Math.max(Math.abs((h[end] ?? 0) - base), about(h, at, WITHIN, node + 1).most), had = about(h.slice(0, node - 6), at.slice(0, node - 6), WITHIN).most;
-    return { legs: legs.slice(), net: (h[end] ?? 0) - base, low, high, bends, folly: Math.max(0, sway - SWAY) + Math.max(0, turn - ROUND_ABOUT), round: all > FULL && all > had + ALREADY };
+    const whole = Math.abs((h[end] ?? 0) - base), most = (span: number) => Math.max(whole, about(h, at, span, node + 1).most), had = (span: number) => about(h.slice(0, node - 6), at.slice(0, node - 6), span).most;
+    const all = most(WITHIN), round = (all > FULL && all > had(WITHIN) + ALREADY) || (most(WIDELY) > FULL && had(WIDELY) < BENT && most(WIDELY) > had(WIDELY) + ALREADY);
+    return { legs: legs.slice(), net: (h[end] ?? 0) - base, low, high, bends, folly: Math.max(0, sway - SWAY) + Math.max(0, turn - ROUND_ABOUT), round };
   }
 
   /** How worn a way is, in metres of detour: 0 for a new one, less than infinite for one ridden long ago. */
@@ -227,22 +269,29 @@ export class RoadGraph {
     const all = this.after(from), one = (leg: Leg) => ({ leg, turned: false, way: [leg] });
     if (!all.length || !(this.against(from) || all.some((l) => !this.against(l)))) return one({ edge: from.edge, dir: from.dir === 1 ? -1 : 1 });
     const ways = this.through(from, before), here = this.edges[from.edge], leaving = this.out(from);
+    // Is there a way on, if only into a dead end that is not over at once? Then nobody goes round and back by themselves.
+    const open = ways.some((t) => !t.round && !this.ends(t.legs)), better = ways.some((t) => !t.round && !t.idle && (this.goes(t.legs[t.legs.length - 1]) || !!this.outOf(t.legs)));
+    // Round a turning circle with its middle on the left, as traffic goes.
+    const wrongSide = this.into.has(`${from.edge},${from.dir}`) && all.length === 2 && all.every((l) => this.ring.has(l.edge)) ? all.reduce((a, b) => (this.angle(from, b) < this.angle(from, a) ? b : a)).edge : -1;
     const cost = (t: Through, asked = turn) => {
       // Once on the way to another area, on to it.
       const out = this.outOf(t.legs), last = t.legs[t.legs.length - 1]; if (leaving && this.out(t.legs[0]) === leaving) return Math.abs(t.net) - 1e6;
-      let c = Math.abs(t.net) + (t.bends - Math.abs(t.net)) * 0.5 + (t.folly ? FOLLY + t.folly * 100 + t.bends * 6 : 0), left = REACH, main = last;
+      let c = Math.abs(t.net) + (t.bends - Math.abs(t.net)) * 0.5 + (t.round && open ? LOOP + t.folly * 35 : t.folly || t.round ? FOLLY + t.folly * 100 + t.bends * 6 : 0), left = REACH, main = last; if (!asked && t.legs[0].edge === wrongSide) c += LEFT; if (!asked && t.idle && better) c += FOLLY;
       for (const l of t.legs) {
         const e = this.edges[l.edge], share = Math.min(left, this.length[l.edge]) / REACH; left -= share * REACH; if (this.length[l.edge] > this.length[main.edge]) main = l; if (this.against(l)) c += AGAINST;
         c += share * ((e.k === 'service' && here.k !== 'service' ? 45 : 0) + (ROADS.has(here.k) !== ROADS.has(e.k) ? 25 : 0) + (e.n && e.n === here.n ? -25 : 0) - (this.shore[l.edge] ? 30 : 0));
       }
-      if (out && !asked) c += ABROAD; else if (!out && !this.goes(last)) c += asked ? 80 : DEAD;
+      if (out && !asked) c += ABROAD; else if (!out && (!this.goes(last) || t.legs.some((l) => this.into.has(`${l.edge},${l.dir}`)))) c += asked ? 80 : t.round && this.lasts(last) ? 0 : DEAD;
       // Where one has been, on towards the nearest place that is new.
       if (past && this.worn(main.edge, past)) c += 60 + Math.min(6000, this.length[main.edge] + (past.far ??= this.frontier(past))[this.end(last)]) * 0.5 + (past.ridden.get(main.edge)?.often ?? 0) * 70;
       return c;
     };
     // Whatever looks good from here must not end where nothing but folly is left.
-    const snag = (t: Through) => { const last = t.legs[t.legs.length - 1]; return this.after(last).length > 0 && !this.out(last) && this.through(last, [...before, from, ...t.legs.slice(0, -1)]).every((q) => q.folly); };
-    const cheapest = (l: Through[], asked = turn): Through | null => { const by = l.map((t) => ({ t, c: cost(t, asked) })).sort((a, b) => a.c - b.c); for (const [i, { t, c }] of by.entries()) if (!snag(t) || (!asked && (i === by.length - 1 || by[i + 1].c > c + SNAG))) return t; return asked ? null : by[0].t; };
+    const snag = (t: Through) => { const last = t.legs[t.legs.length - 1]; if (!this.after(last).length || this.out(last)) return 0; const on = this.through(last, [...before, from, ...t.legs.slice(0, -1)]); return on.every((q) => q.round) || (!turn && on.some((q) => q.round) && on.every((q) => q.round || this.ends(q.legs))) ? (open ? LOOP : SNAG) : on.every((q) => q.folly || q.round) ? SNAG : 0; };
+    const cheapest = (l: Through[], asked = turn): Through | null => {
+      const by = l.map((t) => ({ t, c: cost(t, asked) })).sort((a, b) => a.c - b.c); if (asked) return by.find(({ t }) => !snag(t))?.t ?? null;
+      let best = by[0], least = Infinity; for (const q of by) { if (q.c >= least) break; const c = q.c + snag(q.t); if (c < least) { least = c; best = q; } } return best.t;
+    };
     const usual = cheapest(ways, null)!; const home = !leaving && this.out(usual.legs[0]) ? { edge: from.edge, dir: from.dir === 1 ? -1 : 1 } as Leg : usual.legs[0]; if (!turn) return one(home);
     // Where the way to another area goes straight on and who only pedals turns off or back, going on is what is asked for.
     const ahead = leaving ? usual : ways.reduce((a, b) => (cost(b) < cost(a) ? b : a)), best = this.outOf(ahead.legs) ? ahead : usual;

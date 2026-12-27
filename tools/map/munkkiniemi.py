@@ -76,7 +76,7 @@ BORES = [         # ways through banks: (their numbers in OpenStreetMap, clear w
 TOWER, TOWER_NAME, FEET = Polygon(), None, Polygon()
 # The footbridge over Huopalahdentie and its stairs: about to be pulled down, says a note in the map; people cross at a crossing 50 m further north.
 GONE = [(-1008, -336), (321, 661), (742, 992), (453, 863), (1179, -476)]  # houses still on the map where the city's photo shows none: a point in each
-SHUT = {25779205, 28717613, 28717615, 28717550, 28717617, 622564943, 1299695120}  # the last two: a corridor below ground between two houses, with no bank over it, and a trodden line on the grass between two carriageways
+SHUT = {25779205, 28717613, 28717615, 28717550, 28717617, 622564943, 1299695120, 903429467}  # the last three: a corridor below ground between two houses, with no bank over it, a trodden line on the grass between two carriageways, and stepping stones across the garden of a block of flats
 # Roofs as the city's aerial photo shows them; the map has neither shape nor cover.
 _plank, _log = {"k": ["felt", "#8f8779"], "m": "wood", "c": "#75624c"}, {"k": ["felt", "#6d675c"], "m": "wood", "c": "#6b5844"}
 FACTS = [

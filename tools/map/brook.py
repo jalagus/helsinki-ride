@@ -23,27 +23,33 @@ ENDS = [(MIDDLE[0] + s * HALF_LONG * ALONG[0], MIDDLE[1] + s * HALF_LONG * ALONG
 DECK = LineString(ENDS).buffer(HALF_WIDE, cap_style="flat")
 BRIDGE_WAY, FENCES = 404008765, {1127876171, 1127876172}  # in OpenStreetMap
 GRAVEL, SAND = 5, 10
+# Before it reaches the sea the stream runs over open sand in a bed hardly deeper than a hand, and the path along the beach goes through it without a plank: a ford. Both from the city's photo.
+OPEN = LINE.project(Point(-372.2, 268.6)), LINE.project(Point(-376.5, 273.6))  # metres along it from where the banks begin to flatten to where they are as flat as the beach
+SHORE_PATH = LineString([(-370.5, 261.4), (-376.1, 269.8), (-376.1, 274.8), (-370.7, 285.7), (-368, 291)])
 # On the beach the path stops at both ends of the deck, and sand and stones take over between them.
-GROUND = [(SAND, DECK.buffer(0.5).intersection(LINE.buffer(2.0))), (GRAVEL, LINE.buffer(WIDE + 0.12))]
+GROUND = [(SAND, SHORE_PATH.buffer(1.6)), (SAND, DECK.buffer(0.5).intersection(LINE.buffer(2.0))), (GRAVEL, LINE.buffer(WIDE + 0.12))]
 TREES = [(-359.6, 260.4, "leaf", 10.5), (-357.8, 263.6, "leaf", 9),
          (-365.4, 258.9, "bush", 1.1, 0.9), (-364.2, 257.6, "bush", 0.8, 0.8)]
 
 
 def shape(H, half):
     """Cut the bed and its banks into the ground."""
-    x0, z0, x1, z1 = (int(math.floor(v)) + half for v in LINE.buffer(5).bounds)
+    x0, z0, x1, z1 = (int(math.floor(v)) + half for v in LINE.buffer(8).bounds)
     cut = np.s_[z0:z1 + 1, x0:x1 + 1]
     x, z = np.meshgrid(np.arange(x0, x1 + 1) - half, np.arange(z0, z1 + 1) - half)
     at = shapely.points(x, z)
     s, far = shapely.line_locate_point(LINE, at), shapely.distance(LINE, at)
     level = np.interp(s, [LINE.project(Point(p[:2])) for p in COURSE], [p[2] for p in COURSE])
+    flat = np.clip((s - OPEN[0]) / (OPEN[1] - OPEN[0]), 0, 1)
+    flat = flat * flat * (3 - 2 * flat)
     # Level in the middle, then a bank, steepest where the ground is high.
-    bank = level - DEEP + np.clip(far - WIDE, 0, None) * 0.62
-    share = np.clip((3.4 - far) / 1.6, 0, 1)
+    deep, steep = DEEP - 0.10 * flat, 0.62 - 0.52 * flat
+    bank = level - deep + np.clip(far - WIDE, 0, None) * steep
+    share = np.clip((3.4 + 3.6 * flat - far) / (1.6 + 2.4 * flat), 0, 1)
     H[cut] = np.where(share > 0, H[cut] + (np.minimum(H[cut], bank) - H[cut]) * share, H[cut])
     # Right beside the bed the ground is never lower than the water.
     rim = (far > WIDE + 0.5) & (far < 2.4)
-    H[cut] = np.where(rim, np.maximum(H[cut], np.minimum(level + 0.06, level - DEEP + (far - WIDE) * 0.62)), H[cut])
+    H[cut] = np.where(rim, np.maximum(H[cut], np.minimum(level + 0.06 - 0.03 * flat, level - deep + (far - WIDE) * steep)), H[cut])
 
 
 def bridge(H, half):

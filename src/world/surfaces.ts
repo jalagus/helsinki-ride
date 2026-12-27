@@ -123,6 +123,21 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           float e = max(a.x, a.y) + 0.05 * (texture2D(uNoise, p * 0.9).g - 0.5), lip = smoothstep(0.05, 0.0, abs(e)); vec2 out_ = a.x > a.y ? vec2(sign(d.x), 0.0) : vec2(0.0, sign(d.y));
           return vec4((out_ * mat2(0.94, 0.34, -0.34, 0.94)) * lip * -0.22, smoothstep(0.02, -0.02, e), lip);
         }
+        vec3 lots(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+        /** Rock breaks along three sets of joints into blocks. For a place in the world: where the block's face leans, how far off its nearest neighbour is (0 in the crack), and in side which way that one lies and how much further out it stands. */
+        const mat3 JOINTS = mat3(0.804, 0.139, -0.578, -0.215, 0.974, -0.064, 0.554, 0.176, 0.814);
+        vec4 blocks(vec3 p, vec3 n, vec3 size, out vec4 side, out float open_) {
+          vec3 q = (p * JOINTS) / size, base = floor(q - 0.5), o0 = vec3(0.0), o1 = vec3(0.0), c0 = vec3(0.0), c1 = vec3(0.0); float d0 = 9.0, d1 = 9.0;
+          for (int k = 0; k < 8; k++) {
+            vec3 c = base + vec3(k & 1, (k >> 1) & 1, k >> 2), o = c + 0.5 + 0.62 * (lots(c + 41.0) - 0.5), a = abs(q - o); float d = 0.78 * max(a.x, max(a.y, a.z)) + 0.22 * length(a);
+            if (d < d0) { d1 = d0; o1 = o0; c1 = c0; d0 = d; o0 = o; c0 = c; } else if (d < d1) { d1 = d; o1 = o; c1 = c; }
+          }
+          open_ = lots(c0 + c1).y; // the same from both sides
+          side = vec4(normalize(JOINTS * ((o1 - o0) * size)), lots(c1 + 7.0).x - lots(c0 + 7.0).x);
+          // Measured along the face, not into it: a joint that runs nearly level with the face would open into a black smear.
+          float across = length(cross(side.xyz, n)); open_ *= smoothstep(0.35, 0.60, across);
+          return vec4(JOINTS * (lots(c0 + 19.0) - 0.5), (d1 - d0) * min(size.x, min(size.y, size.z)) / max(across, 0.3));
+        }
         float gRough, gLit = 1.0, gOpen = 1.0; vec3 gNormal;
         struct Skin { vec3 colour, normal; float rough, height, open, lit; };
         /** Everything about surface 'k' at 'p' metres across it. */
@@ -168,19 +183,24 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           } else if (k == 9) {
             // Brown-pink granite where it is steep and rain keeps it clean; grey with lichen on top.
             float up = N.y + 0.22 * (mid.b - 0.5) + 0.16 * (fine.g - 0.5), flat_ = smoothstep(0.50, 0.94, up), lum = dot(c, vec3(0.3, 0.6, 0.1));
-            c = mix(lum * vec3(1.02, 0.80, 0.62), lum * vec3(0.74, 0.73, 0.70), clamp(flat_ * 0.8 + 0.5 * (mid.b - 0.5), 0.0, 1.0)) * (0.34 + 0.72 * mid.r);
+            c = mix(lum * vec3(1.02, 0.84, 0.71), lum * vec3(0.74, 0.73, 0.70), clamp(flat_ * 0.8 + 0.5 * (mid.b - 0.5), 0.0, 1.0)) * (0.34 + 0.72 * mid.r);
             // Crystals, down to a millimetre or two.
             { float n_ = 1.0 - smoothstep(4.0, 14.0, away); vec4 g1 = texture2D(uNoise, p * 2.9), g2 = texture2D(uNoise, p * 7.7); c *= 1.0 + n_ * ((g1.b - 0.5) * 0.7 + (g2.g - 0.5) * 0.5); s.normal.xy += n_ * (vec2(g1.b, g2.b) - 0.5) * 0.5;
               // The grain of the granite itself, from the same texture as cut stone.
               float n2 = 1.0 - smoothstep(3.0, 11.0, away); if (n2 > 0.0) { vec3 at = vec3(p / 1.1, ${LAYER.granite}.0), g = textureGrad(uColour, at, px / 1.1, py / 1.1).rgb; g *= g; c *= mix(vec3(1.0), clamp(g / 0.36, 0.25, 1.7), 0.75 * n2); s.normal.xy += n2 * (textureGrad(uRelief, at, px / 1.1, py / 1.1).xy * 2.0 - 1.0) * 1.2; } }
             // Black streaks where water runs down.
-            vec4 run = texture2D(uNoise, vec2(p.x * 0.10 + 0.05 * mid.r, p.y * 0.030) + 0.2); c *= 1.0 - (1.0 - flat_) * 0.50 * smoothstep(0.50, 0.74, run.g * 0.75 + fine.g * 0.25);
+            vec4 run = texture2D(uNoise, vec2(p.x * 0.10 + 0.05 * mid.r, p.y * 0.030) + 0.2); c *= 1.0 - (1.0 - flat_) * 0.38 * smoothstep(0.50, 0.74, run.g * 0.75 + fine.g * 0.25);
+            if (N.y < 0.72) {
+              // Algae follow the water: black curtains that hang from the upper edge, thin and ragged below.
+              vec4 thin_ = texture2D(uNoise, vec2(p.x * 0.42 + 0.10 * fine.r, p.y * 0.022 + 0.6)); float hang = smoothstep(0.49, 0.62, run.r * 0.55 + thin_.g * 0.36 + 0.10 * grain.g) * smoothstep(0.72, 0.52, N.y);
+              c = mix(c, vec3(0.034, 0.035, 0.031) * (0.6 + 0.9 * grain.b), 0.80 * hang);
+            }
             // Lichen: black crusts, and pale ones that spread in rings with a sharp edge.
             float crust = smoothstep(0.47, 0.60, fine.g * 0.55 + mid.b * 0.45), pale = smoothstep(0.55, 0.585, fine.r * 0.45 + grain.r * 0.25 + mid.g * 0.30);
             c *= mix(1.0, 0.46, crust * (0.35 + 0.65 * flat_)); c = mix(c, vec3(0.285, 0.280, 0.245) * (0.75 + 0.5 * grain.b), 0.62 * pale); rough = 0.92;
             // Moss in cushions: thick, bright where it is dry, and only where it can hold on.
             vec4 tuft = texture2D(uNoise, p * 5.3); float moss = smoothstep(0.50, 0.545, mid.g * 0.42 + big.r * 0.22 + fine.g * 0.24 + 0.16 * (1.0 - s.height) - 0.10 * (1.0 - flat_));
-            c = mix(c, mix(mix(vec3(0.026, 0.040, 0.010), vec3(0.108, 0.130, 0.026), clamp(0.55 * fine.b + 1.1 * (tuft.g - 0.25), 0.0, 1.0)), vec3(0.165, 0.150, 0.048), 0.55 * smoothstep(0.50, 0.72, big.g * 0.4 + fine.r * 0.6)) * (0.55 + 0.75 * tuft.b), moss * smoothstep(0.42, 0.66, up));
+            c = mix(c, mix(mix(vec3(0.024, 0.034, 0.010), vec3(0.086, 0.100, 0.026), clamp(0.55 * fine.b + 1.1 * (tuft.g - 0.25), 0.0, 1.0)), vec3(0.135, 0.120, 0.050), 0.55 * smoothstep(0.50, 0.72, big.g * 0.4 + fine.r * 0.6)) * (0.55 + 0.75 * tuft.b), moss * smoothstep(0.42, 0.66, up));
             s.normal.xy += moss * smoothstep(0.42, 0.66, up) * (vec2(tuft.g, tuft.b) - 0.5) * 0.9;
           } else if (k == 12) {
             c *= 0.75 + 0.4 * mid.r;
@@ -255,7 +275,7 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           if (laid) { if (abs(N.y) < 0.6) { T = normalize(vec3(N.z, 0.0, -N.x)); B = vec3(0.0, 1.0, 0.0); } }
           else {
             // Seen from above, from the east or from the south, whichever fits best, with the next best blended in where they meet.
-            vec3 w = pow(abs(look_), vec3(5.0)) * vec3(1.0, 1.5, 1.0); w = max(w - min(w.x, min(w.y, w.z)), 0.0); w /= w.x + w.y + w.z;
+            vec3 w = pow(abs(look_), vec3(5.0)) * vec3(1.0, vClass == 9 ? 0.85 : 1.5, 1.0); w = max(w - min(w.x, min(w.y, w.z)), 0.0); w /= w.x + w.y + w.z;
             int a = w.y >= w.x && w.y >= w.z ? 1 : w.x > w.z ? 0 : 2, b = a == 1 ? (w.x > w.z ? 0 : 2) : a == 0 ? (w.y > w.z ? 1 : 2) : (w.y > w.x ? 1 : 0);
             T = a == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B = a == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
             T2 = b == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); B2 = b == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0); second = w[b];
@@ -332,6 +352,23 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
             // The higher of the two shows, so that grains stay whole instead of turning into a blur of both.
             float f = smoothstep(0.32, 0.68, second + 0.55 * (o.height - s.height)) * smoothstep(0.12, 0.24, second);
             s.colour = mix(s.colour, o.colour, f); s.rough = mix(s.rough, o.rough, f); s.open = mix(s.open, o.open, f); s.lit = mix(s.lit, o.lit, f); gNormal = mix(gNormal, N * o.normal.z + T2 * o.normal.x + B2 * o.normal.y, f);
+          }
+          // Where the rock is steep it is broken, not worn round: faces that lean each their own way, cracks between them, and a shadow wherever the next block stands out towards the sun.
+          if (vClass == 9 && vLoose < 0.5 && vBed.z < 0.5 && uDeep > 0.0) {
+            vec4 q = texture2D(uNoise, p * 0.11 + 0.21), q2 = texture2D(uNoise, p * 0.83); float steep_ = smoothstep(0.86, 0.60, look_.y + 0.24 * (q.r - 0.5)) * smoothstep(70.0, 40.0, away);
+            if (steep_ > 0.01) {
+              vec3 at = vW + 0.22 * (texture2D(uNoise, vW.xz * 0.05 + vW.y * 0.04).gbr - 0.5) + 0.012 * (q2.gbr - 0.5); vec4 n1, n2; float o1, o2; vec4 b1 = blocks(at, look_, vec3(3.3, 1.25, 2.3), n1, o1), b2 = blocks(at + 3.7, look_, vec3(0.95, 0.40, 0.70), n2, o2);
+              // Smaller pieces only where the rock is shattered, and not from afar. Most joints are closed and show as a change of face alone.
+              float small_ = smoothstep(0.50, 0.62, q.g * 0.7 + q.b * 0.3) * smoothstep(34.0, 16.0, away), blur = 0.0010 * away, w1 = 0.003 + 0.024 * smoothstep(0.35, 0.70, q.b) * o1, split = max(smoothstep(0.50, 0.62, o1) * smoothstep(w1 + 0.003 + blur, w1 - 0.002, b1.w), small_ * 0.85 * smoothstep(0.52, 0.60, o2) * smoothstep(0.007 + blur, 0.001, b2.w));
+              vec3 lean = b1.xyz * 0.80 + b2.xyz * 0.62 * small_; gNormal = normalize(gNormal + steep_ * (lean - gNormal * dot(lean, gNormal)));
+              float thrown = smoothstep(0.02, 0.40, n1.w) * smoothstep(0.05, 0.45, dot(uSun, n1.xyz)) * smoothstep(0.09 * n1.w + 0.006 + blur, 0.09 * n1.w - 0.006 - blur, b1.w) * smoothstep(0.35, 0.60, o1), thrown2 = small_ * smoothstep(0.02, 0.40, n2.w) * smoothstep(0.05, 0.45, dot(uSun, n2.xyz)) * smoothstep(0.05 * n2.w + 0.004 + blur, 0.05 * n2.w - 0.004 - blur, b2.w);
+              s.lit *= 1.0 - steep_ * max(0.85 * split, 0.72 * max(thrown, thrown2)); s.open *= 1.0 - steep_ * max(0.45 * split, 0.30 * smoothstep(0.16, 0.0, b1.w) * smoothstep(0.0, 0.3, n1.w));
+              // Each face has weathered for its own time; edges that stand out are knocked pale.
+              s.colour *= 1.0 + steep_ * (0.30 * b1.x + 0.24 * small_ * b2.y + 0.14 * smoothstep(0.030, 0.010, abs(b1.w - 0.028)) * smoothstep(0.0, -0.3, n1.w)); s.colour = mix(s.colour, vec3(0.075, 0.062, 0.047) * (0.5 + q2.b), 0.80 * split * steep_); // earth and needles at the bottom
+              // Moss and soil hold on in the cracks and on what lies flat enough.
+              float moss = steep_ * smoothstep(0.50, 0.66, q.b * 0.6 + q2.g * 0.4) * max(smoothstep(0.12, 0.02, b1.w) * smoothstep(0.5, 0.7, o1) * 0.85, smoothstep(0.62, 0.80, gNormal.y));
+              s.colour = mix(s.colour, vec3(0.050, 0.068, 0.018) * (0.5 + 1.3 * q2.b), moss); s.rough = mix(s.rough, 1.0, moss);
+            }
           }
           // The waterline: black lichen and weed on stone and walls, damp ground above the reach of the waves.
           if (vW.y < 0.75 && vW.y > -0.7) {

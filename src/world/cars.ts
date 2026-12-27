@@ -1,6 +1,7 @@
 // Cars: how they are painted, and where they stand. Their shapes come from `carBody.ts`, ready made by a worker (`carStock.ts`). The gaps between
 // panels are drawn by the shader from maps of distances, so they stay sharp near by and fade evenly far away.
 import * as THREE from 'three';
+import { contactMaterial, sheet } from './contact';
 import { KINDS, LETTERS_ON_PLATES, LINES, MARKS, STYLES, type Bulk, type CarKind } from './carBody';
 import { carsAhead, carStock } from './carStock';
 import { Skin } from './carSurface';
@@ -102,13 +103,6 @@ function glassMaterial() {
   return m;
 }
 
-/** The dark under a car, where no part of the sky is seen. */
-function shadeMaterial() {
-  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    vertexShader: 'varying vec2 vP; void main() { vP = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'varying vec2 vP; void main() { vec2 q = max(abs(vP) - vec2(0.62, 0.84), 0.0) / vec2(0.38, 0.16); float d = 1.0 - smoothstep(0.0, 1.0, length(q)); gl_FragColor = vec4(0.0, 0.0, 0.0, 0.72 * d * d); }' });
-}
-
 const geometry = (b: Bulk) => { const g = new THREE.BufferGeometry(); for (const [k, v] of Object.entries(b)) if (!(v instanceof Uint32Array)) g.setAttribute(k, new THREE.BufferAttribute(v.of, v.n)); g.setIndex(new THREE.BufferAttribute(b.index, 1)); return g; };
 
 /** Attribute-driven roughness and metal for parts that share one material. */
@@ -139,11 +133,11 @@ export class CarSet {
   private rolls = new Map<number, { x: number; z: number; h: number; turn: number; steer: number }>();
 
   constructor(private t: Terrain, most = 1e9, far = ROOM[2]) {
-    const { models } = carStock(), solid = solidMaterial(), glass = glassMaterial(), shade = shadeMaterial();
+    const { models } = carStock(), solid = solidMaterial(), glass = glassMaterial(), shade = contactMaterial(0.80, 0.36, true);
     this.sets = KINDS.map((kind, i) => { const paint = paintMaterial(kind), f = STYLES[kind].form; return [0, 1, 2].map((level) => {
       const g = models[i * 3 + level], room = Math.min(level < 2 ? most : far, ROOM[level]), roll = new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4), rest = geometry(g.rest); rest.setAttribute('aRoll', roll);
       const meshes: THREE.InstancedMesh[] = [new THREE.InstancedMesh(geometry(g.paint), paint, room), new THREE.InstancedMesh(rest, solid, room)]; for (const o of meshes) o.castShadow = true;
-      if (level < 2) { const under = new THREE.PlaneGeometry(f.wide + 0.5, f.long + 0.5).rotateX(-Math.PI / 2).translate(0, 0.014, 0), uv = under.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 2 - 1, uv.getY(k) * 2 - 1); const dark = new THREE.InstancedMesh(under, shade, room); dark.renderOrder = -1; meshes.push(new THREE.InstancedMesh(geometry(g.glass), glass, room), dark); }
+      if (level < 2) { const under = sheet(f.wide / 2, f.long / 2, 0.62); const dark = new THREE.InstancedMesh(under, shade, room); dark.renderOrder = -1; meshes.push(new THREE.InstancedMesh(geometry(g.glass), glass, room), dark); }
       meshes.forEach((o, k) => { o.receiveShadow = k < 3; o.frustumCulled = false; o.count = 0; this.group.add(o); });
       meshes[0].setColorAt(0, this.tint);
       return { kind, meshes, roll, n: 0 };

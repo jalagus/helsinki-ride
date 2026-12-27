@@ -15,6 +15,7 @@ npm run build
 uv run tools/map/build.py   # rebuild public/map after changing tools/map; AREA=kuusisaari for the northern islands
 uv run tools/map/audit.py --all   # check finished maps; AREA=, MAP_OUT= as for the build
 node tools/ride.mjs             # rides every way of a map both ways and checks every turn
+node tools/turns.mjs            # slower: loops, swings, signs and metres against one-way traffic, independent of the rules in roads.ts
 ```
 
 Run lint, typecheck and tests before declaring any task done.
@@ -52,6 +53,8 @@ Run lint, typecheck and tests before declaring any task done.
 - `weatherAt()` in `daylight.ts` gives clouds, ice veils, morning mist and cloud drift by the clock. Judge changes to the sky at 6.3, 6.75, 9, 13.6, 20.35, 20.7, 21.6 and 0.6 h side by side.
 - The clouds in `sky.ts` are marched through a block of noise made at start: `heap()` shapes the cumulus, `cloud()` its density, `hg()` how light scatters forwards. Ice clouds are combed fibres, or rows of small puffs when `uIce` is high.
   A gap is kept in front of the sun and the moon, so whatever casts shadows can be seen.
+  The sky depends on the hour alone and is the same in every area. Threads of ice cloud may bend only gently (`side`), or a dense bank looks like marbled paper.
+  The offset 57 of its banks was looked for: after changing `WEATHER`, the drift or that noise, look at the sun at 9 and 13.6 h. Brightness of low sun is set by `exposure` and `power` in `KEYS`; `METER` takes back much of it, so judge pictures, not numbers.
 - `aurora.ts` draws the northern lights into a small picture of the northern sky; `skyAt()` in `sky.ts` lays it behind the clouds, so sea, haze and ambient light follow. `settings.aurora` is a plain switch, off by default.
   The owner wants them rare: later a chance per night should call `Sky.wantAurora()`. Do not add an achievement unless asked.
 - Night is dark on purpose: moonlight (`power` in `daylight.ts`) is weak so that its shadows stay faint, and `METER` lifts the picture less after dark. The bike has no light. The lamp is on the rider's helmet
@@ -65,6 +68,8 @@ Run lint, typecheck and tests before declaring any task done.
   the sky is repainted one strip per frame. Lamps light the ground through a map (`lamplight.ts`), not real lights:
   materials added later must go through `Lamplight.reach`.
 - Close trunks and branches wear the `bark*` layers of `textures.ts`, chosen by `aBark` in `treeModels.ts`; the bark in `foliage.ts` is only for pictures of far trees.
+- `blocks()` in `surfaces.ts` breaks steep rock along three leaning sets of joints (`JOINTS`), by place in the world; it is off on Low. Most joints must stay closed, or rock looks like a dry-stone wall. Joints nearly level with the face stay closed too, or they open into black smears.
+  Types and tests do not see GLSL errors (`cast` is a reserved word, for one), and the ground vanishes: start an area after every shader change. `tools/look.mjs` fails on "Shader Error".
 - `rock.ts` shapes bare rock (ice-smoothed backs, clefts, broken walls), `boulders.ts` scatters stones and heaps of split blocks under steep rock. `Terrain.ground()` includes the rock, so wheels and feet follow it.
 - The survey is kept every 4 m, and every 1 m where the ground is rough (`fine_heights` in `build.py`, `Terrain.isRough`, `cutFine`).
   `tools/map/curves.py` rounds road bends and corners, `outcrops.py` finds bare rock from the shape of the ground; the whole build takes about 5 min. `unstep()` takes small jogs out of kerbs.
@@ -109,6 +114,7 @@ Run lint, typecheck and tests before declaring any task done.
 - Only sun and moon count as direct light in the picture's alpha: add any other light to `notSun` as well (`post.ts`, `lamplight.ts`). `inBore` is how much daylight reaches a point in an underpass: multiply all sky and bounced light by it.
 - `STEADY` drops the past where something nearer stood the frame before (`litWas`) and where a wheel has just left the road (`hidden`). The clouds' drift in `weatherAt` is chosen so that the sun is in a gap at 13.6 h.
 - `Terrain.foot()` is where a foot lands (stair treads); body and wheels use the slope. `Pedestrian` keeps planted feet still in the world and lifts one at a time.
+- `SEATED` in `mount.ts` has the joints of `person.ts` in the sculpt of `body.ts`: keep in step (`alive.test.ts`).
 - `mount.ts` is the movement on and off the bike; its end, `ASIDE`, must match `beside()` in `Game.ts`. `townBike.ts` has the upright bikes, ridden by `Person`s from `TOWN` in `passers.ts`;
   they are made after the walkers and listed in `TOWNIES`: keep that order, or sculpted shapes get mixed up. `face` in `passers.ts` gives each walker's features in millimetres.
 - `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). The sights are in `src/areas/`, with a
@@ -198,6 +204,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `pyrkka.py` and `pyrkka.ts` hold the sports ground at Lahnalahdentie and its exercise stairs (148 steps, after the owner's photo): positions must match. A floor with `up` stands on posts and leaves the ground alone; `DUG` with `None` takes the height from the rim.
 - The rider's trunk is modelled twice, in `body.ts` (seated) and `anatomy.ts` (on foot): keep them equally broad.
 - `rails.py` makes one line per tram track with its stops (`world.rails`); `rails.ts` draws rails, wires and posts and holds `Track.pose()`; `trams.ts` runs the trams. They cannot swerve: they brake for everyone (`Life.bodies()`), and cars, riders and walkers treat them as `Life.heavy`. `spans()` in `hung.ts` picks walls and posts for wires, for lamps and trams alike.
+  `tramInside.ts` is the inside of a tram (`doorSide()`, seats, who rides), `src/game/passengers.ts` draws the people; `trams.reach` is how near one sees in. The glass is a material of its own without clear coat.
 - `tools/map/seen.py` lists buildings known by sight across the water (height, material, colour); `far.py` puts them into the far shore of every map (`far.looks`).
 - `keilaniemi/` holds Keilaniemi: `towers.ts` the towers, `offices.ts` facades (`DRESS`) on the shapes in `measured.ts`, `places.ts` small things and tunnel mouths, `names.ts` which model draws what. Positions must match `tools/map/keilaniemi.py`, which `otaniemi.py` merges into its own.
 - `measured.ts` is written by `tools/map/keilaniemi_roofs.py` from Espoo's model of roofs: never edit it by hand. `[STYLE.glazed, 3, seed]` is coated office glass, tinted by the vertex colour; single faces need `[along, up, bay, storey]` in `wall`, or the panes vanish.
@@ -207,6 +214,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `roofs.py` takes carports, canopies and shelters out of the buildings (`world.roofs`) and finds room for their posts; `roofs.ts` draws them. The ground beneath is not `SOLID`, so people, riders and cars go under.
 - `munkki/landmarks.ts` holds the buildings of Munkkiniemi modelled by hand (chosen by name through `MUNKKI`), `munkki/things.ts` its sculptures, graves and gun. `OWN_STACKS` in an area's module keeps the plain cylinder out of a tower modelled by hand.
 - `tools/map/kinds.py` says what the game makes of each kind of road: main roads (`primary`) become `secondary` at their own width. Roads where nobody may cycle are in `world.drives`, not `world.edges`: cars use them (`ways.ts`), the player's route does not.
+- Ponds mirror with their clear coat only (`STILL_WATER` in `skyView.ts`).
 - `tools/map/ponds.py` finds ponds, pools and slow streams (`world.ponds`), `ponds.ts` draws their water; their class is WATER, so ask `Terrain.pond()` to tell them from the sea. Lauttasaari's brook is made by hand instead.
 - `wings.py` lays pitched roofs over outlines that are no rectangle (`o` of a building: faces, walls above the eaves, edge). `lights.py` adds lamps no register has; the fourth number of a lamp is its kind: 1 a tall mast for squares, 2 a bollard.
 - `kerbside.py` keeps barriers out of ways, opens them at steps and levels drives in yards. `no_islets()` and `level_paint()` in `build.py` prevent kerbs in the middle of a road. Why a rule is off for an area stands beside `HOME` in `area.py`.
@@ -217,10 +225,14 @@ Run lint, typecheck and tests before declaring any task done.
 - `lane.ts` works out where on a street a careful cyclist rides, `swing.ts` measures how far a ridden line swings or goes round. `RoadGraph.choose()` judges a turn as a whole with it. `tools/junctions.ts`, `habits.ts` and `riding.ts` are the checks behind `tools/ride.mjs`; excused places stand in `REAL`, each looked at from above.
   Before a change of the riding line goes in, ride every installed map and compare with the count before.
 - `waterMirror.ts` draws the scene once more from below the water; whatever is to show there needs the layer `MIRRORED` (`Game.mirrorAll`).
+  `mirrored()` puts what moves into the water's view; `trace()` in `post.ts` stands in only where that is missing.
 - `skyView.ts` keeps roof and underside of every house, so light reaches the ceilings of open halls; what hangs over ground marked SOLID counts as a house down to the ground. The factor 1.6 for undersides was chosen by eye after photos.
 - A kerb stands between two kinds of ground, not two kinds of paint; `cracks.test.ts` samples both sides of every edge no neighbour shares. Nothing may switch at one distance: rings of grass (`uFrom`, `uTo`) and trees fade over a long way.
 - `thin.ts` is for things thinner than a point of the picture (wires, bars, mesh). `pile.ts`: long lists of numbers go into `Pile`, `Builder` or `Mesher`, never into plain arrays; ask `Pile.open()` again after a call that may have added to it.
 - `signals.ts` puts up traffic lights where `tools/map/signals.py` found them, and everyone in the town's life asks `hold()`; the player does not have to. `driver.ts` is whoever sits in a car.
+  `Life.onFoot()` is the way walkers really go; `redWalk.test.ts` walks up to every crossing with lights. `spawn` puts nobody on wheels less than 15 m before a red one.
+- `contact.ts` lays the dark under tyres and cars: anything new on wheels needs `underTyres()` or a `sheet()`. `Life.mist` makes lamps glow after sunrise too; the halos of trams are in `Life.update`.
+- `SHEEN` in `bikeModel.ts`: keep it low on dark cloth, or sky and grass dye it. New materials draw from `Math.random` (their ids), so they shift seeded tests.
 - `passages.py` and `passages.ts` open ways through houses; an area lists those the map lacks in `PASSAGES`, with `hand` when a model draws its own underside. `guards.py` puts rails where paving ends at a drop. `bays.py` takes car parks read from the photo (`BAYS`).
 - `skate.ts` holds skate places as heights, `skateParks.ts` those read from photos, `skateDraw.ts` draws them; `Terrain.parks` stand in for the ground, also for padel courts (`padel.ts`, `padelCourts.ts`, `padelDraw.ts`) and level slabs (`pads.ts`).
   `pitches.ts` lists by area what the photo shows on pitches, `pitchDraw.ts` draws it; pitches bare in the photo are left out on purpose. `toilets.ts` gives huts their doors and signs. `places.test.ts` tests all of these on every map.

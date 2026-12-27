@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { glance, joint, OVER } from './body';
 import { BikeModel, tube } from './bikeModel';
 import type { Townie } from './passers';
+import { underTyres } from '../world/contact';
 import { CHEST, FORE, PELVIS, Person, SHIN, type Stance, THIGH, UPPER } from './person';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -60,7 +61,7 @@ export class TownBike {
   constructor(who: Townie, straps: BikeModel['straps']) {
     const s = shapes(), mat = (color: string, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness }), add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
     const paint = new THREE.MeshPhysicalMaterial({ color: who.bike, roughness: 0.4, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12 }), dark = mat('#17181b', 0.5, 0.2), metal = mat('#b4b8bc', 0.3, 0.9), rubber = mat('#1b1c1e', 0.88), leather = mat(who.saddle ?? '#5b3a22', 0.62);
-    this.group.add(this.tilt); this.fork.position.copy(HEAD); this.crank.position.copy(CRANK); this.tilt.add(this.fork, this.crank);
+    this.group.add(this.tilt, underTyres(FRONT.z, REAR.z)); this.fork.position.copy(HEAD); this.crank.position.copy(CRANK); this.tilt.add(this.fork, this.crank);
     add(s.frame, paint); add(s.dark, dark); add(s.metal, metal); add(s.saddle, leather); add(s.fork, paint, this.fork); add(s.bars, metal, this.fork); add(s.grips, leather, this.fork); add(s.crank, metal, this.crank);
     add(s.light, metal, this.fork); if (who.basket) add(s.basket, dark, this.fork);
     this.lamps = new THREE.MeshStandardMaterial({ color: '#7a0d0d', emissive: '#ff1a10', emissiveIntensity: 4 }); add(new THREE.BoxGeometry(0.06, 0.03, 0.015).translate(0, 0.70, -0.715), this.lamps);

@@ -162,7 +162,7 @@ const STEM: Record<Twig, [number, number, number]> = { birch: [0.075, 0.048, 0.0
 /** Where a twig sits: its foot, the way it grows, where it faces, its length, colour, and the share of light that reaches it. */
 interface Place { p: V3; y: V3; z: V3; s: number; c: THREE.Color; light: number; /** the hanging twig it sits on, if it does */ on?: Limb; out: V3 }
 /** Leaves of all kinds beside the greens in the table: judged on rows of trees at 60-300 m in the sun, against photographs of summer wood edges. */
-const LIVELY = new THREE.Color(1.60, 1.50, 1.44);
+const LIVELY = new THREE.Color(1.70, 1.50, 1.76);
 
 /** Which part of the middle model's index to draw: all of it, or with fewer and larger cards on Medium and on Low. */
 export interface Parts { full: [number, number]; medium: [number, number]; low: [number, number] }

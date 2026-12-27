@@ -91,7 +91,7 @@ export const face: Field = (x, y, z) => melt(bareHead(x, y, z), neck(x, y, z), 0
 /** Cut a shape off where `b` is above 0, with a rounded edge as of a sewn hem. */
 const hem = (a: number, b: number) => -melt(-a, -b, 0.007);
 /** Height of the jersey's hem along the back: it rises evenly from behind to the belly, where a seated rider folds. `cloth()` paints its band by the same curve. */
-const HEM = (z: number) => -0.018 + 0.064 * S(-0.24, 0.12, z);
+const HEM = (z: number) => -0.036 + 0.064 * S(-0.24, 0.12, z);
 const jersey: Field = (x, y, z) => {
   const X = Math.abs(x), back = (y - 1.085) * 0.73 + (z + 0.195) * 0.68;
   let d = melt(trunk(x, y, z), arm(X, y, z), 0.02);
@@ -108,7 +108,8 @@ const jersey: Field = (x, y, z) => {
     d -= 0.0100 * belly * ridge(noise(x * 7 + 3, back * 30 + 1.5 * noise(x * 11, 1, 2), 5));
     d -= 0.0055 * (1 - across) * ridge(noise(x * 5 + 9, back * 15 + X * 9, 8)) * S(0.20, 0.10, back) * S(0.02, 0.07, back);
     d -= 0.0040 * ridge(noise(X * 16 + side, back * 6, 11 + side)) * S(0.05, 0.12, X) * S(0.26, 0.16, back);
-    if (X > 0.13) d -= 0.0065 * ridge(noise(armT * 7 + z * 24, y * 16 + side, side)) * S(0.05, 0.35, armT) * S(0.70, 0.55, armT);
+    // Folds of the sleeve, on the sleeve only: on the flank they began at a step, a tear from the armpit to the hem.
+    if (X > 0.13) d -= 0.0065 * S(0.13, 0.15, X) * S(0.040, 0.016, arm(X, y, z)) * ridge(noise(armT * 7 + z * 24, y * 16 + side, side)) * S(0.05, 0.35, armT) * S(0.70, 0.55, armT);
   }
   // Three pockets low on the back.
   if (z < 0.06 && back < 0.16 && back > -0.02) {
@@ -116,7 +117,7 @@ const jersey: Field = (x, y, z) => {
     d -= 0.0055 * w * top * behind * (1 - 0.75 * Math.exp(-(((X - 0.037) / 0.0028) ** 2)));
   }
   // Hem, collar and sleeve ends.
-  d = hem(hem(d, -(back - HEM(z))), up - 0.017);
+  d = hem(hem(d, -(back - HEM(z))), up - 0.010);
   if (X > 0.12) d = hem(d, (armT - 0.60) * 0.285);
   return d;
 };
@@ -292,7 +293,7 @@ export class Body {
       this.group.add(mesh);
       return mesh;
     };
-    add(jersey, [-0.36, 1.03, -0.36], [0.36, 1.50, 0.31], 0.0058, 'jersey');
+    add(jersey, [-0.36, 1.005, -0.36], [0.36, 1.50, 0.31], 0.0058, 'jersey');
     add(bibs, [-0.22, KNEE[1] - 0.02, Math.min(-0.38, KNEE[2] - 0.12)], [0.22, 1.18, Math.max(-0.06, KNEE[2] + 0.02)], 0.0062, 'bib');
     this.face = add(face, [-0.10, 1.41, 0.10], [0.10, 1.72, 0.37], 0.0030, 'skin');
     const legLow = Math.min(KNEE[1], ANKLE[1]);

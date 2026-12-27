@@ -18,6 +18,12 @@ const PATH = new THREE.CatmullRomCurve3(ROUND.map((r) => r[1]), false, 'centripe
 function round(t: number) { let i = 0; while (i < ROUND.length - 2 && ROUND[i + 1][0] < t) i++; return PATH.getPoint((i + Math.max(0, Math.min(1, (t - ROUND[i][0]) / (ROUND[i + 1][0] - ROUND[i][0])))) / (ROUND.length - 1)); }
 
 /**
+ * Where the joints of the trunk of `person.ts` lie in the rider of `body.ts` as sculpted, and how far each of its bones is bent forward there. A back bent over the bars is longer than one held upright,
+ * so the joints move apart as well. Off by a little, the whole upper body jumps when the one takes the place of the other.
+ */
+const SEATED: [at: THREE.Vector3, bent: number][] = [[V(0, 0.985, -0.225), 0.24], [V(0, 1.089, -0.165), 0.62], [V(0, 1.212, -0.056), 0.93], [V(0, 1.407, 0.178), 0.30], [V(0, 1.479, 0.196), 0]];
+
+/**
  * Joints of someone getting off, seen from the bike: `t` runs from 0, sitting with both feet on the pedals, to 1, standing as in `end`.
  * `ground` gives the height under a foot.
  */
@@ -26,12 +32,13 @@ export function mounting(t: number, end: Stance, j: Joints, ground: (left: numbe
   const tilt = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -OVER * down), pitch = (m: THREE.Matrix4, by: number) => tilt.clone().multiply(new THREE.Quaternion().setFromRotationMatrix(m.clone().extractRotation(m))).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), by));
   const at = (a: readonly number[], s = 1) => V(a[0] * s, a[1], a[2]), HEEL = at(j.ankle).sub(at(j.ball));
   // The weight goes over the left foot while the other leg swings, then between both.
-  const hips = V(0, 0.985, -0.225).applyMatrix4(p.hips).applyQuaternion(tilt), over = V(0.175, 0.948 + ground(0.275, 0.05), -0.10), bow = 0.30 * Math.sin(Math.PI * ease(FOOT_DOWN, 0.78, t));
+  const hips = V(0, 0.985, -0.225).applyMatrix4(p.hips).applyQuaternion(tilt), over = V(0.175, 0.948 + ground(0.275, 0.05), -0.10), bow = 0.16 * Math.sin(Math.PI * ease(FOOT_DOWN, 0.78, t));
   hips.lerp(over, ease(FOOT_DOWN, 0.40, t)).add(V(0.17 * ease(0.40, 0.78, t), 0, -0.06 * ease(0.40, 0.78, t)));
-  const up = 1 - 0.75 * ease(0.45, 0.85, t), turns = [pitch(p.hips, 0.30 * up), pitch(p.chest, 0.40 * up), pitch(p.chest, 0.54 * up), pitch(p.head, 0.30 * up), pitch(p.head, 0.10)], fold = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), bow);
+  const up = 1 - 0.75 * ease(0.45, 0.85, t), of = [p.hips, p.hips, p.chest, p.chest, p.head], turns = of.map((m, i) => pitch(m, SEATED[i][1] * up)), fold = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), bow);
   for (const i of [PELVIS, SPINE, CHEST, NECK]) turns[i].slerp(end.trunk[i].turn, ease(0.45, 0.9, t)).multiply(fold); turns[HEAD].slerp(end.trunk[HEAD].turn, ease(0.4, 0.9, t));
   const joints_ = [at(j.hip, 0), at(j.waist), at(j.chest), at(j.neck), at(j.head)], trunk: Stance['trunk'] = [{ at: hips.lerp(end.trunk[PELVIS].at, off), turn: turns[PELVIS] }];
-  for (let i = 1; i < 5; i++) trunk.push({ at: joints_[i].clone().sub(joints_[i - 1]).applyQuaternion(trunk[i - 1].turn).add(trunk[i - 1].at), turn: turns[i] });
+  const sat = SEATED.map(([v], i) => v.clone().applyMatrix4(i === 1 ? p.chest : i === 3 ? p.head : of[i]).applyQuaternion(tilt)), loose = ease(FOOT_DOWN, 0.5, t);
+  for (let i = 1; i < 5; i++) trunk.push({ at: sat[i].clone().sub(sat[i - 1]).lerp(joints_[i].clone().sub(joints_[i - 1]).applyQuaternion(trunk[i - 1].turn), loose).add(trunk[i - 1].at), turn: turns[i] });
 
   const legs = [1, -1].map((side, i) => {
     const hip = V(j.hip[0] * side, 0, j.hip[2]).applyQuaternion(trunk[PELVIS].turn).add(trunk[PELVIS].at), on = leg(i ? 2 * Math.PI : Math.PI, side, p.hips), last = end.legs[i], pedal = on.ankle.clone().applyQuaternion(tilt);
@@ -51,7 +58,7 @@ export function mounting(t: number, end: Stance, j: Joints, ground: (left: numbe
   });
   const arms = [1, -1].map((side, i) => {
     // The right hand lets go as the leg comes round, the left one last.
-    const shoulder = at(j.shoulder, side).sub(at(j.chest)).applyQuaternion(trunk[CHEST].turn).add(trunk[CHEST].at), bars = armOf(p, side).hand.applyQuaternion(tilt), free = i ? ease(0.36, 0.72, t) : ease(0.55, 0.90, t), last = end.arms[i];
+    const held = armOf(p, side), shoulder = held.shoulder.applyQuaternion(tilt).sub(sat[CHEST]).lerp(at(j.shoulder, side).sub(at(j.chest)).applyQuaternion(trunk[CHEST].turn), loose).add(trunk[CHEST].at), bars = held.hand.applyQuaternion(tilt), free = i ? ease(0.36, 0.72, t) : ease(0.55, 0.90, t), last = end.arms[i];
     const hang = last.hand.clone().sub(last.shoulder).add(shoulder), hand = bars.lerp(hang, free), v = hand.clone().sub(shoulder), far = (UPPER + FORE) * 0.99; if (v.length() > far) hand.copy(shoulder).addScaledVector(v.normalize(), far);
     const bend = last.elbow.clone().sub(last.shoulder.clone().add(last.hand).multiplyScalar(0.5));
     return { shoulder, elbow: joint(shoulder, hand, UPPER, FORE, V(0.30 * side, -0.70, -0.45).lerp(bend.normalize(), free)), hand, wrist: (last.wrist ?? 0) * free };

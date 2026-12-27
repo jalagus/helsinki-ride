@@ -36,10 +36,10 @@ const KEYS: [number, Look][] = [
   [-4, { sun: [1, 0.42, 0.18], power: 0, ambient: 2.5, exposure: 2.85, haze: 0.00028, windows: 1.4, shafts: 0, lamps: 1, stars: 0, sky: 1 }],
   [-0.8, { sun: [1, 0.36, 0.13], power: 0, ambient: 2.5, exposure: 2.2, haze: 0.0003, windows: 1.2, shafts: 0, lamps: 0.7, stars: 0, sky: 1 }],
   [1.5, { sun: [1, 0.44, 0.19], power: 3.2, ambient: 2.5, exposure: 1.75, haze: 0.00032, windows: 0.9, shafts: 0.5, lamps: 0.15, stars: 0, sky: 1 }],
-  [4, { sun: [1, 0.56, 0.30], power: 6, ambient: 2.5, exposure: 1.45, haze: 0.00034, windows: 0.6, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
-  [8, { sun: [1, 0.65, 0.41], power: 8, ambient: 2.8, exposure: 1.3, haze: 0.00036, windows: 0.4, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
-  [20, { sun: [1, 0.84, 0.67], power: 10.5, ambient: 4.2, exposure: 1.05, haze: 0.00030, windows: 0.15, shafts: 0.5, lamps: 0, stars: 0, sky: 1 }],
-  [40, { sun: [1, 0.89, 0.74], power: 11, ambient: 5.1, exposure: 0.73, haze: 0.00013, windows: 0, shafts: 0.15, lamps: 0, stars: 0, sky: 1 }],
+  [4, { sun: [1, 0.56, 0.30], power: 6.6, ambient: 2.5, exposure: 1.62, haze: 0.00034, windows: 0.6, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
+  [8, { sun: [1, 0.64, 0.38], power: 9.2, ambient: 2.9, exposure: 1.50, haze: 0.00036, windows: 0.4, shafts: 0.7, lamps: 0, stars: 0, sky: 1 }],
+  [20, { sun: [1, 0.82, 0.62], power: 11.4, ambient: 4.2, exposure: 1.14, haze: 0.00030, windows: 0.15, shafts: 0.5, lamps: 0, stars: 0, sky: 1 }],
+  [40, { sun: [1, 0.88, 0.71], power: 11.6, ambient: 5.1, exposure: 0.73, haze: 0.00013, windows: 0, shafts: 0.15, lamps: 0, stars: 0, sky: 1 }],
 ];
 
 export function lookAt(height: number): Look {

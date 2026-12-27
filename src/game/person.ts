@@ -91,7 +91,7 @@ const CUT: Record<Top, { rows: Row[]; sleeve: number; r: [number, number, number
   shirt: { rows: [[0.87, 0.186, 0.128, 0.000], [0.96, 0.184, 0.128, -0.002], [1.06, 0.178, 0.124, 0.002], [1.16, 0.177, 0.124, 0.005], [1.26, 0.182, 0.128, 0.004], [1.34, 0.182, 0.123, -0.004], [1.41, 0.156, 0.102, -0.014], [1.46, 0.096, 0.080, -0.026], [1.52, 0.069, 0.066, -0.024]], sleeve: 1.30, r: [0.062, 0.053, 0.052], hem: 0.885, collar: 1.512, fold: 1.1 },
   blouse: { rows: [[0.90, 0.184, 0.130, -0.008], [0.96, 0.182, 0.128, -0.008], [1.04, 0.166, 0.114, 0.000], [1.12, 0.151, 0.107, 0.004], [1.20, 0.153, 0.112, 0.008], [1.28, 0.160, 0.123, 0.010], [1.34, 0.156, 0.117, -0.002], [1.40, 0.140, 0.104, -0.021], [1.45, 0.093, 0.084, -0.034], [1.49, 0.058, 0.057, -0.033]], sleeve: 0.66, r: [0.054, 0.054, 0.054], hem: 0.915, collar: 1.474, fold: 0.9 },
   coat: { rows: [[0.60, 0.232, 0.172, -0.004], [0.74, 0.218, 0.162, -0.006], [0.88, 0.202, 0.150, -0.008], [0.98, 0.186, 0.138, -0.006], [1.06, 0.166, 0.120, 0.000], [1.12, 0.161, 0.116, 0.004], [1.20, 0.166, 0.122, 0.008], [1.28, 0.170, 0.130, 0.008], [1.35, 0.164, 0.120, -0.004], [1.41, 0.140, 0.098, -0.016], [1.455, 0.090, 0.080, -0.026], [1.54, 0.072, 0.070, -0.022]], sleeve: 1.96, r: [0.062, 0.050, 0.039], hem: 0.625, collar: 1.530, fold: 0.7 },
-  kit: { rows: [[0.90, 0.172, 0.120, -0.006], [0.98, 0.171, 0.119, -0.006], [1.06, 0.158, 0.110, 0.002], [1.14, 0.156, 0.110, 0.006], [1.24, 0.168, 0.117, 0.004], [1.33, 0.170, 0.119, -0.006], [1.40, 0.150, 0.106, -0.022], [1.45, 0.098, 0.086, -0.036], [1.52, 0.068, 0.068, -0.030]], sleeve: 0.66, r: [0.052, 0.050, 0.046], hem: 0.928, collar: 1.505, fold: 0.6 },
+  kit: { rows: [[0.90, 0.172, 0.120, -0.006], [0.98, 0.171, 0.119, -0.006], [1.06, 0.158, 0.110, 0.002], [1.14, 0.156, 0.110, 0.006], [1.24, 0.168, 0.117, 0.004], [1.33, 0.170, 0.119, -0.006], [1.40, 0.150, 0.106, -0.022], [1.45, 0.098, 0.086, -0.036], [1.52, 0.068, 0.068, -0.030]], sleeve: 0.66, r: [0.052, 0.050, 0.046], hem: 0.966, collar: 1.512, fold: 0.6 },
 };
 
 /** A top without its folds, as the trunk and the sleeve apart. Beyond the armpit the cloth is split where the two are equally near, or a raised arm pulls out a wing; `SPLIT` is where on the upper arm that begins. */
@@ -148,7 +148,7 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
     }
     // Neck opening: a collar that stands up, or a round neck cut lower in front.
     if (z < 0 && kind !== 'coat') d -= (kit ? 0 : 0.018) * S(1.06, 0.95, y) * S(0, -0.06, z);
-    const up = y - c.collar - (z + 0.02) * (kind === 'blouse' ? -0.46 : kind === 'jacket' || kind === 'coat' ? -0.32 : -0.42);
+    const up = y - c.collar - (z + 0.02) * (kind === 'blouse' ? -0.46 : kind === 'jacket' || kind === 'coat' ? -0.32 : kit ? -0.25 : -0.42);
     d = cut(d, up, 0.004);
     if (stiff && !far_) d = Math.max(d, -Math.max(rod(x, y, z, [0, 1.42, -0.036], [0, 1.585, -0.006], rim - 0.013, rim - 0.013, 1.02), 1.450 - y));
     if (kind === 'tee' || kind === 'blouse' || kind === 'hoodie') d -= 0.0018 * S(-0.020, -0.017, up) * S(0.095, 0.085, X); // ribbing
@@ -159,7 +159,7 @@ const topField = (kind: Top, j: Joints, far_ = false): Field => {
     }
     if (kind === 'jacket') d -= 0.004 * S(0.935, 0.925, y);
     if (kind === 'coat') d -= 0.0045 * S(0.021, 0.017, Math.abs(y - 1.095 + 0.006 * Math.sin(a * 2))); // belt
-    if (kind === 'kit' && z < 0 && y < 1.10) d -= 0.0050 * S(0.124, 0.100, X) * S(1.082, 1.078, y) * (1 - 0.8 * Math.exp(-(((X - 0.037) / 0.003) ** 2)));
+    if (kind === 'kit' && z < 0 && y < 1.13) d -= 0.0050 * S(0.124, 0.100, X) * S(1.112, 1.108, y) * (1 - 0.8 * Math.exp(-(((X - 0.037) / 0.003) ** 2)));
     d = cut(d, c.hem + (kind === 'shirt' ? 0.018 * S(0.10, 0.19, X) : kit ? 0.016 * S(-0.06, 0.09, z) : 0) - y, 0.005);
     if (kind === 'coat' && !far_) d = Math.max(d, -Math.max(trunk(x, y, z) + 0.014, y - 0.74));
     return Math.max(d, apart); // the folds may not close it again
@@ -428,9 +428,9 @@ export function personMaterial(l: Look) {
             else if (uKind.x == 2.0) { vec2 g = vec2((sleeve > 0.5 ? q.z : q.x) * 13.0, down * 13.0), k = mix(smoothstep(vec2(0.46 - px * 13.0), vec2(0.54 + px * 13.0), abs(fract(g) - 0.5) * 2.0), vec2(0.5), smoothstep(0.015, 0.04, px)), n = smoothstep(0.93, 0.97, abs(fract(g + 0.25) - 0.5) * 2.0) * smoothstep(0.004, 0.0015, px); c = mix(c, uCol[${UNDER}], (k.x + k.y) * 0.42); c = mix(c, vec3(0.7), max(n.x, n.y) * 0.4); }
             else if (uKind.x == 3.0 && q.z > 0.0) { vec2 g = vec2(q.x, q.y - 1.275); float ring = smoothstep(0.004, 0.002, abs(length(g) - 0.055)), bars = step(length(g), 0.048) * step(0.5, fract(g.y * 55.0)) * step(abs(g.x), 0.05); c = mix(c, uCol[${UNDER}], max(ring, bars) * (0.75 + 0.25 * n3(q * 300.0))); }
             else if (uKind.x == 4.0) {
-              float e = px * 0.7, band = smoothstep(1.227 - e, 1.227 + e, q.y) * smoothstep(1.284 + e, 1.284 - e, q.y), line = smoothstep(1.294 - e, 1.294 + e, q.y) * smoothstep(1.301 + e, 1.301 - e, q.y), body = smoothstep(e, -e, armhole); c = mix(c, c * 0.16, body * smoothstep(0.1340 - e, 0.1340 + e, X + 0.03 * sin((q.y - 0.92) * 9.0) - 0.012) * smoothstep(1.228 + e, 1.228 - e, q.y)); c = mix(c, vec3(0.82), max(band, line) * body * smoothstep(0.188 + e, 0.188 - e, X) * smoothstep(0.24 + fwidth(vArm), 0.24, vArm)); // ends where the cloth follows the arm, or it is drawn out into patches when the arm is raised
+              float e = px * 0.7, band = smoothstep(1.280 - e, 1.280 + e, q.y) * smoothstep(1.337 + e, 1.337 - e, q.y), line = smoothstep(1.347 - e, 1.347 + e, q.y) * smoothstep(1.354 + e, 1.354 - e, q.y), body = smoothstep(e, -e, armhole); c = mix(c, c * 0.16, body * smoothstep(0.1340 - e, 0.1340 + e, X + 0.03 * sin((q.y - 0.92) * 9.0) - 0.012) * smoothstep(1.281 + e, 1.281 - e, q.y)); c = mix(c, vec3(0.82), max(band, line) * body * smoothstep(0.188 + e, 0.188 - e, X) * smoothstep(0.24 + fwidth(vArm), 0.24, vArm)); // ends where the cloth follows the arm, or it is drawn out into patches when the arm is raised
              
-              c = mix(c, vec3(0.03), smoothstep(0.941 + e, 0.941 - e, q.y - 0.016 * smoothstep(-0.06, 0.09, q.z)) * body); c = mix(c, c * 0.16, smoothstep(1.484 - e, 1.484 + e, q.y + 0.42 * (q.z + 0.03)) * smoothstep(0.084 + e, 0.084 - e, length(vec2(X, q.z + 0.036)))); gSheen = 0.5;
+              c = mix(c, vec3(0.03), smoothstep(0.979 + e, 0.979 - e, q.y - 0.016 * smoothstep(-0.06, 0.09, q.z)) * body); c = mix(c, c * 0.16, smoothstep(1.493 - e, 1.493 + e, q.y + 0.25 * (q.z + 0.03)) * smoothstep(0.084 + e, 0.084 - e, length(vec2(X, q.z + 0.036)))); gSheen = 0.5;
             }
             if (uKind.y == 1.0) { gRough = 0.55; gSheen = 0.1; float seam = sleeve < 0.5 ? smoothstep(0.0022, 0.0008, abs(fract(q.y * 11.0) - 0.5) / 11.0) : smoothstep(0.0022, 0.0008, abs(fract(t * 3.2) - 0.5) / 11.0); gH -= 0.0020 * seam; c *= 1.0 - 0.18 * seam; }
             if (uKind.y == 2.0) { gRough = 0.92; gSheen = 0.35; gH = gH * 0.5 + 0.00025 * n3(q * 700.0) * near; c *= 0.9 + 0.2 * n3(q * vec3(500.0, 700.0, 500.0)) * near; }

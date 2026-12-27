@@ -335,6 +335,8 @@ def ylre_class(p):
         return {"Metsä": FOREST, "Avokallio": ROCK, "Hiekkaranta": SAND, "Joutomaa": MEADOW, "Oja, ojanne": MEADOW}.get(sub, stone or LAWN)
     if sub == "Turva-alustat":
         return SAND if "hiekka" in m else RUBBER
+    if sub == "Erotusalue" and "betonikivi" in m:
+        return COBBLE  # the narrow strip along a kerb is laid with small concrete setts; large slabs would lie askew in it
     if sub in ("Erotusalue", "Muu katutilan osa"):
         return stone or COBBLE
     if sub == "Juuristoritilä":
@@ -992,6 +994,59 @@ def level_mouth(b, H, paved, cuts, edges):
     return done
 
 
+def wall_feet(raw, survey, cut, paved, keep, off):
+    """Takes away the heaps that lie on paving along the foot of a wall. A square metre the wall goes through is part top, part foot, and the survey gives it something in between; so does the next one.
+    Paving is asked for its height 3 to 5 m out, and may rise from there towards the wall by no more than 6 cm a metre. Only where the survey rises more and more towards the wall:
+    level ledges and ramps along it stay. `keep` are square metres not to be touched, `off` outlines round stairs. Changes both grids in place."""
+    n = raw.shape[0]
+    at = lambda x, z: walls.sample(raw, np.asarray(x), np.asarray(z), HALF)
+    cell = lambda x, z: (np.clip(np.floor(z).astype(int) + HALF, 0, n - 1), np.clip(np.floor(x).astype(int) + HALF, 0, n - 1))
+    most, many = np.full(raw.shape, np.inf), np.zeros(raw.shape, np.int16)
+    cap = np.zeros(raw.shape)
+    walled = np.zeros(raw.shape, bool)
+    for i, j in cut.cells:
+        walled[j, i] = True
+    shut = shapely.STRtree(off) if off else None
+    out = np.arange(0.3, 5.0, 0.35)
+    for chain in cut.chains:
+        p = np.array([walls.spot(*c[:3]) for c in chain] + [walls.spot(chain[-1][0], chain[-1][1], chain[-1][3])]) - HALF
+        a, b = p[:-1], p[1:]
+        l = np.linalg.norm(b - a, axis=1)
+        a, b, l = a[l > 0.15], b[l > 0.15], l[l > 0.15]
+        if not len(a):
+            continue
+        m, u = (a + b) / 2, (b - a) / l[:, None]
+        # The way out from the wall, evened out along it.
+        nrm = ndimage.uniform_filter1d(np.column_stack([-u[:, 1], u[:, 0]]), 5, axis=0, mode="nearest")
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1), 1e-6)[:, None]
+        for side in (1, -1):
+            x, z = m[:, :1] + nrm[:, :1] * side * out, m[:, 1:] + nrm[:, 1:] * side * out
+            y, back = at(x.ravel(), z.ravel()).reshape(x.shape), at(m[:, 0] - nrm[:, 0] * side * 2, m[:, 1] - nrm[:, 1] * side * 2)
+            far = (out > 3.1)
+            c = cell(x, z)
+            firm = paved[c] & ~keep[c]
+            base = np.median(y[:, far], axis=1)
+            lean = np.clip((y[:, out > 4.2].mean(1) - y[:, (out > 3.1) & (out < 4.2)].mean(1)) / 0.9, -0.08, 0.08)
+            near, mid = y[:, (out > 0.5) & (out < 1.1)].mean(1), y[:, (out > 1.5) & (out < 2.1)].mean(1)
+            # Another wall or a building beyond would give the height of something else.
+            clear = ~walled[c][:, out > 1.5].any(1) & firm[:, out > 0.9].all(1) & (np.ptp(y[:, far], axis=1) < 0.35)
+            heap = clear & (back - base > 0.5) & (near - mid > 0.12) & (near - mid > 1.5 * (mid - base) - 0.05) & (near - base > 0.15)
+            if shut is not None:
+                heap &= np.array([not len(shut.query(Point(q), predicate="dwithin", distance=1.5)) for q in m])
+            for k in np.flatnonzero(heap):
+                jj, ii = c[0][k], c[1][k]
+                w = (out < 3.1) & ((ii + 0.5 - HALF - m[k, 0]) * nrm[k, 0] * side + (jj + 0.5 - HALF - m[k, 1]) * nrm[k, 1] * side > 0)
+                top = base[k] + (3.6 - out[w]) * np.clip(-lean[k], -0.06, 0.06) + 0.02
+                np.add.at(cap, (jj[w], ii[w]), top)
+                np.add.at(many, (jj[w], ii[w]), 1)
+    hit = (many > 0) & paved & ~keep
+    cap = np.where(hit, cap / np.maximum(many, 1), np.inf)
+    less = np.where(hit, np.clip(raw - cap, 0, None), 0)
+    say("heaps at the foot of walls, m2", int((less > 0.05).sum()), "highest", round(float(less.max()), 2), [[int(v) - HALF for v in np.unravel_index(k, less.shape)[::-1]] for k in np.argsort(less.ravel())[::-1][:200:25]])
+    raw -= less
+    survey -= less
+
+
 def held_up(raw, survey):
     """Retaining walls that an area's module gives by hand, where neither the map nor the survey has the wall: `WALLS`, a list of lines of (x, z, height above, height below), the higher ground on the left as one goes along.
     The ground on both sides gets its height right up to the line, 1.2 m wide, and runs into the survey over 1.3 m more. Changes both in place and returns the lines."""
@@ -1092,6 +1147,9 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
     # Those set by hand stand beside their way on purpose: nothing opens them.
     cut = walls.Cuts(open_[:count] + held + open_[count:], HALF, count)
     say("walls m", round(sum(LineString(p).length for p in open_)), "of them mapped", round(sum(LineString(p).length for p in open_[:count])), "square metres cut", len(cut.cells))
+    survey = survey.copy()
+    wall_feet(raw, survey, cut, paved, (by_hand > 0) | wet, [LineString(e["p"]).buffer(e["w"] / 2) for e in edges if e["k"] == "steps"] + [LineString(f[:2]).buffer(f[2] / 2) for f in given("STAIRS") or []]
+              + [LineString([f["a"][:2], f["b"][:2]]).buffer(f["w"] / 2, cap_style="square") for f in given("FLIGHTS")])
     i, j = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
     k = np.arange(n + 1, dtype=np.float32) - 0.5
     grid = np.meshgrid(k, k, indexing="ij")
@@ -1616,6 +1674,54 @@ def no_slots(layers, off):
     return layers[:first] + [(PATH, p.buffer(0.03, join_style="mitre")) for p in slots] + layers[first:]
 
 
+def no_verges(layers, land, off, image=None, grassy=()):
+    """Strips up to 2 m wide between the carriageway and the pavement beside it that no drawing says anything about. In photos nearly all of them are paved, so they join the pavement.
+    With the city's photo each is asked for its colour: what is yellower than the road and the pavement on both sides is grass, and stays. `grassy` are points in those known to be grass where no photo is at hand."""
+    paving, others, road, all_ = [], [], [], []
+    for c, g in layers[1:]:  # the first is the ground that nothing is said about
+        (road if c == ROAD else paving if c in (PATH, PAVER, COBBLE, YARD_ASPHALT) else others if c not in (KERB, PAINT, YARD) else all_).append((c, g))
+    street, walk = union([g for _, g in road]), union([g for _, g in paving])
+    firm = shapely.union_all([street, walk] + [g for c, g in all_ if c != YARD], grid_size=0.01)
+    gap = firm.buffer(1.0, join_style="mitre").buffer(-1.01, join_style="mitre").difference(firm).intersection(land).difference(union([g for _, g in others]))
+    shapely.prepare(street), shapely.prepare(walk), shapely.prepare(off)
+    kinds, spared, out = STRtree([g for _, g in paving]), [], []
+    grassy = [Point(p) for p in grassy]
+    for p in polys(gap):
+        if p.area < 0.2 or not p.dwithin(street, 0.35) or not p.dwithin(walk, 0.35) or p.intersects(off) or p.buffer(-0.06).is_empty:
+            continue
+        # A corner where they only touch is no strip between them.
+        rim, here = p.buffer(0.3), p.buffer(4).bounds
+        street_, walk_ = (clean(shapely.clip_by_rect(g, *here)) for g in (street, walk))
+        if min(rim.intersection(street_.boundary).length, rim.intersection(walk_.boundary).length) < 0.5:
+            continue
+        green = any(p.buffer(0.5).contains(q) for q in grassy)
+        if image is not None and not green:
+            hue = [yellowness(image, g) for g in (p.buffer(-0.15) if p.buffer(-0.15).area > 0.1 else p, p.buffer(2.5).intersection(union([street_, walk_]).buffer(-0.4)))]
+            green = None not in hue and hue[0] - hue[1] > 0.022
+        (spared if green else out).append(p)
+    say("strips between road and pavement paved", len(out), "m2", round(sum(p.area for p in out)), "left as grass", len(spared), "m2", round(sum(p.area for p in spared)), [[round(v) for v in p.representative_point().coords[0]] for p in sorted(spared, key=lambda p: -p.area)[:12]])
+    new = []
+    for p in out:
+        near = [paving[k] for k in kinds.query(p, predicate="dwithin", distance=0.35)]
+        c = max(near, key=lambda e: e[1].intersection(p.buffer(0.35)).area)[0] if near else PATH
+        new.append((PATH if c == YARD_ASPHALT else c, p.buffer(0.03, join_style="mitre")))
+    first = next((i for i, (c, _) in enumerate(layers) if c == ROAD), len(layers))
+    return layers[:first] + new + layers[first:]
+
+
+def yellowness(image, g):
+    """How much more red than blue the photo has within g, as a share of its brightness: about 0 for asphalt, more for grass, green or withered. None where too little is seen."""
+    x0, z0, x1, z1 = g.bounds if not g.is_empty else (0, 0, 0, 0)
+    px, pz = np.meshgrid(np.arange(x0, x1, 0.2) + 0.1, np.arange(z0, z1, 0.2) + 0.1)
+    inside = shapely.contains_xy(g, px, pz)
+    if inside.sum() < 5:
+        return None
+    a = plots.pick(image, px[inside], pz[inside])
+    if np.median(a.sum(1)) < 0.05:  # beyond the edge of the photo
+        return None
+    return float(np.median((a[:, 0] + a[:, 1] - 2 * a[:, 2]) / np.maximum(a.sum(1), 0.05)))
+
+
 def no_islet_cells(surface):
     """The same in the square metres, where the tip of a verge breaks up into single squares that a wheel would climb."""
     marks, many = ndimage.label(~np.isin(surface, [ROAD, PAINT]), np.ones((3, 3)))
@@ -1722,16 +1828,98 @@ def pack(tris, x0, z0, span):
 
 
 # ---- markings ---------------------------------------------------------------------
+def arrow(turns):
+    """The arrow painted in a lane, 5 m long, as the ways it points: pieces in (forward, right) from its middle."""
+    sides = [(1 if t.endswith("right") else -1, t.startswith("slight")) for t in turns if t.endswith(("left", "right")) and not t.startswith("merge")]
+    ahead = "through" in turns
+    if not sides and not ahead:
+        return []
+    out = [Polygon([(-2.5, -0.075), (1.1 if ahead else 0.45, -0.075), (1.1 if ahead else 0.45, 0.075), (-2.5, 0.075)])]
+    if ahead:
+        out.append(Polygon([(1.0, -0.35), (2.5, 0), (1.0, 0.35)]))
+    for side, slight in sides:
+        at, u = (-0.9 if ahead else 0.4), np.array([0.8, 0.6] if slight else [0.5, 0.866])
+        n, a = np.array([-u[1], u[0]]), np.array([at, 0.0])
+        b = a + u * 0.75
+        out += [Polygon([(v[0], v[1] * side) for v in piece]) for piece in ((a - n * 0.12, b - n * 0.12, b + n * 0.12, a + n * 0.12), (b - n * 0.42, b + u * 1.0, b + n * 0.42))]
+    return [shapely.transform(union(out), lambda v: v * [1, 1.35])]
+
+
+def turning(osm, road, across, signals, crossings):
+    """Arrows in the lanes before a junction, where the map says which way each lane turns, and the unbroken lines between those lanes over the last 20 m."""
+    paint, shown, starts, many = [], [], defaultdict(list), 0
+    runs = []  # one direction of a way: nodes, points, what its lanes are for, how many lanes the carriageway has, kind of road
+    for w in osm.ways:
+        t = w["t"]
+        if t.get("highway") not in CARS or t.get("tunnel") not in (None, "no") or t.get("lane_markings") == "no":
+            continue
+        one = t.get("oneway") == "yes"
+        for key, back in (("turn:lanes", False),) if one else (("turn:lanes:forward", False), ("turn:lanes:backward", True)):
+            if t.get(key):
+                lanes = t[key].split("|")
+                total = max(len(lanes), int(num(t.get("lanes"))) or len(lanes) + (0 if one else 1))
+                runs.append((w["nodes"][::-1] if back else w["nodes"], w["pts"][::-1] if back else w["pts"], lanes, total, t["highway"]))
+    for r in runs:
+        starts[r[0][0]].append(r)
+    follows = lambda r: next((q for q in starts[r[0][-1]] if q[2] == r[2] and q[3] == r[3]), None)
+    led = {id(q) for r in runs if (q := follows(r)) is not None}
+    stops = STRtree(signals + crossings) if signals + crossings else None
+    for r in runs:
+        if id(r) in led:
+            continue
+        pts, last, seen = list(r[1]), r, {id(r)}
+        while (q := follows(last)) is not None and id(q) not in seen:
+            pts, last = pts + list(q[1][1:]), q
+            seen.add(id(q))
+        line, lanes, total, fast = LineString(pts), r[2], r[3], r[4].startswith(("motorway", "trunk"))
+        turns = [lane.split(";") for lane in lanes]
+        if line.length < 12 or not any(arrow(t) and t != ["through"] for t in turns):
+            continue
+        # Cars stop at the lights or before the crossing, or where the way ends.
+        at = [line.project(stops.geometries[k]) for k in stops.query(line, predicate="dwithin", distance=0.5)] if stops is not None else []
+        end = min((v - (0 if stops is None else 1) for v in at if v > line.length - 40), default=line.length - 6)
+        def lane_at(s, k):
+            a, b = np.array(line.interpolate(max(0, s - 1)).coords[0]), np.array(line.interpolate(min(line.length, s + 1)).coords[0])
+            if np.linalg.norm(b - a) < 0.5:
+                return None
+            c, d = (a + b) / 2, (b - a) / np.linalg.norm(b - a)
+            edge = (-1.8 * total, 1.8 * total, np.array([-d[1], d[0]])) if fast else across(c, d, 14)
+            if not edge or not 2.5 * total < edge[1] - edge[0] < 4.7 * total:
+                return None
+            lo, hi, nrm = edge
+            return c + nrm * (lo + (hi - lo) * (total - len(lanes) + k) / total), d, nrm
+        for s in np.arange(end - 5.5, 4, -50 if fast else -20)[:3]:
+            for k, t in enumerate(turns):
+                spot = lane_at(s, k + 0.5)
+                for g in arrow(t) if spot else []:
+                    c, d, nrm = spot
+                    g = shapely.transform(g, lambda v: c + v[:, :1] * d + v[:, 1:] * nrm)
+                    # Where lanes part, two ways lie on the same asphalt for a while: its arrows are painted once, and none beside it.
+                    if g.within(road) and not any(o != id(r) and math.dist(at_, c) < 2.4 for o, at_, _ in shown):
+                        shown.append((id(r), c, g))
+                        many += 1
+        for k in range(1, len(lanes)) if not fast else ():
+            row = [lane_at(s, k) for s in np.arange(max(1, end - 20), end - 0.4, 2.5)]
+            row = [q[0] for q in row if q]
+            if len(row) > 2 and max(np.linalg.norm(b - a) for a, b in zip(row, row[1:])) < 3.2:
+                paint.append(LineString(row).buffer(0.05, cap_style="flat"))
+    say("arrows in lanes", many)
+    shown = [g for *_, g in shown]
+    return [q for q in paint if q.within(road) and not any(q.intersects(g) for g in shown)] + shown
+
+
 def markings(osm, road, deck):
     """Lane lines and zebra crossings, placed by measuring the real carriageway."""
     shapely.prepare(road)
     paint = []
     roads = [w for w in osm.ways if w["t"].get("highway") in ("secondary", "secondary_link", "tertiary", "tertiary_link", "residential", "unclassified", "motorway", "motorway_link")
              and w["t"].get("tunnel") is None]
-    ends = defaultdict(int)
+    ends, arms = defaultdict(int), defaultdict(int)
     for w in roads:
-        for n in w["nodes"]:
+        for k, n in enumerate(w["nodes"]):
             ends[n] += 1
+            arms[n] += 1 if k in (0, len(w["nodes"]) - 1) else 2
+    junctions = STRtree(list({n: Point(p) for w in roads for p, n in zip(w["pts"], w["nodes"]) if arms[n] > 2}.values()))
 
     halves_ = [w for w in roads if w["t"].get("oneway") == "yes" and not w["t"]["highway"].startswith("motorway")]
     half_tree = STRtree([LineString(w["pts"]) for w in halves_])
@@ -1808,7 +1996,8 @@ def markings(osm, road, deck):
                 oneway = t.get("oneway") in ("yes", "-1", "reversible") or t.get("junction") == "roundabout"
                 lights_ = (round(p.x, 1), round(p.y, 1)) in guarded or any(q.distance(line) < 0.5 and q.distance(p) < 14 for q in signals)
                 travel[int(i)] = (-d if t.get("oneway") == "-1" else d, oneway, lights_ or int(i) in travel and travel[int(i)][2])
-    zebras, done, stop = [], [], []
+    zebras, done, stop, islands = [], [], [], 0
+    islands_ = STRtree([Polygon(r) for p in polys(road) for r in p.interiors])
     for i, ds in found.items():
         # Where the road is cut in two at the crossing, it is still painted once, square to both halves.
         d = sum(v if np.dot(v, ds[0]) > 0 else -v for v in ds)
@@ -1822,8 +2011,17 @@ def markings(osm, road, deck):
             edge = [(q[0], q[-1], nrm) for q in (left, right) if q and min(abs(q[0]), abs(q[-1])) < 4 and q[-1] - q[0] < 13]
             if not edge:
                 continue
-        elif not edge or not 3 < edge[1] - edge[0] < 26:
+        elif not 3 < edge[1] - edge[0] < 26:
             continue
+        elif not travel[i][1]:
+            # Or the island lies a little to one side of the crossing's point, which is then in one of the halves: the other is painted too.
+            lo, hi, nrm = edge
+            parts = [sorted(float(np.dot(np.array(q) - c, nrm)) for q in g.coords) for g in shapely.get_parts(LineString([c - nrm * 14, c + nrm * 14]).intersection(road)) if g.geom_type == "LineString"]
+            more = [q for q in parts if 2.8 < q[-1] - q[0] < 13 and 0.5 < max(q[0] - hi, lo - q[-1]) < 3.6]
+            middle = Point(c + nrm * ((hi + more[0][0]) / 2 if more[0][0] >= hi else (lo + more[0][-1]) / 2)) if more else None
+            # The corner of a pavement between two streets is no island: that is a hole in the asphalt.
+            if more and hi - lo < 13 and any(islands_.geometries[k].area < 400 for k in islands_.query(middle, predicate="within")):
+                edge, islands = [edge] + [(q[0], q[-1], nrm) for q in more[:1]], islands + 1
         for lo, hi, nrm in edge if isinstance(edge, list) else [edge]:
             whole = LineString([c + nrm * lo, c + nrm * hi]).buffer(1.5, cap_style="flat")
             if any(whole.intersection(z).area > 0.15 * whole.area for z in done):
@@ -1841,14 +2039,18 @@ def markings(osm, road, deck):
             if not lights_ or hi - lo < 4:
                 continue
             forth = 1 if np.dot(along, d) > 0 else -1
-            mid = (lo + hi) / 2 if lo < 0 < hi else None  # beside an island each half has one direction
+            mid = (lo + hi) / 2 if lo < 0 < hi and not isinstance(edge, list) else None  # beside an island each half has one direction
             for way in (1, -1):
-                if oneway and way != forth or not oneway and mid is None and (lo > 0) != (way > 0):
+                if oneway and way != forth or not oneway and mid is None and (lo + hi > 0) != (way > 0):
+                    continue
+                # Whoever has just left the junction does not stop again at its lights.
+                if any(np.dot(np.array(junctions.geometries[k].coords[0]) - c, -d * way) > 2 for k in junctions.query(Point(c), predicate="dwithin", distance=22)):
                     continue
                 a, b = (lo, hi) if oneway or mid is None else (mid, hi) if way > 0 else (lo, mid)
                 stop.append(LineString([c + nrm * (a + 0.25) - d * way * 4.2, c + nrm * (b - 0.25) - d * way * 4.2]).buffer(0.2, cap_style="flat").intersection(road))
     bare_ = [[round(v) for v in crossings[i].coords[0]] for i in found if AREA.contains(crossings[i]) and not any(z.distance(crossings[i]) < 8 for z in done)]
-    say("crossings", len(found), "without paint", len(bare_), bare_[:12])
+    say("crossings", len(found), "with an island beside their point", islands, "without paint", len(bare_), bare_[:12])
+    paint += turning(osm, road, across, signals, [p for i, p in enumerate(crossings) if i in found])
     if done:
         clear = STRtree([z.buffer(0.6) for z in done])
         paint = [q for q in paint if not len(clear.query(q, predicate="intersects"))]
@@ -2655,7 +2857,9 @@ def main():
     say("bare rock m2", round(drawn.area), "->", round(bare.area))
     say("rounded corners", len(fresh), len(small))
     kinds = STRtree([g for _, g in ways])
-    ways = [(ways[int(kinds.nearest(p.representative_point()))][0], p) for p in small + slits] + ways + [(ROAD, p) for p in fresh]
+    # What lies between a road and a path belongs to the path: as road it would put a step into the kerb where the gap begins.
+    beside_path = lambda p: next((ways[k][0] for k in kinds.query(p, predicate="dwithin", distance=0.05) if ways[k][0] != ROAD), ways[int(kinds.nearest(p.representative_point()))][0])
+    ways = [(ways[int(kinds.nearest(p.representative_point()))][0], p) for p in small] + [(beside_path(p), p) for p in slits] + ways + [(ROAD, p) for p in fresh]
     base_cars += fresh
     road = union(carriageway + base_cars)
     drivable = carriageway[0].union(union(base_cars + rough_cars).difference(measured))
@@ -2730,7 +2934,8 @@ def main():
         else:
             b["r"] = "flat"
     say("pitched roofs", sum(b["r"] != "flat" for b in bldg), "of them over wings", laid, "flat", sum(b["r"] == "flat" for b in bldg))
-    on_ground = union([w for w in [road]]).difference(deck_all)
+    # Islands laid by hand part a crossing as measured ones do.
+    on_ground = road.difference(union([deck_all] + ([] if HOME else [g for c, g in sights.GROUND if c in (COBBLE, PAVER, KERB) and g.area < 60])))
     paint = markings(osm, on_ground, deck_all)
     # Beside a cycle lane a line, broken where cars have to use the lane to pass each other.
     for g in painted:
@@ -2779,6 +2984,7 @@ def main():
     layers = no_scraps(layers, deck_all.buffer(3))
     layers = no_islets(layers, polys(footprints), deck_all.buffer(3))
     layers = no_slots(layers, deck_all.buffer(3))
+    layers = no_verges(layers, land, union([solid_all, deck_all.buffer(3)]), image, given("VERGES") or [])
     layers = level_paint(layers)
     geoms = np.array([g for _, g in layers], dtype=object)
     tree = STRtree(geoms)

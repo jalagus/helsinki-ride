@@ -1,10 +1,12 @@
 // What still and rippled water mirrors: the scene drawn once more from below its surface, at half size, with trees as pictures only.
-// `trace()` in post.ts finds what is near and on screen; this has what is off screen, behind something or far away.
+// `trace()` in post.ts, which finds only what is on the screen and in full view, stands in for it on Medium and where the water lies at another level.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 /** What is on this layer is drawn in the mirror. */
 export const MIRRORED = 2;
+/** Have all of `g` drawn there, but for what only paints light or shade on the ground. */
+export const mirrored = (g: THREE.Object3D) => g.traverse((o) => { if (o.layers.mask === 1 && !((o as THREE.Mesh).material instanceof THREE.ShaderMaterial)) o.layers.enable(MIRRORED); });
 /** Wider than the view by this much: ripples show what lies a little beside it. */
 const WIDER = 1.16;
 /** Things are cut off this far below the surface. Less than nothing: the sea bed near shores lies right under it, and would be mirrored as a brown sheet. */

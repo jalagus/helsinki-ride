@@ -29,8 +29,10 @@ const LINE = 4.4;
 const LONG = 26;
 /** A tram's length, how fast it and a walker clear a junction, m and m/s. */
 const TRAM = 27, TRAM_PACE = 8, WALK_PACE = 1.1;
-/** Nearer than this to the line they are over it, m from their middle (a tram: from its nose). Small for those who stop right at it: with more, they forgot the line while still braking. */
-const OVER: Record<Goer, number> = { car: 1.6, bike: 0.05, foot: 0.02, tram: 0.3 };
+/** Nearer than this to the line they are over it, m from their middle (a tram: from its nose). Small for cyclists, who stop right at it: with more, they forgot the line while still braking. */
+const OVER: Record<Goer, number> = { car: 1.6, bike: 0.05, foot: 0, tram: 0.3 };
+/** People on foot have not forgotten the line this far beyond it, m: they are still on the pavement there. And they mean to cross if their way leads this far into the road over the next steps, however they come round the corner. */
+const LATE = 0.3, INTO = 1.1;
 /** How hard they brake at most for an amber light, m/s². */
 const EASY = 2.4;
 const CARS = new Set(['trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'residential', 'unclassified', 'living_street', 'motorway_link']);
@@ -260,14 +262,15 @@ export class Signals {
    * Lines already passed are never named, nor one that they could only just stop at when the light has turned amber.
    */
   hold(kind: Goer, at: (s: number) => { x: number; z: number; dx: number; dz: number }, reach: number, v: number): number {
-    let from: { x: number; z: number; dx: number; dz: number } | null = null, first = Infinity;
+    const late = kind === 'foot' ? LATE : 0; let from: { x: number; z: number; dx: number; dz: number } | null = null, first = Infinity;
     for (let i = 0; i < this.list.length; i++) {
       const j = this.list[i]; from ??= at(0); if (Math.hypot(j.x - from.x, j.z - from.z) > j.r + reach + 2) continue;
       const near = j.gates.filter((g) => (kind === 'tram' ? g.kind === 'tram' : kind === 'car' ? g.kind === 'road' : kind === 'foot' ? g.kind === 'walk' : g.kind !== 'tram') && Math.abs(g.x - from!.x) < reach + 16 && Math.abs(g.z - from!.z) < reach + 16); if (!near.length) continue;
-      const before = near.map((g) => (from!.x - g.x) * g.dx + (from!.z - g.z) * g.dz);
+      const before = near.map((g) => (from!.x - g.x) * g.dx + (from!.z - g.z) * g.dz - late);
       for (let s = 1; s <= Math.ceil(reach) && s - 1 < first; s++) { const p = at(s); near.forEach((g, k) => {
-        const u = (p.x - g.x) * g.dx + (p.z - g.z) * g.dz, was = before[k]; before[k] = u; if (was >= 0 || u < 0) return;
-        const o = (p.x - g.x) * -g.dz + (p.z - g.z) * g.dx, d = s - 1 + -was / (u - was); if (o < -g.left || o > g.right || p.dx * g.dx + p.dz * g.dz < 0.5 || d < OVER[kind] || d >= first) return;
+        const u = (p.x - g.x) * g.dx + (p.z - g.z) * g.dz - late, was = before[k]; before[k] = u; if (was >= 0 || u < 0) return;
+        const o = (p.x - g.x) * -g.dz + (p.z - g.z) * g.dx, d = Math.max(0, s - 1 + -was / (u - was) - late); if (o < -g.left || o > g.right || (!late && d < OVER[kind]) || d >= first) return;
+        if (late) { const q = at(s + 2); if ((q.x - g.x) * g.dx + (q.z - g.z) * g.dz < INTO) return; } else if (p.dx * g.dx + p.dz * g.dz < 0.5) return;
         if (g.kind === 'tram' && j.turns[g.turn].asked) this.at[i].asked = true;
         const now = this.show(i, g.turn); if (now === 'green' || (now === 'amber' && (v * v) / (2 * EASY) > d - 1)) return; first = d;
       }); }

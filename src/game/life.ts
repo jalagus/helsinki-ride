@@ -92,11 +92,12 @@ export class Life {
   /** Ducks, swans and geese. */
   readonly fowl: Waterfowl;
   private lamps: THREE.InstancedMesh;
-  private beams = new Beams(COUNT.car);
+  private beams = new Beams(COUNT.car + 16);
   /** 0 to 1: how much of everyone there is. */
   amount = 1;
   /** 0 by day to 1 at night. */
-  night = 0;
+  night = 0; /** How thick mist is, 0 to 1: lamps have a glow round them in it also after sunrise. */ mist = 0;
+  private get haloed() { return Math.max(this.night, 0.45 * this.mist); }
   /** Where feet and wheels leave their tracks. */
   marks?: Tracks;
   private last = { x: 1e9, z: 1e9 };
@@ -143,6 +144,8 @@ export class Life {
       if (this.heavy.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.half[0] + (m.kind === 'foot' ? 4 : 24))) continue;
       const trip = m.kind === 'foot' ? new Trip(w, { e, dir }, s) : new Drive(w, { e, dir }, s), q = trip instanceof Drive ? trip.at(0) : trip.at(0, footSide, 2), y = this.terrain.ride(q.x, q.z, w.edges[e].d != null ? 60 : this.terrain.ground(q.x, q.z));
       if ((m.kind !== 'car' && w.edges[e].d == null && this.walls.push(q.x, q.z, 0.35, this.out, this.terrain.ground(q.x, q.z))) || (!close && this.seen(v, q.x, q.z, y, m.kind))) continue;
+      // Not where a red light is too near to stop at: they start at full speed. (Asked as a bike, since cars no longer count the line they stand on.)
+      if (trip instanceof Drive && this.signals && this.signals.hold('bike', (t) => trip.at(t), 16, 0) < 15) continue;
       m.trip = trip; m.line = []; m.want = m.kind === 'car' ? 0.85 + Math.random() * 0.25 : m.kind === 'bike' ? 4.4 + Math.random() * 3 : 1.15 + Math.random() * 0.45; m.v = m.kind === 'car' ? 6 : m.want; m.aside = m.still = m.stuck = m.gave = m.lean = m.push = m.slip = m.jam = m.back = m.rest = m.yaw = 0; m.by = m.beyond = null;
       m.x = q.x; m.z = q.z; m.heading = m.course = Math.atan2(q.dx, q.dz); m.y = y; return true;
     }
@@ -182,11 +185,17 @@ export class Life {
       if (m.kind === 'car') {
         const s = Math.sin(m.heading), c = Math.cos(m.heading); let f = this.terrain.ride(m.x + s * 1.35, m.z + c * 1.35, m.y), b = this.terrain.ride(m.x - s * 1.35, m.z - c * 1.35, m.y); if (m.beyond) f = b = m.y;
         this.cars.put(m.x, m.z, m.heading, m.number, d, (f + b) / 2, [-Math.atan((f - b) / 2.7), 0]); if (d < 70) this.drivers.put(m.x, (f + b) / 2, m.z, m.heading, -Math.atan((f - b) / 2.7), m.number);
-        if (this.night > 0.05) for (const [u, w, h, red] of CarSet.lamps(m.number).flatMap(([l, o, t], i) => [[l, o, t, i], [l, -o, t, i]])) { const glare = this.glare(m, v, d, red), wide = Math.max(1, d * 0.012), lx = m.x + s * u + c * w, ly = (f + b) / 2 + h, lz = m.z + c * u - s * w, facing = (glare - (red ? 3 : 9)) / (red ? 4 : 60);
-          if (facing > 0.02) this.beams.halo(lx, ly, lz, (red ? 0.3 : 0.55) + d * 0.008, !!red, this.night * facing * (red ? 0.5 : 2.2));
-          this.lamps.setMatrixAt(lamps, m4.compose(new THREE.Vector3(lx, ly, lz), q.setFromAxisAngle(UP, m.heading), broad.copy(size).multiplyScalar(wide))); this.lamps.setColorAt(lamps++, (red ? c0.set('#ff1408') : c0.set('#fff1d8')).multiplyScalar(this.night * glare)); }
+        if (this.haloed > 0.05) for (const [u, w, h, red] of CarSet.lamps(m.number).flatMap(([l, o, t], i) => [[l, o, t, i], [l, -o, t, i]])) { const glare = this.glare(m, v, d, red), wide = Math.max(1, d * 0.012), lx = m.x + s * u + c * w, ly = (f + b) / 2 + h, lz = m.z + c * u - s * w, facing = (glare - (red ? 3 : 9)) / (red ? 4 : 60);
+          if (facing > 0.02) this.beams.halo(lx, ly, lz, (red ? 0.3 : 0.55) + d * 0.008, !!red, this.haloed * facing * (red ? 0.5 : 2.2));
+          if (this.night <= 0.05) continue; this.lamps.setMatrixAt(lamps, m4.compose(new THREE.Vector3(lx, ly, lz), q.setFromAxisAngle(UP, m.heading), broad.copy(size).multiplyScalar(wide))); this.lamps.setColorAt(lamps++, (red ? c0.set('#ff1408') : c0.set('#fff1d8')).multiplyScalar(this.night * glare)); }
         if (this.night > 0.05 && d < 130) this.beams.put(m.x, m.z, m.heading, m.y, this.night * Math.min(1, (130 - d) / 30), this.terrain);
       }
+    }
+    // The lamps of trams: two on the nose, two red ones at the other end.
+    if (this.haloed > 0.05) for (const h of this.heavy) {
+      const first = h.lead, d = Math.hypot(h.x - v.x, h.z - v.z); if (d > 260 || (!first && this.heavy[this.heavy.indexOf(h) + 1]?.lead === false)) continue; const s = Math.sin(h.heading), c = Math.cos(h.heading), u = (first ? 1 : -1) * (h.half[0] - 0.02), y = this.terrain.ride(h.x + s * u, h.z + c * u, this.terrain.street(h.x, h.z) + 1);
+      const facing = Math.max(0, (((v.x - h.x) * s + (v.z - h.z) * c) / Math.max(d, 1)) * (first ? 1 : -1)); if (facing > 0.05) for (const w of [-0.58, 0.58]) this.beams.halo(h.x + s * u + c * w, y + 0.80, h.z + c * u - s * w, (first ? 0.6 : 0.35) + d * 0.008, !first, this.haloed * (first ? 2.0 * facing ** 6 : 0.5 * facing ** 4));
+      if (first && this.night > 0.05 && d < 130) this.beams.put(h.x + s * (h.half[0] - 2.1), h.z + c * (h.half[0] - 2.1), h.heading, y, this.night * Math.min(1, (130 - d) / 30), this.terrain);
     }
     this.cars.end(); this.drivers.end(); this.beams.end(); this.lamps.count = lamps; this.lamps.instanceMatrix.needsUpdate = true; this.lamps.instanceColor!.needsUpdate = true;
     this.birds.update(dt, v, 1 - this.night); this.fowl.update(dt, v, 1 - this.night);
@@ -254,6 +263,13 @@ export class Life {
 
   /** The line of someone `d` metres on, worked out once a frame for each metre. */
   private way(m: Mover, d: number): At { const k = Math.min(110, Math.round(d)), t = m.trip!; return (m.line[k] ??= t instanceof Drive ? t.at(k, m.aside) : t.at(k, (e) => footSide(e) + m.aside, 1.6)); }
+
+  /** The way someone on foot will really go: from where they stand straight to the point of their line that they walk to, then along it. At corners they are up to two metres off the line itself, and stepped into the road on red. */
+  private onFoot(m: Mover, d: number): At {
+    const aim = 1.3 + m.v * 0.6, to = m.trip instanceof Drive ? this.way(m, aim) : m.trip!.at(aim, (e) => footSide(e) + m.aside, 1.6), x = to.x - m.x, z = to.z - m.z, far = Math.hypot(x, z);
+    if (d >= far && far > 0) { const on = aim + d - far; return this.way(m, on); }
+    return far > 0.05 ? { ...to, x: m.x + (x / far) * d, z: m.z + (z / far) * d, dx: x / far, dz: z / far } : { ...to };
+  }
 
   private checked = false;
   /** Cars stay out of streets that end where there is no way off the map. Asked late, since posts and shelters find their places after the start. */
@@ -420,7 +436,7 @@ export class Life {
       if (most < top) { top = most; by = o; brake = Math.max(brake, 4); } else if (m.kind === 'foot' && sweep.some((p) => apart(here, size, p, o.half) < 0.3)) top = Math.max(top, 1.9);
     }
     // At a red light they stop short of the line; waiting there is no jam.
-    const red = this.signals?.hold(m.kind, (d) => this.way(m, d), Math.min(60, 8 + m.v + (m.v * m.v) / 4), m.v) ?? Infinity, waits = red < 12;
+    const red = this.signals?.hold(m.kind, (d) => (m.kind === 'foot' ? this.onFoot(m, d) : this.way(m, d)), Math.min(60, 8 + m.v + (m.v * m.v) / 4), m.v) ?? Infinity, waits = red < 12;
     if (red < Infinity) top = Math.min(top, Math.sqrt(2 * 2.2 * Math.max(0, red - size[0] - 0.3)));
     // Round whoever stands: on the side with less to go, if that is road, is free, and nobody comes the other way. Until then they wait far enough off to be able to steer.
     let round: number | null = null;

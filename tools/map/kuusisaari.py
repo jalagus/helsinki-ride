@@ -3,7 +3,7 @@
 The same names as in `sights.py`, and some more that `build.py` asks for with `given()`. Models that go with these are in src/world/north/.
 """
 
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 
 import lehtisaari
 import museums
@@ -90,6 +90,16 @@ DUG = DUG + [([(33, 779), (45, 779.3), (52, 780.5), (59, 782), (60, 790), (50, 7
 BASE = BASE + [(8, Polygon([(-20, 716), (22, 716), (33, 733), (47, 742.5), (60, 748), (57, 757), (36, 749.6), (20, 743.6), (0, 736), (-20, 726)])), (8, Polygon([(8, 748), (24, 755), (34, 759.6), (55, 768.2), (52, 777), (20, 778), (10, 770)]))]
 # Steps of timber from the end of the bridge down to the shore path; drawn by `capeSteps` in shores.ts.
 STAIRS = STAIRS + [((33.4, 742.8), (31.9, 747.2), 1.5, 9)]
+# The crossing of Lehtisaarentie at Lehdesniityntie: its island lies where people cross; the register has it 6 m further up the street. Lines from the city's photo of 2026.
+_ISLAND = LineString([(-283.55, 52.7), (-282.8, 57.8)]).buffer(1.15)
+GROUND = GROUND + [(1, Polygon([(-286.3, 45.6), (-282.6, 45.6), (-281.9, 54.9), (-285.4, 54.9)])), (12, _ISLAND), (4, _ISLAND.buffer(-0.15)),
+                   # Round the mouths of the path below the road on the causeway: asphalt up to the rail, and bank beyond it.
+                   (2, Polygon([(-642, 0.3), (-640, -0.1), (-636.5, -1.1), (-634.3, -1.7), (-634.3, 1.7), (-637, 2.4), (-642, 3.5)])), (8, Polygon([(-638.4, -0.8), (-638.4, -2.3), (-634.2, -3.1), (-634.2, -1.8), (-636.5, -1.2)])),
+                   (8, Polygon([(-636.4, 9.9), (-631, 8.6), (-631, 12), (-633, 12), (-634.4, 10.6)])), (5, Polygon([(-639, 10.5), (-634.4, 9.7), (-634.4, 11.6), (-639, 11.6)])),
+                   # South of the lane at the Tammisalmi end the register has gravel up to the kerb; in the photo it is a bank, and the drive opens 6 m further on.
+                   (8, Polygon([(-23.6, 733.9), (-16.3, 738.05), (-13.3, 739.55), (-12.7, 741.3), (-12.4, 744.4), (-18.7, 741.4), (-23.5, 739.2)])),
+                   # From two doors along the house to its yard: walls close the plot off from the street.
+                   (4, LineString([(332.1, 800), (333.4, 801.4), (332.8, 815), (333.1, 821.6)]).buffer(0.6)), (4, LineString([(331.2, 815), (332.8, 815)]).buffer(0.6))]
 CLEAR = CLEAR + [(32.7, 745, 2.2), (-658.4, -32.7, 2.6)]  # the seat on the cape; Neptune's board (north/planet.ts)
 # Kuusisaarentie climbs to Otaniemensilta where the city's survey has ended: heights guessed from photos of the bridge. (line with heights, half its width)
 BANKS = [([(-700, 20.2, 2.4), (-750, 32.2, 2.9), (-800, 44.3, 3.5)], 7.5)]

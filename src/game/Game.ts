@@ -37,7 +37,8 @@ import { inRing, Terrain } from '../world/terrain';
 import { surfaceTextures } from '../world/textures';
 import { Bounce } from '../world/bounce';
 import { shelter, Waves } from '../world/waves';
-import { MIRRORED, WaterMirror, waterInView } from '../world/waterMirror';
+import { Passengers } from './passengers';
+import { mirrored, MIRRORED, WaterMirror, waterInView } from '../world/waterMirror';
 import { Sailing } from '../world/sailing';
 import { Trams } from '../world/trams';
 import { BikeModel } from './bikeModel';
@@ -214,7 +215,7 @@ export class Game {
     this.life = new Life(data.world, this.terrain, this.obstacles, hand); this.life.marks = this.tracks; this.player.onStep = this.stroller.onStep = (x, z, h, side, v) => this.tracks.foot(x, z, h, side, v);
     this.sound = new Sound(data.world, this.terrain, hand.bells);
     this.sailing = new Sailing(this.waves, this.sky, hand.loops ?? []);
-    if (data.world.rails?.length) { this.trams = new Trams(data.world, this.terrain, hand.trams); this.scene.add(this.trams.group); this.life.heavy = this.trams.list.flatMap((t) => t.parts); this.trams.signals = this.props.signals; }
+    if (data.world.rails?.length) { this.trams = new Trams(data.world, this.terrain, hand.trams); this.scene.add(this.trams.group); this.life.heavy = this.trams.list.flatMap((t) => t.parts); this.trams.signals = this.props.signals; this.trams.board(new Passengers(this.trams.most())); }
     this.life.signals = this.props.signals;
     this.scene.add(
       land, this.boulders.group, ...this.scenes.map((s) => s.group), this.parked.set.group, this.life.group, this.sailing.group, this.grass.group, shore, bridges,
@@ -268,16 +269,23 @@ export class Game {
     this.hour = ((hour % 24) + 24) % 24;
     this.sky.aim(this.hour, this.facade);
     const on = this.sky.look.lamps, dark = on > 0.5; if (dark !== this.dark) { this.dark = dark; this.lampOn = dark; }
-    this.props.light(on); this.lamplight.power = this.post.lamps.power = on; this.life.night = this.sailing.night = this.farShore.night = on; if (this.trams) this.trams.night = on;
+    this.props.light(on); this.lamplight.power = this.post.lamps.power = on; this.life.night = this.sailing.night = this.farShore.night = on; this.life.mist = this.sky.weather.mist; if (this.trams) this.trams.night = on;
     if (atOnce) { this.sky.repaint(); this.post.air.restart(); } else this.sky.follow();
   }
-  /** What stands still by the water, and boats, is drawn once more for its mirror image; people, cars and trees close by are found in the picture. */
+  /** What stands or moves by the water is drawn once more for its mirror image. */
   private mirrorAll(...still: THREE.Object3D[]) {
     const mirror = new WaterMirror(this.sky, SKY_LOOKUP), way = new THREE.Vector3();
     for (const g of [...still, ...this.scenes.map((s) => s.group), this.props.group, this.boulders.group, this.reeds.group, this.farShore.group, this.sailing.group, ...this.plants.pictures]) g.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); });
-    mirror.around = (on) => this.plants.onlyPictures(on);
+    // Everyone who is about, but not the light and the shade that cars throw on the road.
+    for (const g of [this.life.group, this.parked.set.group, this.bike.group, this.player.group, this.stroller.group, ...(this.trams ? [this.trams.group] : [])]) mirrored(g);
+    // The player's own head, or all of them on the saddle, is kept out of their eyes' way, not out of the water.
+    mirror.around = (on) => {
+      this.plants.onlyPictures(on); if (this.mounting || this.mode === 'menu') return;
+      if (this.walking) this.afoot.showHead(on || this.headSeen); else if (this.view === 'saddle') this.bike.showRider(on);
+    };
     this.post.water = { mirror, level: () => waterInView(this.camera.position, this.camera.getWorldDirection(way), Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect), (x, z) => (this.waves.at(x, z)[0] > 0 ? this.terrain.pond(x, z) ?? 0.02 : null)) };
   }
+  private headSeen = true;
   private quality?: Settings['quality'];
   apply(s: Settings) {
     const q = {
@@ -301,6 +309,7 @@ export class Game {
     this.roads = s.mode === 'road'; if (this.mode !== 'menu' && this.rider.setFollow(this.roads)) this.cutTo();
     this.life.amount = !s.life ? 0 : s.quality === 'low' ? 0.5 : 1; this.life.group.visible = s.life; this.parked.reach = s.quality === 'low' ? 160 : 330; this.sound.setVolume(s.sound);
     this.setCamera(s.camera);
+    if (this.trams) this.trams.reach = s.quality === 'low' ? 0 : s.quality === 'medium' ? 40 : 62;
     this.lamplight.reach(this.scene); this.bounce.on = s.quality !== 'low'; this.reeds.reach = q.grass.length ? 260 : 0; this.farShore.share = s.quality === 'low' ? 0.4 : s.quality === 'medium' ? 0.7 : 1;
     this.sky.wantAurora(s.aurora);
     if (s.daylight !== this.daylight) { this.daylight = s.daylight; this.setHour(HOURS[s.daylight]); }
@@ -585,7 +594,7 @@ export class Game {
     const left = this.walking ? { x: r.x, z: r.z, heading: r.heading } : null, to = this.camera.getWorldDirection(this.moved), look = Math.atan2(to.x, to.z);
     this.props.signals.update(this.mode === 'paused' ? 0 : dt, this.camera.position.x, this.camera.position.z);
     if (this.life.amount) this.life.update(this.mode === 'paused' ? 0 : dt, { x: me.x, z: me.z, speed: me.speed, heading: me.heading, walking: this.walking, eye: this.camera.position, look, bike: left, path: this.walking ? undefined : this.path() });
-    if (this.trams) { this.trams.group.visible = !!this.life.amount; if (this.life.amount) this.trams.update(this.mode === 'paused' ? 0 : Math.min(dt, 0.1), [...this.life.bodies(), { x: me.x, z: me.z, r: 0.9 }, ...(left ? [{ ...left, r: 0.9, half: [0.9, 0.35] as const }] : [])]); }
+    if (this.trams) { this.trams.group.visible = !!this.life.amount; if (this.life.amount) this.trams.update(this.mode === 'paused' ? 0 : Math.min(dt, 0.1), [...this.life.bodies(), { x: me.x, z: me.z, r: 0.9 }, ...(left ? [{ ...left, r: 0.9, half: [0.9, 0.35] as const }] : [])], this.camera.position); }
     if (this.life.amount && this.mode === 'ride') this.keepOff();
     this.sound.update(dt, { x: me.x, y: me.y, z: me.z, heading: me.heading, speed: me.speed, cadence: this.cadence, power: this.power, walking: this.walking, braking: this.keys.brake, strides: this.afoot.strides, hour: this.hour, duck: this.life.amount ? this.life.fowl.nearest : null, cars: this.life.heard(me.x, me.z), paused: this.mode === 'paused' });
     this.camera.updateMatrixWorld(); this.wear(dt);
@@ -681,7 +690,7 @@ export class Game {
       }
     }
     if (this.mounting && !this.walking) this.player.showHead(this.player.body.bones[HEAD].getWorldPosition(eyes).distanceTo(c.position) > 0.5);
-    if (this.walking) this.afoot.showHead(this.mode === 'menu' || c.position.distanceTo(eyes) > 0.42);
+    if (this.walking) this.afoot.showHead((this.headSeen = this.mode === 'menu' || c.position.distanceTo(eyes) > 0.42));
     if (Math.abs(c.fov - fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
   }
 

@@ -137,11 +137,17 @@ const PANORAMA = `
       // Long locks, then threads within them, each combed the same way but fraying apart.
       float veil = fbm(vec3(u * 0.10, v * 0.30, 1.0), 6), locks = fbm(vec3(u * 0.17, v * 1.1, 6.0), 6), threads = fbm(vec3(u * 0.55 + locks, v * 5.5, 8.0), 5);
       float ice = patch_ * (0.22 * veil + 1.25 * remap(veil * 0.42 + locks * 0.42 + threads * 0.24, 0.44, 0.86)) * smoothstep(0.02, 0.2, d.y) * (0.26 + 0.44 * uIce);
+      // (57 was looked for: no bank near the sun at the hours in the menu, some in view at noon.) Here and there the fibres gather into a white body, curdled inside and torn along its edges, and between such banks the sky is empty.
+      float bank = smoothstep(0.47, 0.60, fbm(vec3(p * 0.036 + bend * 0.8, 57.0), 5) + 0.03 * uIce) * (1.0 - 0.8 * smoothstep(0.980, 0.997, mu)), side = dot(p, vec2(-along.y, along.x)) + bend.x * 4.5 + 0.9 * fbm(vec3(p * 0.31, 27.0), 4), shred = fbm(vec3((dot(p, along) + bend.y * 3.0) * 0.30, side * 1.1, 23.0), 6); vec4 curd = textureLod(uBillows, vec3((p + bend * 3.0) / 7.5, 0.15), 0.0), curl = textureLod(uBillows, vec3((p + bend * 3.0) / 2.1, 0.52), 0.0);
+      ice = ice * mix(0.45, 1.0, bank) + (0.38 + 0.30 * uIce) * smoothstep(0.05, 0.30, d.y) * bank * remap(shred * 0.95 + (curd.b - 0.5) * 0.55 + (curl.b - 0.5) * 0.28 + 0.22 * bank, 0.50, 0.98);
       // Rows of small puffs at a middle height, mostly in the morning and the evening.
       float t2 = 4.6 / (d.y + 0.02); vec2 m = d.xz * t2 + uDrift * 1.3; float field = smoothstep(0.50, 0.68, fbm(vec3(m * 0.085, 12.0), 4)) * smoothstep(0.45, 0.9, uIce) * smoothstep(0.05, 0.22, d.y);
-      if (field > 0.0) { vec4 k = textureLod(uBillows, vec3((m + bend * 2.0) / 4.4, 0.6), 0.0), l = textureLod(uBillows, vec3(m / 1.3, 0.2), 0.0); ice = max(ice, 0.62 * field * smoothstep(0.52, 0.86, k.b * 0.75 + l.g * 0.28 + 0.10 * field)); }
+      // They come in shoals with open sky between, here fine as ripples, there broad as floes, and torn at their edges.
+      field *= smoothstep(0.40, 0.56, fbm(vec3(m * 0.031, 21.0), 4));
+      if (field > 0.0) { vec4 k = textureLod(uBillows, vec3((m + bend * 2.0) / 4.4, 0.6), 0.0), l = textureLod(uBillows, vec3(m / 1.3, 0.2), 0.0); float broad = smoothstep(0.38, 0.60, fbm(vec3(m * 0.055, 31.0), 3)), torn = (fbm(vec3(m * 2.1 + bend * 3.0, 5.0), 4) - 0.47) * 0.34; vec4 k2 = textureLod(uBillows, vec3((m + bend * 2.6) / 10.5, 0.35), 0.0);
+        ice = max(ice, mix(0.40, 0.70, broad) * field * smoothstep(0.52, 0.88, mix(k.b * 0.75 + l.g * 0.28, k2.b * 0.62 + k.g * 0.28 + l.g * 0.13, broad) + 0.10 * field + torn)); }
       ice = clamp(ice, 0.0, 0.8);
-      sky = mix(sky, sunHere * (0.030 + 0.030 * pow(max(mu, 0.0), 2.0) + 0.14 * pow(max(mu, 0.0), 12.0)) + over * 0.85, ice);
+      sky = mix(sky, sunHere * (0.030 + 0.030 * pow(max(mu, 0.0), 2.0) + (0.14 * pow(max(mu, 0.0), 12.0) + 0.20 * pow(max(mu, 0.0), 70.0)) * (1.35 - ice)) + over * 0.85, ice); // the thinner it is, the more of the sun comes through
     }
     // Heaps of cloud.
     if (d.y > 0.012) {
@@ -168,6 +174,8 @@ const PANORAMA = `
       sky = mix(light + sky * clear, sky, far);
       cover = (1.0 - clear) * (1.0 - far);
     }
+    // Between a yellow and a blue sky the mean is green: hold it back, or it leads in the band above a low sun.
+    sky.g = mix(sky.g, min(sky.g, 0.500 * (sky.r + sky.b)), 0.8 * (1.0 - cover));
     // At night the air still glows a little, and the city lights the clouds from below.
     // Light that has bounced about high up, long after the sun has left the ground: the blue hour.
     sky += vec3(0.050, 0.098, 0.165) * (0.35 + 0.65 * sqrt(d.y)) * (1.0 - 0.6 * cover) * smoothstep(0.16, -0.03, uSun.y) * smoothstep(-0.17, -0.01, uSun.y);
@@ -240,7 +248,7 @@ export class Sky {
           if (sunny > 0.0) c += uDisc * sunny * pow(textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 0.0).a, 3.0);
           // Round the sun the air itself is bright: a narrow glow from thin haze, and a wide one that fades out over some twenty degrees. Clouds in front dim it.
           float off = sqrt(max(2.0 - 2.0 * dot(d, uSun), 0.0));
-          if (off < 1.2 && uDisc.r > 0.0) c += uDisc * (0.011 * exp(-off / 0.026) + 0.0024 * exp(-off / 0.085) + 0.0006 * exp(-off / 0.26)) * textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 2.0).a;
+          if (off < 2.0 && uDisc.r > 0.0) c += uDisc * (0.011 * exp(-off / 0.026) + 0.0024 * exp(-off / 0.085) + 0.0009 * exp(-off / 0.26) + 0.0004 * exp(-off / 0.60)) * textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 2.0).a;
           if (uStars > 0.0 && d.y > 0.0) {
             float clear = pow(textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, sqrt(clamp(d.y, 0.0, 1.0))), 0.0).a, 2.0) * uStars;
             // Stars on the faces of a cube around us, one in a few hundred squares.

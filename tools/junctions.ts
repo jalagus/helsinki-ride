@@ -67,20 +67,18 @@ export function turnings(graph: RoadGraph, world: Pick<World, 'nodes' | 'half'>,
 
 /** Real hairpins and drives, each looked at from above: [x, z, metres round it]. */
 export const REAL: Partial<Record<string, [number, number, number, string][]>> = {
-  // Forks, triangles and rounds that riders take by themselves stay here: a rule that kept them out sent them into dead ends more often than play.test.ts allows.
   kuusisaari: [[209, 732, 12, 'turning circle'], [-121, -376, 14, 'turning circle']],
   munkkiniemi: [
-    [354, 659, 16, 'ramps of a yard, drawn with hairpins'], [329, 686, 12, 'the lower end of the same'], [406, -1116, 10, 'fork of two cycle paths'],
-    [-263, -1123, 10, 'fork of two footpaths'], [479, 184, 10, 'cycle crossing in the middle of a wide junction'], [-279, -1140, 12, 'paths in a triangle'],
-    [-183, -1114, 14, 'end of a street with a path back into it'], [-291, 163, 14, 'drive round a car park'], [817, -1028, 10, 'fork of two footpaths'], [765, -548, 10, 'path beside a court'], [-663, -637, 10, 'path that turns back above a slope'],
-    [1140, 727, 10, 'path that starts across a drive'], [-966, -362, 10, 'fork of two paths'], [805, -1044, 8, 'sharp fork of two footpaths, one of which ends'], [-99, -881, 8, 'cycle path that bends to a crossing before it meets the street'],
+    [354, 659, 16, 'ramps of a yard, drawn with hairpins'], [329, 686, 12, 'the lower end of the same'], [479, 184, 10, 'cycle crossing in the middle of a wide junction'],
+    [-183, -1114, 14, 'end of a street with a path back into it'], [-291, 163, 14, 'drive round a car park'], [765, -548, 10, 'path beside a court'], [-663, -637, 10, 'path that turns back above a slope'],
+    [1140, 727, 10, 'path that starts across a drive'], [-966, -362, 10, 'fork of two paths'], [-99, -881, 8, 'cycle path that bends to a crossing before it meets the street'],
   ],
   otaniemi: [
     [51, 338, 14, 'turning circle'], [500, 312, 16, 'round a yard'], [526, 406, 12, 'loading yard'], [90, -328, 12, 'drives in a yard'],
-    [578, -503, 14, 'path behind a yard'], [-540, -654, 20, 'round a car park'], [177, 757, 16, 'turning circle of a square'], [188, 343, 12, 'cycle ramp up to a bridge'], [-533, -392, 12, 'yard'], [-83, 878, 12, 'drive to a yard'], [-629, -36, 10, 'link from a street back to the path along the shore'],
+    [578, -503, 14, 'path behind a yard'], [177, 757, 16, 'turning circle of a square'], [188, 343, 12, 'cycle ramp up to a bridge'], [-533, -392, 12, 'yard'], [-83, 878, 12, 'drive to a yard'],
   ],
   lauttasaari: [ [-1361, 253, 14, 'path between allotments'], [-230, 1387, 20, 'path round a small lawn'], [499, -354, 22, 'yard with short drives'], [386, -272, 14, 'turning circle'], [1336, -1043, 14, 'turning place'], [1306, -660, 18, 'round a square'], [251, -668, 14, 'turning circle'],
-    [-1144, 464, 14, 'path round a hut'], [1270, -904, 14, 'turning circle of a square'], [-332, 1273, 12, 'path up a slope'], [787, -307, 12, 'drive round a house'], [664, -149, 12, 'drive to a yard'], [-535, -315, 10, 'fork of two paths'], [-1135, -1220, 10, 'path that joins a street backwards'], [-767, -106, 10, 'fork of two paths'], [-909, -720, 10, 'fork of two drives'], [8, 1120, 20, 'path round a rock'], [-1055, 482, 10, 'paths in a triangle'], [140, -168, 10, 'path that ends at a drive beside a street'], [-1257, 349, 10, 'path round allotments'], [474, 1238, 10, 'link between two paths'], [178, 533, 14, 'drive round a small island'],
+    [-1144, 464, 14, 'path round a hut'], [1270, -904, 14, 'turning circle of a square'], [-332, 1273, 12, 'path up a slope'], [787, -307, 12, 'drive round a house'], [664, -149, 12, 'drive to a yard'], [-535, -315, 10, 'fork of two paths'], [-1135, -1220, 10, 'path that joins a street backwards'], [-767, -106, 10, 'fork of two paths'], [-909, -720, 10, 'fork of two drives'], [8, 1120, 20, 'path round the rock at the tip of a cape, where all ways lead back'], [140, -168, 10, 'path that ends at a drive beside a street'], [474, 1238, 10, 'link between two paths'], [178, 533, 14, 'drive round a small island'],
     [7, -273, 10, 'drive that jogs over a pavement'], [576, 648, 10, 'cycle path that joins a street over its forecourt'],
   ],
 };

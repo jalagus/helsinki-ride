@@ -230,7 +230,7 @@ export class FarShore {
       let next = 18;
       for (let k = 1; k < p.length; k++) {
         const [x0, z0, s0] = p[k - 1], [x1, z1, s1] = p[k], l = s1 - s0; if (l < 0.5) continue;
-        const ux = (x1 - x0) / l, uz = (z1 - z0) / l, close = !wet && beyond(x0, z0) < 350, n = Math.max(1, Math.round(l / (close ? 5 : 20))); // short pieces and sides only where one sees them near by
+        const ux = (x1 - x0) / l, uz = (z1 - z0) / l, close = !wet && beyond(x0, z0) < 700, n = Math.max(1, Math.round(l / (close ? 5 : 20))); // short pieces and sides where one sees them: in long ones the ground between their ends comes up through the road
         for (let i = 0; i < n; i++) {
           const f = s0 + (l * i) / n, t = s0 + (l * (i + 1)) / n, e = w / 2, deep = wet ? thick : 0.3, high = (s: number) => (wet ? h(s) : Math.max(...[-e, 0, e].flatMap((o) => (close ? [-2.5, 0, 2.5] : [0]).map((d) => road(x0 + ux * (s + d - s0) - uz * o, z0 + uz * (s + d - s0) + ux * o))))), hf = high(f), ht = high(t), at = (s: number, o: number, y: number) => [x0 + ux * (s - s0) - uz * o, (s === f ? hf : ht) + y, z0 + uz * (s - s0) + ux * o]; // on land as high as the ground across its whole width
           m.face([at(f, -e, 0), at(t, -e, 0), at(t, e, 0), at(f, e, 0)], top, [STYLE.plain, 2, 0]);

@@ -278,7 +278,15 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Rails stood on the road like bars | Each rail follows the ground on its own side. Measure its height over the road beside it, not only steps along the line | `graded()` in `rails.ts`; `trams.test.ts` |
 | A contact wire bent in a curve with nothing holding it | A tight wire is straight between two holds: put them closer together in curves | `overhead()` in `rails.ts` |
 | Grass grew between a shared path and the road on a causeway | Look at strips of "yard" 1-2 m wide between path and road, and pave them under the ways where the photo shows no grass | `BASE` in the area's module |
-| A turn was offered that only led round a small triangle of paths and back | Never offer it. But a rider who only pedals may go round one where the other way is a dead end: forbidding it made them turn round at the ends of paths instead | `round`, `closes()` in `roads.ts`; `junctions.test.ts`, `play.test.ts` |
+| A rider who only pedalled went round a small triangle of paths and back | A dead end with a small ring at its end counted as leading on. Look for the mistake at the junction before: less than 250 m of ways behind a single way in are a dead end, ring or not. Look at the photo first, for the paths may really fork there | `RoadGraph`, `habits.test.ts` |
+| Someone who turned round on a one-way street rode back against the traffic | Ride on for up to 150 m to the first place with a way back beside the street, and turn there | `seek` in `rider.ts`, `habits.test.ts` |
+| After a new rule riders went against one-way traffic | The costs of several rules added up to more than the cost of that. What must never happen costs more than all the rest together; measure the metres against the traffic after each new cost | `node tools/turns.mjs` |
+| Riding freely, the bike got stuck in a corner for good | Every movement that touched something was undone, turning too. Remember where it came from, so that it can be walked back out | `trail` in `rider.ts` |
+| The kerb between road and path steps sideways, or a green slit runs between them | The drawings of road and path leave a gap of centimetres to 2 m that nobody describes | `beside_path` in `build.py` gives slits to the path; `no_verges()` paves strips up to 2 m unless the photo is clearly yellower there (grass). Where the photo was taken in spring before the grass (Lauttasaari), the grass strips are listed by hand in `VERGES` |
+| Slabs lie askew along kerbs | The register calls a strip of setts "Erotusalue, betonikivi" | Such strips are setts (`ylre_class`) |
+| No arrows at main junctions, stop lines for those who drive away, a crossing painted over its island | Only the crossing's point was looked at, not the lanes nor what lies beside | `turning()` paints arrows and unbroken lines from `turn:lanes`, each once and only on the road; a crossing whose island lies beside its point is painted on both sides, but only if the gap is a hole in the asphalt, not the corner of a pavement |
+| A path crosses a stream with neither bridge nor ford | The path is mapped, what is done about the water is not | Look at the photo; at Kasinonranta the banks are now laid flat and the bed shallow there (`OPEN` in `brook.py`), as at a ford |
+| A path leads into something no rider could pass (a gun's pit, stepping stones in a garden) | Mapped as a path all the same | `SHUT` in the area's module, after a look at the photo |
 
 #### Bridges and underpasses
 
@@ -310,6 +318,7 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Lamp posts stood in the road of a bridge | On a deck the map's class is that of the ground below. Ask `Terrain.deck()` before placing anything by class | `rim()` in `hung.ts` |
 | A pavement ran into the lanes just before a bridge | A street is as wide just before a deck as on it | In the build: `full_width()`; `mapRules.test.ts` |
 | The rider brushed the wall where a passage begins | A way is no wider inside a house than its opening | In the build: `passages.fit()` |
+| A "low deck" stands before a house on the far shore | A far road was laid in pieces of 20 m, and the ground came up through it | `farShore.ts` lays roads in short pieces up to 700 m away |
 
 #### Steps
 
@@ -396,6 +405,7 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A second wall stood across the stairs of a modelled one | The survey shows the same wall. Give its outline to `NO_CUTS` | The area's module |
 | Drops beside service ways had no rail | It was refused because it stood in the way's room, though the wall was there already. On a standing wall a rail closes nothing new | In the build: `guards.py` |
 | An open gate showed through its stone post | Hang leaves clear of the post by more than its stones stand out | Look at a gate from the street |
+| A bank of earth lies on the paving at the foot of a wall | A square metre the wall goes through is part top, part foot, and the survey gives it something in between; so does the next one | `wall_feet()` in `build.py` asks the paving for its height 3 to 5 m out. Compare the heights with and without it as shaded pictures before a build, and look at every place it lowers by more than a metre: it first dug away the ground under stairs given by hand (`FLIGHTS`), which it did not know of |
 
 #### Trees
 
@@ -455,6 +465,8 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Cyclists braked for a red light and then rolled over the line | Whoever stops at a line must not lose sight of it on the last half metre. Test those still rolling, not only those far off | `OVER` in `signals.ts`; `signals.test.ts` |
 | Cars left a street 30 m before the edge of the map and drove straight through a bus shelter and towards a house | Every end of a street near the edge needs a way out that a car can really drive: along the street beyond the map, or round what stands there. Streets without one are closed to cars | `onward()` in `life.ts`, `prune()` in `ways.ts`; `traffic.test.ts` tries every end |
 | The menu showed the inside of a car, or only a roof | A camera that is not steered by the player looks out for traffic all the time, not only when the shot is chosen, and a shot from above needs a direction without a house in between | `mind()` and `lookout()` in `cinema.ts`; `smooth.test.ts` |
+| Trees mirrored in a pond were washed out by grey | The water had two mirroring layers, and the lower one showed open sky where trees stand. Water has one surface | `STILL_WATER` in `skyView.ts` |
+| Cars and bikes crossed late on red | They had been put on the road at full speed just before the line. Put nobody on wheels less than 15 m before a red light | `spawn` in `life.ts`, `redWalk.test.ts` |
 
 #### Tools
 
@@ -480,6 +492,10 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Bikes seemed to ride against one-way traffic for hundreds of metres | Cyclists may ride both ways in many one-way streets (`c` on the map). Ask `RoadGraph.against()`, never the flag `o` alone | `tools/ride.mjs` |
 | A limit was raised from 10 to 35 degrees to make a test pass | Before raising a limit, find out what the number is made of, and measure the parts apart | Review |
 | The list of accepted kinks grew with every map | An entry in `REAL` needs a look from above and a reason. After a change of the routing, take out what is no longer found | `tools/junctions.ts`; for a new area `node tools/ride.mjs` looks at every junction, the test at every fifth |
+| Tram windows were open holes, and no test or page error said so | A shader that does not compile leaves its thing out of the picture in silence. Look for "Shader Error" in the console after every change of a material, and stand close to what was changed | `tools/look.mjs` fails on it |
+| A test found fewer kinks than the game has | It made the lines without a `Rider`, who tells the graph where a corner may be widened. Set up a check as the game sets itself up; two tools that measure the same thing must give the same list | `junctions.test.ts` |
+| A shader fault or pale water showed on one quality only | A shader is compiled when its thing comes into view. Look with traffic and trams in the picture, on Ultra, Medium and Low | `tools/look.mjs` |
+| A map was built twice for two faults of the same kind | A test that loops over places stops at the first bad one. Print the measure for every place before building again | `keilaniemi.test.ts` |
 
 ### What makes it look real
 

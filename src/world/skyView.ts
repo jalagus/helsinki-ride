@@ -130,6 +130,10 @@ const LIGHT = `
         f = max(EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, material.clearcoatF0, material.clearcoatF90, material.clearcoatRoughness), vec3(1e-4)); clearcoatSpecularIndirect = bleached(clearcoatSpecularIndirect / f) * f;
       #endif
     }
+    #ifdef STILL_WATER
+      // Water has one surface. The layer under the clear coat would mirror the open sky a second time, also where trees stand, and wash them out.
+      reflectedLight.indirectSpecular = vec3(0.0);
+    #endif
     if (uLastOn > 0.0) {
       #ifdef USE_CLEARCOAT
         if (material.clearcoat > 0.3 && material.clearcoatRoughness < 0.25) {

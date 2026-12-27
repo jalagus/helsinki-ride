@@ -47,6 +47,15 @@ describe('a triangle of paths', () => {
   it('is not offered as a turn', () => { for (const q of ['left', 'right'] as const) expect(new RoadGraph(world).choose({ edge: 1, dir: 1 }, q, undefined, [{ edge: 0, dir: 1 }]).turned).toBe(false); });
 });
 
+describe('a dead end with a ring at its end', () => {
+  // A wide round of paths. Straight on at its corner a path of 40 m leads to a small ring, from which there is no other way out.
+  const nodes: [number, number][] = [[0, 0], [300, 0], [300, 300], [0, 300], [0, -40], [-8, -52], [8, -52]], edges = [plain('path', 2, 3, 0, [[0, 300], [0, 0]]), plain('path', 2, 0, 1, [[0, 0], [300, 0]]), plain('path', 2, 1, 2, [[300, 0], [300, 300]]), plain('path', 2, 2, 3, [[300, 300], [0, 300]]), plain('path', 2, 0, 4, [[0, 0], [0, -40]]), plain('path', 2, 4, 5, [[0, -40], [-8, -52]]), plain('path', 2, 5, 6, [[-8, -52], [8, -52]]), plain('path', 2, 6, 4, [[8, -52], [0, -40]])];
+  const g = new RoadGraph({ nodes, edges, half: 1000 });
+  it('is a dead end: nobody goes in unasked, and the sign says so', () => { expect(g.choose({ edge: 0, dir: 1 }, null).leg.edge).toBe(1); expect(g.leadsTo({ edge: 4, dir: 1 })).toContain('dead end'); });
+  it('can be ridden by whoever asks for it from the side', () => { expect(g.choose({ edge: 1, dir: -1 }, 'right').leg.edge).toBe(4); });
+  it('is ridden round with its middle on the left', () => { expect(g.choose({ edge: 4, dir: 1 }, null, undefined, [{ edge: 0, dir: 1 }]).leg).toEqual({ edge: 7, dir: -1 }); });
+});
+
 describe.each(BUILT.map((a) => a.id))('junctions of %s', (id) => {
   const map = mapOf(id), { world } = map, graph = new RoadGraph(world), ground = new Terrain(map); new Rider(ground, graph, new Obstacles(world, [], ground.bores, ground.perch, ground.rails())); // it tells the graph where there is room
   const turns = turnings(graph, world, lanesOf(graph, ground), 5); // every fifth junction; `node tools/ride.mjs` looks at all of them, for every new area
