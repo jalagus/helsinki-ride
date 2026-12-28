@@ -1,10 +1,11 @@
 // Terrain mesh, shoreline walls and bridges.
 import { finish, type Parts } from './parts';
 import * as THREE from 'three';
-import type { Bridge, Level, MapData } from './data';
+import type { Bridge, Level, MapData, TilePart } from './data';
+import type { Outline } from './tileFile';
 import { REACH, spanOf } from './north/spans';
 import { joined, Pile } from './pile';
-import { cutFine, noise2, refine } from './rock';
+import { cutCoarse, cutFine, noise2, refine } from './rock';
 import { QUAY, SeaBed, WALL } from './seabed';
 import { SOLID, WATER } from './surfaces';
 import { thinMeshes } from './thin';
@@ -16,9 +17,11 @@ const ROAD = 1, PATH = 2, YARD_ASPHALT = 13, ROCK = 9, PAVER = 4, GRAVEL = 5, SA
 /** Numbers of points in half the room, where they fit: the ground has tens of millions of them. */
 const slender = (idx: ArrayLike<number>, points: number) => (points < 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx));
 
-/** The ground of one tile, so that tiles out of view can be skipped. `rough`: as it is drawn from afar, on the 4 m grid alone, without kerbs, broken rock and retaining walls. */
-export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid'> }, terrain: Terrain, material: THREE.Material, index: number, rough = false): THREE.Mesh[] {
-  const group: THREE.Mesh[] = [], n = { x: 0, y: 0, z: 0 }, { tile } = data.world, [x0, z0, parts] = data.world.tiles[index];
+/** The ground of one tile, so that tiles out of view can be skipped. `rough`: as it is drawn from afar, on the 4 m grid alone, without kerbs, broken rock and retaining walls.
+ *  `exact` has the outlines for a fine one, where they come in a file of their own. */
+export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid' | 'stamp'> }, terrain: Terrain, material: THREE.Material, index: number, rough = false, exact?: Outline): THREE.Mesh[] {
+  const group: THREE.Mesh[] = [], n = { x: 0, y: 0, z: 0 }, { tile } = data.world, [x0, z0, own] = data.world.tiles[index], parts = exact?.parts ?? own;
+  if (exact) data = { mesh: exact.mesh, world: data.world }; else if (!rough && data.world.stamp) throw new Error('the exact outlines of this tile are in its own file');
   if (!rough) for (const r of rocks(data, x0, z0, parts, terrain, material)) group.push(r);
   const pieces = parts.filter((p) => rough || p[0] !== ROCK).map((p) => ({ c: p[0], level: p[5], ...finer(data, x0, z0, p, terrain, rough) })); // rock: see rocks()
   // Points of walls and bare faces are their own, as they look different from the ground they are part of.
@@ -225,18 +228,18 @@ function bores(terrain: Terrain, material: THREE.Material): THREE.Mesh {
 }
 
 /** Points and triangles of one surface in a tile, cut along the fine grid where that matters. */
-function finer(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid'> }, x0: number, z0: number, [, nv, ni, at, big]: MapData['world']['tiles'][number][2][number], terrain: Terrain, rough = false) {
+function finer(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid' | 'stamp'> }, x0: number, z0: number, [, nv, ni, at, big]: TilePart, terrain: Terrain, rough = false) {
   const { tile, half, grid } = data.world;
   // Corners on the grid come back exactly on it.
   const snap = (v: number) => (Math.abs(v - Math.round(v)) < 0.003 ? Math.round(v) : v);
   const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => snap((i % 2 ? z0 : x0) + (v / 65535) * tile));
   const idx = Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni));
-  if (rough) return { xz, idx, at: xz };
+  if (rough) return data.world.stamp ? cutCoarse(xz, idx, half, grid) : { xz, idx, at: xz };
   return cutFine(xz, idx, (x, z) => terrain.isRough(x, z), half, grid, (x, z) => terrain.cut(x, z));
 }
 
 /** Bare rock as a finer mesh, bent to its real shape. */
-function rocks(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid'> }, x0: number, z0: number, parts: MapData['world']['tiles'][number][2], terrain: Terrain, material: THREE.Material): THREE.Mesh[] {
+function rocks(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid'> }, x0: number, z0: number, parts: TilePart[], terrain: Terrain, material: THREE.Material): THREE.Mesh[] {
   const n = { x: 0, y: 0, z: 0 };
   return parts.filter((p) => p[0] === ROCK).flatMap((part) => {
     const level = part[5], { xz, idx: whole, at } = finer(data, x0, z0, part, terrain), first = xz.length / 2, from: number[] = [], idx = refine(xz, whole, 0.38, from), count = xz.length / 2;

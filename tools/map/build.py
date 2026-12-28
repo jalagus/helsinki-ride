@@ -2,8 +2,9 @@
 
     uv run tools/map/build.py
 
-ground.bin.gz  terrain heights and a 1 m surface grid, plus a flat (x, z) triangle mesh per tile and surface class.
-               The mesh is cut along the terrain grid, so the game can drape it exactly.
+ground.bin.gz  terrain heights and a 1 m surface grid, plus what is seen of the ground from afar.
+tiles/         for each tile a flat (x, z) triangle mesh per surface class, fetched when the player comes near.
+               The mesh is cut along the terrain grid, so the game can drape it exactly (see tiles.py).
 world.json.gz  buildings, bridges, roads, trees, furniture, names.
 """
 # /// script
@@ -35,6 +36,7 @@ from shapely.ops import linemerge, polygonize, substring, unary_union
 
 import curves
 import cars as car_parks
+import tiles as tiles_
 import facades
 import far
 import bays as bays_
@@ -3364,12 +3366,7 @@ def main():
         "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS + given("FLOORS"), "under": under, "far": far.build(say, [b["p"] for b in bldg]), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK + given("BLOCK"), "drops": drops, "flush": given("KERBLESS") + unkerbed + level_drives,
     }
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "ground.bin.gz.new").write_bytes(gzip.compress(struct.pack("<II", *heights.shape) + heights.tobytes() + b"\0" * (-heights.nbytes % 4) + surface.tobytes() + struct.pack("<I", len(cells)) + cells.tobytes() + blocks.astype("<i2").tobytes() + cut_cells + bytes(blob), 9))
-    (OUT / "world.json.gz.new").write_bytes(gzip.compress(json.dumps(world, separators=(",", ":"), ensure_ascii=False, default=float).encode(), 9))
-    for name in ("ground.bin.gz", "world.json.gz"):  # both change at once, for a game that is running
-        (OUT / f"{name}.new").replace(OUT / name)
-    for p in sorted(OUT.glob("*.gz")):
-        say(p.name, p.stat().st_size // 1024, "kB")
+    tiles_.write(world, struct.pack("<II", *heights.shape) + heights.tobytes() + b"\0" * (-heights.nbytes % 4) + surface.tobytes() + struct.pack("<I", len(cells)) + cells.tobytes() + blocks.astype("<i2").tobytes() + cut_cells + bytes(blob), OUT, say)
     # Over 3 GB something compares everything with everything, or a whole photo is kept as decimals.
     say("peak memory GB", round(peak(), 1), "largest worker", round(peak(resource.RUSAGE_CHILDREN), 1))
 

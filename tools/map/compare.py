@@ -3,7 +3,7 @@
     MAP_OUT=/tmp/new uv run tools/map/build.py && uv run tools/map/compare.py /tmp/new       # against public/map, of the area in AREA
     uv run tools/map/compare.py /tmp/new /tmp/old       # or against another folder
 
-Looks at every part of both files. Ends with 1 if anything differs.
+Looks at every part of all files. Ends with 1 if anything differs.
 """
 # /// script
 # requires-python = ">=3.11"
@@ -62,7 +62,17 @@ def meshes(world, blob):
 
 def read(d):
     world = json.loads(gzip.decompress((d / "world.json.gz").read_bytes()))
-    return world, ground(gzip.decompress((d / "ground.bin.gz").read_bytes()), world["half"])
+    parts = ground(gzip.decompress((d / "ground.bin.gz").read_bytes()), world["half"])
+    # A map in tiles is put together again, so that it can be compared with one made before there were any. What is seen from afar follows from the rest.
+    if world.pop("stamp", None):
+        rows, blob = [], b""
+        for x, z, _ in world["tiles"]:
+            b = gzip.decompress((d / "tiles" / f"{x}_{z}.bin.gz").read_bytes())
+            n, = struct.unpack("<I", b[:4])
+            rows.append([x, z, [[*g[:3], g[3] + len(blob), *g[4:]] for g in np.frombuffer(b, "<u4", n * 6, 4).reshape(-1, 6).tolist()]])
+            blob += b[4 + n * 24:]
+        world["tiles"], parts["mesh"] = rows, np.frombuffer(blob, np.uint8)
+    return world, parts
 
 
 def metre(cells, blocks, size):

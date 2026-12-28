@@ -74,7 +74,7 @@ After changing a shared rule, prove that the other areas came out as they were, 
 MAP_OUT=<folder> AREA=kuusisaari uv run tools/map/build.py && AREA=kuusisaari uv run tools/map/compare.py <folder>
 ```
 
-`compare.py` looks at every byte of both files and ends with 1 if anything differs. A new part of the files must be added to it, to `data.ts` and to `tools.test.ts`.
+`compare.py` looks at every byte of all files, tiles included, and ends with 1 if anything differs. A new part of the files must be added to it, to `data.ts` and to `tools.test.ts`.
 A rule that stays off for one area has its reason beside `HOME` in `tools/map/area.py`. Try each new rule on the old maps too, and change one shared rule at a time: build the smallest area first, then the others.
 
 To check a map before it goes into `public/map`, give the tests its folder: `MAPS=<folder> npm test`. When a tool prints the places it changed, look at the three largest in pictures.
@@ -154,7 +154,7 @@ npm run lint && npm run typecheck && npm test
 - **Every main road at 23 h**, and shaded asphalt at every start at 9, 13.6 and 17 h: it should read 65-90 of 255.
 - **Menu, map, loading picture and one sight card** at 1280x720, 1512x860, 2560x1440 and 700x800. No straight coast may show where the map is cut on land: add the area's rim to `ui.test.ts`.
 - **Walk and ride through it** in the game, by day and by night, and once on Low, which must stay light.
-- **Weigh it.** Lauttasaari's map is 24 MB, the islands' 6 MB. Compare the time to load and the memory of the page at its peak and at rest with Lauttasaari's (`slim.test.ts`). There are no goals for the frame rate: realism comes first, and Low and Medium keep the counts of triangles held by `grown.test.ts`.
+- **Weigh it.** Before the first picture Lauttasaari downloads 6 MB and the islands 2 MB, with up to 3 MB of tiles round the start; the other tiles (19 and 4 MB in all) come during the ride. Compare the time to load and the memory of the page at its peak and at rest with Lauttasaari's (`slim.test.ts`). There are no goals for the frame rate: realism comes first, and Low and Medium keep the counts of triangles held by `grown.test.ts`.
 
 ### 7. Write down and publish
 
@@ -516,6 +516,9 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A test found fewer kinks than the game has | It made the lines without a `Rider`, who tells the graph where a corner may be widened. Set up a check as the game sets itself up; two tools that measure the same thing must give the same list | `junctions.test.ts` |
 | A shader fault or pale water showed on one quality only | A shader is compiled when its thing comes into view. Look with traffic and trams in the picture, on Ultra, Medium and Low | `tools/look.mjs` |
 | A map was built twice for two faults of the same kind | A test that loops over places stops at the first bad one. Print the measure for every place before building again | `keilaniemi.test.ts` |
+| Borders of simplified shapes stayed ragged, with cracks between them | Neighbours must have the same corners along a common side before either is simplified: give both one at every step of the grid, and count what lies outside (water) as a neighbour too | `from_afar` in `tiles.py`, `groundTiles.test.ts` |
+| Joining small pieces lost whole cells | Judge a corner by its angle, not by the area of the triangle there, and compare the area before and after | `cutCoarse` in `rock.ts` |
+| Brown bands beside paths after a jump | Whatever is drawn from the ground's meshes is out of date when a finer mesh comes: draw it again | `GroundMap.changed` |
 
 ### What makes it look real
 

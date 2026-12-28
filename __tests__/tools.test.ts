@@ -15,7 +15,7 @@ describe('the map tools', () => {
   });
   it('compare every part of the ground that the build writes', () => {
     // A part added to the file has to be added to compare.py and data.ts as well.
-    const line = read('build.py').split('\n').find((l) => l.includes('"ground.bin.gz.new"'))!;
+    const line = read('build.py').split('\n').find((l) => l.includes('tiles_.write('))!;
     expect([...line.matchAll(/(heights|surface|cells|blocks|cut_cells|blob)\b/g)].map((m) => m[1]).filter((n, i, all) => all.indexOf(n) === i)).toEqual(['heights', 'surface', 'cells', 'blocks', 'cut_cells', 'blob']);
   });
 });

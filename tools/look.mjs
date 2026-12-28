@@ -40,7 +40,7 @@ try {
           const g = window.game, t = g.land.trams; if (t && v[8]) { let best = 1e9; const one = t.list[0]; for (const o of t.list) for (let s = 40; s < o.track.length; s++) { const p = o.track.pose(s), d = Math.hypot(p.x - v[3], p.z - v[4]); if (d < best) { best = d; one.track = o.track; one.s = s + 14; } } one.v = 0; g.life.amount = 1; delete t.update; t.update(0, []); t.update = () => {}; t.group.traverse((q) => { q.visible = true; }); } }, v);
         await wait(2000);
         // Tiles of ground, fences and small parts of houses are made for wherever the camera is.
-        for (let k = 0; k < 100 && !(await run((v) => { const l = window.game.land; return !l.settled || l.settled(v[0], v[1]); }, v)); k++) await wait(100);
+        for (let k = 0; k < 100 && !(await run((v) => { const l = window.game.land; return (!l.settled || l.settled(v[0], v[1])) && !(window.game.veil > 0); }, v)); k++) await wait(100);
         const png = (await send('Page.captureScreenshot', { format: 'png' })).data;
         if (!(await ready())) throw new Error('the page was reloaded');
         writeFileSync(`${name}${i}.png`, Buffer.from(png, 'base64')); console.log(`${name}${i}.png`); break;

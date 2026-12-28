@@ -41,7 +41,9 @@ try { await p.play(); await wait(1500);
     const frames = async (n) => { for (let i = 0; i < n; i++) { g.step(0.033); g.draw(); if (i % 5 === 0) await new Promise((ok) => setTimeout(ok, 4)); } };
     const grab = () => { const c = document.createElement('canvas'), s = g.renderer.domElement; c.width = s.width; c.height = s.height; const x = c.getContext('2d', { willReadFrequently: true }); g.step(0.033); g.draw(); x.drawImage(s, 0, 0); return x.getImageData(0, 0, c.width, c.height); };
     const cut = (d, box) => { const c = document.createElement('canvas'); c.width = box[2] - box[0]; c.height = box[3] - box[1]; const f = document.createElement('canvas'); f.width = d.width; f.height = d.height; f.getContext('2d').putImageData(d, 0, 0); c.getContext('2d').drawImage(f, -box[0], -box[1]); return c.toDataURL('image/jpeg', 0.92); };
-    const find = (i) => P.near.find((t) => t.mesh.list[0].model === i), rows = [];
+    // Models stand only round the viewer; their shapes are kept for all areas together.
+    const F = g.doors.kit.flora, by = P.near.find((t) => t.half), as = (geometry, like, per = 1) => geometry && { mesh: { geometry, material: like.mesh.material, customDepthMaterial: like.mesh.customDepthMaterial, instanceColor: like.mesh.instanceColor, instanceMatrix: { meshPerAttribute: per } } };
+    const find = (i) => ({ mesh: as(F.models[i], by.mesh), close: as(F.fine[i], by.close), half: F.halves[i] && as(F.halves[i], by.half, F.grown[i].table.length / 16) }), rows = [];
     /** Trees at the given places, as one of three looks. */
     const put = (i, at, look) => { const t = find(i); if (!t) return null; const [kind] = MODELS[i], H = 12, wide = H, made = [], m = new Matrix4();
       const fill = (mesh) => { at.forEach(([x, z], n) => { const a = n * 1.7 + 0.4, c = Math.cos(a) * wide, s = Math.sin(a) * wide; m.set(c, 0, s, x, 0, H, 0, up(x, z), -s, 0, c, z, 0, 0, 0, 1); mesh.setMatrixAt(n, m); mesh.instanceColor.array.set(tint, n * 3); }); mesh.count = at.length; mesh.frustumCulled = false; mesh.receiveShadow = true; g.land.scene.add(mesh); made.push(mesh); return mesh; };

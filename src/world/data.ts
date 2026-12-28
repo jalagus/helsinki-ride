@@ -2,6 +2,7 @@
 import { finish, type Parts } from './parts';
 import { type AreaId, bridged } from './crossings';
 import type { Far } from './farShore';
+import { type TileSource, unpacked } from './tileFile';
 
 export type RoofLine = [number, number, number, number, number, number];
 /** A straight way through a house: its ends at the outer walls, width, and the clear height above the higher end. */
@@ -51,11 +52,16 @@ export interface Floor { o: [number, number][]; y: number; holes: [number, numbe
  * floor surfaces as [class, from, to] across it, and heights of the ground above by node of the 1 m grid.
  */
 export interface Underpass { a: [number, number, number]; b: [number, number, number]; w: number; c: number; s: [number, number, number][]; h: [number, number][] }
+/** One surface of one tile: class, points, corners, where its numbers begin, whether they need 32 bits, and level. */
+export type TilePart = [number, number, number, number, 0 | 1, Level];
 export interface World {
   /** Which area this is; none means Lauttasaari. */
   area?: string;
   half: number; grid: number; tile: number;
-  tiles: [number, number, [number, number, number, number, 0 | 1, Level][]][];
+  /** Corner of each tile and what is drawn of it from afar. */
+  tiles: [number, number, TilePart[]][];
+  /** Changes with the files of the tiles (`tileFile.ts`). A map without it has its exact outlines in `tiles`. */
+  stamp?: string;
   buildings: Building[]; bridges: Bridge[]; nodes: [number, number][]; edges: Edge[];
   /** Roads for cars only, as motorways and what is signed so: like `edges` and on the same nodes, but nobody rides there. */
   drives?: Edge[];
@@ -128,6 +134,8 @@ export interface MapData {
   surface: Uint8Array;
   /** Mesh data that `world.tiles` points into. */
   mesh: ArrayBuffer;
+  /** Where to fetch the exact outlines of a tile. */
+  source?: TileSource;
 }
 
 async function load(url: string, onSize: (n: number) => void, onBytes: (n: number) => void): Promise<ArrayBuffer> {
@@ -142,14 +150,10 @@ async function load(url: string, onSize: (n: number) => void, onBytes: (n: numbe
     chunks.push(value);
     onBytes(value.length);
   }
-  const blob = new Blob(chunks);
-  // Some servers unpack .gz files on the way; look at the content instead of guessing.
-  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-  if (head[0] !== 0x1f || head[1] !== 0x8b) return blob.arrayBuffer();
-  return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  return unpacked(new Blob(chunks));
 }
 
-const TOTAL_BYTES = 25_000_000; // where the server does not tell; only for the progress bar
+const TOTAL_BYTES = 5_000_000; // where the server does not tell; only for the progress bar
 
 /** Files on their way or already here, by address. Only the ones asked for last are kept, until they are used. */
 let ahead: { path: string; got: number; sizes: number[]; heard: () => void; files: Promise<[ArrayBuffer, ArrayBuffer]>; world: Promise<ArrayBuffer> } | null = null;
@@ -168,7 +172,7 @@ export function askAhead(path: string) {
   fetchAhead(path).files.catch(() => { rest = performance.now() + REST_MS; });
 }
 const REST_MS = 20_000; let rest = 0;
-/** They turned back: a map takes up to 50 MB, and the browser still has the files if they come again. */
+/** They turned back: a map takes some 30 MB once unpacked, and the browser still has the files if they come again. */
 export function dropAhead() { ahead = null; }
 
 /** `onWorld` gets the drawing of the place first; the ground is a much longer download. */
@@ -176,7 +180,7 @@ export async function loadMap({ id, path }: { id: AreaId; path: string }, onProg
   const a = fetchAhead(path), tell = () => { if (a.sizes.length < 2) return; onProgress(Math.min(1, a.got / (a.sizes.every((n) => n > 0) ? a.sizes.reduce((n, m) => n + m) : TOTAL_BYTES))); }; a.heard = tell; tell();
   const world = JSON.parse(new TextDecoder().decode(await a.world)) as World; world.area = id; onWorld(world);
   const [, bin] = await a.files; a.heard = () => {}; if (ahead === a) ahead = null;
-  const work = parseGround(world, bin); for (;;) { const r = work.next(); if (r.done) return r.value; await breath(); }
+  const work = parseGround(world, bin); for (;;) { const r = work.next(); if (r.done) return world.stamp ? { ...r.value, source: { folder: new URL(`${import.meta.env.BASE_URL}map/${path}tiles/`, location.href).href, stamp: world.stamp } } : r.value; await breath(); }
 }
 /** Let the page draw a picture. */
 const breath = () => new Promise((r) => setTimeout(r, 0));

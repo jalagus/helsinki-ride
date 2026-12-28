@@ -111,9 +111,13 @@ export class GroundMap {
     this.uniforms.uGroundMap.value = this.out.texture;
   }
 
+  private stale = MAPS.map(() => false); private drawn = MAPS.map(() => 0);
+  /** The ground within a square has got another shape: rough borders would stay in the map until the viewer has gone some way. */
+  changed(x: number, z: number, side: number) { MAPS.forEach((m, k) => { const h = m.span / 2, { x: u, y: v } = this.at[k]; if (x < u + h && x + side > u - h && z < v + h && z + side > v - h) this.stale[k] = true; }); }
+
   update(eye: THREE.Vector3, renderer: THREE.WebGLRenderer) {
     // One at a time, so that no frame has to wait for both.
-    const i = MAPS.findIndex((m, k) => Math.hypot(eye.x - this.at[k].x, eye.z - this.at[k].y) >= m.step);
+    const i = MAPS.findIndex((m, k) => Math.hypot(eye.x - this.at[k].x, eye.z - this.at[k].y) >= m.step || (this.stale[k] && performance.now() - this.drawn[k] > k * 400)); // tiles come in crowds
     if (i < 0) return;
     const far = Math.hypot(eye.x - this.at[1].x, eye.z - this.at[1].y) > 200;
     this.draw(i, eye, renderer);
@@ -124,7 +128,7 @@ export class GroundMap {
     const m = MAPS[i], c = this.camera, h = m.span / 2, size = m.span / m.pixels;
     // Whole pixels only, or borders would shimmer from one drawing to the next.
     const x = Math.round(eye.x / size) * size, z = Math.round(eye.z / size) * size;
-    this.at[i].set(x, z);
+    this.at[i].set(x, z); this.stale[i] = false; this.drawn[i] = performance.now();
     c.left = c.bottom = -h; c.right = c.top = h; c.near = 1; c.far = 400;
     c.position.set(x, 300, z); c.lookAt(x, 0, z); c.updateProjectionMatrix();
     // Borrow the ground for a moment; it belongs to the main scene.

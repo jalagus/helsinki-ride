@@ -131,14 +131,14 @@ export class Land {
     while (parts.update(near[0], near[1], renderer)) yield;
     yield ['trees', 0];
     if (trees) { yield trees.ready; kit.flora = yield* Plants.flora(renderer, trees); }
-    this.plants = new Plants(world, terrain, surfaces, kit.flora!, later); yield* rest();
+    this.plants = new Plants(world, terrain, surfaces, kit.flora!, later); yield* rest(); while (this.plants.woods.update(near[0], near[1])) yield;
     this.boulders = new Boulders(stones, terrain, ground, later); yield* rest();
     for (const make of hand.scenes ?? []) { const s = make({ world, terrain, facade: this.facade, ground, time: this.plants.time }); this.scenes.push('next' in s ? yield* s : s); yield; }
     for (const make of [() => sportsMats(world, terrain, hand.floods), () => skatePlaces(world, terrain), () => padelCourts(world, terrain), () => pitches(world, terrain)]) { const s = make(); if (s) this.scenes.push(s); yield; }
     this.grass = new Grass(data, terrain, this.around.uniforms, noise); yield;
     for (let from = performance.now(); ; ) {
       const done = tiles.done(); yield ['ground', done]; if (done === 1) break;
-      if (tiles.alone) while (performance.now() - from < 30 && tiles.make()); else yield new Promise((r) => setTimeout(r, 30));
+      let made = tiles.alone; if (made) while (performance.now() - from < 30 && made) made = tiles.make(); if (!made) yield new Promise((r) => setTimeout(r, 30));
       from = performance.now();
     }
     while (tiles.put(ground, renderer)) yield;
@@ -170,6 +170,7 @@ export class Land {
     yield; this.bounce = new Bounce(renderer, data, sky, this.open); this.bounce.lamps = this.lamplight.map; yield;
     // What stands or moves by the water is drawn once more for its mirror image.
     for (const g of [land, shore, bridges, houses, ...this.scenes.map((s) => s.group), this.props.group, this.boulders.group, this.reeds.group, this.farShore.group, this.sailing.group, ...this.plants.pictures]) g.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); });
+    tiles.onFine = (x, z, side) => this.around.changed(x, z, side);
     tiles.shown((m) => m.layers.enable(MIRRORED)); for (const l of [parts, this.props.fences]) l.onAdd = (o) => o.traverse((m) => { if (m.layers.mask === 1) m.layers.enable(MIRRORED); });
     // Everyone who is about, but not the light and the shade that cars throw on the road.
     for (const g of [this.life.group, this.parked.set.group, ...along, ...(this.trams ? [this.trams.group] : [])]) mirrored(g);
@@ -196,7 +197,7 @@ export class Land {
   /** Get ready to be seen from a place: near and far trees, grass, the ground's classes and the like. */
   follow(eye: THREE.Vector3, clock: number, renderer: THREE.WebGLRenderer) {
     this.plants.time.value = this.reeds.time.value = this.grass.time.value = this.props.time.value = clock;
-    this.tiles.update(eye.x, eye.z, this.ground, renderer); if (!this.parts.update(eye.x, eye.z, renderer)) this.props.fences.update(eye.x, eye.z, renderer); this.plants.update(eye); this.around.update(eye, renderer); this.grass.update(eye); this.props.update(eye.x, eye.z); this.boulders.update(eye.x, eye.z); this.reeds.update(eye.x, eye.z);
+    this.tiles.update(eye.x, eye.z, this.ground, renderer); /* one at a time, what is missed most first */ if (!this.plants.woods.update(eye.x, eye.z) && !this.parts.update(eye.x, eye.z, renderer)) this.props.fences.update(eye.x, eye.z, renderer); this.plants.update(eye); this.around.update(eye, renderer); this.grass.update(eye); this.props.update(eye.x, eye.z); this.boulders.update(eye.x, eye.z); this.reeds.update(eye.x, eye.z);
     for (const s of this.scenes) s.update?.(eye.x, eye.z);
     this.parked.update(eye.x, eye.z);
   }
@@ -210,7 +211,7 @@ export class Land {
 
   /** Stop the workers of a land that is no longer wanted. */
   /** Is everything here that is made where the viewer is? */
-  settled(x: number, z: number) { return this.tiles.settled(x, z) && this.parts.settled(x, z) && this.props.fences.settled(x, z); }
+  settled(x: number, z: number) { return this.tiles.settled(x, z) && this.plants.woods.settled(x, z) && this.parts.settled(x, z) && this.props.fences.settled(x, z); }
   dismiss() { this.tiles?.dismiss(); this.trees?.dismiss(); }
   /** Gone for good, while others are still drawn: give back what only this area has on the graphics card. */
   dispose() { this.dismiss(); if (this.renderer) letGo(this, this.renderer); }

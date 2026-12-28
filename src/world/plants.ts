@@ -9,6 +9,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { World } from './data';
 import { grow, placeTable, ROW, twigMesh, twigOf, type Parts } from './crowns';
 import { COLUMN, COLUMNS, foliageTexture, LEAFY, SIZE } from './foliage';
+import { sending } from './slim';
+import { Nearby } from './smallParts';
 import { THROUGH_LEAVES } from './sunShadow';
 import type { SurfaceUniforms } from './surfaces';
 import { LAYER, SURFACE_GLSL } from './textures';
@@ -86,6 +88,7 @@ const HALF = { high: [0.29, 0.43], ultra: [0.62, 0.80] };
 const ROOMY = 240;
 /** Kinds that need not be seen from afar. */
 const LOW = ['bush', 'hedge', 'log'];
+interface Near { x: number; z: number; mesh: Batch; close: Batch; leaves?: Batch; half?: Batch; parts?: Parts }
 interface Plant { x: number; z: number; h: number; wide: number; /** 0: as wide. */ deep: number; turn: number; model: number }
 
 /** Plants of one model in one square. Only those within reach of the viewer are handed to the graphics card, nearest ones first. */
@@ -126,7 +129,9 @@ export class Plants {
   private shade = { value: 80 };
   /** Where the twigs of the trees grown in crowns.ts sit. */
   private table = { value: null as THREE.Texture | null };
-  private near: { x: number; z: number; mesh: Batch; close: Batch; leaves?: Batch; half?: Batch; parts?: Parts }[] = [];
+  private near: Near[] = [];
+  /** Models and leaves, square by square, only round the viewer: further off a tree is a picture. The shapes belong to all areas, so only the lists of places go. */
+  readonly woods = new Nearby(130, 200, 270, (o) => { const gone = new Set(o.children); this.near = this.near.filter((t) => !gone.has(t.mesh.mesh)); for (const m of o.children) (m as THREE.InstancedMesh).dispose(); });
   /** Where the eye was when the plants within reach were last chosen. */
   private chosen = new THREE.Vector3(1e9, 0, 0);
   private far: { x: number; z: number; mesh: THREE.InstancedMesh; small: boolean }[] = [];
@@ -142,6 +147,7 @@ export class Plants {
     const grown = MODELS.map((m) => (twigOf(m.kind, m.variant) ? (ahead?.take(m.kind, m.variant) ?? grow(m.kind, m.variant)) : null)), models = MODELS.map((m, i) => grown[i]?.mid ?? treeModel(m.kind as 'log' | 'snag')), fine = MODELS.map((m, i) => grown[i]?.wood ?? treeModel(m.kind as 'log' | 'snag', true));
     const own = grown.filter((g) => g !== null), table = placeTable(own), twigs = (half: boolean) => grown.map((g) => g && twigMesh(g.twig, table.from[own.indexOf(g)], g.table.length / 16, half)), leaves = twigs(false), halves = twigs(true);
     for (const g of own) g.mid.setDrawRange(...g.parts.full);
+    const all = new THREE.Group(); for (const g of [...models, ...fine, ...leaves, ...halves]) if (g) all.add(new THREE.Mesh(g)); yield* sending(renderer, all);
     return { texture, facing, grown, models, fine, leaves, halves, table: table.texture, pictures: Plants.photograph(renderer, models, texture) };
   }
 
@@ -164,7 +170,7 @@ export class Plants {
       for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; add({ x: ax + (bx - ax) * t, z: az + (bz - az) * t, h: h * (1 + 0.025 * Math.sin(k * 7.7)), wide: (long / n) * 1.04, deep: Math.min(0.9, h * 0.85 + 0.1), turn: Math.atan2(az - bz, bx - ax) + (k % 2 ? Math.PI : 0), model: first.hedge }); }
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), lean = new THREE.Quaternion(), along = new THREE.Vector3(0, 0, 1), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color(), quad = new THREE.PlaneGeometry(FRAME, FRAME).translate(0, FRAME / 2 - 0.04, 0);
-    const plant = (geometry: THREE.BufferGeometry, look: THREE.Material, all: Plant[], most = all.length) => {
+    const plant = (geometry: THREE.BufferGeometry, look: THREE.Material, all: Plant[], into: THREE.Object3D, most = all.length) => {
       const list = all.slice(0, most);
       const mesh = new THREE.InstancedMesh(geometry, look, list.length);
       list.forEach(({ x, z, h, wide, deep, turn, model }, n) => {
@@ -178,29 +184,34 @@ export class Plants {
         mesh.setMatrixAt(n, m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(wide, h, deep || wide)));
         mesh.setColorAt(n, tint.setHSL(0.10 + ((s * 100) % 1) * 0.18, 0.26, 0.70 + ((s * 1000) % 1) * 0.20));
       });
-      mesh.computeBoundingSphere(); mesh.receiveShadow = true; this.group.add(mesh);
+      mesh.computeBoundingSphere(); mesh.receiveShadow = true; into.add(mesh);
       return mesh;
     };
     for (const [key, all] of cells) {
       yield;
       const [i, j] = key.split(',').map(Number), x = (i + 0.5) * size, z = (j + 0.5) * size;
-      for (const k of new Set(all.map((p) => p.model))) {
-        yield;
-        const list = all.filter((p) => p.model === k), mesh = plant(models[k], near.look, list), close = plant(fine[k], near.close, list, ROOMY), from = new Batch(mesh, list); close.boundingSphere = mesh.boundingSphere!.clone();
-        // The plainer model also gives the shade of the finer one.
-        mesh.castShadow = true; mesh.customDepthMaterial = near.shadow;
-        // One twig many times over: its places come from the table, and each tree's own numbers hold for all of them.
-        const [whole, half] = [leaves[k], halves[k]].map((leaf) => {
-          if (!leaf) return undefined;
-          const n = grown[k]!.table.length / 16, m = plant(leaf, near.leaves, list, ROOMY); m.boundingSphere = mesh.boundingSphere!.clone(); m.instanceMatrix.meshPerAttribute = n; m.instanceColor!.meshPerAttribute = n; return new Batch(m, list, n, from);
-        });
-        this.near.push({ x, z, mesh: from, close: new Batch(close, list, 1, from), leaves: whole, half, parts: grown[k]?.parts });
-      }
+      const { woods } = this, done = (made: Near[]) => { this.near.push(...made); this.chosen.x = 1e9; };
+      woods.square(x, z, this.group, function* () {
+        const wood = new THREE.Group(), made: Near[] = [];
+        for (const k of new Set(all.map((p) => p.model))) {
+          yield;
+          const list = all.filter((p) => p.model === k), mesh = plant(models[k], near.look, list, wood), close = plant(fine[k], near.close, list, wood, ROOMY), from = new Batch(mesh, list); close.boundingSphere = mesh.boundingSphere!.clone();
+          // The plainer model also gives the shade of the finer one.
+          mesh.castShadow = true; mesh.customDepthMaterial = near.shadow;
+          // One twig many times over: its places come from the table, and each tree's own numbers hold for all of them.
+          const [whole, half] = [leaves[k], halves[k]].map((leaf) => {
+            if (!leaf) return undefined;
+            const n = grown[k]!.table.length / 16, m = plant(leaf, near.leaves, list, wood, ROOMY); m.boundingSphere = mesh.boundingSphere!.clone(); m.instanceMatrix.meshPerAttribute = n; m.instanceColor!.meshPerAttribute = n; return new Batch(m, list, n, from);
+          });
+          made.push({ x, z, mesh: from, close: new Batch(close, list, 1, from), leaves: whole, half, parts: grown[k]?.parts });
+        }
+        done(made); return wood;
+      });
       for (const small of [false, true]) {
         const list = all.filter((p) => LOW.includes(MODELS[p.model].kind) === small); if (!list.length) continue;
         const g = new THREE.BufferGeometry(); g.setIndex(quad.index); for (const n of ['position', 'normal', 'uv']) g.setAttribute(n, quad.attributes[n]);
         g.setAttribute('aModel', new THREE.InstancedBufferAttribute(Float32Array.from(list, (p) => p.model), 1));
-        const mesh = plant(g, far.look, list); mesh.castShadow = true; mesh.customDepthMaterial = far.shadow;
+        const mesh = plant(g, far.look, list, this.group); mesh.castShadow = true; mesh.customDepthMaterial = far.shadow;
         this.far.push({ x, z, mesh, small });
       }
     }

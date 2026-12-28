@@ -1,14 +1,11 @@
 // Retaining walls stand upright, the drawn ground meets them on both sides, and bare rock leaves no gaps at its edge.
-import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
-import { parseMap } from '../src/world/data';
 import { tileMeshes } from '../src/world/ground';
 import { Obstacles } from '../src/world/obstacles';
 import { besides, Terrain, type Cut } from '../src/world/terrain';
+import { mapOf } from './maps';
 
-const read = (f: string) => { const b = gunzipSync(readFileSync(new URL(`../public/map/${f}`, import.meta.url))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
-const map = parseMap(read('world.json.gz'), read('ground.bin.gz')), terrain = new Terrain(map), cuts = [...terrain.cuts.values()];
+const map = mapOf('lauttasaari'), terrain = new Terrain(map), cuts = [...terrain.cuts.values()];
 const middle = (c: Cut) => { const l = Math.hypot(c.bx - c.ax, c.bz - c.az); return { x: (c.ax + c.bx) / 2, z: (c.az + c.bz) / 2, nx: -(c.bz - c.az) / l, nz: (c.bx - c.ax) / l }; };
 const step = (c: Cut) => { const { x, z, nx, nz } = middle(c); return terrain.side(x + nx * 0.02, z + nz * 0.02, 0) - terrain.side(x - nx * 0.02, z - nz * 0.02, 0); };
 const tileAt = (x: number, z: number) => map.world.tiles.findIndex(([x0, z0]) => x >= x0 && z >= z0 && x < x0 + map.world.tile && z < z0 + map.world.tile);

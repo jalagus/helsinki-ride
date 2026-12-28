@@ -1,5 +1,5 @@
 // What is seen from close by only is kept in squares, and a square is made when the viewer comes near and given back when they have gone on:
-// door frames, handles and gutters, which are half of all that houses are made of, and fences.
+// door frames, handles and gutters, which are half of all that houses are made of, fences, and the models of trees.
 import * as THREE from 'three';
 import type { Parts } from './parts';
 import { send } from './slim';
@@ -13,7 +13,8 @@ interface Square { x: number; z: number; into: THREE.Object3D; make: Make<THREE.
 /** Squares that are made within `made` metres of their middle, are seen within `seen` and go beyond `gone`. */
 export class Nearby {
   private squares: Square[] = []; private going: { q: Square; work: Parts<THREE.Object3D | null> } | null = null;
-  constructor(private seen: number, private made: number, private gone: number) {}
+  /** `drop` frees what a square had on the graphics card. */
+  constructor(private seen: number, private made: number, private gone: number, private drop: (o: THREE.Object3D) => void = (s) => s.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); })) {}
   /** Called for each new thing. */
   onAdd: (o: THREE.Object3D) => void = () => {};
 
@@ -25,7 +26,7 @@ export class Nearby {
     let next: Square | null = null, least = this.made; if (this.going && this.far(this.going.q, x, z) > this.gone) this.going = null;
     for (const q of this.squares) {
       const far = this.far(q, x, z);
-      if (q.shape !== undefined && far > this.gone) { if (q.shape) { q.into.remove(q.shape); q.shape.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); }); } q.shape = undefined; }
+      if (q.shape !== undefined && far > this.gone) { if (q.shape) { q.into.remove(q.shape); this.drop(q.shape); } q.shape = undefined; }
       if (q.shape === undefined && far < least) { least = far; next = q; }
     }
     if (!this.going) { if (!next) return false; const q: Square = next; this.going = { q, work: q.make() }; }

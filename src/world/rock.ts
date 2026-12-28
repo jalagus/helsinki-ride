@@ -1,5 +1,6 @@
 // The shape of bare rock: swells, ledges and rubble-sized bumps on top of the
 // surveyed ground, which only has a height every metre.
+import * as THREE from 'three';
 import type { AreaId } from './crossings';
 
 const hash = (i: number, j: number, s: number) => { let h = Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -94,6 +95,81 @@ export function refine(points: number[], tris: number[], most: number, from: num
   return tris;
 }
 
+type Poly = number[];
+/** The part of a convex outline on each side of a line where `f` is 0. */
+const cut = (p: Poly, f: (x: number, z: number) => number, low: Poly, high: Poly) => {
+  for (let i = 0; i < p.length; i += 2) {
+    const j = (i + 2) % p.length, a = f(p[i], p[i + 1]), b = f(p[j], p[j + 1]);
+    if (a <= 1e-6) low.push(p[i], p[i + 1]);
+    if (a >= -1e-6) high.push(p[i], p[i + 1]);
+    if ((a < -1e-6 && b > 1e-6) || (a > 1e-6 && b < -1e-6)) { const t = a / (a - b), x = p[i] + (p[j] - p[i]) * t, z = p[i + 1] + (p[j + 1] - p[i + 1]) * t; low.push(x, z); high.push(x, z); }
+  }
+};
+/** Cut outlines wherever `at` is a whole number. */
+const split = (list: Poly[], at: (x: number, z: number) => number) => {
+  const done: Poly[] = [];
+  for (let p of list) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < p.length; i += 2) { const v = at(p[i], p[i + 1]); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (let k = Math.floor(lo + 1e-6) + 1; k < hi - 1e-6; k++) { const low: Poly = [], high: Poly = []; cut(p, (x, z) => at(x, z) - k, low, high); if (low.length > 5) done.push(low); p = high; }
+    if (p.length > 5) done.push(p);
+  }
+  return done;
+};
+
+/**
+ * Cut triangles of any size along the coarse grid and its diagonals, so that they can be laid on the ground: shapes seen from afar come uncut.
+ * What falls into one half of a cell is joined again, or long thin triangles would leave a heap of splinters in each.
+ */
+export function cutCoarse(xz: number[], idx: number[], half: number, grid: number): { xz: number[]; idx: number[]; at: number[] } {
+  const out: number[] = [], at: number[] = [], known = new Map<number, number>(), cells = new Map<number, number[][]>(), wide = Math.ceil((2 * half) / grid) + 1;
+  const key = (x: number, z: number) => Math.round((x + half) * 1000) * 4194304 + Math.round((z + half) * 1000), spot = new Map<number, [number, number]>();
+  const point = (k: number) => { let n = known.get(k); if (n == null) { n = at.length / 2; at.push(...spot.get(k)!); known.set(k, n); } return n; };
+  const corners = new Set<number>(); for (const i of idx) corners.add(key(xz[i * 2], xz[i * 2 + 1]));
+  for (let t = 0; t < idx.length; t += 3) {
+    const tri = [0, 1, 2].flatMap((e) => [xz[idx[t + e] * 2], xz[idx[t + e] * 2 + 1]]);
+    for (const p of split(split(split([tri], (x) => (x + half) / grid), (_, z) => (z + half) / grid), (x, z) => (x - z) / grid)) {
+      const ring: number[] = []; let mx = 0, mz = 0;
+      for (let i = 0; i < p.length; i += 2) { const k = key(p[i], p[i + 1]); mx += p[i]; mz += p[i + 1]; if (ring.includes(k)) continue; ring.push(k); if (!spot.has(k)) spot.set(k, [p[i], p[i + 1]]); }
+      if (ring.length < 3) continue;
+      const u = ((mx * 2) / p.length + half) / grid, v = ((mz * 2) / p.length + half) / grid, cell = (Math.floor(v) * wide + Math.floor(u)) * 2 + (u - Math.floor(u) > v - Math.floor(v) ? 1 : 0), l = cells.get(cell); if (l) l.push(ring); else cells.set(cell, [ring]);
+    }
+  }
+  const turn = (a: number, b: number, c: number) => { const [p, q, r] = [spot.get(a)!, spot.get(b)!, spot.get(c)!]; return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); };
+  /** Sine of the bend at b: 0 on a straight line. */
+  const bend = (a: number, b: number, c: number) => { const [p, q, r] = [spot.get(a)!, spot.get(b)!, spot.get(c)!]; return turn(a, b, c) / (Math.hypot(q[0] - p[0], q[1] - p[1]) * Math.hypot(r[0] - q[0], r[1] - q[1]) || 1); };
+  const fan = (rings: number[][]) => { for (const r of rings) for (let i = 2; i < r.length; i++) out.push(point(r[0]), point(r[i - 1]), point(r[i])); };
+  for (const rings of cells.values()) {
+    // A side that two pieces have in common runs once each way: without those the outline is left.
+    const next = new Map<number, number[]>(), sides = new Set<string>(), loops: number[][] = [];
+    for (const r of rings) r.forEach((a, i) => { sides.add(`${a} ${r[(i + 1) % r.length]}`); });
+    for (const s of sides) { const [a, b] = s.split(' '); if (sides.has(`${b} ${a}`)) continue; const l = next.get(+a); if (l) l.push(+b); else next.set(+a, [+b]); }
+    for (const from of next.keys()) while (next.get(from)!.length) {
+      // An outline may touch itself in a point: what lies between two visits is one of its own.
+      const path = [from]; let k = next.get(from)!.pop();
+      while (k !== undefined) { const seen = path.indexOf(k); if (seen >= 0) { loops.push(path.splice(seen)); if (!seen) break; } path.push(k); k = next.get(k)?.pop(); }
+    }
+    // Where nothing but a joined side met the edge of the cell there is no corner any more; the cell next to it finds the same.
+    const kept = loops.map((l) => l.filter((k, i) => corners.has(k) || Math.abs(bend(l[(i + l.length - 1) % l.length], k, l[(i + 1) % l.length])) > 1e-4)).filter((l) => l.length > 2);
+    if (kept.length === 1 && kept[0].length === 3) { fan(kept); continue; }
+    const area = (l: number[]) => l.reduce((s, k, i) => { const [x, z] = spot.get(k)!, [u, v] = spot.get(l[(i + 1) % l.length])!; return s + (x * v - u * z) / 2; }, 0), outer = kept.filter((l) => area(l) < 0), holes = kept.filter((l) => area(l) >= 0);
+    const within = ([h]: number[], o: number[]) => { const [x, z] = spot.get(h)!; let odd = false; o.forEach((k, i) => { const [a, b] = spot.get(k)!, [c, d] = spot.get(o[(i + 1) % o.length])!; if (b > z !== d > z && x < a + ((z - b) / (d - b)) * (c - a)) odd = !odd; }); return odd; };
+    for (const o of outer) {
+      const mine = outer.length === 1 ? holes : holes.filter((h) => within(h, o)), v = (l: number[]) => l.map((k) => new THREE.Vector2(...spot.get(k)!)), all = [o, ...mine].flat();
+const tris = THREE.ShapeUtils.triangulateShape(v(o), mine.map(v)).map((q) => q.map((n) => all[n]));
+      // It leaves out corners on a straight side, but a neighbour may bend there: split the triangle they lie on.
+      const used = new Set(tris.flat());
+      for (const k of all) {
+        if (used.has(k)) continue; const [x, z] = spot.get(k)!;
+        const side = tris.flatMap((q, n) => [0, 1, 2].map((e) => ({ n, a: q[e], b: q[(e + 1) % 3], c: q[(e + 2) % 3] }))).find(({ a, b }) => { const [p, q] = [spot.get(a)!, spot.get(b)!], u = q[0] - p[0], w = q[1] - p[1], l = u * u + w * w, s = ((x - p[0]) * u + (z - p[1]) * w) / l; return s > 0 && s < 1 && Math.abs((x - p[0]) * w - (z - p[1]) * u) < 1e-4 * Math.sqrt(l); });
+        if (side) { tris.splice(side.n, 1, [side.a, k, side.c], [k, side.b, side.c]); used.add(k); }
+      }
+      for (const [a, b, c] of tris) { const d = turn(a, b, c); if (d < 0) out.push(point(a), point(b), point(c)); else if (d > 0) out.push(point(a), point(c), point(b)); }
+    }
+  }
+  return { xz: at, idx: out, at };
+}
+
 /**
  * Cut the triangles in cells of the coarse grid for which `rough` holds along the triangles of the 1 m grid,
  * so that corners lie on every bend of the fine ground. Every triangle lies within one coarse cell.
@@ -107,26 +183,6 @@ export function cutFine(xz: number[], idx: number[], rough: (x: number, z: numbe
     const known = sides[s + 1]; let k = known.get(key);
     if (k == null) { k = xz.length / 2; xz.push(x, z); at.push(x + nx * s * ASIDE, z + nz * s * ASIDE); known.set(key, k); }
     return k;
-  };
-  type Poly = number[];
-  /** The part of a convex outline on each side of a line where `f` is 0. */
-  const cut = (p: Poly, f: (x: number, z: number) => number, low: Poly, high: Poly) => {
-    for (let i = 0; i < p.length; i += 2) {
-      const j = (i + 2) % p.length, a = f(p[i], p[i + 1]), b = f(p[j], p[j + 1]);
-      if (a <= 1e-6) low.push(p[i], p[i + 1]);
-      if (a >= -1e-6) high.push(p[i], p[i + 1]);
-      if ((a < -1e-6 && b > 1e-6) || (a > 1e-6 && b < -1e-6)) { const t = a / (a - b), x = p[i] + (p[j] - p[i]) * t, z = p[i + 1] + (p[j + 1] - p[i + 1]) * t; low.push(x, z); high.push(x, z); }
-    }
-  };
-  const split = (list: Poly[], at: (x: number, z: number) => number) => {
-    const done: Poly[] = [];
-    for (let p of list) {
-      let lo = Infinity, hi = -Infinity;
-      for (let i = 0; i < p.length; i += 2) { const v = at(p[i], p[i + 1]); lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      for (let k = Math.floor(lo + 1e-6) + 1; k < hi - 1e-6; k++) { const low: Poly = [], high: Poly = []; cut(p, (x, z) => at(x, z) - k, low, high); if (low.length > 5) done.push(low); p = high; }
-      if (p.length > 5) done.push(p);
-    }
-    return done;
   };
   for (let t = 0; t < idx.length; t += 3) {
     const [a, b, c] = [idx[t] * 2, idx[t + 1] * 2, idx[t + 2] * 2], mx = (xz[a] + xz[b] + xz[c]) / 3, mz = (xz[a + 1] + xz[b + 1] + xz[c + 1]) / 3;
