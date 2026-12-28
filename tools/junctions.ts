@@ -72,14 +72,18 @@ export const REAL: Partial<Record<string, [number, number, number, string][]>> =
     [354, 659, 16, 'ramps of a yard, drawn with hairpins'], [329, 686, 12, 'the lower end of the same'], [479, 184, 10, 'cycle crossing in the middle of a wide junction'],
     [-183, -1114, 14, 'end of a street with a path back into it'], [-291, 163, 14, 'drive round a car park'], [765, -548, 10, 'path beside a court'], [-663, -637, 10, 'path that turns back above a slope'],
     [1140, 727, 10, 'path that starts across a drive'], [-966, -362, 10, 'fork of two paths'], [-99, -881, 8, 'cycle path that bends to a crossing before it meets the street'],
+    [512, -254, 10, 'two drives a little apart on either side of a street'], [185, 629, 12, 'cycle crossing between two carriageways'],
   ],
   otaniemi: [
     [51, 338, 14, 'turning circle'], [500, 312, 16, 'round a yard'], [526, 406, 12, 'loading yard'], [90, -328, 12, 'drives in a yard'],
     [578, -503, 14, 'path behind a yard'], [177, 757, 16, 'turning circle of a square'], [188, 343, 12, 'cycle ramp up to a bridge'], [-533, -392, 12, 'yard'], [-83, 878, 12, 'drive to a yard'],
+    [178, -326, 14, 'yard where a drive, a cycle path and a footway cross'], [-502, -62, 14, 'slip road that meets the main road at a short link'],
   ],
   lauttasaari: [ [-1361, 253, 14, 'path between allotments'], [-230, 1387, 20, 'path round a small lawn'], [499, -354, 22, 'yard with short drives'], [386, -272, 14, 'turning circle'], [1336, -1043, 14, 'turning place'], [1306, -660, 18, 'round a square'], [251, -668, 14, 'turning circle'],
     [-1144, 464, 14, 'path round a hut'], [1270, -904, 14, 'turning circle of a square'], [-332, 1273, 12, 'path up a slope'], [787, -307, 12, 'drive round a house'], [664, -149, 12, 'drive to a yard'], [-535, -315, 10, 'fork of two paths'], [-1135, -1220, 10, 'path that joins a street backwards'], [-767, -106, 10, 'fork of two paths'], [-909, -720, 10, 'fork of two drives'], [8, 1120, 20, 'path round the rock at the tip of a cape, where all ways lead back'], [140, -168, 10, 'path that ends at a drive beside a street'], [474, 1238, 10, 'link between two paths'], [178, 533, 14, 'drive round a small island'],
     [7, -273, 10, 'drive that jogs over a pavement'], [576, 648, 10, 'cycle path that joins a street over its forecourt'],
+    [1588, -810, 14, 'cycle path that ends at a turning loop'], [-1410, -419, 14, 'turning loop at the end of a street'], [52, -346, 12, 'square that opens to a street corner'], [305, -425, 14, 'drive round a small house'],
+    [187, 420, 10, 'drive with an S-bend'], [380, -223, 12, 'drive with an S-bend'], [-71, 459, 12, 'drives with an S-bend'], [310, 286, 12, 'cycle path beside a street, reached over a drive'],
   ],
 };
 /** Does the bike swing far one way and then back, go round in a loop, or turn on the spot? Nothing is left out because the map draws it so: it is the way through the junction that must make sense. */

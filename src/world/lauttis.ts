@@ -286,7 +286,7 @@ function square(m: Mesher, t: Terrain) {
   for (let k = 0; k < 9; k++) { const a = (by.len * k) / 9, b = (by.len * (k + 1)) / 9, p = by.at((a + b) / 2, 0, 0), h = THREE.MathUtils.clamp((-287.4 - p[2]) / 12.85, 0, 1); beam(m, by, a, b, -0.3, 0, 4.4, 5.4 + h * 3.1 + 0.5, CONCRETE, grey); }
 
   // Boxes with small pines, and racks for bicycles, along Otavantie.
-  for (const [x, z] of [[53, -341.5], [57, -341.2], [52.2, -337.5], [50.9, -331.5], [49.6, -324.3], [47.5, -314.5], [45, -302.7], [43.2, -293.9], [40.4, -280.2], [38.8, -272.4]]) planter(m, x, z, t);
+  for (const [x, z] of [[53, -341.5], [57.4, -340.4], [52.2, -337.5], [50.9, -331.5], [49.6, -324.3], [47.5, -314.5], [45, -302.7], [43.2, -293.9], [40.4, -280.2], [38.8, -272.4]]) planter(m, x, z, t);
   for (const [x, z] of [[48.9, -321.8], [44.4, -300.2], [42.6, -291.6], [40, -278.2]]) for (let k = 0; k < 5; k++) {
     const px = x - k * 0.17, pz = z + k * 0.8, y = t.ground(px, pz);
     for (const o of [-0.4, 0.4]) box(m, px + o, pz, 1, 0, 0.025, 0.025, y - 0.1, y + 0.8, STEEL, 0.2, STYLE.metal);

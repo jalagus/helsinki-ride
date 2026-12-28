@@ -40,7 +40,7 @@ MAPPED_WALLS = EDGE.buffer(1).union(MALL_AREA.boundary.buffer(1)).union(Polygon(
 # What people cannot walk through besides the building: walls with a drop behind them, planting, the sides of stairs.
 BLOCK = [WEST, EAST[1:4], FAR + [(224.5, -323.0)], BED + BED[:1], TERRACES + TERRACES[:1], [(127.2, -287.7), (125.2, -300.5)], [(131.35, -297.6), (130.8, -303.1)]]
 # Boxes with small pines along Otavantie; the city's tree register has most of them.
-PLANTERS = [(53, -341.5), (57, -341.2), (52.2, -337.5), (50.9, -331.5), (49.6, -324.3), (47.5, -314.5), (45, -302.7), (43.2, -293.9), (40.4, -280.2), (38.8, -272.4)]
+PLANTERS = [(53, -341.5), (57.4, -340.4), (52.2, -337.5), (50.9, -331.5), (49.6, -324.3), (47.5, -314.5), (45, -302.7), (43.2, -293.9), (40.4, -280.2), (38.8, -272.4)]
 
 
 def sides(x, z, r=0.75):

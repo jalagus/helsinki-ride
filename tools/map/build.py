@@ -198,6 +198,8 @@ class Osm:
                 nodes = e["nodes"]
                 if t.get("oneway") == "-1":  # one-way against its own line
                     pts, nodes, t = pts[::-1], nodes[::-1], {**t, "oneway": "yes"}
+                if keep := (given("ENDED") or {}).get(e["id"]):  # it ends sooner than mapped
+                    pts, nodes = pts[:keep], nodes[:keep]
                 if e["id"] in REDRAWN:
                     line, width = REDRAWN[e["id"]]
                     pts, nodes, t = np.vstack([pts[:-2], line, pts[-2:]]), nodes[:-2] + [-e["id"] * 10 - k for k in range(len(line))] + nodes[-2:], {**t, "width": str(width)}
@@ -764,6 +766,74 @@ def rideable(H, edges, cuts, keep):
         H[jj, ii] = here + (calm[k] - here) * (w * w * (3 - 2 * w) * np.maximum(np.clip(np.abs(calm - y) / 0.05, 0, 1), lean)[k])
 
 
+def even_joints(H, edges, cuts, keep):
+    """`rideable` leaves the ends of a way alone, since they belong to others too, and very short ways altogether. So a step can be left right where two ways meet: take it out along both."""
+    ends = defaultdict(list)
+    for i, e in enumerate(edges):
+        if e["k"] not in ("steps", "tram") and "d" not in e and not e.get("t"):
+            ends[e["a"]].append((i, 1))
+            ends[e["b"]].append((i, -1))
+
+    def away(i, side, far=9.0):
+        """From the joint along a way, over the next ones if it is short."""
+        out, seen = [], set()
+        while far > 0.5 and i not in seen:
+            seen.add(i)
+            p = np.asarray(edges[i]["p"], float)[::side]
+            line = LineString(p)
+            out += [q for q in shapely.get_coordinates(substring(line, 0, min(far, line.length))) if not out or np.hypot(*(q - out[-1])) > 0.01]
+            far -= line.length
+            on = [q for q in ends[edges[i]["b" if side == 1 else "a"]] if q[0] != i]
+            if far <= 0.5 or len(on) != 1:
+                break
+            i, side = on[0]
+        return np.array(out)
+
+    done = 0
+    for near in ends.values():
+        if len(near) < 2:
+            continue
+        arms = [(edges[i]["k"], edges[i]["w"], away(i, side)) for i, side in near]
+        for m, (k0, w0, a) in enumerate(arms):
+            for k1, w1, b in arms[m + 1:]:
+                if len(a) < 2 or len(b) < 2 or np.dot(a[1] - a[0], b[1] - b[0]) > 0:
+                    continue  # nobody turns that sharply at speed
+                line = LineString(np.vstack([a[::-1], b[1:]]))
+                n = int(line.length / 0.5)
+                if n < 8:
+                    continue
+                p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, n + 1)))
+                y = ndimage.map_coordinates(H, [p[:, 1] + HALF, p[:, 0] + HALF], order=1, mode="nearest").astype(float)
+                most = 0.36 if {k0, k1} <= (CARS | {"cycleway", "service"}) else 0.6  # a path that leaves a road down a bank may be steep; evened, the road's own edge would sink
+                steep = np.abs(np.diff(y)) / (line.length / n)
+                if steep.max() < most:
+                    continue
+                rim = np.minimum(np.arange(n + 1), n - np.arange(n + 1))
+                calm = y
+                for sigma in (2, 3, 5, 7):
+                    more = y + (ndimage.gaussian_filter1d(y, 2.0 * sigma, mode="nearest") - y) * np.clip(rim / 5, 0, 1)
+                    if np.abs(more - y).max() > 1.6:
+                        break
+                    calm = more
+                    if (np.abs(np.diff(calm)) / (line.length / n)).max() < most:
+                        break
+                if calm is y:
+                    continue
+                wide = max(w0, w1) / 2 + 1.2
+                (x0, z0), (x1, z1) = np.floor(p.min(0) - wide).astype(int) + HALF, np.ceil(p.max(0) + wide).astype(int) + HALF
+                ii, jj = np.meshgrid(np.arange(max(0, x0), min(2 * HALF, x1) + 1), np.arange(max(0, z0), min(2 * HALF, z1) + 1))
+                d, k = cKDTree(p).query(np.stack([ii - HALF, jj - HALF], -1))
+                w = np.clip((wide - d) / 1.4, 0, 1)
+                w[keep[jj, ii]] = 0
+                for r, c in zip(*np.nonzero(w)):  # not on the other side of a wall
+                    u, v = int(ii[r, c]), int(jj[r, c])
+                    if len(q := cuts.near(u, v)) and cuts.hidden(u, v, p[k[r, c], :1] + HALF, p[k[r, c], 1:] + HALF, q)[0]:
+                        w[r, c] = 0
+                H[jj, ii] += (calm - y)[k] * (w * w * (3 - 2 * w))
+                done += 1
+    say("steps where ways meet taken out", done)
+
+
 def even_kerbs(H, lines, surface, cuts, keep):
     """A kerb is laid to a string: along it the ground goes up and down as evenly as the street, whatever the survey says about the bank behind it."""
     n = 2 * HALF
@@ -1193,6 +1263,7 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
         px, pz = np.meshgrid(np.arange(x0, x1 + 2), np.arange(z0, z1 + 2))
         keep[z0 + HALF:z1 + HALF + 2, x0 + HALF:x1 + HALF + 2] |= shapely.contains_xy(Polygon(ring), px, pz)
     rideable(H, edges, cut, keep)
+    even_joints(H, edges, cut, keep)
     even_kerbs(H, kerbs, surface, cut, keep)
     ramps(H, raw, decks, wet, surface)
     abutments(H, decks, wet)

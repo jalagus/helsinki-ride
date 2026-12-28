@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Walker } from '../src/game/walker';
 import { COUNT, FIRST } from '../src/world/church';
 import { parseMap } from '../src/world/data';
-import { Obstacles } from '../src/world/obstacles';
+import { besideSteps, Obstacles } from '../src/world/obstacles';
 import { HIGH, LOWER, Perch, TOP, UPPER } from '../src/world/perch';
 import { Terrain } from '../src/world/terrain';
 
@@ -62,4 +62,10 @@ describe('fences', () => {
     }
     expect(tried).toBeGreaterThan(40); expect(through).toBe(0);
   });
+});
+
+it('opens the top of a drop where steps cross it, and keeps it beside them', () => {
+  const flight = [{ a: [0, 0, 0] as [number, number, number], b: [4, 0, 1] as [number, number, number], w: 2 }], left = (a: [number, number], b: [number, number]) => besideSteps(a, b, flight).map((q) => q.flat().map((v) => +v.toFixed(2)));
+  expect(left([2, -5], [2, 5])).toEqual([[2, -5, 2, -1.1], [2, 1.1, 2, 5]]); expect(left([-3, 1], [7, 1])).toEqual([[-3, 1, 7, 1]]); expect(left([8, -5], [8, 5])).toEqual([[8, -5, 8, 5]]);
+  expect(left([-3, 0.4], [7, 0.4])).toEqual([[-3, 0.4, -0.6, 0.4], [4.6, 0.4, 7, 0.4]]);
 });

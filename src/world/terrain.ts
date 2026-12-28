@@ -71,13 +71,16 @@ export function fromEnds(b: Pick<Bridge, 'o' | 'p'>, x: number, z: number): numb
 const POKES = 0.8;
 
 /** The pieces of a deck's outline that carry a railing, as [x, y, z] of both ends: its long sides, but not where it has met the ground. */
-export function railings(b: Pick<Bridge, 'o' | 'p'>, y: (x: number, z: number) => number, ground: (x: number, z: number) => number): [number[], number[]][] {
+export function railings(b: Pick<Bridge, 'o' | 'p'> & { gaps?: Bridge['gaps'] }, y: (x: number, z: number) => number, ground: (x: number, z: number) => number): [number[], number[]][] {
   const [sx, sz] = b.p[0], [ex, ez] = b.p[b.p.length - 1], l = Math.hypot(ex - sx, ez - sz), out: [number[], number[]][] = [];
   b.o.forEach(([ax, az], i) => {
-    const [bx, bz] = b.o[(i + 1) % b.o.length], len = Math.hypot(bx - ax, bz - az), steps = Math.ceil(len / 3);
+    const [bx, bz] = b.o[(i + 1) % b.o.length], len = Math.hypot(bx - ax, bz - az);
     if (len < 0.05 || Math.abs(((bx - ax) * (ex - sx) + (bz - az) * (ez - sz)) / l / len) <= 0.7) return;
-    const at = (s: number) => { const x = ax + ((bx - ax) * s) / steps, z = az + ((bz - az) * s) / steps; return [x, y(x, z), z]; };
-    for (let s = 0; s < steps; s++) { const p = at(s), r = at(s + 1); if (Math.max(p[1] - ground(p[0], p[2]), r[1] - ground(r[0], r[2])) > 0.4) out.push([p, r]); }
+    // Between the gaps, if there are any on this side.
+    const open = (b.gaps ?? []).flatMap(([x, z, r]) => { const t = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / len, off = Math.abs((x - ax) * (bz - az) - (z - az) * (bx - ax)) / len; return off < 0.3 && t > -r && t < len + r ? [[t - r, t + r]] : []; }).sort((p, q) => p[0] - q[0]);
+    const kept: [number, number][] = []; let from = 0; for (const [s, e] of open) { if (s - from > 0.3) kept.push([from, s]); from = Math.max(from, e); } if (!open.length || len - from > 0.3) kept.push([from, len]);
+    for (const [s0, s1] of kept) { const steps = Math.ceil((s1 - s0) / 3), at = (s: number) => { const t = (s0 + ((s1 - s0) * s) / steps) / len, x = ax + (bx - ax) * t, z = az + (bz - az) * t; return [x, y(x, z), z]; };
+    for (let s = 0; s < steps; s++) { const p = at(s), r = at(s + 1); if (Math.max(p[1] - ground(p[0], p[2]), r[1] - ground(r[0], r[2])) > 0.4) out.push([p, r]); } }
   });
   return out;
 }
@@ -142,6 +145,7 @@ export class Terrain {
     this.kerbs = this.lowerKerbs();
     const tower = data.world.buildings?.find((b) => b.n === TOWER);
     this.perch = tower && new Perch(tower, this);
+    this.openings();
   }
   private pools?: { p: NonNullable<MapData['world']['ponds']>[number]; x0: number; z0: number; x1: number; z1: number }[];
   /** The height of the water where a pond is, or null: ponds have the same surface as the sea, but lie above it. */
@@ -383,6 +387,26 @@ export class Terrain {
       if (y < deck + POKES) return Math.min(y, deck - 0.006 - 0.244 * Math.min(1, end / 2));
     }
     return y;
+  }
+
+  /** Where a way comes onto a deck from the side: there the railing is open. A way beneath the bridge crosses its outline too, but has no point on the deck's own height. */
+  private openings() {
+    for (const { b, x0, z0, x1, z1 } of this.boxes) {
+      const [sx, sz] = b.p[0], [ex, ez] = b.p[b.p.length - 1], l = Math.hypot(ex - sx, ez - sz) || 1, gaps: [number, number, number][] = [];
+      for (const e of this.data.world.edges ?? []) {
+        if (e.t || e.k === 'steps' || !e.p.some(([x, z]) => x > x0 - 1 && x < x1 + 1 && z > z0 - 1 && z < z1 + 1)) continue;
+        for (let i = 1; i < e.p.length; i++) {
+          const [px, pz] = e.p[i - 1], [qx, qz] = e.p[i], one = inRing(px, pz, b.o); if (one === inRing(qx, qz, b.o)) continue;
+          b.o.forEach(([ax, az], k) => {
+            const [bx, bz] = b.o[(k + 1) % b.o.length], ux = bx - ax, uz = bz - az, len = Math.hypot(ux, uz); if (len < 0.05 || Math.abs((ux * (ex - sx) + uz * (ez - sz)) / l / len) <= 0.7) return;
+            const vx = qx - px, vz = qz - pz, det = ux * vz - uz * vx; if (Math.abs(det) < 1e-9) return; const t = ((px - ax) * vz - (pz - az) * vx) / det, s = ((px - ax) * uz - (pz - az) * ux) / det; if (t < 0 || t > 1 || s < 0 || s > 1) return;
+            const x = ax + ux * t, z = az + uz * t; if (Math.abs(deckHeight(b, x, z, this.beside) - this.ground(x, z)) > 1.2) return;
+            gaps.push([x, z, Math.min(4, (e.w / 2 + 0.5) / Math.max(0.35, Math.abs(det) / (len * Math.hypot(vx, vz))))]);
+          });
+        }
+      }
+      b.gaps = gaps.length ? gaps : undefined;
+    }
   }
 
   /** The railings of the bridges, as walls: ends, and the heights of the feet between which they count. The same rule draws them. */

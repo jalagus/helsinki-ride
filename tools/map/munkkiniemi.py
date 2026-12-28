@@ -67,6 +67,7 @@ NO_CUTS = [list(Polygon(_terrace).buffer(2.5).exterior.coords)]  # steps in the 
 # The white wall round the yard of the Aalto house, with its gateway (aerial photo, photographs).
 BARRIERS = [{"k": "wall", "m": "render", "h": 2.1, "p": [[48.0, 145.6], [51.6, 139.0], [55.9, 140.3], [55.8, 141.1], [56.6, 141.3]]}, {"k": "wall", "m": "render", "h": 2.1, "p": [[58.4, 141.8], [58.8, 141.3], [63.6, 142.6], [63.5, 143.4], [65.4, 144.0], [65.6, 143.4], [69.4, 144.4], [66.4, 148.0]]}]
 REDRAWN = {}      # ways mapped wrong: id -> (points, width)
+ENDED = {33282522: 6}  # ways that end sooner than mapped: how many points stay. A drive that was linked to the yard below through a wall of 3 m
 MOVED = {}        # streets drawn beside themselves: id -> (x, z, share at the first point, at the last)
 BORES = [         # ways through banks: (their numbers in OpenStreetMap, clear width)
     ([385796113, 1196555235], 7.0),  # cycleway and pavement below Paciuksenkatu
@@ -76,7 +77,7 @@ BORES = [         # ways through banks: (their numbers in OpenStreetMap, clear w
 TOWER, TOWER_NAME, FEET = Polygon(), None, Polygon()
 # The footbridge over Huopalahdentie and its stairs: about to be pulled down, says a note in the map; people cross at a crossing 50 m further north.
 GONE = [(-1008, -336), (321, 661), (742, 992), (453, 863), (1179, -476)]  # houses still on the map where the city's photo shows none: a point in each
-SHUT = {25779205, 28717613, 28717615, 28717550, 28717617, 622564943, 1299695120, 903429467}  # the last three: a corridor below ground between two houses, with no bank over it, a trodden line on the grass between two carriageways, and stepping stones across the garden of a block of flats
+SHUT = {25779205, 28717613, 28717615, 28717550, 28717617, 622564943, 1299695120, 903429467, 33282519}  # the last: the outline of a paved yard, which ran along the top of its wall; before it a corridor below ground between two houses, with no bank over it, a trodden line on the grass between two carriageways, and stepping stones across the garden of a block of flats
 # Roofs as the city's aerial photo shows them; the map has neither shape nor cover.
 _plank, _log = {"k": ["felt", "#8f8779"], "m": "wood", "c": "#75624c"}, {"k": ["felt", "#6d675c"], "m": "wood", "c": "#6b5844"}
 FACTS = [

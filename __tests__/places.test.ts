@@ -6,6 +6,7 @@ import { outline, pitchesOf } from '../src/world/pitches';
 import { Obstacles } from '../src/world/obstacles';
 import { courtsOf, onCourt, padelLines } from '../src/world/padel';
 import { settle } from '../src/world/props';
+import { furnish } from '../src/world/yards';
 import { lanesNear, waysNear } from '../src/world/signs';
 import { curve, isLow, placeOn, skateLines, type Placed } from '../src/world/skate';
 import { parkShape } from '../src/world/skateDraw';
@@ -54,6 +55,18 @@ describe.each(BUILT.map((a) => a.id))('%s', (id) => {
     const car = lanesNear(w), bike = lanesNear(w, true), way = waysNear(w), bad: string[] = [];
     for (const [k, list] of Object.entries({ lamps: w.lamps, bins: w.bins, benches: w.benches, shelters: w.shelters })) for (const [x, z] of list as number[][]) if (t.deck(x, z) == null && (car(x, z) || bike(x, z) || ([1, 16].includes(t.surface(x, z)) && way(x, z)))) bad.push(`${k} ${x.toFixed(1)}, ${z.toFixed(1)}`);
     expect(bad).toEqual([]);
+  });
+  it('has no bench or bin on steps or across their ends', () => {
+    const w = structuredClone(world); settle(w, t); const bad: string[] = [];
+    for (const [k, list, r] of [['bench', w.benches, 0.5], ['bin', w.bins, 0.15]] as const) for (const [x, z] of list as number[][]) for (const { a, b, w: wide } of [...t.laid, ...t.flights]) { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l, s = (x - a[0]) * ux + (z - a[1]) * uz; if (s > -r && s < l + r && Math.abs((z - a[1]) * ux - (x - a[0]) * uz) < wide / 2 + r) bad.push(`${k} ${x.toFixed(1)}, ${z.toFixed(1)}`); }
+    expect(bad).toEqual([]);
+  });
+  it('leaves the railing of a bridge open where a way comes onto it from the side', () => {
+    for (const b of world.bridges) for (const [x, z, r] of b.gaps ?? []) expect(t.rails().filter(([ax, az, bx, bz]) => { const dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * k - x, az + dz * k - z) < r - 0.05; }), `${x.toFixed(1)}, ${z.toFixed(1)}`).toEqual([]);
+  });
+  it('has nothing of a playground on a path', () => {
+    const onWay = (x: number, z: number) => world.edges.some((e) => !e.t && e.d == null && e.p.some(([bx, bz], i) => { if (!i) return false; const [ax, az] = e.p[i - 1], dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * k - x, az + dz * k - z) < e.w / 2; }));
+    const bad = furnish(world, t, []).flatMap((k) => k.solid).filter(([x, z]) => world.yards?.some((y) => y.k === 'play' && inRing(x, z, y.o)) && onWay(x, z)); expect(bad.map(([x, z]) => `${x.toFixed(1)}, ${z.toFixed(1)}`)).toEqual([]);
   });
   it('has no lamp just behind the wall of a house', () => {
     const w = structuredClone(world); settle(w, t); const solid = (x: number, z: number) => t.surface(x, z) >= 128 && t.surface(x, z) < 255;

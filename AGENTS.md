@@ -240,6 +240,10 @@ Run lint, typecheck and tests before declaring any task done.
 - `wings.py` lays pitched roofs over outlines that are no rectangle (`o` of a building: faces, walls above the eaves, edge). `lights.py` adds lamps no register has; the fourth number of a lamp is its kind: 1 a tall mast for squares, 2 a bollard.
 - `kerbside.py` keeps barriers out of ways, opens them at steps and levels drives in yards. `no_islets()` and `level_paint()` in `build.py` prevent kerbs in the middle of a road. Why a rule is off for an area stands beside `HOME` in `area.py`.
 - `neighbours.py` takes far houses from the maps next door: after building maps, run `far.py` for every one of them, last.
+- `even_joints()` in `build.py` takes out steps where two ways meet, after `rideable()`, which holds their ends still.
+- `Terrain.openings()` leaves gaps in a railing where a way joins the deck from the side (`gaps` of a bridge, read by `railings()`). Pass the laid flights to `Obstacles`, so that no drop blocks them (`besideSteps`).
+- `AT='[[x,z]]' SAVE=file node tools/turns.mjs` rides only the junctions near a place and saves the lines ridden. Both riding tools skip what lies beyond a seam.
+- Ponds without a view of their own (Low, Medium, another level) get dark banks through `bank` in `skyView.ts`.
 - Never compare all points with all squares in the map tools: it once took 60 GB. Use `cKDTree` or short pieces; `build.py` prints its peak memory. Build from a copy of `tools/map` while others edit it.
 - What `Terrain` reads from the map must also be in `GroundData` (`groundTiles.ts`), or the drawn ground differs from the one ridden on.
 - `Route.corner()` keeps a line set off to the side within the room inside a corner, and `RoadGraph.aims()` judges short links by where they lead; `junctions.test.ts` checks every turn.

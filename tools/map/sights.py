@@ -36,8 +36,9 @@ GONE = [(257, -110), (4, 162),  # sheds still on the map, but the photo shows ba
         (1360.1, -808.2), (-769.1, -808.9), (792.0, 735.5), (-374.5, -496.1), (-478.5, -94.6), (-405.9, 184.6), (-1166.5, -1077.8), (-544.9, -218.3),
         (612.7, 1162.1), (-774.5, -285.7)]  # the footbridge to the winter swimmers' pier, which is in `piers`, and a ruin without a roof
 CLOSED = ['Kaapelitehdas', 'Oikeustalo']  # ways through them stay shut: their models have no opening
-# Not to be ridden, by their number in OpenStreetMap: the trodden ring of 11 m inside the gun's pit at Veijarivuori, which led through the legs of the gun.
-SHUT = {504768803}
+# Not to be ridden, by their number in OpenStreetMap: the trodden ring of 11 m inside the gun's pit at Veijarivuori, which led through the legs of the gun;
+# and a slit between two air shafts of the metro, where the houses leave no room.
+SHUT = {504768803, 1135483102, 1190832062}
 # Strips between a road and a path that no drawing describes and that are grass or earth in the city's photo of 2026; all others beside pavements are paved.
 VERGES = [(-70, 427), (416, 388), (283, 476), (444, 317), (-12, 556)]
 OWN_FENCES = {1571641710}  # in OpenStreetMap, but drawn by hand: the outdoor gym at Kasinonranta (src/world/kasinonranta.ts)

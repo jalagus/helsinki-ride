@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- it looks into what the rider keeps to themselves */
 // Rides every junction of a finished map with the real rider, out of every way, asking for nothing, left and right, early and late, and judges only the line that the bike left behind. Started by turns.mjs.
 // `junctions.ts` works out the same turns from the graph and is quick; this one is slow and knows nothing of how the graph decides, so that a rule cannot hide its own mistakes.
+import { REAL } from './junctions';
+import { crossed } from '../src/world/plane';
 import type { AreaId } from '../src/areas';
 import { Rider } from '../src/game/rider';
 import type { Leg } from '../src/game/roads';
@@ -9,9 +11,9 @@ import { game } from './riding';
 
 const KMH = 25, BEFORE = 40, AFTER = 30, DT = 1 / 30; // speed, and the metres ridden before and after each junction
 /** One pass: where, what was asked and shown, how far it swung one way and back and turned about, and what happened on the way. `rare`: more than one turn on the way there that nobody makes without asking. */
-export interface Pass { x: number; z: number; ask: 'left' | 'right' | null; late: boolean; sway: number; about: number; at: [number, number]; rate: number; solid: number; against: number; sign: string | null; here: string; back: boolean; rare: boolean; legs: number[] }
+export interface Pass { x: number; z: number; ask: 'left' | 'right' | null; late: boolean; sway: number; about: number; at: [number, number]; rate: number; solid: number; against: number; sign: string | null; here: string; back: boolean; rare: boolean; legs: number[]; /** Looked at from above and found to be like that (`REAL`). */ known: boolean; /** The line ridden, if only some places were asked for. */ line?: number[][] }
 
-export function passes(id: AreaId, maps: string, shard = 0, of = 1, third = 1): Pass[] {
+export function passes(id: AreaId, maps: string, shard = 0, of = 1, third = 1, places?: number[][]): Pass[] {
   const { terrain, obstacles, graph, world } = game(id, maps), G = graph as any, near = G.near as Leg[][], out: Pass[] = [], seen = new Set<string>(), shove = { x: 0, z: 0 };
   const other = (l: Leg): Leg => ({ edge: l.edge, dir: l.dir === 1 ? -1 : 1 }), from = (l: Leg) => (l.dir === 1 ? graph.edges[l.edge].a : graph.edges[l.edge].b), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
   /** The straightest way to come to a leg. */
@@ -31,9 +33,9 @@ export function passes(id: AreaId, maps: string, shard = 0, of = 1, third = 1): 
     }
     const key = `${path.join()}|${back}`; if (seen.has(key)) return; seen.add(key);
     const way = path.map((c): Leg => ({ edge: Math.floor(Math.abs(c)), dir: c < 0 ? -1 : 1 })); let odd = 0; for (let i = 1; i < way.length; i++) { const c = graph.choose(way[i - 1], null, undefined, way.slice(Math.max(0, i - 9), i - 1)).leg; if (c.edge !== way[i].edge) odd++; }
-    const w = swing(h, at), a = about(h, at), i = w.least >= 70 ? w.at[1] : a.at, [nx, nz] = world.nodes[graph.end(l)]; let rate = 0; for (let k = 8; k < h.length; k++) rate = Math.max(rate, Math.abs(h[k] - h[k - 7]) / (7 * DT));
-    out.push({ x: nx, z: nz, ask, late, sway: w.least, about: a.most, at: [xs[i], zs[i]], rate, solid, against, sign, here: graph.edges[l.edge].n ?? '', back, rare: odd > (ask ? 1 : 0), legs: path });
+    const w = swing(h, at), a = about(h, at), i = w.least >= 70 ? w.at[1] : a.at, [nx, nz] = world.nodes[graph.end(l)]; if (crossed(id, nx, nz)) return; let rate = 0; for (let k = 8; k < h.length; k++) rate = Math.max(rate, Math.abs(h[k] - h[k - 7]) / (7 * DT));
+    out.push({ x: nx, z: nz, ask, late, sway: w.least, about: a.most, at: [xs[i], zs[i]], rate, solid, against, sign, here: graph.edges[l.edge].n ?? '', back, rare: odd > (ask ? 1 : 0), legs: path, known: (REAL[id] ?? []).some(([x, z, r]) => Math.hypot(x - xs[i], z - zs[i]) < r), line: places && xs.map((x, k) => [+x.toFixed(2), +zs[k].toFixed(2)]) });
   };
-  graph.edges.forEach((_, i) => { if (Math.floor(i / third) % of !== shard || i % third) return; for (const dir of [1, -1] as const) { const l = { edge: i, dir }, n = near[graph.end(l)].length; if (graph.against(l) || n < 2) continue; ride(l, null, false); if (n > 2) for (const q of ['left', 'right'] as const) { ride(l, q, false); ride(l, q, true); } } });
+  graph.edges.forEach((_, i) => { if (Math.floor(i / third) % of !== shard || i % third) return; for (const dir of [1, -1] as const) { const l = { edge: i, dir }, n = near[graph.end(l)].length; if (graph.against(l) || n < 2 || (places && !places.some(([x, z]) => Math.hypot(x - world.nodes[graph.end(l)][0], z - world.nodes[graph.end(l)][1]) < 25))) continue; ride(l, null, false); if (n > 2) for (const q of ['left', 'right'] as const) { ride(l, q, false); ride(l, q, true); } } });
   return out;
 }

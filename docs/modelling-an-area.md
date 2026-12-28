@@ -523,6 +523,15 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Borders of simplified shapes stayed ragged, with cracks between them | Neighbours must have the same corners along a common side before either is simplified: give both one at every step of the grid, and count what lies outside (water) as a neighbour too | `from_afar` in `tiles.py`, `groundTiles.test.ts` |
 | Joining small pieces lost whole cells | Judge a corner by its angle, not by the area of the triangle there, and compare the area before and after | `cutCoarse` in `rock.ts` |
 | Brown bands beside paths after a jump | Whatever is drawn from the ground's meshes is out of date when a finer mesh comes: draw it again | `GroundMap.changed` |
+| A path ended in a step of 30 cm where it met another | Every way is evened out alone with its ends held still, so a step right at the joint stays. Even both ways out once more as one line through the joint, with the limit of the steeper kind | `even_joints()` in `build.py` |
+| The railing of a bridge ran across a path that joins the deck from the side | Wherever a way crosses the side of a deck at the height of the ground, leave a gap in the railing. A way that only passes beneath has a deck high above it | `openings()` in `terrain.ts`, `gaps` of a bridge |
+| The top of a drop, or a bench, blocked steps | The game lays flights itself, and they may be longer than those the map tools know. Whatever stops people is asked again against the laid flights when the game starts | `besideSteps()` in `obstacles.ts`, `settle()` in `props.ts` |
+| Steps rose two metres within one | A flight was cut short at a gentle bend. Only a sharp corner ends a flight | `layOut()` in `steps.ts` |
+| A swing stood on a path through a playground | Things placed by rule keep off every way, not only off its surface: a path is often drawn over the same rubber or gravel | `onWay` in `yards.ts` |
+| Paths in the map squeezed between two walls 80 cm apart, or followed the outline of a yard along the top of a wall | Look at the spot from above. A way that nobody could ride goes into `SHUT`, one that is only drawn too far into `ENDED`, with a reason | `tools/map/sights.py`, `munkkiniemi.py` |
+| Signs named the street the rider was on already | When a street goes round a corner its name says nothing: add the direction. Judge by the street before the turn as well as by the one ridden now | `names()` in `roads.ts`; `node tools/turns.mjs` counts them |
+| Ponds were pale on Low and had a hard-edged patch on Medium | Where water has no view of its own, dim the sky low over the banks, and dim the finished reflection: general code before it keeps a floor of light. If a change shows nothing, set the term to a plain colour to see whether it counts at all | `bank` in `skyView.ts` |
+| A check listed faults that belonged to the map next door | Tools that ride a map skip whatever lies beyond a seam (`crossed()`) | `riding.ts`, `turns.ts` |
 
 ### What makes it look real
 

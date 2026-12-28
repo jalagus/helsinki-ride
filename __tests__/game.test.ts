@@ -50,6 +50,12 @@ describe('following roads', () => {
     expect(g.towards({ edge: 0, dir: 1 })).toBe('towards Side');
     expect(g.towards({ edge: 0, dir: -1 })).toBe('towards Ring');
   });
+  it('adds a direction where the sign would only name the street one is on', () => {
+    // Main goes on round the corner to the east; straight on is a path.
+    const at: [number, number][] = [[0, 0], [0, 100], [100, 0], [0, -100]], way = (b: number, k: string, n?: string): Edge => ({ a: 0, b, p: [at[0], at[b]], k, w: 4, n });
+    const r = new Route(new RoadGraph({ nodes: at, edges: [way(1, 'residential', 'Main'), way(2, 'residential', 'Main'), way(3, 'path'), { ...way(3, 'path'), a: 2, p: [at[2], at[3]] }] }), 0, 40, NORTH), o = r.offer('right') ?? r.offer('left');
+    expect(o).toMatchObject({ to: 'Main', towards: 'going east' });
+  });
   it('moves without jumps through a corner', () => {
     const r = new Route(graph, 0, 50, NORTH);
     r.ask('right');

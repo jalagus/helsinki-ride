@@ -405,9 +405,11 @@ export function settle(world: World, t: Terrain) {
     if (!move(9, (u, v) => t.surface(u, v) < SOLID && !blocks(u, v))) world.lamps.splice(i, 1);
   }
   // Bins and benches stand beside the way, not on it: a step to the nearest free place, or gone.
+  // Nor across the foot or the top of steps. A bench is 1.8 m long.
+  const flights = [...t.laid, ...t.flights], onSteps = (x: number, z: number, room: number) => flights.some(({ a, b, w }) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l, s = (x - a[0]) * ux + (z - a[1]) * uz; return s > -0.6 - room && s < l + 0.6 + room && Math.abs((z - a[1]) * ux - (x - a[0]) * uz) < w / 2 + room; });
   for (const list of [world.bins, world.benches] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {
-    const s = list[i], [x, z] = s; if (t.deck(x, z) != null || !blocks(x, z)) continue;
-    let found = false; for (let r = 0.3; r < 3.6 && !found; r += 0.3) for (let k = 0; k < 16 && !found; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (!bad(u, v) && !blocks(u, v)) { s[0] = u; s[1] = v; found = true; } }
+    const room = list === world.benches ? 0.75 : 0.25, s = list[i], [x, z] = s; if (t.deck(x, z) != null || (!blocks(x, z) && !onSteps(x, z, room))) continue;
+    let found = false; for (let r = 0.3; r < 3.6 && !found; r += 0.3) for (let k = 0; k < 16 && !found; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (!bad(u, v) && !blocks(u, v) && !onSteps(u, v, room)) { s[0] = u; s[1] = v; found = true; } }
     if (!found) list.splice(i, 1);
   }
   for (const list of [world.lamps, world.bins] as number[][][]) for (let i = list.length - 1; i >= 0; i--) {

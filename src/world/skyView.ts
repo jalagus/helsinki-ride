@@ -110,8 +110,10 @@ const LIGHT = `
     open = mix(open, v.x, smoothstep(0.0, -0.8, n.y)); mirror = mirror * mirror;
     // Among houses and trees a level look meets them, not the bright rim of the sky.
     mirror *= mix(smoothstep(-0.10, 0.50, r.y), 1.0, smoothstep(0.55, 0.92, v.x));
-    // Without a picture to mirror (Low) a pond would show bare sky down to its rim: what stands on the banks is dark.
-    if (MIRROR_PALE > 0.0 && uLastOn <= 0.0) mirror *= mix(0.18, 1.0, smoothstep(0.05, 0.42, r.y));
+    #ifdef STILL_WATER
+      // Without a view of its own (Low, Medium, or water at another level) a pond would show bare sky down to its rim: what stands on the banks is dark. \`lone\` is how much that view is missing.
+      float lone = uStillAt.w > 0.0 && abs(uStillAt.x - w.y) < 0.05 ? 1.0 - uStillAt.w : 1.0, bank = mix(1.0, mix(0.10, 1.0, smoothstep(0.10, 0.50, r.y)), lone);
+    #endif
     // What hides the sky throws back some light of its own, warmer than the sky's.
     // Further off than is worked out, a fixed guess.
     // Ceilings of porches and undersides of bridges get more than was worked out: chosen by eye after photographs, in which they are never near black.
@@ -120,6 +122,9 @@ const LIGHT = `
     reflectedLight.indirectDiffuse = mix(old, fresh, real);
     reflectedLight.indirectSpecular *= mix(0.16, 0.0, real) + mix(0.84, 1.0, real) * mirror;
     vec3 seen = lessGreen(max(mean + 3.0 * (r * way), mean * 0.25)) * real * (1.0 - mirror);
+    #ifdef STILL_WATER
+      seen *= mix(1.0, 0.3, lone); // the mean of all around counts sunlit walls and ground; at the water's edge it is mostly the shady side of trees
+    #endif
     reflectedLight.indirectSpecular += seen * EnvironmentBRDF(geometryNormal, geometryViewDir, material.specularColorBlended, material.specularF90, material.roughness);
     #ifdef USE_CLEARCOAT
       clearcoatSpecularIndirect *= mix(0.10, 0.0, real) + mix(0.90, 1.0, real) * mirror;
@@ -133,12 +138,15 @@ const LIGHT = `
     }
     #ifdef STILL_WATER
       // Water has one surface. The layer under the clear coat would mirror the open sky a second time, also where trees stand, and wash them out.
-      reflectedLight.indirectSpecular = vec3(0.0);
+      reflectedLight.indirectSpecular = vec3(0.0); clearcoatSpecularIndirect *= bank;
     #endif
     if (uLastOn > 0.0) {
       #ifdef USE_CLEARCOAT
         if (material.clearcoat > 0.3 && material.clearcoatRoughness < 0.25) {
           vec3 cn = normalize(geometryClearcoatNormal * mat3(viewMatrix)); vec4 m = mirrored(w + cn * 0.06, reflect(eye, cn));
+          #ifdef STILL_WATER
+            if (m.a < 0.0) m.rgb *= bank; // sky, as far as is known: the bank's trees may be out of the picture
+          #endif
           #ifdef STILL_WATER
             // Ponds: first the sky, before it what stands round the water (waterMirror.ts), and before that what is near.
             vec4 s = uStillAt.w > 0.0 && abs(uStillAt.x - w.y) < 0.05 ? stillAt(w, distance(w, cameraPosition), reflect(eye, cn), 0.012) : vec4(0.0); s.rgb = bleached(s.rgb);

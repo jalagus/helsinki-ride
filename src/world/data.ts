@@ -42,7 +42,7 @@ export interface Edge {
   l?: [number[], number[], number[], number[]];
 }
 export interface Bridge {
-  o: [number, number][]; p: [number, number, number][]; m: Record<string, number[]>; big: 0 | 1; /** Drawn by hand elsewhere (`brook.ts`), railings and all. */ own?: 1;
+  o: [number, number][]; p: [number, number, number][]; m: Record<string, number[]>; big: 0 | 1; /** Drawn by hand elsewhere (`brook.ts`), railings and all. */ own?: 1; /** Openings in its railings where ways join it from the side: place and half the width. Found by `Terrain`. */ gaps?: [number, number, number][];
 }
 /** Outdoor stairs: middle of the foot and of the top as [x, z, height], width, number of steps. */
 export interface Stairs { a: [number, number, number]; b: [number, number, number]; w: number; n: number }

@@ -180,7 +180,7 @@ function lid(m: Mesher) {
 }
 
 /** Walls of concrete that hold the ground on both sides of the sea front, and the stairs beside them. The first and last points are heights along the top. */
-const HOLD: { p: [P2, P2]; y: [number, number]; low: number }[] = [{ p: [[21.05, -10.8], [21.05, -17]], y: [11.1, 9.1], low: 6.8 }, { p: [[-9, -7.9], [-9, -14.2]], y: [10.6, 9.2], low: 7 }];
+const HOLD: { p: [P2, P2]; y: [number, number]; low: number }[] = [{ p: [[21.05, -10.8], [21.05, -17]], y: [11.1, 9.1], low: 6.8 }, /* ends before the steps down to the sea front */ { p: [[-9, -7.9], [-9, -12.6]], y: [10.6, 9.56], low: 7 }];
 function grounds(m: Mesher, t: Terrain) {
   for (const { p, y, low } of HOLD) {
     const a = D.p(...p[0]), b = D.p(...p[1]), l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (-(b[1] - a[1]) / l) * 0.15, nz = ((b[0] - a[0]) / l) * 0.15, q = (e: P2, s: number, h: number) => [e[0] + nx * s, h, e[1] + nz * s];

@@ -594,9 +594,11 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
       }
     }
     // Past the edge of the map a deck is a stub over land drawn from afar: nobody gets there, so it needs no rails.
-    for (const [p, r] of span ? [] : railings(br, y, (x, z) => terrain.drop(x, z)).filter((q) => q.every(([x, , z]) => Math.max(Math.abs(x), Math.abs(z)) < data.world.half))) {
+    const pieces = span ? [] : railings(br, y, (x, z) => terrain.drop(x, z)).filter((q) => q.every(([x, , z]) => Math.max(Math.abs(x), Math.abs(z)) < data.world.half));
+    for (const [p, r] of pieces) {
       for (const [h, w] of [[1.1, 0.035], [0.75, 0.015], [br.big ? 0.12 : 0.4, 0.015]]) { const from = rails.length; bar(rails, p, r, h, w); axis(from, [p[0], p[1] + h, p[2]], [r[0], r[1] + h, r[2]]); }
-      const from = rails.length; post(rails, p, 1.1); axis(from, p, [p[0], p[1] + 1.1, p[2]]);
+      // One at the start of each piece, and at the end where no other goes on.
+      for (const q of pieces.some(([s]) => Math.hypot(s[0] - r[0], s[2] - r[2]) < 0.1) ? [p] : [p, r]) { const from = rails.length; post(rails, q, 1.1); axis(from, q, [q[0], q[1] + 1.1, q[2]]); }
       if (br.big) for (let k = 1, n = Math.round(Math.hypot(r[0] - p[0], r[2] - p[2]) / 0.25); k < n; k++) { const x = p[0] + ((r[0] - p[0]) * k) / n, z = p[2] + ((r[2] - p[2]) * k) / n; const h = y(x, z), from = rails.length; stave(rails, [x, h, z], 0.12, 1.08, 0.009); axis(from, [x, h, z], [x, h + 1.08, z]); }
     }
     // Underside, then piers under the longer spans.

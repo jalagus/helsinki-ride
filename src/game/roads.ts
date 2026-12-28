@@ -461,15 +461,15 @@ export class Route {
   /** The turn that asking for this side would take now, found the same way as `plan` finds it. Where left and right would say the same, it also says which way each goes. */
   offer(side: 'left' | 'right'): Offer | null {
     const found = this.find(side); if (!found) return null;
-    const said = this.names(found.way), other = this.find(side === 'left' ? 'right' : 'left'), others = other && this.names(other.way);
-    if (others && others.to === said.to && others.towards === said.towards) said.towards = `${said.towards ? `${said.towards}, ` : ''}going ${this.graph.compass(found.way[0])}`;
+    const said = this.names(found.way, found.before), other = this.find(side === 'left' ? 'right' : 'left'), others = other && this.names(other.way, other.before);
+    if (others && others.to === said.to && others.towards === said.towards && !said.towards?.startsWith('going')) said.towards = `${said.towards ? `${said.towards}, ` : ''}going ${this.graph.compass(found.way[0])}`;
     return { ...said, distance: Math.max(0, found.d) };
   }
-  private find(side: 'left' | 'right'): { way: Leg[]; d: number } | null {
+  private find(side: 'left' | 'right'): { way: Leg[]; before: Leg; d: number } | null {
     const start = this.locked();
     let d = start.d, last = this.legs[start.count - 1]; const before = this.legs.slice(0, start.count - 1);
     for (let n = 0; d < SEARCH && n < 200; n++) {
-      const { leg, turned, way } = this.graph.choose(last, side, this.past, before); if (turned) return { way, d };
+      const { leg, turned, way } = this.graph.choose(last, side, this.past, before); if (turned) return { way, before: last, d };
       before.push(last); last = leg;
       d += Math.max(0.5, this.graph.length[leg.edge]);
     }
@@ -479,10 +479,13 @@ export class Route {
   /** Where the asked turn leads, once a place for it is found: in the words that were offered. */
   get turnTo(): Omit<Offer, 'distance'> | null {
     const way = this.pendingAt < 0 ? [] : this.legs.slice(this.pendingAt, this.pendingAt + this.asked); if (!way.length) return null;
-    return this.told && this.told.edge === way[0].edge ? { to: this.told.to, towards: this.told.towards } : this.names(way);
+    return this.told && this.told.edge === way[0].edge ? { to: this.told.to, towards: this.told.towards } : this.names(way, this.legs[Math.max(0, this.pendingAt - 1)]);
   }
   private told: { edge: number; to: string; towards: string | null } | null = null;
-  private names(way: Leg[]) { const here = this.edge.n, leg = way.find((l) => this.graph.out(l)) ?? way[0]; return { to: this.graph.leadsTo(leg, here), towards: this.graph.towards(leg, here) }; }
+  /** `before` is the way one is on when the turn comes, which may be another than now. */
+  private names(way: Leg[], before: Leg) { const here = this.graph.edges[before.edge].n, leg = way.find((l) => this.graph.out(l)) ?? way[0]; const to = this.graph.leadsTo(leg, here), towards = this.graph.towards(leg, here);
+    // The street goes on round the corner: its name alone would say nothing.
+    return { to, towards: towards ?? ([here, this.edge.n].some((n) => n && (to === n || to.endsWith(` to ${n}`))) ? `going ${this.graph.compass(way[0])}` : null) }; }
 
   /** `dead`: at a dead end. Otherwise someone wants to see again what they have just passed, so that counts as new. */
   turnBack(dead = false) {

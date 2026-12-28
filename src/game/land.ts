@@ -114,7 +114,7 @@ export class Land {
     this.renderer = renderer; const tiles = this.tiles = new GroundTiles(data, () => this.terrain, near), trees = this.trees = kit.flora ? undefined : new TreesAhead(), later: Later = {}, rest = () => later.rest!;
     const terrain = this.terrain = new Terrain(data); yield;
     yield* SeaBed.make(terrain, world); const stones = scatterBoulders(world, terrain); yield;
-    this.obstacles = new Obstacles({ ...world, block: [...(world.block ?? []), ...(hand.lines ?? []), ...cabinLines(hand.toilets), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...skateLines(world, terrain.parks), ...padelLines(world), ...carLines(world)] }, [...stones, ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails());
+    this.obstacles = new Obstacles({ ...world, block: [...(world.block ?? []), ...(hand.lines ?? []), ...cabinLines(hand.toilets), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...skateLines(world, terrain.parks), ...padelLines(world), ...carLines(world)] }, [...stones, ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails(), [...terrain.laid, ...terrain.flights]);
     yield ['sky', 0];
     const land = new THREE.Group();
     yield; this.around = new GroundMap(land, [...terrain.deckCovers(), ...terrain.stepCovers(), ...parkCovers(terrain), ...pitchCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, terrain) ?? [])], this.at); this.tracks = new Tracks(terrain);

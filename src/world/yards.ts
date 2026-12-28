@@ -43,7 +43,10 @@ export function furnish(world: World, t: Terrain, before: number[][]): Thing[] {
   const turn = (x: number, z: number, a: number, u: number, v: number): [number, number] => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u + s * v, z - s * u + c * v]; };
   for (const [k, x, z, a] of pitchesOf(world).things ?? []) put(k, x, z, a);
   for (const y of world.yards ?? []) {
-    const trees = world.trees.filter((q) => Math.hypot(q[0] - y.x, q[1] - y.z) < y.l), free = (x: number, z: number) => { const s = t.surface(x, z); return s < 128 && s !== ROAD && s !== ROCK && !trees.some((q) => Math.hypot(q[0] - x, q[1] - z) < 0.8); };
+    // Paths that run through the yard stay open.
+    const ways = (world.edges ?? []).filter((e) => e.p.some(([x, z], i) => { const [u, v] = e.p[Math.max(0, i - 1)]; return Math.min(x, u) < y.x + y.l && Math.max(x, u) > y.x - y.l && Math.min(z, v) < y.z + y.l && Math.max(z, v) > y.z - y.l; }));
+    const onWay = (x: number, z: number) => ways.some((e) => e.p.some(([bx, bz], i) => { if (!i) return false; const [ax, az] = e.p[i - 1], dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * k - x, az + dz * k - z) < e.w / 2 + 0.3; }));
+    const trees = world.trees.filter((q) => Math.hypot(q[0] - y.x, q[1] - y.z) < y.l), free = (x: number, z: number) => { const s = t.surface(x, z); return s < 128 && s !== ROAD && s !== ROCK && !trees.some((q) => Math.hypot(q[0] - x, q[1] - z) < 0.8) && !onWay(x, z); };
     /** Whether a thing fits: free ground under all of it, near enough level, and nothing else there. */
     const fits = (k: string, x: number, z: number, a: number, inside = true) => {
       const { l, w } = KINDS[k], big = Math.hypot(l, w), h = t.ground(x, z); if (inside && taken.some(([u, v, q]) => Math.hypot(u - x, v - z) < (big + q) * 0.8 + 0.4)) return false;

@@ -25,10 +25,10 @@ export function layOut(steps: NonNullable<World['steps']>, y: (x: number, z: num
   for (const { p: mapped, w, m, n, r } of steps) {
     const p = housed ? outside(mapped, housed) : mapped; if (p.length < 2) continue;
     // Heights along the middle; the highest across the width, so that no ground shows on the treads.
-    const s: { x: number; z: number; y: number; bend: boolean }[] = [];
+    const s: { x: number; z: number; y: number; bend: boolean; sharp?: boolean }[] = [], turns = (i: number) => { const a = p[i - 1], b = p[i], c = p[i + 1]; if (!a || !c) return 9; const d = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };
     p.forEach((a, i) => {
       const b = p[i + 1] ?? a, c = p[i + 1] ? a : p[i - 1], e = p[i + 1] ?? a, l = Math.hypot(e[0] - c[0], e[1] - c[1]) || 1, ox = (-(e[1] - c[1]) / l) * w * 0.35, oz = ((e[0] - c[0]) / l) * w * 0.35, k = p[i + 1] ? Math.max(1, Math.round(l / 0.4)) : 1;
-      for (let q = 0; q < k; q++) { const x = a[0] + ((b[0] - a[0]) * q) / k, z = a[1] + ((b[1] - a[1]) * q) / k; s.push({ x, z, y: Math.max(y(x, z), y(x + ox, z + oz) - 0.05, y(x - ox, z - oz) - 0.05), bend: q === 0 }); }
+      for (let q = 0; q < k; q++) { const x = a[0] + ((b[0] - a[0]) * q) / k, z = a[1] + ((b[1] - a[1]) * q) / k; s.push({ x, z, y: Math.max(y(x, z), y(x + ox, z + oz) - 0.05, y(x - ox, z - oz) - 0.05), bend: q === 0, sharp: q === 0 && turns(i) > 0.6 }); }
     });
     const pieces: [number, number][] = [], split = (i: number, j: number) => {
       let far = 0, at = -1; const l = Math.hypot(s[j].x - s[i].x, s[j].z - s[i].z) || 1;
@@ -40,7 +40,7 @@ export function layOut(steps: NonNullable<World['steps']>, y: (x: number, z: num
     for (let k = 0; k < pieces.length; k++) {
       const [i, j] = pieces[k], down = s[j].y < s[i].y, hi = down ? i : j, h = Math.abs(s[j].y - s[i].y), step = down ? 1 : -1, far = (q: number) => Math.hypot(s[q].x - s[hi].x, s[q].z - s[hi].z);
       let lo = down ? j : i; if (h < 0.3 || h / (far(lo) || 1) < 0.7) continue;
-      const need = (h / RISE) * RUN; while (far(lo) < need && s[lo + step] && !s[lo].bend) lo += step;
+      const need = (h / RISE) * RUN; while (far(lo) < need && s[lo + step] && !s[lo].sharp) lo += step;
       if (far(lo) < need && !s[lo + step]) { const a = s[hi], b = s[lo], l = far(lo) || 1, x = a.x + ((b.x - a.x) / l) * need, z = a.z + ((b.z - a.z) / l) * need; if (down) s.push({ x, z, y: y(x, z), bend: true }); else { s.unshift({ x, z, y: y(x, z), bend: true }); for (const q of pieces) { q[0]++; q[1]++; } } lo = down ? s.length - 1 : 0; }
       if (down) { pieces[k][1] = lo; while (pieces[k + 1] && pieces[k + 1][1] <= lo) pieces.splice(k + 1, 1); if (pieces[k + 1]) pieces[k + 1][0] = lo; }
       else { pieces[k][0] = lo; while (k && pieces[k - 1][0] >= lo) { pieces.splice(k - 1, 1); k--; } if (k) pieces[k - 1][1] = lo; }

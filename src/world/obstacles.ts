@@ -1,6 +1,6 @@
 // What stands in the way of anyone moving freely: house walls, tree trunks, lamp posts, chimneys.
 import { barrierLines } from './barriers';
-import type { Passage, World } from './data';
+import type { Passage, Stairs, World } from './data';
 import { inPassage, openings, sides } from './passages';
 import { TOWER } from './perch';
 import { type Bore, inRing, type Terrain } from './terrain';
@@ -28,12 +28,27 @@ function fromWall([ax, az, bx, bz]: Cell['walls'][number], x: number, z: number)
 const LATER = new WeakMap<object, { posts: number[][]; lines: number[][] }>();
 export function plant(world: Pick<World, 'edges'>, posts: number[][], lines: number[][] = []) { LATER.set(world.edges, { posts, lines }); }
 
+type Spot = readonly [number, number];
+/** What is left of the top of a drop where flights of steps cross it. One that runs beside the flight stays: it keeps people from falling off. */
+export function besideSteps(a: Spot, b: Spot, flights: readonly Pick<Stairs, 'a' | 'b' | 'w'>[]): [[number, number], [number, number]][] {
+  let left: [number, number][] = [[0, 1]]; const dx = b[0] - a[0], dz = b[1] - a[1];
+  for (const f of flights) {
+    const run = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]) || 1, reach = run + f.w + 2; if (Math.min(a[0], b[0]) > f.a[0] + reach || Math.max(a[0], b[0]) < f.a[0] - reach || Math.min(a[1], b[1]) > f.a[1] + reach || Math.max(a[1], b[1]) < f.a[1] - reach) continue;
+    // Along the flight and across it, a little further than its ends, since the wall often stands right at the top step.
+    const ux = (f.b[0] - f.a[0]) / run, uz = (f.b[1] - f.a[1]) / run, on = (p: Spot) => (p[0] - f.a[0]) * ux + (p[1] - f.a[1]) * uz, off = (p: Spot) => (p[1] - f.a[1]) * ux - (p[0] - f.a[0]) * uz, [s0, s1, t0, t1] = [on(a), on(b), off(a), off(b)];
+    if (t0 > 0 === t1 > 0 && Math.min(Math.abs(t0), Math.abs(t1)) > f.w / 2 - 0.25) continue;
+    let from = 0, to = 1; for (const [p, q, lo, hi] of [[s0, s1, -0.6, run + 0.6], [t0, t1, -f.w / 2 - 0.1, f.w / 2 + 0.1]]) { if (Math.abs(q - p) < 1e-9) { if (p < lo || p > hi) to = -1; continue; } const u = (lo - p) / (q - p), v = (hi - p) / (q - p); from = Math.max(from, Math.min(u, v)); to = Math.min(to, Math.max(u, v)); }
+    if (to > from) left = left.flatMap(([p, q]): [number, number][] => [[p, Math.min(q, from)], [Math.max(p, to), q]].filter(([u, v]) => v - u > 1e-6) as [number, number][]);
+  }
+  return left.map(([p, q]) => [[a[0] + dx * p, a[1] + dz * p], [a[0] + dx * q, a[1] + dz * q]]);
+}
+
 export class Obstacles {
   private cells = new Map<number, Cell>();
   /** Lamps are still being moved out of the roadway when this is made, so what stands in the street is entered at the first question. */
   private late: (() => void) | null;
 
-  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges' | 'bridges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = []) {
+  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges' | 'bridges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = [], flights: readonly Pick<Stairs, 'a' | 'b' | 'w'>[] = []) {
     const solid = (ax: number, az: number, bx: number, bz: number) => this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     for (const b of world.buildings) {
       if ((b.lo ?? 0) > HEADROOM || (perch && b.n === TOWER)) continue;
@@ -55,7 +70,7 @@ export class Obstacles {
     // Fences, hedges and low walls stop people but not a look, which the heights say.
     const low = (w: Wall) => this.cover(Math.min(w[0], w[2]), Math.min(w[1], w[3]), Math.max(w[0], w[2]), Math.max(w[1], w[3]), (c) => c.walls.push(w));
     for (const b of world.barriers ?? []) for (const l of barrierLines(b)) low([...l, -99, 99]);
-    for (const p of world.drops ?? []) for (let i = 1; i < p.length; i++) low([...p[i - 1], ...p[i], -99, 99]);
+    for (const p of world.drops ?? []) for (let i = 1; i < p.length; i++) for (const [a, b] of besideSteps(p[i - 1], p[i], flights)) low([...a, ...b, -99, 99]);
     for (const w of [...(perch?.walls() ?? []), ...rails]) low(w);
     // The sides of an underpass hold those inside it; its parapets hold those on top.
     for (const b of bores) {
