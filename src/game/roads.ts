@@ -1,5 +1,6 @@
 // The road network, and the route a rider follows along it.
-import { type AreaId, areaOf, type Crossing, CROSSINGS } from '../world/crossings';
+import { AREA_IDS, type AreaId, areaOf } from '../world/crossings';
+import { crossed, HALF, leadsTo, PAST, toWorld } from '../world/plane';
 import type { Edge, World } from '../world/data';
 import { about, bearings, swing, wrapDeg } from './swing';
 
@@ -51,8 +52,8 @@ export class RoadGraph {
   readonly rails: NonNullable<World['rails']>; readonly cars: World['cars'];
   /** Paths along the water. */
   private shore: boolean[];
-  /** Ways that lead to another area and nowhere else: by edge, the direction that goes there, and the name on the signs. */
-  private exits = new Map<number, { dir: 1 | -1; name: string; to: AreaId }>();
+  /** Ways that lead to another area and nowhere else: by edge, the direction that goes there (0: both), and the name on the signs. */
+  private exits = new Map<number, { dir: 1 | -1 | 0; name: string; to: AreaId }>();
   /** How many metres of detour the way into another area is worth avoiding for someone who only pedals; null if they should turn round before it, because it is not there yet. */
   beyond: ((to: AreaId) => number | null) | null = null;
 
@@ -73,8 +74,8 @@ export class RoadGraph {
     // A way that the edge of the map cuts is a dead end, even where two of them meet there.
     world.nodes.forEach(([x, z], n) => { if (Math.max(Math.abs(x), Math.abs(z)) > cut) for (const l of this.near[n]) if (this.loops[l.edge]) { this.loops[l.edge] = false; degree[n]--; degree[this.end(l)]--; } });
     // So is everything that crosses the line to another area: a road with a path on each side would otherwise be a loop, and the route would run out over it.
-    const outward = world.half ? CROSSINGS[areaOf(world)].map((c) => ({ c, legs: this.over(c) })) : [];
-    for (const { legs } of outward) for (const { edge } of legs) if (this.loops[edge]) { this.loops[edge] = false; degree[this.edges[edge].a]--; degree[this.edges[edge].b]--; }
+    const outward = world.half ? this.over(areaOf(world)) : [];
+    for (const { edge } of outward) if (this.loops[edge]) { this.loops[edge] = false; degree[this.edges[edge].a]--; degree[this.edges[edge].b]--; }
     const queue = degree.flatMap((d, n) => (d === 1 ? [n] : []));
     while (queue.length) {
       const n = queue.pop()!;
@@ -87,7 +88,7 @@ export class RoadGraph {
     }
     this.pockets();
     this.onward = this.circuits(outward.length > 0 || !!world.half ? WORLD : 0);
-    for (const { c, legs } of outward) this.lead(c, legs);
+    this.lead(outward, areaOf(world));
     for (const i of this.ring) this.loops[i] = false; // no place to look for new ways
     const cell = (x: number, z: number) => Math.round(x / SHORE) * 4096 + Math.round(z / SHORE), wet = new Set<number>();
     for (const line of world.shore ?? []) line.forEach(([x, z], i) => {
@@ -146,27 +147,33 @@ export class RoadGraph {
   /** Does this way lead on, or only to a place where one has to turn round? */
   private goes(l: Leg) { return this.onward[2 * l.edge + (l.dir === 1 ? 0 : 1)]; }
 
-  /** The ways that run over the line of a crossing, in the direction that goes out. */
-  private over({ at, out, beside }: Crossing): Leg[] {
-    const side = ([x, z]: number[]) => [(x - at[0]) * out[0] + (z - at[1]) * out[1], (x - at[0]) * out[1] - (z - at[1]) * out[0]];
-    return this.edges.flatMap((e, edge): Leg[] => {
-      for (let i = 1; i < e.p.length; i++) { const [a, u] = side(e.p[i - 1]), [b, v] = side(e.p[i]); if (a <= 0 !== b <= 0 && Math.abs(u + ((v - u) * a) / (a - b)) < beside) return [{ edge, dir: b > a ? 1 : -1 }]; }
-      return [];
+  /** The ways that run over a seam, in the direction that goes out, and those that lie beyond it altogether. */
+  private over(id: AreaId): (Leg & { to: AreaId })[] {
+    const near = AREA_IDS.filter((q) => q !== id).map((q) => { const [a, b] = toWorld(q, 0, 0), [c, d] = toWorld(id, 0, 0); return { x: a - c, z: b - d, half: HALF[q] }; });
+    return this.edges.flatMap((e, edge): (Leg & { to: AreaId })[] => {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of e.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+      if (!near.some((q) => x1 > q.x - q.half && x0 < q.x + q.half && z1 > q.z - q.half && z0 < q.z + q.half)) return [];
+      const out: (Leg & { to: AreaId })[] = []; let was = crossed(id, ...(e.p[0] as [number, number])), any = was;
+      for (let i = 1; i < e.p.length; i++) {
+        const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / (PAST / 2)) || 1;
+        for (let k = 1; k <= n; k++) { const now = crossed(id, ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n); if (!was !== !now) out.push({ edge, dir: now ? 1 : -1, to: (now ?? was)! }); any ??= now; was = now; }
+      }
+      return out.length || !any ? out : [{ edge, dir: 1, to: any }, { edge, dir: -1, to: any }];
     });
   }
-  /** Mark the ways out over a crossing, back to where there is a choice between that and staying. */
-  private lead({ name, to: area }: Crossing, over: Leg[]) {
-    const queue = [...over]; for (const l of over) this.exits.set(l.edge, { dir: l.dir, name, to: area });
+  /** Mark the ways out into other areas, back to where there is a choice between that and staying. */
+  private lead(over: (Leg & { to: AreaId })[], id: AreaId) {
+    const queue = [...over]; for (const l of over) { const e = this.exits.get(l.edge); if (e) { if (e.dir !== l.dir) e.dir = 0; } else this.exits.set(l.edge, { dir: l.dir, name: leadsTo(id, l.to), to: l.to }); }
     for (let from = queue.pop(); from; from = queue.pop()) {
-      const node = from.dir === 1 ? this.edges[from.edge].a : this.edges[from.edge].b; if (this.near[node].some((l) => this.loops[l.edge])) continue;
-      for (const l of this.near[node]) if (!this.exits.has(l.edge)) { const to: Leg = { edge: l.edge, dir: l.dir === 1 ? -1 : 1 }; this.exits.set(l.edge, { dir: to.dir, name, to: area }); queue.push(to); }
+      const node = from.dir === 1 ? this.edges[from.edge].a : this.edges[from.edge].b, { to: area } = from; if (this.near[node].some((l) => this.loops[l.edge])) continue;
+      for (const l of this.near[node]) if (!this.exits.has(l.edge)) { const to: Leg & { to: AreaId } = { edge: l.edge, dir: l.dir === 1 ? -1 : 1, to: area }; this.exits.set(l.edge, { dir: to.dir, name: leadsTo(id, area), to: area }); queue.push(to); }
     }
   }
   /** Where a leg leads if it is on the way out to another area. */
-  out(l: Leg): string | null { const e = this.exits.get(l.edge); return e && e.dir === l.dir ? e.name : null; }
+  out(l: Leg): string | null { const e = this.exits.get(l.edge); return e && (e.dir === l.dir || !e.dir) ? e.name : null; }
 
   /** What going there costs those who have not asked for it; null if they do not go. */
-  private toll(legs: Leg[]): number | null { for (const l of legs) { const e = this.exits.get(l.edge); if (e && e.dir === l.dir) return this.beyond?.(e.to) ?? null; } return null; }
+  private toll(legs: Leg[]): number | null { for (const l of legs) { const e = this.exits.get(l.edge); if (e && (e.dir === l.dir || !e.dir)) return this.beyond?.(e.to) ?? null; } return null; }
   /** The same for a way of several legs. */
   outOf(legs: Leg[]): string | null { for (const l of legs) { const o = this.out(l); if (o) return o; } return null; }
 

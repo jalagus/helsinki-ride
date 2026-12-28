@@ -10,7 +10,7 @@ import { RoadGraph } from '../src/game/roads';
 import { Walker } from '../src/game/walker';
 import { scatterBoulders } from '../src/world/boulders';
 import { carLines } from '../src/world/cars';
-import { crossed } from '../src/world/crossings';
+import { crossed } from '../src/world/plane';
 import { parseMap } from '../src/world/data';
 import { Obstacles } from '../src/world/obstacles';
 import { Props } from '../src/world/props';

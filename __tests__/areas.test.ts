@@ -5,7 +5,9 @@ import { RoadGraph, Route } from '../src/game/roads';
 import { Walker } from '../src/game/walker';
 import { areaBy, areaHere, AREAS, startIn } from '../src/areas';
 import { usualScenes } from '../src/areas/usual';
-import { AREA_IDS, bridged, carried, crossed, CROSSINGS, nearing, OFFSET } from '../src/world/crossings';
+import { AREA_IDS, bridged, bridgesOf, carried, OFFSET } from '../src/world/crossings';
+import { crossed } from '../src/world/plane';
+import { waysOut } from './ways';
 import { Obstacles } from '../src/world/obstacles';
 import { WATER } from '../src/world/surfaces';
 import { Terrain } from '../src/world/terrain';
@@ -34,7 +36,7 @@ describe('the list of areas', () => {
 // What the document on new areas asks for: an area that lacks one of these is not done.
 describe.each(AREAS.map((a) => [a.name, a] as const))('the area %s is whole', (_, area) => {
   it('has a map, so that the tests that ride it are not left out', () => { expect(BUILT).toContain(area); });
-  it('can be reached over a bridge', () => { expect(CROSSINGS[area.id].length).toBeGreaterThan(0); });
+  it('can be reached from another area', () => { expect(waysOut(area.id, mapOf(area.id).world).length).toBeGreaterThan(0); });
   it('has sights enough, and trams where the map has tracks', () => {
     expect(area.sights.length).toBeGreaterThanOrEqual(10); expect(!!mapOf(area.id).world.rails?.length).toBe(!!area.hand.trams?.length || area.id === 'lauttasaari' && !!mapOf(area.id).world.rails?.length);
   });
@@ -45,24 +47,12 @@ describe.each(AREAS.map((a) => [a.name, a] as const))('the area %s is whole', (_
 });
 
 describe('crossings', () => {
-  it('are the same place in both maps', () => {
-    expect(carried('lauttasaari', 'kuusisaari', -1005, -1545)).toEqual([295, 1105]);
-    for (const id of AREA_IDS) for (const c of CROSSINGS[id]) {
-      const back = CROSSINGS[c.to].find((q) => q.to === id)!; c.way.forEach((p, i) => { const [x, z] = carried(id, c.to, ...p); expect(Math.hypot(x - back.way[i][0], z - back.way[i][1])).toBeLessThan(1e-6); });
-      expect(c.out[0] * back.out[0] + c.out[1] * back.out[1]).toBeCloseTo(-1); expect(carried(c.to, id, ...carried(id, c.to, 12, 34))).toEqual([12, 34]);
-    }
-  });
-  it('do not send back whoever has just arrived, wherever on the bridge the picture went dark', () => {
-    for (const id of AREA_IDS) for (const c of CROSSINGS[id]) for (let on = 0.1; on < 25; on += 1) for (const side of [-1.5, 0, 1.5]) {
-      const x = c.at[0] + c.out[0] * on - c.out[1] * side, z = c.at[1] + c.out[1] * on + c.out[0] * side; expect(crossed(id, x, z)).toBe(c); expect(crossed(c.to, ...carried(id, c.to, x, z))).toBeUndefined();
-    }
-  });
-  it('are only at the bridge, and seen coming', () => {
-    const [c] = CROSSINGS.lauttasaari; expect(crossed('lauttasaari', c.at[0] - c.out[0], c.at[1] - c.out[1])).toBeUndefined(); expect(crossed('lauttasaari', c.at[0] + 10, c.at[1] - 5)).toBeUndefined();
-    expect(nearing('lauttasaari', c.at[0], c.at[1] + 300)).toBe(c); expect(nearing('lauttasaari', 0, 0)).toBeUndefined();
+  it('are the same place in both maps', () => { expect(carried('lauttasaari', 'kuusisaari', -1005, -1545)).toEqual([295, 1105]); for (const a of AREA_IDS) for (const b of AREA_IDS) expect(carried(b, a, ...carried(a, b, 12, 34))).toEqual([12, 34]); });
+  it('do not send back whoever has just arrived', () => {
+    for (const { id } of BUILT) for (const c of waysOut(id, mapOf(id).world)) for (const on of [1, 3]) { const x = c.at[0] + c.out[0] * on, z = c.at[1] + c.out[1] * on; expect(crossed(id, x, z)).toBe(c.to); expect(crossed(c.to, ...carried(id, c.to, x, z))).toBeNull(); }
   });
   it('get their way back if the map left it out, and only then', () => {
-    const [{ way: [a, b] }] = CROSSINGS.lauttasaari, w = { nodes: [[-1067, -1375], a] as [number, number][], edges: [{ a: 0, b: 1, p: [[-1067, -1375], a] as [number, number][], k: 'cycleway', w: 3 }] };
+    const [[a, b]] = bridgesOf('lauttasaari'), w = { nodes: [[-1067, -1375], a] as [number, number][], edges: [{ a: 0, b: 1, p: [[-1067, -1375], a] as [number, number][], k: 'cycleway', w: 3 }] };
     bridged(w); expect(w.edges).toHaveLength(2); expect(w.edges[1].p).toEqual([a, b]); expect(w.edges[1].a).toBe(1); bridged(w); expect(w.edges).toHaveLength(2);
   });
 });
@@ -82,21 +72,21 @@ describe.each(BUILT.map((a) => [a.name, a] as const))('the map of %s', (_, area)
     for (const thing of area.hand.things?.() ?? []) for (const [x, z] of thing.spots) { expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(half); }
   });
 
-  it.each(CROSSINGS[area.id].map((c) => [c.name, c] as const))('leads out to %s on the road, freely and on foot', (name, c) => {
+  it.each(waysOut(area.id, map.world).map((c) => [c.name, c] as const))('leads out to %s on the road, freely and on foot', (name, c) => {
     // From 100 m before the line, with a turn asked for wherever the signs name the other side.
     const n = graph.nearest(c.at[0], c.at[1]); expect(n.distance).toBeLessThan(3);
     const dir = Math.atan2(c.out[0], c.out[1]), from = [c.at[0] - c.out[0] * 15, c.at[1] - c.out[1] * 15];
     const led = new Rider(terrain, graph, obstacles); led.place(from[0], from[1], dir, () => true); expect(led.route.fold).toBeNull();
     const free = new Rider(terrain, graph, obstacles); free.place(from[0], from[1], dir, () => true); free.setFollow(false);
-    for (const r of [led, free]) { let slow = 99; for (let i = 0; i < 60 * 40 && !crossed(area.id, r.x, r.z); i++) { r.update(1 / 60, { powerW: 170, steer: 0, brake: 0 }); if (i > 300) slow = Math.min(slow, r.speed); } expect(crossed(area.id, r.x, r.z)).toBe(c); expect(slow).toBeGreaterThan(3); expect(Math.cos(r.heading - dir)).toBeGreaterThan(0.9);
-      for (let i = 0; i < 30; i++) r.update(1 / 60, { powerW: 170, steer: 0, brake: 0 }); expect(crossed(area.id, r.x, r.z)).toBe(c); }
-    const w = new Walker(terrain, obstacles, map.world.piers); w.place(from[0], from[1], terrain.deck(from[0], from[1])!, dir); for (let i = 0; i < 60 * 15; i++) w.update(1 / 60, { ahead: 1, side: 0, run: false, turn: 0, tilt: 0 }); expect(crossed(area.id, w.x, w.z)).toBe(c);
+    for (const r of [led, free]) { let slow = 99; for (let i = 0; i < 60 * 40 && !crossed(area.id, r.x, r.z); i++) { r.update(1 / 60, { powerW: 170, steer: 0, brake: 0 }); if (i > 300) slow = Math.min(slow, r.speed); } expect(crossed(area.id, r.x, r.z)).toBe(c.to); expect(slow).toBeGreaterThan(3); expect(Math.cos(r.heading - dir)).toBeGreaterThan(0.9);
+      for (let i = 0; i < 30; i++) r.update(1 / 60, { powerW: 170, steer: 0, brake: 0 }); expect(crossed(area.id, r.x, r.z)).toBe(c.to); }
+    const w = new Walker(terrain, obstacles, map.world.piers); w.place(from[0], from[1], terrain.deck(from[0], from[1]) ?? terrain.ground(from[0], from[1]), dir); for (let i = 0; i < 60 * 15; i++) w.update(1 / 60, { ahead: 1, side: 0, run: false, turn: 0, tilt: 0 }); expect(crossed(area.id, w.x, w.z)).toBe(c.to);
     expect(graph.edges.some((_, e) => ([1, -1] as const).some((d) => graph.leadsTo({ edge: e, dir: d }) === name))).toBe(true);
   });
-  it.each(CROSSINGS[area.id].map((c) => [c.name, c] as const))('sends nobody out to %s who only pedals, but whoever takes the turn', (_, c) => {
+  it.each(waysOut(area.id, map.world).map((c) => [c.name, c] as const))('sends nobody out to %s who only pedals, but whoever takes the turn', (_, c) => {
     const near = graph.edges.map((e, i) => ({ e, i, d: Math.hypot(e.p[0][0] - c.at[0], e.p[0][1] - c.at[1]) })).filter((q) => q.d < 700 && (q.e.p[0][0] - c.at[0]) * c.out[0] + (q.e.p[0][1] - c.at[1]) * c.out[1] < -5 && graph.out({ edge: q.i, dir: 1 }) === null && graph.out({ edge: q.i, dir: -1 }) === null); let asked = 0;
     for (const { e } of near.slice(0, 60)) {
-      const [x, z] = e.p[0], on = new Route(graph, x, z, 0, () => true); for (let d = 0; d < 6000; d += 4) { on.advance(4); const p = on.sample(0, () => 0); expect(crossed(area.id, p.x, p.z)).toBeUndefined(); }
+      const [x, z] = e.p[0], on = new Route(graph, x, z, 0, () => true); for (let d = 0; d < 6000; d += 4) { on.advance(4); const p = on.sample(0, () => 0); expect(crossed(area.id, p.x, p.z)).toBeNull(); }
       const r = new Route(graph, x, z, 0, () => true); let out = false;
       for (let d = 0; d < 9000 && !out; d += 4) { for (const side of ['left', 'right'] as const) if (r.offer(side)?.to === c.name && !r.turn) { r.ask(side); asked++; } r.advance(4); const p = r.sample(0, () => 0); out = !!crossed(area.id, p.x, p.z); }
       if (asked) { expect(out).toBe(true); break; }

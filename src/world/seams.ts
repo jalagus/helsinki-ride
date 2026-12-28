@@ -19,8 +19,8 @@ export const seamUniforms = {
 
 export const SEAM_PARS = `
   uniform vec4 uBorderOn, uBorderFar; uniform highp mat4 uBorderFrom; uniform highp vec4 uBorders[ ${MOST * EACH} ];
-  bool offSeam() {
-    highp vec4 h = uBorderFrom * vec4( gl_FragCoord.xyz, 1.0 ); highp vec2 p = h.xz / h.w, m = abs( p - uBorderOn.yz ); bool beyond = max( m.x, m.y ) > uBorderOn.w;
+  bool offSeamAt( highp vec2 p ) {
+    highp vec2 m = abs( p - uBorderOn.yz ); bool beyond = max( m.x, m.y ) > uBorderOn.w;
     if ( beyond && uBorderFar.y - uBorderFar.x < 1.0 ) { float n = fract( 52.9829189 * fract( dot( gl_FragCoord.xy + 5.588238 * uBorderFar.z, vec2( 0.06711056, 0.00583715 ) ) ) ); if ( n < uBorderFar.x || n >= uBorderFar.y ) return true; }
     for ( int i = 0; i < ${MOST}; i ++ ) {
       if ( float( i ) >= uBorderOn.x ) break;
@@ -31,12 +31,22 @@ export const SEAM_PARS = `
       if ( ( u.x - line ) * how.y < 0.0 ) return true;
     }
     return false;
-  }`;
+  }
+  bool offSeam() { highp vec4 h = uBorderFrom * vec4( gl_FragCoord.xyz, 1.0 ); return offSeamAt( h.xz / h.w ); }`;
 export const SEAM_CUT = 'if ( uBorderOn.x > 0.0 && offSeam() ) discard;';
 
 {
   const chunks = THREE.ShaderChunk as Record<string, string>;
-  chunks.clipping_planes_pars_fragment += SEAM_PARS; chunks.clipping_planes_fragment += `\n${SEAM_CUT}\n`;
+  // A tree, a lamp or a car is drawn whole by the area its middle is in: cut in two, its halves would have to be alike in both maps. Only what is made as one of many has such a middle.
+  chunks.clipping_planes_pars_vertex += '\nflat varying highp vec3 vSeam; uniform vec4 uBorderOn;\n';
+  chunks.clipping_planes_vertex += `
+    #ifdef USE_INSTANCING
+      vSeam = vec3( ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xz + uBorderOn.yz, 1.0 );
+    #else
+      vSeam = vec3( 0.0 );
+    #endif
+  `;
+  chunks.clipping_planes_pars_fragment += `\nflat varying highp vec3 vSeam;${SEAM_PARS}`; chunks.clipping_planes_fragment += '\nif ( uBorderOn.x > 0.0 && ( vSeam.z > 0.5 ? offSeamAt( vSeam.xy ) : offSeam() ) ) discard;\n';
   for (const lib of Object.values(THREE.ShaderLib) as { uniforms: Record<string, THREE.IUniform> }[]) Object.assign(lib.uniforms, seamUniforms);
 }
 

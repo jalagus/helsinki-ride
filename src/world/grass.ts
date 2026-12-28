@@ -97,7 +97,7 @@ export class Grass {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.uniforms, { uStep: { value: ring.step }, uFrom: { value: ring.from }, uTo: { value: ring.to }, uFirst: { value: ring.first } });
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-          uniform sampler2D uHeights, uNoise; uniform vec3 uEye; uniform float uTime, uHalf, uGrid, uSize, uStep, uFrom, uTo, uFirst;
+          uniform sampler2D uHeights, uNoise; uniform highp vec2 uMiddle; uniform vec3 uEye; uniform float uTime, uHalf, uGrid, uSize, uStep, uFrom, uTo, uFirst;
           attribute vec2 aSquare; varying vec3 vTint; varying float vUp; varying vec4 vHead; varying vec3 vBlade; varying float vAcross;
           ${GREEN_GLSL} ${EDGE_GLSL}
           float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -136,7 +136,7 @@ export class Grass {
           float away = distance(root, uEye.xz);
           vec4 m = around(root); float edge = border(m, root, 0.0); int kind = int(edge < 0.0 ? m.y : m.x);
           float r0 = h1(cell * 1.7 + position.z * 3.3), r1 = h1(cell.yx * 2.3 + position.z * 7.7);
-          vec4 big = texture2D(uNoise, root * 0.006), mid = texture2D(uNoise, root * 0.045 + 0.37), fine = texture2D(uNoise, root * 0.31);
+          vec2 place = root + uMiddle; vec4 big = texture2D(uNoise, place * 0.006), mid = texture2D(uNoise, place * 0.045 + 0.37), fine = texture2D(uNoise, place * 0.31);
           vBlade = vec3(0.0); float tall = 0.0, thin = 0.0045, lean = 0.25 + 0.55 * r0, from = 0.0;
           // Length of a leaf that lies out from its stem, for what is not grass; how steeply it rises; what blooms there.
           float stalk = 0.0, leaf = 0.0, rise = 0.0, deep = 0.22, f = h1(cell + 5.5 + position.z); vec3 bloom = vec3(0.0), own = vec3(1.0);
@@ -189,7 +189,7 @@ export class Grass {
           tall *= fade; from *= fade; leaf *= fade * pow(uFirst / 0.075 * wider, 0.7) * (0.85 + 0.01 * away);
           thin *= (0.8 + 0.6 * r1) * (uFirst / 0.09) * wider * (0.75 + 0.02 * away);
           float turn = r1 * 6.2832, y = position.y; vec2 facing = vec2(cos(turn), sin(turn));
-          vec2 wind = vec2(sin(uTime * 1.3 + root.x * 0.35 + root.y * 0.2), cos(uTime * 1.1 + root.y * 0.3)) * 0.16 + (texture2D(uNoise, root * 0.012 - uTime * 0.03).rg - 0.5) * 0.9;
+          vec2 wind = vec2(sin(uTime * 1.3 + place.x * 0.35 + place.y * 0.2), cos(uTime * 1.1 + place.y * 0.3)) * 0.16 + (texture2D(uNoise, place * 0.012 - uTime * 0.03).rg - 0.5) * 0.9;
           // A head on a stalk is a loose spindle; a blade keeps its width far up and ends in a point.
           float across = position.x * thin * (stalk > 0.5 ? (y > 0.55 && y < 0.9 ? 4.2 : y > 0.9 ? 0.0 : 0.55) : 1.0); vAcross = leaf > 0.0 ? 0.0 : position.x;
           vec2 bend = (vec2(-facing.y, facing.x) * lean + wind * (kind == 14 ? 0.35 : 1.0)) * tall * y * y + over * tall * y * (0.35 + 0.65 * y); if (from > 0.0) bend += wind * 0.35 * from;
@@ -202,7 +202,7 @@ export class Grass {
             transformed.y -= 0.45 * leaf * y * y; vec3 face = normalize(cross(vec3(along.x, rise - 0.9 * y, along.y), vec3(facing.x, 0.25 * (r0 - 0.5), facing.y))); if (face.y < 0.0) face = -face;
             vNormal = normalize(normalMatrix * mix(vec3(0.0, 1.0, 0.0), face, 0.55)); vBlade = vec3(position.x * half_, y, bloom.g > 0.0 ? 0.0 : 1.0);
           }
-          vec3 c = greenColour(max(kind, 0), big, mid, fine, texture2D(uNoise, root * 1.7)) * own;
+          vec3 c = greenColour(max(kind, 0), big, mid, fine, texture2D(uNoise, place * 1.7)) * own;
           vTint = c * (0.75 + 0.6 * r0) * mix(vec3(1.0), vec3(1.35, 1.12, 0.6), step(0.86, r1) * 0.7);
           // No two tufts of a meadow are the same: dry straw among the green, and some gone brown.
           if (kind == 7) { float dry = smoothstep(0.35, 0.75, 0.55 * h1(floor(root * 2.3)) + 0.45 * r1 + 0.5 * (mid.g - 0.5)); vTint = mix(vTint, dot(vTint, vec3(0.3, 0.6, 0.1)) * vec3(1.55, 1.22, 0.62), 0.25 + 0.60 * dry); }

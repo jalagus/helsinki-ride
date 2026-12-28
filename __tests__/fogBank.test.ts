@@ -1,10 +1,15 @@
 // The bank of fog where two areas meet, while the far side is not there yet: nobody gets past the end of the map, and nobody sees being set back.
 import { expect, it } from 'vitest';
 import { FogBank } from '../src/game/fogBank';
-import { AREA_IDS, CROSSINGS } from '../src/world/crossings';
-import { HALF } from '../src/world/plane';
+import { Brink } from '../src/world/brink';
+import { Terrain } from '../src/world/terrain';
+import { BUILT, mapOf } from './maps';
+import type { AreaId } from '../src/world/crossings';
+import { crossed, HALF, PAST, SEAMS, toWorld } from '../src/world/plane';
 
-const all = AREA_IDS.flatMap((id) => CROSSINGS[id].map((c) => [id, c.to, c] as const));
+const brinkOf = (id: AreaId) => { const map = mapOf(id); return new Brink(id, new Terrain(map), map.world.edges); };
+const all = BUILT.flatMap(({ id }) => { const { gates } = brinkOf(id); return [...new Set(gates.map((g) => g.to))].map((to) => { const own = gates.filter((g) => g.to === to); return [id, to, own[own.length >> 1]] as const; }); });
+it('knows which way leads out', () => { for (const { id } of BUILT) for (const g of brinkOf(id).gates.filter(({ at }) => { const [x, z] = toWorld(id, ...at); return !SEAMS.some((s) => s.line.some(([u, v]) => Math.hypot(u - x, v - z) < 12)); })) for (const s of [1, -1]) expect(crossed(id, g.at[0] + g.out[0] * s * (PAST + 0.5), g.at[1] + g.out[1] * s * (PAST + 0.5)) === g.to, `${id} to ${g.to} at ${g.at}`).toBe(s === 1); });
 it.each(all)('keeps everyone on the map from %s to %s', (id, _, c) => {
   for (const speed of [1.4, 6, 14, 20]) {
     const bank = new FogBank(), [u, v] = c.out, p = { x: c.at[0] - u * 120, y: 3, z: c.at[1] - v * 120, heading: Math.atan2(u, v), speed }; let backs = 0;

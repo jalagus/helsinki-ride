@@ -1,10 +1,12 @@
 // Traffic over the seam between two areas: everybody who comes to it goes on as their twin on the other side, and nobody is there twice or cut in half.
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { settle } from '../src/world/props';
 import { areaBy } from '../src/areas';
 import { Life } from '../src/game/life';
-import { type AreaId, CROSSINGS, OFFSET } from '../src/world/crossings';
+import { type AreaId, OFFSET } from '../src/world/crossings';
+import { waysOut } from './ways';
 import { Obstacles } from '../src/world/obstacles';
+import { SEAMS } from '../src/world/plane';
 import { draws } from '../src/world/seams';
 import { Terrain } from '../src/world/terrain';
 import { mapOf } from './maps';
@@ -12,12 +14,14 @@ import { mapOf } from './maps';
 type Body = { kind: string; number: number; trip: object | null; twin?: object; heir?: object; x: number; y: number; z: number; heading: number; v: number };
 const lifeOf = (id: AreaId) => { const { world, ...rest } = mapOf(id), terrain = new Terrain({ world, ...rest }); settle(world, terrain); return new Life(world, terrain, new Obstacles(world, [], terrain.bores, terrain.perch), areaBy(id).hand); };
 
-it.each([['otaniemi', 'kuusisaari'], ['kuusisaari', 'munkkiniemi']] as [AreaId, AreaId][])('goes on over the bridge from %s to %s', (from, to) => {
+const seam = SEAMS.find((s) => s.left === 'munkkiniemi' && s.right === 'kuusisaari')!, usual = seam.line; afterEach(() => { seam.line = usual; });
+it.each([['otaniemi', 'kuusisaari', 'the bridge'], ['kuusisaari', 'munkkiniemi', 'the bridge'], ['munkkiniemi', 'kuusisaari', 'a street, with the seam laid on land,']] as [AreaId, AreaId, string][])('goes on from %s to %s over %s', (from, to, way) => {
+  if (way !== 'the bridge') seam.line = [[-250, -3900], [-250, -3200]];
   let seed = 5; const chance = vi.spyOn(Math, 'random').mockImplementation(() => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
   const ids = [from, to] as const, lives = ids.map(lifeOf), at = ids.map((id) => OFFSET[id]), by = (a: number, b: number) => ({ dx: at[b][0] - at[a][0], dz: at[b][1] - at[a][1] });
   lives.forEach((life, i) => { const o = 1 - i; life.join({ mine: (x, z) => draws(ids[i], [ids[o]], x - at[i][0], z - at[i][1]), others: [{ life: lives[o], ...by(i, o) }] }); });
   // Someone stands on the pavement of the bridge and watches.
-  const c = CROSSINGS[from].find((q) => q.to === to)!, x = c.at[0] - c.out[1] * 7, z = c.at[1] + c.out[0] * 7, DT = 1 / 30, cast = lives.map((l) => (l as unknown as { movers: Body[] }).movers), was = new Map<string, { x: number; z: number; v: number; trip: object | null }>(); let over = 0; const odd: string[] = [], before = new Set<string>();
+  const c = waysOut(from, mapOf(from).world).find((q) => q.to === to)!, x = c.at[0] - c.out[1] * 7, z = c.at[1] + c.out[0] * 7, DT = 1 / 30, cast = lives.map((l) => (l as unknown as { movers: Body[] }).movers), was = new Map<string, { x: number; z: number; v: number; trip: object | null }>(); let over = 0; const odd: string[] = [], before = new Set<string>();
   for (let k = 0; k < 150 / DT; k++) {
     lives.forEach((life, i) => { const d = by(0, i); life.update(DT, { x: x + d.dx, z: z + d.dz, speed: 0, heading: Math.atan2(c.out[0], c.out[1]) + (k * DT < 75 ? 0 : Math.PI), walking: true, frame: k }); });
     for (const n of cast[0].keys()) {

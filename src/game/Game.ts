@@ -6,7 +6,8 @@ import { Sky, SKY_LOOKUP } from '../world/sky';
 import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
 import { dropLines } from '../world/cars';
 import { FogBank, type Spot } from './fogBank';
-import { type AreaId, crossed, nearing } from '../world/crossings';
+import type { AreaId } from '../world/crossings';
+import { crossed } from '../world/plane';
 import { Company } from '../world/company';
 import { draws, whole } from '../world/seams';
 import { NextDoor, WANT } from './nextDoor';
@@ -359,10 +360,10 @@ export class Game {
     if (this.walking) this.beside();
   }
 
-  /** Called when the player rides or walks over a crossing, once the picture is dark. */
+  /** Called when the player goes over into an area that could not be made ready, once the picture is dark. */
   onCross?: (c: Carry) => void;
   private leaving: { to: AreaId; t: number } | null = null; private asking = 0;
-  /** Is the player at a crossing? The other map is on its way long before that, so that there is less to wait for. */
+  /** Has the player gone over a seam? The other map is on its way long before that, so that there is less to wait for. */
   private border(dt: number) {
     const at = this.walking ? this.walker : this.rider;
     if (this.leaving) {
@@ -370,17 +371,17 @@ export class Game {
       const r = this.rider, { distance, climb, seconds, joules } = r;
       this.onCross?.({ from: this.area.id, to: q.to, x: at.x, y: at.y, z: at.z, heading: at.heading, speed: r.speed, walking: this.walking, tilt: this.walker.tilt, bike: { x: r.x, z: r.z, heading: r.heading }, trip: { distance, climb, seconds, joules }, hour: this.hour, lamp: this.lampOn, cruise: this.keys.cruise, power: this.power, cadence: this.cadence, pixels: this.pixels, grade: r.grade }); return;
     }
-    const over = this.mounting ? undefined : crossed(this.area.id, at.x, at.z), there = over && this.doors.ready.find((l) => l.area.id === over.to);
+    const over = this.mounting ? undefined : crossed(this.area.id, at.x, at.z), there = over && this.doors.ready.find((l) => l.area.id === over);
     if (there) { this.over(there); return; }
-    if (over && this.doors.failures >= GIVE_UP) { this.leaving = { to: over.to, t: 0 }; return; }
+    if (over && this.doors.failures >= GIVE_UP) { this.leaving = { to: over, t: 0 }; return; }
     // The far side is not there yet: go on through fog until it is.
-    const next = nearing(this.area.id, at.x, at.z, HURRY) ?? null, missing = next && !this.doors.ready.some((l) => l.area.id === next.to);
+    const next = this.land.brink.nearest(at.x, at.z, HURRY)?.gate, missing = next && !this.doors.ready.some((l) => l.area.id === next.to);
     const back = this.mode === 'ride' && !this.mounting ? this.bank.update(dt, { x: at.x, y: at.y, z: at.z, heading: at.heading, speed: this.walking ? Math.hypot(this.walker.vx, this.walker.vz) : this.rider.speed }, missing ? next : null) : null; if (back) this.setBack(back);
     this.hurry = missing && this.doors.coming(next.to) ? (this.bank.thick > 0.9 ? 1 : 0.6) : 0;
     if ((this.asking -= dt) > 0) return; this.asking = 1;
-    this.doors.mind(this.area.id, at.x, at.z); if (!nearing(this.area.id, at.x, at.z, WANT * 1.5)) dropAhead();
+    this.doors.mind(this.land, at.x, at.z); if (!this.land.brink.nearest(at.x, at.z, WANT * 1.5)) dropAhead();
   }
-  /** Fog where two areas meet, while the far side is not there yet. */
+  /** Fog where two areas meet, on land or on a bridge, while the far side is not there yet. */
   private bank = new FogBank();
   /** Unseen in the fog: the same ride goes on a little further back. */
   private setBack(to: Spot) {

@@ -3,7 +3,7 @@
 import type { Area } from '../src/areas';
 import { Rider } from '../src/game/rider';
 import { ROADS } from '../src/game/roads';
-import { crossed } from '../src/world/crossings';
+import { crossed } from '../src/world/plane';
 import type { game } from './riding';
 
 /** Metres ridden in a way that nobody should, by kind, and where the most of each was. `braking` and `sideways` are the worst seen, in m/s2 and m/s. */

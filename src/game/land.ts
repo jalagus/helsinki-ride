@@ -1,4 +1,5 @@
 // One area and all that stands and moves there, in its own metres and with a scene of its own. The game keeps what goes along with the player: the bike, the sky, the picture and the sound.
+import { Brink } from '../world/brink';
 import * as THREE from 'three';
 import { type Area, areaHere, type Scene } from '../areas';
 import { Boulders, scatterBoulders } from '../world/boulders';
@@ -75,6 +76,8 @@ export class Land {
   map!: HTMLCanvasElement;
   terrain!: Terrain;
   graph!: RoadGraph;
+  /** Where one gets into the areas next door. */
+  brink!: Brink;
   obstacles!: Obstacles;
   rider!: Rider;
   walker!: Walker;
@@ -114,12 +117,12 @@ export class Land {
     this.obstacles = new Obstacles({ ...world, block: [...(world.block ?? []), ...(hand.lines ?? []), ...cabinLines(hand.toilets), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...skateLines(world, terrain.parks), ...padelLines(world), ...carLines(world)] }, [...stones, ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails());
     yield ['sky', 0];
     const land = new THREE.Group();
-    yield; this.around = new GroundMap(land, [...terrain.deckCovers(), ...terrain.stepCovers(), ...parkCovers(terrain), ...pitchCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, terrain) ?? [])]); this.tracks = new Tracks(terrain);
+    yield; this.around = new GroundMap(land, [...terrain.deckCovers(), ...terrain.stepCovers(), ...parkCovers(terrain), ...pitchCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, terrain) ?? [])], this.at); this.tracks = new Tracks(terrain);
     yield; const ground = this.ground = groundMaterial(noise, surfaces, this.around.uniforms, this.tracks.uniforms);
     this.facade = facadeMaterial(noise, surfaces);
     yield; this.shelter = yield* shelterParts(data.surface, world.half, WATER);
     yield ['streets', 0];
-    this.graph = new RoadGraph(world); yield;
+    this.graph = new RoadGraph(world); yield; this.brink = new Brink(this.area.id, terrain, world.edges); yield;
     this.rider = new Rider(terrain, this.graph, this.obstacles);
     yield; this.cinema = new Cinema(terrain, this.obstacles, crowns(world, terrain));
     this.walker = new Walker(terrain, this.obstacles, world.piers); yield;

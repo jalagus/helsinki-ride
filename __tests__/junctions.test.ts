@@ -4,7 +4,7 @@ import { lanesOf } from '../src/game/lane';
 import { Rider } from '../src/game/rider';
 import { RoadGraph, roomInside } from '../src/game/roads';
 import { about, bearings, swing } from '../src/game/swing';
-import { crossed } from '../src/world/crossings';
+import { crossed } from '../src/world/plane';
 import { Obstacles } from '../src/world/obstacles';
 import { Terrain } from '../src/world/terrain';
 import { isHook, strayKerbs, turnings } from '../tools/junctions';

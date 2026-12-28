@@ -1,12 +1,12 @@
-// The areas next door: fetched and built in the background as the player nears a bridge, and let go when they are far behind.
+// The areas next door: fetched and built in the background as the player nears a place where one can get over into them, and let go when they are far behind.
 import { areaBy } from '../areas';
-import { type AreaId, CROSSINGS } from '../world/crossings';
+import { AREA_IDS, type AreaId } from '../world/crossings';
 import { loadMap } from '../world/data';
 import { toWorld } from '../world/plane';
 import * as THREE from 'three';
 import { type Kit, Land, type Stop } from './land';
 
-/** Metres from a crossing at which the area behind it is asked for, and at which it is let go again. */
+/** Metres from the nearest way over at which the area behind it is asked for, and at which it is let go again. */
 export const WANT = 900, GONE = 1400;
 /** Neighbours in memory at a time. */
 const MOST = 2, AGAIN = 8000; // ms to wait after a failure
@@ -42,9 +42,9 @@ export class NextDoor {
   constructor(private kit: Kit, private onChange: (come: Land | null, go: Land | null) => void) {}
 
   /** The player is in this area at this place: who should be there? */
-  mind(here: AreaId, x: number, z: number) {
-    this.here = toWorld(here, 0, 0); this.here = [this.here[0] + x, this.here[1] + z];
-    const far = new Map<AreaId, number>(); for (const c of CROSSINGS[here]) far.set(c.to, Math.min(far.get(c.to) ?? Infinity, Math.hypot(c.at[0] - x, c.at[1] - z)));
+  mind(here: Land, x: number, z: number) {
+    this.here = toWorld(here.area.id, x, z);
+    const far = new Map<AreaId, number>(); for (const id of AREA_IDS) { const near = here.brink.nearest(x, z, GONE + 1, id); if (near) far.set(id, near.d); }
     const away = (id: AreaId) => far.get(id) ?? Infinity;
     for (const l of [...this.ready]) if (away(l.area.id) > GONE) this.leave(l);
     if (this.making && away(this.making.id) > GONE) this.stop();

@@ -93,13 +93,15 @@ a shopping centre that every web page describes had been pulled down. If the per
 
 ### 2. Join it to its neighbours
 
-Add the road to `BRIDGES` in `crossings.ts`: two points along it, how far from the first the map changes in each direction (at least 20 m apart), and `beside`, wide enough for the paths next to the road.
-Choose a place both maps draw, 25 m or more inside the edge of each, with a view of what is ahead. A bridge near the border needs its model in both maps (`north/spans.ts`).
-The points are in Lauttasaari's metres (add its offset from `OFFSET`), whichever two maps the bridge joins.
-Then draw the seam: a line in `SEAMS` (`src/world/plane.ts`) for each neighbour whose square overlaps, in the same metres. It says which map a place belongs to, so that each house, tree and piece of ground is there once.
-The line runs steadily along one axis, with at most eight points, and an area has at most three neighbours. The game loads the next area during the ride and draws both, each on its own side of the line.
-Keep it in the water, let it cross land and bridges only where both maps have the same, and never cut a house in two. `plane.test.ts` finds land that would be lost and steps along the line; put the new map's half width into `HALF`.
-Then ride over it both ways, with and without following the road. What both maps draw must be the same in both: houses, trees, colours, heights.
+Draw the seam: a line in `SEAMS` (`src/world/plane.ts`) for each neighbour whose square overlaps, in Lauttasaari's metres (add its offset from `OFFSET`), with the names the signs give each side. It says which map a place belongs to, so that each house, tree and piece of ground is there once.
+It may lie anywhere, on land too. The player goes over it wherever there is ground or a deck, and every road over it leads on; nothing else has to be listed.
+- The line runs steadily along one axis, with at most eight points, and an area has at most three neighbours. The game loads the next area during the ride and draws both, each on its own side of the line.
+- Every road over it must go on for 12 m or more on both maps, and both must draw the same there: houses, heights, lanes, colours. Let the squares overlap by a few hundred metres and lay the line well inside.
+- Water is best, then open ground and streets. Trees, lamps and cars are never cut, but houses are: they fit only if both maps make them alike, so go round those modelled by hand.
+- A bridge near the border needs its model in both maps (`north/spans.ts`). If the edge of a map cuts the way over it off, name its ends in `BRIDGES` in `crossings.ts`.
+
+Put the new map's half width into `HALF`. `plane.test.ts` finds land that would be lost, steps along the line and roads without room; `landBorder.test.ts` shows how to try a line before it is used.
+Then ride over it both ways, with and without following the road, and compare the picture just before and just after along the line from a few metres up: that shows patterns that stop at it.
 
 ### 3. Find what is missing
 
@@ -263,7 +265,9 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Faults that only show when riding | Ride every street by script along the usual line, and list steps, water, cars, trees and gates in the way | Do this after every build that moves roads |
 | Cars vanished in the middle of a bridge between two areas | Each area had traffic of its own. Both maps need the same lanes at the seam: then whoever comes there goes on on the other side | In the game: `Life.join()`; `border.test.ts` for each road bridge |
 | Something jumped at the moment of crossing: rider, waves, houses on the horizon | Freeze the game on the line, take a picture in every direction before and after, and subtract them. Whatever two maps say differently is joined or faded, never swapped | In the game: `Rider.carryOn()`, `nearer()`, `farPart()` |
-| The next area was not ready when the player came to the crossing | Fog fills the wait. It works at single crossings only: a border on land with many streets needs a rough version of the neighbour first, kept loaded for a few hundred metres. It needs 70 m of way before the line without a junction, and 6 m of map behind it | In the game: `fogBank.ts`; `fogBank.test.ts` checks each crossing |
+| Stains in the asphalt and shades of grass stopped along a straight line between two areas on land | Patterns must count from the middle of the world, not of the area | In the game: `uMiddle`, `pW` in `surfaces.ts` |
+| Trees on the border would have been cut in two, each half from another map | What stands alone belongs whole to the area its middle is in | In the game: `vSeam` in `seams.ts` |
+| The next area was not ready when the player came to the crossing | Fog fills the wait. It gathers wherever one comes near the line, on any street. It needs 6 m of map behind the line; one is set back at most 70 m along the way one came | In the game: `fogBank.ts`; `fogBank.test.ts` checks each crossing |
 | The ride jerked while the next area was built | One piece of its work took too long. Pause every few milliseconds, and hand out shaders and textures a few at a time | In the game: `parts.ts`, `unveil()` |
 | A route ran out over the border by itself | A road with a path on each side is a loop across the line. Everything that crosses the line counts as cut there; whether to go over is decided separately | In the game: `RoadGraph.over()`, `beyond` |
 | Tram streets had no tracks, and trees and parked cars stood on them | Lay every mapped tram way as one line per track, keep its room free, and hang the wire from house walls or posts | In the build: `rails.py`; drawn by `rails.ts`, run by `trams.ts`. Give the lines and their termini in the area's `trams` |

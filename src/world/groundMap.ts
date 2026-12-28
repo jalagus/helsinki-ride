@@ -82,7 +82,7 @@ const flat = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, d
 export interface Cover { k?: number; p: number[] }
 
 export class GroundMap {
-  readonly uniforms = { uGroundMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) } };
+  readonly uniforms = { uGroundMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) }, /** Where the middle of this area lies in the world, for patterns that run on into the next. */ uMiddle: { value: new THREE.Vector2() } };
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera();
   private classes = new THREE.ShaderMaterial({
@@ -100,7 +100,8 @@ export class GroundMap {
   private at = [this.uniforms.uNearAt.value, this.uniforms.uFarAt.value];
 
   /** Nothing grows under `covers`. */
-  constructor(private ground: THREE.Group, covers: Cover[] = []) {
+  constructor(private ground: THREE.Group, covers: Cover[] = [], middle: readonly [number, number] = [0, 0]) {
+    this.uniforms.uMiddle.value.set(...middle);
     if (covers.length) {
       const g = new THREE.BufferGeometry(), n = covers.reduce((s, c) => s + c.p.length / 2, 0), at = new Float32Array(n * 3), kind = new Float32Array(n), bare = SURFACES.indexOf('paver'); let v = 0;
       for (const c of covers) for (let i = 0; i < c.p.length; i += 2, v++) { at.set([c.p[i], 250, c.p[i + 1]], v * 3); kind[v] = c.k ?? bare; }
