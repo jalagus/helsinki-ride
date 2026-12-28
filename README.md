@@ -38,11 +38,16 @@ and shores. With **follow roads** the bike keeps to the road and you choose the 
 | E | power-up | Get off the bike, or back on |
 | L | Z | Helmet lamp on or off; it also comes on by itself at dusk |
 | M | | Map and sights; click to move there |
+| B | | Report a spot that looks wrong, with a picture |
+| N | | Reported spots, to add a note |
 | Esc or P | A | Pause |
 
 On foot, W A S D walks, Shift runs and the mouse or the arrow keys look around.
 
 Connect the trainer and controllers on the Bike screen.
+
+When something looks wrong, put it in the middle of the picture and press B, or choose "Report this spot" in the pause menu.
+While the game runs from this folder, reports land in `reports/` and `node tools/reports.mjs` lists them. On the published page they stay in the browser until you send them to GitHub.
 
 There are 82 sights to find, from the church and the manor to a concrete bear
 in a park. A short note appears when you reach one, and the map remembers it.

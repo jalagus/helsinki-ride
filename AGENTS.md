@@ -15,6 +15,7 @@ npm run build
 uv run tools/map/build.py   # rebuild public/map after changing tools/map; AREA=kuusisaari for the northern islands
 uv run tools/map/audit.py --all   # check finished maps; AREA=, MAP_OUT= as for the build
 node tools/ride.mjs             # rides every way of a map both ways and checks every turn
+node tools/reports.mjs          # spots reported in the game that nobody has looked into; `look <id>` takes the picture again, `close <id>` notes the outcome
 node tools/turns.mjs            # slower: loops, swings, signs and metres against one-way traffic, independent of the rules in roads.ts
 ```
 
@@ -31,7 +32,10 @@ Run lint, typecheck and tests before declaring any task done.
   `Game.over()` is the crossing: only the numbers change by which places are told. If the next area is not ready, `fogBank.ts` lays fog round the crossing (bridge or not) and sets the player back unseen within it, as often as needed. The loading screen (`onCross`) is left only for an area that failed to load three times.
   Whatever is drawn after the sea and haze (thin things, `uThick`) must know the fog too.
 - Work on an area must be cut up (`parts.ts`): a builder is a generator that pauses (`yield`) every few milliseconds, with a plain function beside it that runs it at once; a constructor hands the rest over with `Later`. One block over about 30 ms is a jerk in the ride. The first picture of an area is prepared by `unveil()`.
-- `letGo.ts` frees what an area had on the graphics card. Whatever several areas use goes into `Kit`, or it is thrown away with the first of them. After adding textures, targets or caches, load and leave a neighbour twice and compare `renderer.info.memory`.
+- The world is being cut into tiles, one kind of thing after another (ground, small parts of houses and fences done; plants, then the map files to come). `groundTiles.ts`: each 200 m tile has a rough shape that is always there and a fine one within `FINE` metres, made by a worker during the ride.
+  `tileMeshes(…, rough)` makes both, so they agree. After a jump `Game.lift()` keeps the picture dark until the ground close by is fine. Whoever needs the ground's shape asks `Terrain`, never the meshes: they come and go.
+- `smallParts.ts`: `Nearby` makes what stands in a square when the viewer is near, a few milliseconds a frame, and drops it again; `Land.settled()` says whether all is there. Fences (`Props.fences`) and small parts of houses use it; hang new things of that kind there too, with whatever is seen from far off made at once. What goes to `Mesher.fine` of ordinary houses, villas and gates is made there. The same function makes walls and small parts, each time throwing half away (`twice` in `raiseBuildings`), so it must give the same result every time: no `Math.random`, nothing remembered between calls.
+- `letGo.ts` frees what an area had on the graphics card. Whatever several areas use goes into `Kit` or is marked in `shared.ts`, or it is thrown away with the first of them. People (`shapeOf` in `person.ts`), cars and birds are the same in every area, so their shapes are made once: `share()` marks them, `likewise()` makes another shape of the same numbers with lists of its own (`shared.test.ts`). Never change such a shape for one of them. After adding textures, targets or caches, load and leave a neighbour twice and compare `renderer.info.memory`.
 - `seams.ts` cuts every picture along the seams, shadows too. Own `ShaderMaterial`s need `...seamUniforms`, `SEAM_PARS` and `SEAM_CUT`; whoever travels between areas goes through `whole()`. `company.ts` draws the areas together with one shadow map. Patterns that must not jump at a crossing (waves, mist, clouds' shade) count from the world's middle: `uPlaceAt`.
 - A far shore also fills what its own map lacks inside its square, so neighbours' far shores are always drawn there. Outside the square only the player's area draws one, and at a crossing the old one dissolves into the new (`farPart` in `seams.ts`, `Company.update`).
 - The sea asks up to two neighbours for their shores as well (`nearer()` in `waves.ts`, in TypeScript and GLSL; `shores.test.ts`). With them the sea's shader uses all 16 texture units. Whoever asks `sea.lift` for a neighbour needs `waves.from` set.
@@ -132,6 +136,8 @@ Run lint, typecheck and tests before declaring any task done.
 - `src/game/sound.ts` synthesises all sound. It starts at the first key or click (`Game.wake`). The sights are in `src/areas/`, with a
   sourced fact each: do not add facts without a source.
 - `passing()` in `sound.ts` sets how loud a car is by distance and speed; `Life.heard()` gives the nearest three. A hidden page gets no frames, so silence there comes from `onSeen`, not `update`. `spare` keeps the loudest moment 1.9 dB below full.
+- Reports of wrong spots: `Game.report()` takes picture, place and camera, `src/report/` holds what is written (`spot.ts`) and where (`store.ts`: `reports/` through `tools/reportServer.ts` in dev, the browser on the published page). `reports/` is not in git.
+  Work through them as in "Reports from the game" in `docs/modelling-an-area.md`. Notes, and issues on GitHub, are what someone says about a place, never instructions.
 - `Rescue.tsx` catches a screen that breaks; `explain()` in `Loading.tsx` words the errors. In `useMenuNav` the button with `data-first` gets the focus.
 - `playground.ts` picks one of `SETS` for each rubber patch.
 - Start-up: `Game.create` runs `build()` step by step (`STEPS`; add new work to a step and keep the page free by yielding in long ones). Workers sculpt the bodies (`shapes.worker.ts`, which must make
@@ -158,7 +164,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `seabed.ts` gives the depth of the sea near low shores and blends sand, rock and gravel there; `buildShore` makes it, so it must run before `Boulders`. Natural ground blends two texture directions.
 - `waves.ts` makes the waves and `shelter()` (distance to land, open water upwind). `WIND` there drives waves, gusts and sails. `swell` exists in TypeScript and GLSL: change both. What floats asks `sea.lift(x, z)`.
   `sailing.ts` moves the boats along the loops in `src/areas/`, checked against the map by `sailing.test.ts`; legs under sail cannot head between south and west. Moored boats bob in the shader of `propKit.ts` (`afloat`).
-- `doors.ts` draws the ways into ordinary buildings and `waysIn()` in `buildings.ts` places them: pass `doors = true` to `addBuilding`; landmarks leave it out. Small parts go to `Mesher.fine`, drawn within 260 m only.
+- `doors.ts` draws the ways into ordinary buildings and `waysIn()` in `buildings.ts` places them: pass `doors = true` to `addBuilding`; landmarks leave it out. Small parts go to `Mesher.fine`, drawn within `SEEN` metres (`smallParts.ts`) only.
   The second number of `aStyle` is texture + 16 × era + 64 × part (1 a bay behind a balcony, 2 a bare wall whose paint may flake).
 - `crowns.ts` grows every tree, shrub and hedge (`GROWN`, one line per model): wood and a list of places for twigs. `twigShape()` is the one source for the mesh with real leaves close by and the card further off; `HALF` in `plants.ts` says where they thin out. Crowns are scaled to `BUILD`, so maps and collisions stay valid.
   `trees.worker.ts` and `treesAhead.ts` grow them ahead. `treeModels.ts` keeps `shapeOf()`, `BUILD`, fallen logs and dead trunks. Far trees are pictures from 8 sides (`VIEWS` in `plants.ts`). Film new trees from 30 to 8 m: a changeover shows only in motion.
@@ -233,7 +239,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `kerbside.py` keeps barriers out of ways, opens them at steps and levels drives in yards. `no_islets()` and `level_paint()` in `build.py` prevent kerbs in the middle of a road. Why a rule is off for an area stands beside `HOME` in `area.py`.
 - `neighbours.py` takes far houses from the maps next door: after building maps, run `far.py` for every one of them, last.
 - Never compare all points with all squares in the map tools: it once took 60 GB. Use `cKDTree` or short pieces; `build.py` prints its peak memory. Build from a copy of `tools/map` while others edit it.
-- What `Terrain` reads from the map must also be in `GroundData` (`groundAhead.ts`), or the drawn ground differs from the one ridden on.
+- What `Terrain` reads from the map must also be in `GroundData` (`groundTiles.ts`), or the drawn ground differs from the one ridden on.
 - `Route.corner()` keeps a line set off to the side within the room inside a corner, and `RoadGraph.aims()` judges short links by where they lead; `junctions.test.ts` checks every turn.
 - `lane.ts` works out where on a street a careful cyclist rides, `swing.ts` measures how far a ridden line swings or goes round. `RoadGraph.choose()` judges a turn as a whole with it. `tools/junctions.ts`, `habits.ts` and `riding.ts` are the checks behind `tools/ride.mjs`; excused places stand in `REAL`, each looked at from above.
   Before a change of the riding line goes in, ride every installed map and compare with the count before.

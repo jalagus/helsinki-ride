@@ -10,12 +10,13 @@ import { clock } from './Hud';
 import { useMenuNav } from './useMenuNav';
 import { Wordmark } from './Wordmark';
 
-export function Panel({ title, wide, full, onBack, children }: { title: string; wide?: boolean; full?: boolean; onBack: () => void; children: ReactNode }) {
+/** `first`: the cursor starts at Back. */
+export function Panel({ title, wide, full, first = true, onBack, children }: { title: string; wide?: boolean; full?: boolean; first?: boolean; onBack: () => void; children: ReactNode }) {
   const nav = useMenuNav(onBack);
   return (
     <div className="overlay" ref={nav}>
       <section className={full ? 'panel full' : wide ? 'panel wide' : 'panel'} aria-label={title}>
-        <header><h2>{title}</h2><button className="quiet" data-first onClick={onBack}>Back</button></header>
+        <header><h2>{title}</h2><button className="quiet" data-first={first || undefined} onClick={onBack}>Back</button></header>
         {children}
       </section>
     </div>
@@ -108,7 +109,7 @@ export function CreditsScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
-export function PauseMenu({ game, last, onResume, onOpen, onEnd }: { game: Game; last: string | null; onResume: () => void; onOpen: (s: Sub) => void; onEnd: () => void }) {
+export function PauseMenu({ game, last, onResume, onOpen, onReport, onEnd }: { game: Game; last: string | null; onResume: () => void; onReport: () => void; onOpen: (s: Sub) => void; onEnd: () => void }) {
   const nav = useMenuNav(onResume);
   return (
     <div className="menu paused" ref={nav}>
@@ -118,6 +119,7 @@ export function PauseMenu({ game, last, onResume, onOpen, onEnd }: { game: Game;
           <button className="play" data-first={last ? undefined : true} onClick={onResume}>Resume</button>
           <button data-first={last === 'map' || undefined} onClick={() => onOpen('map')}>Map and sights</button>
           <button onClick={() => { game.toRoad(); onResume(); }}>Back to the nearest road</button>
+          <button data-first={last === 'reports' || undefined} onClick={onReport}>Report this spot</button>
           <button data-first={last === 'bike' || undefined} onClick={() => onOpen('bike')}>Bike</button>
           <button data-first={last === 'settings' || undefined} onClick={() => onOpen('settings')}>Settings</button>
           <button data-first={last === 'controls' || undefined} onClick={() => onOpen('controls')}>Controls</button>
@@ -188,7 +190,7 @@ const CONTROLS: [string, string, string][] = [
   ['Pedal', 'W or ↑', 'Pedal'], ['Sprint', 'Shift', 'Pedal harder'], ['Keep pedalling', 'Q', ''], ['Brake, or back up from a standstill', 'S or ↓', 'Down'],
   ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Free ride or follow roads', 'F', 'Y'], ['Back to the nearest road', 'R', 'In the pause menu'], ['Change camera', 'C', 'Up'], ['Helmet lamp on or off', 'L', 'Z'], ['Look around', 'Drag with the mouse', ''],
   ['Get off and on the bike', 'E', 'Power-up button'], ['On foot: walk', 'W A S D', 'Up, Down'], ['On foot: look around', 'Mouse or arrows', 'Left, Right, Y, B'], ['On foot: run', 'Shift', ''],
-  ['Map', 'M', 'In the pause menu'], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
+  ['Map', 'M', 'In the pause menu'], ['Report a spot that looks wrong', 'B', 'In the pause menu'], ['Reported spots, to add a note', 'N', ''], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
 ];
 export function ControlsScreen({ onBack }: { onBack: () => void }) {
   return (

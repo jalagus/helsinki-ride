@@ -1,5 +1,6 @@
 // People off the bike: bodies sculpted upright, dressed, and joined into one mesh per person that a skeleton bends.
 // Shapes are shared between people; builds, colours, patterns and hair tell them apart.
+import { share as shareShape } from '../world/shared';
 import * as THREE from 'three';
 import { BUMP } from '../world/surfaces';
 import { EYE, EYE_R, CREASE_GLSL, FACE_GLSL, feature, type Features, HAIR_BOX, HAIR_LIGHT, hairField, headField, LOCK, locks, NOISE_GLSL, noise, ridge, S, SOFT_SKIN, type Style } from './head';
@@ -251,7 +252,11 @@ const LR = (x: number) => (x > 0 ? 0 : 1);
 /** Shapes are kept, so that people who wear the same share the work. */
 const kept = new Map<string, Piece[]>();
 /** Forget them: the next game takes its shapes from stock in the same order as the first. */
-export function undress() { kept.clear(); }
+export function undress() { kept.clear(); dressed.clear(); }
+/** Everyone's finished shape, by look and fineness: the same people walk in every area. */
+const dressed = new Map<Look, Map<number, THREE.BufferGeometry>>();
+const finished = (l: Look, coarse: number) => shareShape(join(pieces(l, coarse), l.face));
+function shapeOf(l: Look, coarse: number) { let d = dressed.get(l); if (!d) dressed.set(l, (d = new Map())); let g = d.get(coarse); if (!g) d.set(coarse, (g = finished(l, coarse))); return g; }
 
 type Shares = [bone: number, share: number][];
 /** What moves with what: `of` picks the bones for a point of one kind of piece, and `t` goes to the shader. */
@@ -493,7 +498,7 @@ export class Person {
     place(PELVIS, j.hip, 0); place(SPINE, j.waist); place(CHEST, j.chest); place(NECK, j.neck); place(HEAD, j.head);
     [1, -1].forEach((s, i) => { place(LEGS + i * 4, j.hip, s); place(LEGS + i * 4 + 1, j.knee, s); place(LEGS + i * 4 + 2, j.ankle, s); place(LEGS + i * 4 + 3, j.ball, s); place(ARMS + i * 3, j.shoulder, s); place(ARMS + i * 3 + 1, j.elbow, s); place(ARMS + i * 3 + 2, j.wrist, s); });
     this.bones.forEach((b) => { this.group.add(b); b.updateMatrixWorld(true); });
-    const skeleton = new THREE.Skeleton(this.bones), make = (coarse: number) => { const m = new THREE.SkinnedMesh(join(pieces(look, coarse), look.face), this.material); m.castShadow = m.receiveShadow = true; m.boundingSphere = new THREE.Sphere(V(0, 0.9, 0), 1.6); m.bind(skeleton, new THREE.Matrix4()); this.group.add(m); return m; };
+    const skeleton = new THREE.Skeleton(this.bones), make = (coarse: number) => { const m = new THREE.SkinnedMesh(shapeOf(look, coarse), this.material); m.castShadow = m.receiveShadow = true; m.boundingSphere = new THREE.Sphere(V(0, 0.9, 0), 1.6); m.bind(skeleton, new THREE.Matrix4()); this.group.add(m); return m; };
     this.mesh = make(1); this.far = make(FAR); this.far.visible = false;
     this.group.scale.setScalar((look.f ? 0.935 : 1) * (look.tall ?? 1));
     // Breadth belongs to the bones, so that everyone can share the same shapes.

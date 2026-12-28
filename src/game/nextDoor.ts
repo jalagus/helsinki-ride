@@ -2,6 +2,7 @@
 import { areaBy } from '../areas';
 import { type AreaId, CROSSINGS } from '../world/crossings';
 import { loadMap } from '../world/data';
+import { toWorld } from '../world/plane';
 import * as THREE from 'three';
 import { type Kit, Land, type Stop } from './land';
 
@@ -42,6 +43,7 @@ export class NextDoor {
 
   /** The player is in this area at this place: who should be there? */
   mind(here: AreaId, x: number, z: number) {
+    this.here = toWorld(here, 0, 0); this.here = [this.here[0] + x, this.here[1] + z];
     const far = new Map<AreaId, number>(); for (const c of CROSSINGS[here]) far.set(c.to, Math.min(far.get(c.to) ?? Infinity, Math.hypot(c.at[0] - x, c.at[1] - z)));
     const away = (id: AreaId) => far.get(id) ?? Infinity;
     for (const l of [...this.ready]) if (away(l.area.id) > GONE) this.leave(l);
@@ -53,9 +55,11 @@ export class NextDoor {
     this.fetch(next[0]);
   }
 
+  /** Where the player is, in the world's metres. */
+  private here: readonly [number, number] = [0, 0];
   private fetch(id: AreaId) {
     const m: NonNullable<NextDoor['making']> = this.making = { id, waiting: true };
-    loadMap(areaBy(id), () => {}).then((data) => { if (this.making !== m) return; m.land = new Land(data); m.steps = m.land.build(this.kit); m.waiting = false; }).catch((e) => this.failed(m, e));
+    loadMap(areaBy(id), () => {}).then((data) => { if (this.making !== m) return; m.land = new Land(data); m.steps = m.land.build(this.kit, [this.here[0] - m.land.at[0], this.here[1] - m.land.at[1]]); m.waiting = false; }).catch((e) => this.failed(m, e));
   }
   /** How often in a row an area could not be fetched or built. */
   failures = 0;

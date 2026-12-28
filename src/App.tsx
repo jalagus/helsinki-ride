@@ -9,13 +9,14 @@ import { Hud } from './ui/Hud';
 import { MapScreen } from './ui/MapScreen';
 import { BikeScreen, ControlsScreen, CreditsScreen, MainMenu, Panel, PauseMenu, SettingsScreen, Summary } from './ui/Menus';
 import { explain, isDownload, Loading, type Stage } from './ui/Loading';
+import { reportNow, Reports, type Said } from './ui/Reports';
 import { type AreaId, carried } from './world/crossings';
 import { loadMap, type World } from './world/data';
 
 const FETCH = 0.2; // share of the loading bar for the download
 /** What to do once an area is loaded: ride from a start, or go on with a ride from the other side of a bridge. Without either there is the menu. */
 type Then = { start: string; hour: number } | { carry: Carry };
-type Screen = 'main' | 'ride' | 'pause' | 'settings' | 'bike' | 'controls' | 'map' | 'credits' | 'summary';
+type Screen = 'main' | 'ride' | 'pause' | 'settings' | 'bike' | 'controls' | 'map' | 'credits' | 'summary' | 'reports';
 
 export function App({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -78,6 +79,16 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const back = useCallback(() => setScreen(parent), [parent]);
   const resume = useCallback(() => { setLast(null); setScreen('ride'); }, []);
 
+  // A spot that looks wrong: kept at once, while the ride goes on.
+  const [said, setSaid] = useState<(Said & { n: number }) | null>(null), [fresh, setFresh] = useState(false), busy = useRef<Promise<void> | null>(null);
+  const report = useCallback(() => {
+    if (!game) return Promise.resolve();
+    return (busy.current ??= reportNow(game).then((s) => { setSaid((was) => ({ n: (was?.n ?? 0) + 1, ...s })); setFresh(s.ok); }).finally(() => { busy.current = null; }));
+  }, [game]);
+  useEffect(() => { if (!said) return; const id = setTimeout(() => { setSaid(null); }, 6000); return () => clearTimeout(id); }, [said]);
+  // One that is still being kept belongs on the list too.
+  const reports = useCallback(() => void Promise.resolve(busy.current).then(() => { setParent('ride'); setScreen('reports'); }), []);
+
   // M closes the map it opened, and opens it from the pause menu.
   useEffect(() => {
     if (at !== 'map' && at !== 'pause') return;
@@ -98,7 +109,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       toRoad: () => game.toRoad(),
       turnBack: () => game.turnBack(),
       getOff: () => setWalking(game.hop()),
-      lamp: () => game.toggleLamp(),
+      lamp: () => game.toggleLamp(), report: () => void report(), reports,
     };
     const held = (code: string, down: boolean, repeat: boolean) => {
       switch (code) {
@@ -115,6 +126,8 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
         case 'KeyE': if (down && !repeat) actions.getOff(); break;
         case 'KeyL': if (down && !repeat) actions.lamp(); break;
         case 'KeyM': if (down && !repeat) actions.map(); break;
+        case 'KeyB': if (down && !repeat) actions.report(); break;
+        case 'KeyN': if (down && !repeat) actions.reports(); break;
         case 'Escape': case 'KeyP': if (down && !repeat) actions.pause(); break;
         default: return false;
       }
@@ -144,7 +157,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey);
       window.removeEventListener('blur', release); document.removeEventListener('visibilitychange', hidden);
     };
-  }, [game, at, onPad, update, mode, walking]);
+  }, [game, at, onPad, update, mode, walking, report, reports]);
 
   // Controls on foot.
   useEffect(() => {
@@ -158,7 +171,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       p.ahead = on('KeyW', 'pad-up') - on('KeyS', 'pad-down'); p.side = on('KeyD') - on('KeyA'); p.run = !!on('ShiftLeft', 'ShiftRight');
       p.turn = on('ArrowRight', 'pad-right') - on('ArrowLeft', 'pad-left'); p.tilt = on('ArrowUp', 'pad-y') - on('ArrowDown', 'pad-b');
     };
-    const once: Record<string, () => void> = { KeyE: getOn, KeyL: () => game.toggleLamp(), KeyM: () => { setParent('ride'); setScreen('map'); }, Escape: () => pause(), KeyP: () => pause() };
+    const once: Record<string, () => void> = { KeyE: getOn, KeyL: () => game.toggleLamp(), KeyB: () => void report(), KeyN: reports, KeyM: () => { setParent('ride'); setScreen('map'); }, Escape: () => pause(), KeyP: () => pause() };
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey) return;
       if (e.type === 'keyup') { down.delete(e.code); set(); return; }
@@ -188,21 +201,22 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       view.removeEventListener('click', hold); document.removeEventListener('pointerlockchange', onLock); document.removeEventListener('visibilitychange', hidden);
       if (document.pointerLockElement === view) document.exitPointerLock();
     };
-  }, [game, at, onPad, walking]);
+  }, [game, at, onPad, walking, report, reports]);
 
   return (
     <>
       <canvas key={`scene ${place.n}`} ref={canvas} className="scene" />
       {(covered || !game || error) && <Loading key={`loading ${place.n}`} area={areaBy(place.area)} world={world} stage={load.stage} done={load.done} error={error?.text ?? null} leaving={!!game && !error} onRetry={error?.download ? () => go(place.area, place.then) : undefined} />}
       {game && at === 'main' && <MainMenu game={game} last={last} shown={shown ?? game.area.id} onShow={setShown} settings={settings} update={update} onRide={(id) => { update({ start: id }); const area = AREAS.find((a) => a.starts.some((q) => q.id === id))!; if (area !== game.area) { go(area.id, { start: id, hour: game.hour }); return; } game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
-      {game && at === 'ride' && <Hud game={game} />}
+      {game && at === 'ride' && <Hud game={game} said={said} />}
       {game && at === 'pause' && (
-        <PauseMenu game={game} last={last} onResume={resume} onOpen={(s) => open('pause', s)} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
+        <PauseMenu game={game} last={last} onResume={resume} onOpen={(s) => open('pause', s)} onReport={() => void report().then(() => open('pause', 'reports'))} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
       )}
       {game && at === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setLast(null); setWalking(false); setParent('main'); setScreen('main'); }} />}
       {game && at === 'map' && <Panel title={`Map of ${game.area.name}`} full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.start(game.area.starts[0].id); setWalking(false); } game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
       {at === 'settings' && <SettingsScreen settings={settings} update={update} onBack={back} />}
       {at === 'bike' && <BikeScreen onBack={back} />}
+      {at === 'reports' && <Reports fresh={fresh} failed={said && !said.ok ? said.text : ''} onBack={() => { setFresh(false); back(); }} />}
       {at === 'credits' && <CreditsScreen onBack={back} />}
       {at === 'controls' && <ControlsScreen onBack={back} />}
     </>

@@ -160,6 +160,18 @@ npm run lint && npm run typecheck && npm test
 
 Add what was learnt to the tables below, the area's modules to `AGENTS.md`, new sources to `README.md` and `src/ui/credits.ts` (a test compares the two), and the number of sights to `README.md`. Commit the map files together with the code that reads them.
 
+## Reports from the game
+
+Anyone playing can report a spot (B, or the pause menu). For each one that `node tools/reports.mjs` lists:
+
+1. Look at its picture and note. The middle of the picture is what is meant if the note does not say. Without a note, look for what breaks the rules below.
+2. Take the same picture as the game is now: `node tools/reports.mjs look <id>`. It may have been fixed since.
+3. Is it a proper report? Compare with the aerial photo, the map data and the tables below. It is one if the place differs from the real one, or if something floats, flickers, has a hole, blocks the way or lets one through. If the real place looks like that, it is not.
+4. If it is, go on as in "Adding a rule": the cause, the other places with the same fault, a fix for all of them, a test.
+5. Take the picture again, then `node tools/reports.mjs close <id> fixed "what was done"`, or `no-fault "why"`. The game shows this to whoever reported it.
+
+If it cannot be told from the picture and the sources, leave it open and ask who reported it. Those from the published page come as issues on GitHub titled "Spot: …", with the same numbers in the text.
+
 ## Several at once
 
 Give each agent a part of the map, or a kind of work, with files only it writes. Besides that:
@@ -489,7 +501,7 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | The build stopped at the edge of the map | Lines and outlines run over the edge. Clamp every window cut out of a grid to the grid | In the build; try a new area early, since each one finds another such place |
 | A build took 60 GB and the computer went down | A rule compared every square of a line's box with every point of the line: fine for a street, not for 2 km of track. Never a table of all by all: use `cKDTree` or short pieces, and try a rule on the longest thing it can meet | `build.py` prints its peak |
 | A check said "The same." of two maps that differed | It read three of nine parts. Test a checking tool on a copy with one byte changed in every part | `compare.py`, `tools.test.ts` |
-| The drawn ground and the ground one rides on differed | A field of the map that `Terrain` starts to read must also be handed to the workers | `GroundData` in `groundAhead.ts` |
+| The drawn ground and the ground one rides on differed | A field of the map that `Terrain` starts to read must also be handed to the workers | `GroundData` in `groundTiles.ts` |
 | A name given in Python showed no model | The map must be rebuilt first | Rebuild, then run the area's test |
 | A checking tool missed what the owner saw | Try the tool on a known fault first, and measure what the player rides or sees, not what the map says | `junctions.test.ts` |
 | A rule was switched off for the first map as "never tried" and hid faults for a whole round | A rule for every new area is tried on the old maps in a trial build before it is switched off there | `HOME` in `area.py` |

@@ -1,4 +1,5 @@
 // Street furniture, fences, piers and moored boats.
+import { Nearby } from './smallParts';
 import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -182,8 +183,13 @@ function scattered(group: THREE.Group, geometry: THREE.BufferGeometry, spots: nu
 }
 interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE.Object3D; /** Seen only where plants have no leaves any more. */ leaves?: boolean }
 
+/** Side of a square of fences, and how far they are drawn. */
+const FENCED = 100, SEEN_FENCE = 420;
+
 export class Props {
   readonly group = new THREE.Group();
+  /** Fences, made where the viewer is. */
+  readonly fences = new Nearby(SEEN_FENCE, SEEN_FENCE + 80, SEEN_FENCE + 180);
   readonly time = { value: 0 };
   signals!: Signals; private plates?: { value: number };
   private chunks: Chunk[] = [];
@@ -241,10 +247,12 @@ export class Props {
   }
 
   private *barriers(world: World, terrain: Terrain, noise: THREE.Texture): Parts {
-    const solid = { wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, SIZE = 100, steel = propMaterial(true), woven = wireMaterial(), leafy = speckled('#3a4c22', noise, 1.3), slight = thinMeshes(() => propMaterial(true));
+    const solid = { wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, steel = propMaterial(true), woven = wireMaterial(), leafy = speckled('#3a4c22', noise, 1.3), slight = thinMeshes(() => propMaterial(true));
     // Every square keeps its own middle as origin, so that the finest wear has numbers fine enough.
-    interface Square { x: number; z: number; y: number; stuff: Map<Stuff, Pile>; /** Fences of thin bars, and how far each corner is from the middle of its bar. */ bars: Map<Stuff, { p: Pile; thin: Pile }>; mesh: number[]; along: number[]; /** What a hedge is where its leaves are no longer drawn. */ hedge: number[] }
-    const squares = new Map<string, Square>(), squareAt = (x: number, z: number) => { const i = Math.floor(x / SIZE), j = Math.floor(z / SIZE), k = `${i},${j}`; let l = squares.get(k); if (!l) squares.set(k, (l = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, y: 0, stuff: new Map(), bars: new Map(), mesh: [], along: [], hedge: [] })); return l; };
+    interface Square { x: number; z: number; stuff: Map<Stuff, Pile>; /** Fences of thin bars, and how far each corner is from the middle of its bar. */ bars: Map<Stuff, { p: Pile; thin: Pile }>; mesh: number[]; along: number[]; /** What a hedge is where its leaves are no longer drawn. */ hedge: number[] }
+    const empty = (i: number, j: number): Square => ({ x: (i + 0.5) * FENCED, z: (j + 0.5) * FENCED, stuff: new Map(), bars: new Map(), mesh: [], along: [], hedge: [] });
+    /** Pieces of fence by square; each square is made when the viewer comes near. Hedges are seen from far off and are made at once. */
+    const pieces = new Map<string, ((q: Square) => void)[]>(), hedges = new Map<string, Square>();
     const of = (q: Square, m: Stuff) => { let l = q.stuff.get(m); if (!l) q.stuff.set(m, (l = new Pile())); return l.open(); };
     /** Along a retaining wall a fence stands on top of it, whichever side of the cut its line happens to fall on; on a slope its foot is halfway between the two sides. (nx, nz) points across the fence. */
     const foot = (x: number, z: number, nx: number, nz: number) => { const a = terrain.ground(x + nx * 0.6, z + nz * 0.6), b = terrain.ground(x - nx * 0.6, z - nz * 0.6); const y = terrain.ground(x, z); return Math.abs(a - b) > 0.5 && Math.abs(y - (a + b) / 2) > 0.35 * Math.abs(a - b) ? Math.max(a, b) : y; };
@@ -260,7 +268,9 @@ export class Props {
       for (let i = 1; i < b.p.length; i++) {
         const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az), step = kind === 'hedge' ? 3 : 2.4, n = Math.max(1, Math.round(len / step));
         for (let s = 0; s < n; s++) {
-          const mid = squareAt(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n), at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; const y = foot(x, z, (bz - az) / (len || 1), (ax - bx) / (len || 1)); return [x - mid.x, y, z - mid.z]; };
+          const a0 = gone, a1 = gone + len / n; gone = a1;
+          const I = Math.floor((ax + ((bx - ax) * s) / n) / FENCED), J = Math.floor((az + ((bz - az) * s) / n) / FENCED), key = `${I},${J}`, piece = (mid: Square) => {
+          const at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; const y = foot(x, z, (bz - az) / (len || 1), (ax - bx) / (len || 1)); return [x - mid.x, y, z - mid.z]; };
           const p = at(s / n), q = at((s + 1) / n), far = Math.hypot(q[0] - p[0], q[2] - p[2]), u = [(q[0] - p[0]) / (far || 1), (q[2] - p[2]) / (far || 1)], between = (t: number) => p.map((v, d) => v + (q[d] - v) * t), last = i === b.p.length - 1 && s === n - 1;
           const stand = (o: Stuff, h: number, r: number) => { for (const e of last ? [p, q] : [p]) { post(of(mid, o), [e[0], e[1] - 0.2, e[2]], h + 0.2, r); block(of(mid, o), [e[0], e[1] + h, e[2]], u, r * 1.25, r * 1.25, 0, 0.012); } };
           if (kind === 'hedge') slab(mid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.9, 0.3);
@@ -272,25 +282,30 @@ export class Props {
             for (let k = 1; k < many; k++) { const c = between(k / many); stake(c, h * 0.13, h * 0.87 - 0.03, 0.0075); }
           } else if (kind === 'mesh') {
             const h = Math.min(3, Math.max(1.2, b.h ?? 1.3)), c = index % 3 ? GREEN : ZINC; stand(c, h + 0.05, 0.028); for (const y of [0.35, h * 0.62, h - 0.1]) block(of(mid, BOLT), [p[0], p[1] + y, p[2]], u, 0.05, 0.036, 0, 0.03);
-            const g = mid.mesh, a0 = gone, a1 = gone + far; g.push(p[0], p[1] + 0.05, p[2], q[0], q[1] + 0.05, q[2], q[0], q[1] + h, q[2], p[0], p[1] + 0.05, p[2], q[0], q[1] + h, q[2], p[0], p[1] + h, p[2]); mid.along.push(a0, 0, a1, 0, a1, h - 0.05, a0, 0, a1, h - 0.05, a0, h - 0.05); gone = a1;
+            const g = mid.mesh; g.push(p[0], p[1] + 0.05, p[2], q[0], q[1] + 0.05, q[2], q[0], q[1] + h, q[2], p[0], p[1] + 0.05, p[2], q[0], q[1] + h, q[2], p[0], p[1] + h, p[2]); mid.along.push(a0, 0, a1, 0, a1, h - 0.05, a0, 0, a1, h - 0.05, a0, h - 0.05);
           } else {
             // Boards nailed on two rails, none quite like the next.
             const h = Math.min(1.5, b.h ?? 1.1), many = Math.max(2, Math.round(far / 0.125)); stand(board, h - 0.06, 0.045); const o = of(mid, board); for (const y of [0.24, h - 0.28]) block(o, [p[0], p[1] + y, p[2]], u, far, 0.022, 0, 0.07, q[1] - p[1], 0);
             for (let k = 0; k < many; k++) { const c = between((k + 0.5) / many), v = Math.sin(k * 7.3 + index * 3.1 + s * 1.7); block(o, [c[0] + -u[1] * 0.034, c[1] + 0.05, c[2] + u[0] * 0.034], [u[0], u[1]], 0.046, 0.010, 0, h - 0.05 + 0.012 * v); }
           }
+          };
+          if (kind === 'hedge') { let q = hedges.get(key); if (!q) hedges.set(key, (q = empty(I, J))); piece(q); } else { const l = pieces.get(key); if (l) l.push(piece); else pieces.set(key, [piece]); }
         }
       }
     }
-    const add = (mesh: THREE.Mesh, q?: Square) => { mesh.castShadow = mesh.receiveShadow = true; if (q) mesh.position.set(q.x, 0, q.z); this.group.add(mesh); return mesh; };
+    const add = (mesh: THREE.Mesh, q?: { x: number; z: number }) => { mesh.castShadow = mesh.receiveShadow = true; if (q) mesh.position.set(q.x, 0, q.z); this.group.add(mesh); return mesh; };
     const flat = (p: number[] | Float32Array, kind = 0) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); if (kind) g.setAttribute('aClass', new THREE.BufferAttribute(new Float32Array(p.length / 3).fill(kind), 1)); return g; };
-    for (const [key, q] of squares) {
-      squares.delete(key);
-      const list = (mesh: THREE.Object3D, range: number) => this.chunks.push({ x: q.x, z: q.z, range, from: 0, mesh });
-      if (q.stuff.size) list(add(new THREE.Mesh(join([...q.stuff].map(([m, p]) => dress(flat(p.all()), m))), steel), q), 420);
-      if (q.bars.size) { list(add(slight(join([...q.bars].map(([m, { p, thin }]) => dress(flat(p.all()), m).setAttribute('aThin', new THREE.BufferAttribute(thin.all(), 3))))), q), 420); }
-      if (q.mesh.length) { const g = flat(q.mesh); g.setAttribute('uv', new THREE.Float32BufferAttribute(q.along, 2)); const o = add(new THREE.Mesh(g, woven), q); o.castShadow = false; o.layers.set(THIN); list(o, 420); }
-      if (q.hedge.length) { const mesh = add(new THREE.Mesh(flat(q.hedge), leafy), q); mesh.castShadow = false; this.chunks.push({ x: q.x, z: q.z, range: 1500, from: 0, mesh, leaves: true }); }
+    for (const [key, l] of pieces) {
+      const [i, j] = key.split(',').map(Number), { x, z } = empty(i, j), holder = new THREE.Group(); this.group.add(holder); this.chunks.push({ x, z, range: SEEN_FENCE, from: 0, mesh: holder });
+      this.fences.square(x, z, holder, function* () {
+        const q = empty(i, j), all = new THREE.Group(), put = (mesh: THREE.Mesh) => { mesh.castShadow = mesh.receiveShadow = true; mesh.position.set(x, 0, z); all.add(mesh); return mesh; }; for (const [n, make] of l.entries()) { make(q); if (n % 4 === 3) yield; } yield;
+        if (q.stuff.size) put(new THREE.Mesh(join([...q.stuff].map(([m, p]) => dress(flat(p.all()), m))), steel)); yield;
+        if (q.bars.size) put(slight(join([...q.bars].map(([m, { p, thin }]) => dress(flat(p.all()), m).setAttribute('aThin', new THREE.BufferAttribute(thin.all(), 3)))))); yield;
+        if (q.mesh.length) { const g = flat(q.mesh); g.setAttribute('uv', new THREE.Float32BufferAttribute(q.along, 2)); const o = put(new THREE.Mesh(g, woven)); o.castShadow = false; o.layers.set(THIN); }
+        return all;
+      });
     }
+    for (const q of hedges.values()) { const mesh = add(new THREE.Mesh(flat(q.hedge), leafy), q); mesh.castShadow = false; this.chunks.push({ x: q.x, z: q.z, range: 1500, from: 0, mesh, leaves: true }); }
     for (const [list, kind] of [[solid.wall, 12], [solid.render, 19], [solid.brick, 20], [solid.cope, 12]] as const) if (list.length) add(new THREE.Mesh(flat(list, kind), this.stone));
   }
 

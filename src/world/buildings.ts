@@ -1,6 +1,7 @@
 // Buildings from real outlines and floor counts. Facades (windows, bricks,
 // panels, boards) are computed in the shader, in metres, so they stay sharp.
-import { finish, type Parts } from './parts';
+import { NEAR, SmallParts } from './smallParts';
+import type { Parts } from './parts';
 import { drawSteps } from './steps';
 import { cabins, privy, toiletIn, type Toilet } from './toilets';
 import * as THREE from 'three';
@@ -88,6 +89,9 @@ export class Mesher {
   }
 }
 
+/** Takes everything and keeps nothing. */
+class Mute extends Mesher { vertex() {} }
+
 export const area = (r: [number, number][]) => r.reduce((s, [x, z], i) => { const [u, v] = r[(i + 1) % r.length]; return s + x * v - u * z; }, 0) / 2;
 
 /** Smallest rectangle around an outline: centre, long axis, half lengths. */
@@ -145,7 +149,7 @@ export class Town {
   /** Keep a place for a balcony, unless one of another part hangs there. */
   hang(x: number, z: number, me: Building): boolean {
     if (this.hung.some(([u, v, s]) => s.b !== me && Math.hypot(u - x, v - z) < 3)) return false;
-    this.hung.push([x, z, this.all.get(me)!]); return true;
+    if (!this.hung.some(([u, v, s]) => s.b === me && u === x && v === z)) this.hung.push([x, z, this.all.get(me)!]); return true; // it may be asked again when small parts are made
   }
 }
 
@@ -914,31 +918,29 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
   return mat;
 }
 
-/** Metres across a square of small parts. */
-const NEAR = 90;
-
 /** `own` is what an area adds by hand where the map has no building, and the chimneys of another colour. */
-export const buildBuildings = (...all: Parameters<typeof raiseBuildings>) => finish(raiseBuildings(...all));
-export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): Parts<THREE.Group> {
+export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): Parts<{ group: THREE.Group; parts: SmallParts }> {
   const group = new THREE.Group();
-  const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), town = new Town(world.buildings, terrain);
+  const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), later = new Map<string, ((m: Mesher) => void)[]>(), parts = new SmallParts(material), nothing = new Mute(), town = new Town(world.buildings, terrain);
   const mesher = ([x, z]: [number, number]) => {
     const key = `${Math.floor(x / world.tile)},${Math.floor(z / world.tile)}`;
     let m = tiles.get(key);
     if (!m) tiles.set(key, (m = new Mesher()));
     const at = `${Math.floor(x / NEAR)},${Math.floor(z / NEAR)}`; if (!near.has(at)) near.set(at, new Mesher()); m.fine = near.get(at); return m;
   };
+  /** Its small parts are left out now and made by the same means when the viewer comes near. */
+  const twice = (p: [number, number], make: (m: Mesher) => void) => { const m = mesher(p), at = `${Math.floor(p[0] / NEAR)},${Math.floor(p[1] / NEAR)}`; m.fine = nothing; make(m); const l = later.get(at); if (l) l.push(make); else later.set(at, [make]); };
   for (const { at, make } of own.build ?? []) { make(mesher(at), terrain); yield; }
   for (const b of world.buildings) {
     yield;
     const m = mesher(b.p[0]);
     if (landmark(m, b, terrain)) continue;
     const wc = toiletIn(b, own.toilets); if (wc) { addBuilding(m, wc.wall ? { ...b, ...wc.wall } : b, terrain, true, town, true); privy(m, b, terrain, wc); continue; }
-    if (isVilla(b)) villa(m, b, terrain, town); else addBuilding(m, b, terrain, true, town);
+    twice(b.p[0], (m) => { if (isVilla(b)) villa(m, b, terrain, town); else addBuilding(m, b, terrain, true, town); });
   }
   for (const c of own.toilets ?? []) if (c.cabins) cabins(mesher(c.at), terrain, c);
   drawSteps(terrain.laid, mesher);
-  for (const b of world.barriers) if (isGate(b)) gates(mesher(b.p[0]), [b], terrain);
+  for (const b of world.barriers) if (isGate(b)) twice(b.p[0], (m) => gates(m, [b], terrain));
   // Chimneys, tanks and towers.
   yield; const m = new Mesher();
   for (const b of terrain.bores) underpass(m, b, terrain);
@@ -963,9 +965,12 @@ export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.
   // Door frames, handles and gutters in small squares that leave the picture at a distance. What they stand on is drawn with the walls.
   for (const [key, t] of near) {
     near.delete(key); if (!t.pos.length) continue;
-    const [i, j] = key.split(',').map(Number), x = (i + 0.5) * NEAR, z = (j + 0.5) * NEAR, g = t.geometry().translate(-x, 0, -z), mesh = new THREE.Mesh(g, material), lod = new THREE.LOD(); t.free();
-    mesh.castShadow = mesh.receiveShadow = true; mesh.userData.small = true;
-    lod.addLevel(mesh, 0); lod.addLevel(new THREE.Object3D(), 260); lod.position.set(x, 0, z); group.add(lod); made(lod); yield;
+    const [i, j] = key.split(',').map(Number), lod = parts.add(i, j, null, t.geometry().translate(-(i + 0.5) * NEAR, 0, -(j + 0.5) * NEAR)); t.free(); made(lod!); yield;
   }
-  return group;
+  for (const [key, makes] of later) {
+    const [i, j] = key.split(',').map(Number);
+    parts.add(i, j, function* () { const body = new Mute(), t = body.fine = new Mesher(); for (const make of makes) { body.fine = t; make(body); yield; } if (!t.pos.length) return null; const g = t.geometry().translate(-(i + 0.5) * NEAR, 0, -(j + 0.5) * NEAR); t.free(); return g; });
+  }
+  group.add(parts.group);
+  return { group, parts };
 }

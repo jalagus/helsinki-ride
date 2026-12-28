@@ -10,7 +10,8 @@ import type { MapData } from '../world/data';
 import { FarShore } from '../world/farShore';
 import { Grass } from '../world/grass';
 import { buildBridges, buildGround, raiseShore } from '../world/ground';
-import { GroundAhead } from '../world/groundAhead';
+import { GroundTiles } from '../world/groundTiles';
+import type { SmallParts } from '../world/smallParts';
 import { GroundMap } from '../world/groundMap';
 import { Lamplight } from '../world/lamplight';
 import { sportsMats } from '../world/mats';
@@ -97,21 +98,24 @@ export class Land {
   open!: SkyView;
   lamplight!: Lamplight;
   bounce!: Bounce;
-  private tiles?: GroundAhead; private trees?: TreesAhead;
+  /** The ground, finely near the viewer. */
+  tiles!: GroundTiles;
+  /** Door frames, gutters and such near the viewer. */
+  parts!: SmallParts; private ground!: THREE.Material; private trees?: TreesAhead;
 
   constructor(readonly data: MapData) { this.area = areaHere(data.world); this.at = toWorld(this.area.id, 0, 0); }
 
   /** `guests` makes what goes along with the player, for the area where a game begins: at a set point, because all people come from one stock. */
-  *build(kit: Kit, guests?: () => THREE.Object3D[]): Generator<Stop, void> {
+  *build(kit: Kit, near: readonly [number, number], guests?: () => THREE.Object3D[]): Generator<Stop, void> {
     const { data } = this, { world } = data, { hand } = this.area, { renderer, noise, surfaces, sky } = kit;
-    this.renderer = renderer; const tiles = this.tiles = new GroundAhead(data, () => this.terrain), trees = this.trees = kit.flora ? undefined : new TreesAhead(), later: Later = {}, rest = () => later.rest!;
+    this.renderer = renderer; const tiles = this.tiles = new GroundTiles(data, () => this.terrain, near), trees = this.trees = kit.flora ? undefined : new TreesAhead(), later: Later = {}, rest = () => later.rest!;
     const terrain = this.terrain = new Terrain(data); yield;
     yield* SeaBed.make(terrain, world); const stones = scatterBoulders(world, terrain); yield;
     this.obstacles = new Obstacles({ ...world, block: [...(world.block ?? []), ...(hand.lines ?? []), ...cabinLines(hand.toilets), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...skateLines(world, terrain.parks), ...padelLines(world), ...carLines(world)] }, [...stones, ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails());
     yield ['sky', 0];
     const land = new THREE.Group();
     yield; this.around = new GroundMap(land, [...terrain.deckCovers(), ...terrain.stepCovers(), ...parkCovers(terrain), ...pitchCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, terrain) ?? [])]); this.tracks = new Tracks(terrain);
-    yield; const ground = groundMaterial(noise, surfaces, this.around.uniforms, this.tracks.uniforms);
+    yield; const ground = this.ground = groundMaterial(noise, surfaces, this.around.uniforms, this.tracks.uniforms);
     this.facade = facadeMaterial(noise, surfaces);
     yield; this.shelter = yield* shelterParts(data.surface, world.half, WATER);
     yield ['streets', 0];
@@ -119,11 +123,12 @@ export class Land {
     this.rider = new Rider(terrain, this.graph, this.obstacles);
     yield; this.cinema = new Cinema(terrain, this.obstacles, crowns(world, terrain));
     this.walker = new Walker(terrain, this.obstacles, world.piers); yield;
-    this.props = new Props(world, terrain, noise, ground, hand, later); yield* rest(); yield* sending(renderer, this.props.group);
+    this.props = new Props(world, terrain, noise, ground, hand, later); yield* rest(); yield* sending(renderer, this.props.group); while (this.props.fences.update(near[0], near[1], renderer)) yield;
     const rail = new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
     const shore = yield* raiseShore(data, terrain, ground), bridges = buildBridges(data, terrain, ground, rail); yield; yield* sending(renderer, shore, bridges);
     yield ['houses', 0];
-    const sender = new Sender(renderer), houses = yield* raiseBuildings(world, terrain, this.facade, hand, sender.add); sender.end();
+    const sender = new Sender(renderer), { group: houses, parts } = yield* raiseBuildings(world, terrain, this.facade, hand, sender.add); sender.end(); this.parts = parts;
+    while (parts.update(near[0], near[1], renderer)) yield;
     yield ['trees', 0];
     if (trees) { yield trees.ready; kit.flora = yield* Plants.flora(renderer, trees); }
     this.plants = new Plants(world, terrain, surfaces, kit.flora!, later); yield* rest();
@@ -133,10 +138,11 @@ export class Land {
     this.grass = new Grass(data, terrain, this.around.uniforms, noise); yield;
     for (let from = performance.now(); ; ) {
       const done = tiles.done(); yield ['ground', done]; if (done === 1) break;
-      if (tiles.alone) while (performance.now() - from < 30 && tiles.done() < 1) tiles.make(); else yield new Promise((r) => setTimeout(r, 30));
+      if (tiles.alone) while (performance.now() - from < 30 && tiles.make()); else yield new Promise((r) => setTimeout(r, 30));
       from = performance.now();
     }
-    land.add(buildGround(data, terrain, ground, tiles.meshes(ground))); yield; yield* sending(renderer, land);
+    while (tiles.put(ground, renderer)) yield;
+    const rest_ = buildGround(data, terrain, ground); land.add(rest_, tiles.group); yield; yield* sending(renderer, rest_);
     yield ['bike', 0]; yield kit.bodies;
     const along = guests?.() ?? []; if (guests) kit.people = bookmark();
     yield ['people', 0];
@@ -164,6 +170,7 @@ export class Land {
     yield; this.bounce = new Bounce(renderer, data, sky, this.open); this.bounce.lamps = this.lamplight.map; yield;
     // What stands or moves by the water is drawn once more for its mirror image.
     for (const g of [land, shore, bridges, houses, ...this.scenes.map((s) => s.group), this.props.group, this.boulders.group, this.reeds.group, this.farShore.group, this.sailing.group, ...this.plants.pictures]) g.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); });
+    tiles.shown((m) => m.layers.enable(MIRRORED)); for (const l of [parts, this.props.fences]) l.onAdd = (o) => o.traverse((m) => { if (m.layers.mask === 1) m.layers.enable(MIRRORED); });
     // Everyone who is about, but not the light and the shade that cars throw on the road.
     for (const g of [this.life.group, this.parked.set.group, ...along, ...(this.trams ? [this.trams.group] : [])]) mirrored(g);
     yield; this.map = mapImage(data);
@@ -189,7 +196,7 @@ export class Land {
   /** Get ready to be seen from a place: near and far trees, grass, the ground's classes and the like. */
   follow(eye: THREE.Vector3, clock: number, renderer: THREE.WebGLRenderer) {
     this.plants.time.value = this.reeds.time.value = this.grass.time.value = this.props.time.value = clock;
-    this.plants.update(eye); this.around.update(eye, renderer); this.grass.update(eye); this.props.update(eye.x, eye.z); this.boulders.update(eye.x, eye.z); this.reeds.update(eye.x, eye.z);
+    this.tiles.update(eye.x, eye.z, this.ground, renderer); if (!this.parts.update(eye.x, eye.z, renderer)) this.props.fences.update(eye.x, eye.z, renderer); this.plants.update(eye); this.around.update(eye, renderer); this.grass.update(eye); this.props.update(eye.x, eye.z); this.boulders.update(eye.x, eye.z); this.reeds.update(eye.x, eye.z);
     for (const s of this.scenes) s.update?.(eye.x, eye.z);
     this.parked.update(eye.x, eye.z);
   }
@@ -202,6 +209,8 @@ export class Land {
   }
 
   /** Stop the workers of a land that is no longer wanted. */
+  /** Is everything here that is made where the viewer is? */
+  settled(x: number, z: number) { return this.tiles.settled(x, z) && this.parts.settled(x, z) && this.props.fences.settled(x, z); }
   dismiss() { this.tiles?.dismiss(); this.trees?.dismiss(); }
   /** Gone for good, while others are still drawn: give back what only this area has on the graphics card. */
   dispose() { this.dismiss(); if (this.renderer) letGo(this, this.renderer); }

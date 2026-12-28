@@ -6,6 +6,7 @@ import type { Game, Snapshot } from '../game/Game';
 import { MAP_SCALE } from '../game/mapImage';
 import type { Offer } from '../game/roads';
 import type { Sight } from '../areas';
+import type { Said } from './Reports';
 import type { Edge } from '../world/data';
 
 /** Is someone here on a street or path of the map? For those without a name. */
@@ -20,7 +21,8 @@ export const clock = (s: number) => {
   return h ? `${h}:${p(m)}:${p(t % 60)}` : `${m}:${p(t % 60)}`;
 };
 
-export function Hud({ game }: { game: Game }) {
+/** `said`: how reporting a spot went. */
+export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) | null }) {
   const [s, set] = useState<Snapshot>(() => game.snapshot());
   const bike = useBike();
   const mini = useRef<HTMLCanvasElement>(null);
@@ -68,6 +70,7 @@ export function Hud({ game }: { game: Game }) {
       </div>
 
       {lost && <p className="lost" role="status">{lost}</p>}
+      {said && <p className="said" key={said.n} role="status">{said.text}{said.ok && <> · <kbd>N</kbd> add a note</>}</p>}
       <SightCard sight={s.sight} all={game.area.sights} />
       {!s.walking && <p className="mode" key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
 

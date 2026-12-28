@@ -10,7 +10,8 @@ import { type AreaId, crossed, nearing } from '../world/crossings';
 import { Company } from '../world/company';
 import { draws, whole } from '../world/seams';
 import { NextDoor, WANT } from './nextDoor';
-import { shared } from './letGo';
+import { shared } from '../world/shared';
+import { idOf, type Spot as Report, viewOf } from '../report/spot';
 import { noiseTexture, surfaceUniforms, type SurfaceUniforms } from '../world/surfaces';
 import { eavesOf } from '../world/roofs';
 import { inRing } from '../world/terrain';
@@ -51,6 +52,7 @@ const BUILDING = 0.3; // share of a frame's time for building the next area, 5 m
 const STEEPER = 4; // percent of slope by which the trainer's gradient may change at a time, twice a second
 const TOLL = 900, STAY = 6000; // metres of detour that the way into the next area is worth avoiding for who only pedals, and to ride before being led back into the last one
 const HURRY = 250, GIVE_UP = 3; // metres from a crossing at which the area behind it is built faster, and how often that may fail before the loading screen says why
+const WIDEST = 1920; // pixels across the picture of a report
 const LEAVING = 0.4; // seconds of fading out at a crossing behind which nothing is ready yet
 
 const ROADS_ONLY = (e: { k: string }) => e.k !== 'service' && e.k !== 'path' && e.k !== 'footway' && e.k !== 'track';
@@ -149,7 +151,8 @@ export class Game {
     this.waves = new Waves();
     this.kit = { renderer: this.renderer, sky, noise, surfaces: this.surfaces, waves: this.waves, bodies };
     this.post = new Post(this.renderer, sky, noise, this.waves);
-    const making = land.build(this.kit, () => { this.bike = new BikeModel(); this.player = this.bike.afoot(); this.stroller = this.bike.stroller(); return [this.bike.group, this.player.group, this.stroller.group]; });
+    const begin = land.area.starts.find((s) => s.id === settings.start) ?? land.area.starts[0];
+    const making = land.build(this.kit, [begin.x, begin.z], () => { this.bike = new BikeModel(); this.player = this.bike.afoot(); this.stroller = this.bike.stroller(); return [this.bike.group, this.player.group, this.stroller.group]; });
     for (const at of making) yield at;
     this.player.onStep = this.stroller.onStep = (x, z, h, side, v) => this.tracks.foot(x, z, h, side, v);
     this.sound = new Sound(); this.sound.enter(land.data.world, land.terrain, land.area.hand.bells);
@@ -312,6 +315,13 @@ export class Game {
     this.goto(id); this.rider.setFollow(true); this.rider.speed = Math.min(6.5, this.rider.calm); this.power = 165; this.cadence = 84;
     this.cinema.cut(this.rider, this.sky.dir, first, false, this.life.about());
   }
+  /** The picture comes back after a jump, once the ground, fences and small parts of houses there have been made: it does not wait longer than two seconds for them. */
+  private lift(dt: number) {
+    const me = this.walking ? this.walker : this.rider; this.waited = this.veil > 0 ? this.waited + dt : 0;
+    if (this.veil >= LEAVING && this.veil - dt < LEAVING && this.waited < 2.5 && !this.land.settled(me.x, me.z)) return;
+    this.veil = Math.max(0, this.veil - dt);
+  }
+  private waited = 0;
   /** After a jump: the camera goes straight there, and the picture fades in. */
   private cutTo() { this.cut = true; this.veil = 0.5; }
 
@@ -538,11 +548,27 @@ export class Game {
     this.doors.work(this.hurry ? Math.max(12, Math.min(120, took * this.hurry)) : Math.max(5, Math.min(30, took * BUILDING)));
   };
 
-  private draw() { this.post.bank = this.mode === 'menu' ? 0 : 0.10 * this.bank.thick ** 2 + 0.9 * this.bank.wisp ** 2; this.post.dark = this.mode === 'menu' ? this.cinema.dark : Math.min(1, Math.max(this.veil, this.leaving?.t ?? 0) / LEAVING); this.post.render(this.company, this.camera, this.clock, this.walking || this.mounting ? this.afoot.group : this.bike.tilt); }
+  /** Someone waits for the next picture: it can be read only right after it was drawn. */
+  private taker: ((c: HTMLCanvasElement) => void) | null = null;
+  /** What is seen now, as a report: where it is and its picture, at most `WIDEST` pixels wide. */
+  async report(now = new Date()): Promise<{ spot: Report; picture: Blob }> {
+    const me = this.walking ? this.walker : this.rider, s = this.snapshot(), quality = this.quality ?? '', c = this.camera;
+    const spot: Report = { id: idOf(now), area: this.area.id, street: s.street ?? null, walking: this.walking, x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), heading: +me.heading.toFixed(4), hour: +this.hour.toFixed(2), quality, screen: [this.canvas.width, this.canvas.height], version: __VERSION__,
+      ...viewOf(c.position, c.getWorldDirection(new THREE.Vector3()), c.fov, this.hour, (x, z) => this.terrain.ground(x, z)) };
+    const picture = await new Promise<Blob>((ok, no) => {
+      const late = setTimeout(() => { this.taker = null; no(new Error('no picture was drawn')); }, 5000);
+      this.taker = (from) => { clearTimeout(late); const k = Math.min(1, WIDEST / from.width), to = document.createElement('canvas'); to.width = Math.round(from.width * k); to.height = Math.round(from.height * k); to.getContext('2d')!.drawImage(from, 0, 0, to.width, to.height); 
+        // Packed at once: `toBlob` waits until the page has nothing else to do, which takes seconds during a ride.
+        const [, packed] = to.toDataURL('image/jpeg', 0.9).split(';base64,'); if (packed) ok(new Blob([Uint8Array.from(atob(packed), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })); else no(new Error('the picture could not be packed')); };
+    });
+    return { spot, picture };
+  }
+
+  private draw() { this.post.bank = this.mode === 'menu' ? 0 : 0.10 * this.bank.thick ** 2 + 0.9 * this.bank.wisp ** 2; this.post.dark = this.mode === 'menu' ? this.cinema.dark : Math.min(1, Math.max(this.veil, this.leaving?.t ?? 0) / LEAVING); this.post.render(this.company, this.camera, this.clock, this.walking || this.mounting ? this.afoot.group : this.bike.tilt); if (this.taker) { const take = this.taker; this.taker = null; take(this.canvas); } }
 
   /** Advance the ride and the view. Public so a test can run it without waiting for frames. */
   step(dt: number) {
-    this.clock += dt; this.veil = Math.max(0, this.veil - dt);
+    this.clock += dt; this.lift(dt);
     if (this.daylight === 'cycle' && this.mode !== 'paused') this.setHour(this.hour + dt * pace(this.hour), false);
     const r = this.rider, film = this.mode === 'menu', moving = (film || this.mode === 'ride') && !this.walking;
     if (film) this.perform(dt); else if (this.mounting) {

@@ -1,5 +1,6 @@
 // Birds of the shore: mallards in most sheltered corners, now and then goldeneyes further out, barnacle geese on a few
 // lawns, and mute swans at a handful of bays, where they are always the same ones. Only those near the viewer exist.
+import { likewise, share } from '../world/shared';
 import { begin, type Later, type Parts } from '../world/parts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -209,6 +210,10 @@ const PACE: Record<Fowl, number> = { mallard: 0.34, swan: 0.36, goose: 0.4, gold
 const cast = new WeakMap<Build, THREE.BufferGeometry[]>();
 const bodiesOf = (b: Build) => { let g = cast.get(b); if (!g) cast.set(b, g = b.cell.map((c) => sculpt(b.f, b.lo, b.hi, c))); return g; };
 
+/** The shapes of the birds, by kind and fineness: the same in every area. */
+const flock = new Map<Look, THREE.BufferGeometry[]>();
+function birdsOf(b: Build, looks: Look[]) { if (looks.some((l) => !flock.has(l))) { const bodies = bodiesOf(b); for (const l of looks) flock.set(l, bodies.map((g, k) => share(model(l, b, g, !k)))); } return flock; }
+
 export class Waterfowl {
   readonly group = new THREE.Group();
   homes!: Home[];
@@ -225,10 +230,10 @@ export class Waterfowl {
   constructor(world: World, private t: Terrain, private walls: Pick<Obstacles, 'push'>, bays?: Bays, later?: Later) { begin(this.raise(world, t, bays), later); }
   private *raise(world: World, t: Terrain, bays?: Bays): Parts {
     this.homes = homes(world, t, bays); this.piers = world.piers.map((p) => ({ p, x0: Math.min(...p.map((q) => q[0])), x1: Math.max(...p.map((q) => q[0])), z0: Math.min(...p.map((q) => q[1])), z1: Math.max(...p.map((q) => q[1])) }));
-    yield; const add = function* (this: void, own: Waterfowl, b: Build, looks: Look[]): Parts { const bodies = bodiesOf(b); yield; for (const look of looks) {
+    yield; const add = function* (this: void, own: Waterfowl, b: Build, looks: Look[]): Parts { const shapes = birdsOf(b, looks); yield; for (const look of looks) {
       const mat = material(b, look), set = { meshes: [] as THREE.InstancedMesh[], pose: [] as THREE.InstancedBufferAttribute[], move: [] as THREE.InstancedBufferAttribute[], n: [0, 0] };
-      bodies.forEach((g, k) => {
-        const most = MOST[look][k], geo = model(look, b, g, !k), mesh = new THREE.InstancedMesh(geo, mat, most), pose = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4), move = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4);
+      shapes.get(look)!.forEach((g, k) => {
+        const most = MOST[look][k], geo = likewise(g), mesh = new THREE.InstancedMesh(geo, mat, most), pose = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4), move = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4);
         geo.setAttribute('aPose', pose); geo.setAttribute('aMove', move); mesh.setColorAt(0, new THREE.Color('#fff')); mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0; own.group.add(mesh); set.meshes.push(mesh); set.pose.push(pose); set.move.push(move);
       });
       own.sets.set(look, set); yield;

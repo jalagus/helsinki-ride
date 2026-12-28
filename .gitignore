@@ -9,6 +9,9 @@ npm-debug.*
 .env*.local
 *.tsbuildinfo
 
+# Spots reported in the game (tools/reports.mjs)
+/reports/
+
 # Downloaded map sources (tools/map/fetch.py)
 tools/map/cache/
 __pycache__/

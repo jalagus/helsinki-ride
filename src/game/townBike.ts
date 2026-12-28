@@ -1,4 +1,5 @@
 // People who cycle in their everyday clothes: an upright bike, and the same bodies as those who walk.
+import { share } from '../world/shared';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { glance, joint, OVER } from './body';
@@ -46,7 +47,7 @@ function shapes(): Shapes {
     light: new THREE.SphereGeometry(0.030, 14, 10).scale(1, 1, 0.8).translate(0, 0.09, 0.085),
     helmet: new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(0.104, 0.112, 0.133).rotateX(-0.12).translate(0, 1.622, 0.216),
   };
-  return made;
+  Object.values(made).forEach(share); return made;
 }
 
 export class TownBike {

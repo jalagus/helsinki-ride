@@ -8,6 +8,8 @@ const FOCUSABLE = 'button:not(:disabled), input, select, summary, [tabindex="0"]
 const mark = (on: boolean) => document.documentElement.toggleAttribute('data-nav', on);
 
 const isRange = (e: Element | null): e is HTMLInputElement => !!e?.matches?.('input[type=range]');
+/** There, left and right move between the letters. */
+const isText = (e: Element | null) => !!e?.matches?.('input[type=text]');
 /** What an arrow key does to a slider. The event tells React. */
 const nudge = (e: HTMLInputElement, by: number) => { if (by > 0) e.stepUp(); else e.stepDown(); e.dispatchEvent(new Event('input', { bubbles: true })); };
 const HOLD_MS = 400, EACH_MS = 60; // a slider runs on while the button is held
@@ -42,7 +44,7 @@ export function useMenuNav(onBack?: () => void) {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { if (back.current) { e.preventDefault(); back.current(); } return; }
       const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
-      if (!d || (isRange(e.target as Element) && d[0])) return;
+      if (!d || ((isRange(e.target as Element) || isText(e.target as Element)) && d[0])) return;
       e.preventDefault();
       move(d[0], d[1]);
     };
