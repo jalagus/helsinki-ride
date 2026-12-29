@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 from area import CACHE
-from keilaniemi_roofs import parts, pieces, solids
+from keilaniemi_roofs import once, parts, pieces, solids
 
 # Name in src/world/otaniemi/names.ts -> a point in each of the city's buildings it is made of. The points are also `NAMES` in otaniemi.py.
 from otaniemi import DRESSED
@@ -51,7 +51,7 @@ def main():
     everything = [p for ps in found.values() for p in ps]
     out = {}
     for name, own in found.items():
-        out[name] = list(pieces(own, everything)) + MISSING.get(name, [])
+        out[name] = once(list(pieces(own, everything)) + MISSING.get(name, []))
         holes(name, out[name])
         print(f"{name:34s} {len(out[name]):3d} parts {sum(len(p['w']) for p in out[name]):4d} walls, top {max(q[2] for p in out[name] for q in p['r'][0]):.1f}")
     OUT.parent.mkdir(exist_ok=True)

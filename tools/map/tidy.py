@@ -227,6 +227,24 @@ def in_leaf(pick):
     return crown
 
 
+def apart(bldg, say=print):
+    """Parts of a house that share ground at the same height draw their roofs in one plane, which flickers: the one that hangs higher above the ground gives way."""
+    shapes = [Polygon(b["p"]).buffer(0) for b in bldg]
+    n, tree = 0, STRtree(shapes)
+    for i, g in enumerate(shapes):
+        for j in tree.query(g):
+            if j <= i or abs(bldg[i]["h"] - bldg[j]["h"]) > 0.04 or shapes[i].intersection(shapes[j]).area < 0.8:
+                continue
+            a, b = (i, j) if (bldg[i].get("lo") or 0, -shapes[i].area) >= (bldg[j].get("lo") or 0, -shapes[j].area) else (j, i)
+            if bldg[a].get("r") != "flat" or bldg[a].get("e"):
+                continue
+            left = max(parts(shapes[a].difference(shapes[b].buffer(0.01, join_style=2)).buffer(-0.1, join_style=2).buffer(0.1, join_style=2)), key=lambda p: p.area, default=None)
+            if left is not None and left.area > 4 and not left.interiors:
+                shapes[a], n = left, n + 1
+                bldg[a]["p"] = [[round(x, 2), round(z, 2)] for x, z in left.exterior.coords[:-1]]
+    say("houses set apart", n)
+
+
 def ways_up(specs):
     """The flights up to the terraces below, as in `stairs`."""
     return [{"a": list(a), "b": list(b), "w": w, "n": n} for s in specs for a, b, w, n in s.get("flights", [])]

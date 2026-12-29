@@ -303,7 +303,7 @@ function shrub(m: Mesher, x: number, y: number, z: number, r: number, seed: numb
     const c = n.clone().multiplyScalar(deep), u = new THREE.Vector3(chance(k, seed) - 0.5, chance(k, seed + 1) - 0.2, chance(k, seed + 2) - 0.5).normalize(), v = u.clone().cross(n).normalize(), l = 0.045 + 0.025 * chance(k, 5);
     const at = (s: number, t: number) => [x + c.x + u.x * l * s + v.x * l * t, y + 0.02 + c.y * 0.95 + u.y * l * s + v.y * l * t, z + c.z + u.z * l * s + v.z * l * t];
     const leaf = [at(-1, 0), at(0, 0.5), at(1, 0), at(0, -0.5)], shade = green.clone().multiplyScalar((0.45 + 0.75 * up) * (deep / r) * (0.8 + 0.5 * chance(k, 9)));
-    m.face(leaf, shade, METAL); m.face([...leaf].reverse(), shade, METAL);
+    m.sheet(leaf, shade, METAL);
   }
 }
 

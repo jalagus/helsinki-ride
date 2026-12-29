@@ -73,7 +73,7 @@ function hall(m: Mesher, t: Terrain) {
   beam(m, east, 0, W, OUT - 0.05, OUT + 0.06, y + 6.1, y + 6.55, COPPER, METAL); glass(m, east, 0, W, y + 6.55, y + 14.35, OUT, W / 21, 2.6, 0.42);
   for (let k = 0; k <= 21; k++) { const u = (W * k) / 21; if (k % 3) beam(f, east, u - 0.04, u + 0.04, OUT, OUT + 0.08, y + 6.55, y + 14.35, MULLION, METAL); else { beam(m, east, u - 0.09, u + 0.09, OUT - 0.1, OUT + 0.24, y + 3.9, y + 14.4, DARK_COPPER, METAL); beam(f, east, u - 0.045, u + 0.02, OUT + 0.2, OUT + 0.245, y + 5 + (k % 4), y + 14.4, OLD_COPPER, METAL); } }
   for (const h of [9.2, 11.8]) beam(f, east, 0, W, OUT, OUT + 0.07, y + h - 0.05, y + h + 0.05, MULLION, METAL);
-  for (const u of [0, W]) for (const k of [0, 1]) { const p = [east.at(u, 0, y + 3.9), east.at(u, OUT, y + 3.9), east.at(u, OUT, TOP), east.at(u, 0, TOP)]; m.face(k ? p : p.reverse(), DARK_COPPER, METAL, false); }
+  for (const u of [0, W]) { const p = [east.at(u, 0, y + 3.9), east.at(u, OUT, y + 3.9), east.at(u, OUT, TOP), east.at(u, 0, TOP)]; m.sheet(p, DARK_COPPER, METAL); }
   beam(m, east, -0.05, W + 0.05, -0.3, OUT + 0.3, y + 14.35, TOP, COPPER, METAL); for (let u = 0.2; u < W; u += 0.42) beam(f, east, u, u + 0.03, OUT + 0.3, OUT + 0.33, y + 14.4, TOP, OLD_COPPER, METAL);
   // Slabs of concrete stand free at both ends of it.
   for (const [u0, u1] of [[-0.95, -0.06], [W + 0.06, W + 0.85]]) { for (let h = -1.2; h < 9.4; h += 1.6) for (const [a, b] of [[0, 1.2], [1.2, 1.6]]) beam(m, east, u0, u1, -0.3, 1.32, y + h + a + 0.012, Math.min(y + 9.5, y + h + b), C('#c5b8a2').multiplyScalar(0.97 + 0.06 * chance(u1, h + a)), STONE); beam(m, east, u0 + 0.02, u1 - 0.02, -0.28, 1.3, y - 1.2, y + 9.48, C('#8d857a'), STONE); }
@@ -123,7 +123,7 @@ function redWalls(m: Mesher, t: Terrain) {
         if (!bed) continue;
         // The soil behind lies level with what the wall holds up.
         const a = top - Math.min(over, 0.12), q = [s.at(u0, -0.48, a), s.at(u1, -0.48, a), s.at(u1, -bed, g(u1, -bed) + 0.03), s.at(u0, -bed, g(u0, -bed) + 0.03)]; m.face(q, C('#5a5636'), [STYLE.plain, TEXTURE.render, 0.6]);
-        for (let j = 0; j < (u1 - u0) * 9; j++) { const u = u0 + (u1 - u0) * chance(seed, j + 60), o = -0.55 - (bed - 0.7) * chance(seed, j + 160), h = 0.25 + 0.4 * chance(seed, j + 260), k = 0.02 + 0.02 * chance(seed, j + 360), tip = s.at(u + 0.3 * (chance(seed, j + 460) - 0.5), o + 0.3 * (chance(seed, j + 560) - 0.5), a + h), p = [s.at(u - k, o, a - 0.03), s.at(u + k, o, a - 0.03), tip], c = C(j % 3 ? '#a4965e' : '#6f7a3c'); f.face(p, c, FLAT, false); f.face([...p].reverse(), c, FLAT, false); }
+        for (let j = 0; j < (u1 - u0) * 9; j++) { const u = u0 + (u1 - u0) * chance(seed, j + 60), o = -0.55 - (bed - 0.7) * chance(seed, j + 160), h = 0.25 + 0.4 * chance(seed, j + 260), k = 0.02 + 0.02 * chance(seed, j + 360), tip = s.at(u + 0.3 * (chance(seed, j + 460) - 0.5), o + 0.3 * (chance(seed, j + 560) - 0.5), a + h), p = [s.at(u - k, o, a - 0.03), s.at(u + k, o, a - 0.03), tip], c = C(j % 3 ? '#a4965e' : '#6f7a3c'); f.face(p, c, FLAT, false); }
       }
     }
   });

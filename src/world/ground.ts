@@ -77,7 +77,7 @@ function skirts(pos: Float32Array, cls: Uint8Array, idx: Uint32Array, x0: number
   for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
     const a = idx[t + e], b = idx[t + (e + 1) % 3]; if (!(on(a) & on(b))) continue;
     const p = [pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]], q = [pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], r = [q[0], q[1] - DEEP, q[2]], s = [p[0], p[1] - DEEP, p[2]];
-    out.quad(p, q, r, s, [0, 1, 0], cls[a]); out.quad(s, r, q, p, [0, 1, 0], cls[a]); // seen from both sides
+    out.quad(p, q, r, s, [0, 1, 0], cls[a]); // once: the material shows both sides
   }
   return out;
 }

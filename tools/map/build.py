@@ -1012,16 +1012,30 @@ def footings(raw, surface, by_hand, edges, mapped):
         if x0 <= x1 and z0 <= z1 and (over[z0:z1 + 1, x0:x1 + 1] > 0.5).any():
             px, pz = np.meshgrid(np.arange(x0, x1 + 1) - HALF + 0.5, np.arange(z0, z1 + 1) - HALF + 0.5)
             kept[z0:z1 + 1, x0:x1 + 1] |= shapely.contains_xy(g, px, pz)
+    # Where a wall or a bank runs up to the house there is a real step: whatever else is evened out below keeps 5 m away from it.
+    real = ndimage.binary_dilation((away > 2.9) & ((ndimage.maximum_filter(raw, 3) - ndimage.minimum_filter(raw, 3)) > 0.7) & (ndimage.maximum_filter(house, 3) == 0), iterations=5)
+    # A drive that ends at the house does not climb to its floor either.
+    for p in [e["p"][k] for e in edges if e["k"] != "steps" for k in (0, -1)]:
+        a, b = int(math.floor(p[1])) + HALF, int(math.floor(p[0])) + HALF
+        if 6 < a < n - 6 and 6 < b < n - 6 and away[a, b] <= 1.5 and not real[a, b]:
+            kept[a - 4:a + 5, b - 4:b + 5] &= by_hand[a - 4:a + 5, b - 4:b + 5] > 0
     over[kept] = 0
     heap = ndimage.binary_dilation(over > 0.7, iterations=2) & (over > 0)
     marks, many = ndimage.label(heap, np.ones((3, 3)))
     size = np.bincount(marks.ravel())
-    heap &= size[marks] >= 5
+    heap &= (size[marks] >= 5) | (size[marks] >= 3) & ~real
     out = raw - np.where(heap, over, 0)
     # Under the wall itself too, or the ground would still climb to the floor there.
     inside, (hj, hi) = ndimage.distance_transform_edt(~heap, return_indices=True)
     under = house & (inside <= 2.9)
     out[under] = np.minimum(raw[under], out[hj[under], hi[under]])
+    # And where the floor ends just at the wall: a step there would get a retaining wall in front of the facade. Not where the house itself holds up a bank or stands on rock.
+    depth, (oj, oi) = ndimage.distance_transform_edt(house, return_indices=True)
+    level = np.zeros((n, n), bool)
+    level[strip] = open_ & (np.abs(out[strip] - out[near]) < 0.45)
+    floor = house & (depth <= 2.9) & level[oj, oi] & (by_hand <= 0) & ~real & (out - out[oj, oi] > 0.7)
+    out[floor] = out[oj, oi][floor]
+    say("floors taken for ground beside a wall, m2", int(floor.sum()))
     say("heaps against houses taken away", int((ndimage.maximum(heap, marks, range(1, many + 1)) > 0).sum()) if many else 0, "m2", int(heap.sum()))
     return out
 
@@ -3434,6 +3448,7 @@ def main():
         lamps = [[*p, lights.BOLLARD] if k in low else p for low in [lights.low(lamps)] for k, p in enumerate(lamps)]
     lamps += [[*facing(Point(x, z)), *([kind] if kind else [])] for x, z, kind in dark.new]
     lamps = tidy.lamps(lamps, flights, say)
+    tidy.apart(bldg, say)
 
     places = [{"n": t["name"], "x": round(p.x, 1), "z": round(p.y, 1), "k": t.get("place") or t.get("natural") or t.get("railway") or t.get("highway") or t.get("shop") or t.get("amenity") or ""}
               for t, p in osm.nodes if t.get("name") and AREA.contains(p) and (t.get("place") or t.get("natural") or t.get("railway") in ("station", "tram_stop"))]

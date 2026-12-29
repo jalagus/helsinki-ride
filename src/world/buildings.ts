@@ -78,6 +78,11 @@ export class Mesher {
     const l = Math.hypot(n.x, n.z);
     for (let k = 1; k < p.length - 1; k++) for (const i of [0, k, k + 1]) this.vertex(p[i], [n.x, n.y, n.z], c, wall ? [...wall[i], 0, 3].slice(0, 4) : l > 0.7 ? [(p[i][0] * n.z - p[i][2] * n.x) / l, p[i][1] + 20, 0, 3] : [p[i][0], p[i][2] + 4000, 0, 3], s);
   }
+  /** A thin sheet seen from both sides. Never draw a face twice in one plane: the material shows both sides, and the two would flicker. */
+  sheet(p: number[][], c: THREE.Color, s: number[], wall?: number[][]) {
+    const a = new THREE.Vector3(...(p[0] as [number, number, number])), n = new THREE.Vector3(...(p[1] as [number, number, number])).sub(a).cross(new THREE.Vector3(...(p[p.length - 1] as [number, number, number])).sub(a)).normalize();
+    const by = (o: number) => p.map((q) => [q[0] + n.x * o, q[1] + n.y * o, q[2] + n.z * o]); this.face(by(0.004), c, s, false, wall); this.face(by(-0.004).reverse(), c, s, false, wall && [...wall].reverse());
+  }
   geometry() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(), 3));
@@ -595,7 +600,7 @@ export const ownStone = (kind: number, tex: number, seed: number, x: number, z: 
   const v = Math.sin(Math.round(x * 50) * 0.1271 + Math.round(z * 50) * 0.3117 + Math.round(y * 50) * 0.0747 + seed * 9) * 43758.5453; return Math.floor(seed) + 0.02 + 0.96 * (v - Math.floor(v));
 };
 
-export function box(m: Mesher, x: number, z: number, ux: number, uz: number, l: number, w: number, y0: number, y1: number, c: THREE.Color, seed: number, kind = STYLE.plain, tex = 0) {
+export function box(m: Mesher, x: number, z: number, ux: number, uz: number, l: number, w: number, y0: number, y1: number, c: THREE.Color, seed: number, kind = STYLE.plain, tex = 0, top = [STYLE.roof, 0, seed]) {
   const at = (s: number, t: number, y: number) => [x + ux * s - uz * t, y, z + uz * s + ux * t];
   const p = [[-l, -w], [l, -w], [l, w], [-l, w]];
   const own = ownStone(kind, tex, seed, x, z, y0);
@@ -603,7 +608,7 @@ export function box(m: Mesher, x: number, z: number, ux: number, uz: number, l: 
     const [s1, t1] = p[(i + 1) % 4];
     m.face([at(s0, t0, y0), at(s0, t0, y1), at(s1, t1, y1), at(s1, t1, y0)], c, [kind, tex, own], false);
   });
-  m.face(p.map(([s, t]) => at(s, t, y1)), c, [STYLE.roof, 0, seed]);
+  m.face(p.map(([s, t]) => at(s, t, y1)), c, top);
 }
 
 export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THREE.MeshStandardMaterial {

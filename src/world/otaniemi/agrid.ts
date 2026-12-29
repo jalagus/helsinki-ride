@@ -125,8 +125,8 @@ function hall(m: Mesher, t: Terrain, c: ReturnType<typeof C>) {
     const block = (d0: number, d1: number, y0: number, y1: number) => beam(m, s, Math.min(u(d0), u(d1)), Math.max(u(d0), u(d1)), -0.27, 0.27, y0, y1, cast, CAST);
     block(-0.32, 0.32, g(p) - 0.6, SOFFIT); block(l - 0.2, l + 0.2, g(q) - 0.6, INSIDE + 0.1);
     // The beam between them, deep at the front post and lean at the doors.
-    for (const o of [-0.22, 0.22]) { const v = [[0.3, h(0.3)], [l, h(l)], [l, h(l) - 0.35], [1.6, h(1.6) - 0.55], [0.3, h(0.3) - 1.5]].map(([d, y]) => s.at(u(d), o, y)); m.face(v, cast, CAST, false); m.face([...v].reverse(), cast, CAST, false); }
-    for (const [d0, y0, d1, y1] of [[0.3, h(0.3) - 1.5, 1.6, h(1.6) - 0.55], [1.6, h(1.6) - 0.55, l, h(l) - 0.35]]) { const v = [s.at(u(d0), -0.22, y0), s.at(u(d1), -0.22, y1), s.at(u(d1), 0.22, y1), s.at(u(d0), 0.22, y0)]; m.face(v, cast, CAST, false); m.face([...v].reverse(), cast, CAST, false); }
+    for (const o of [-0.22, 0.22]) { const v = [[0.3, h(0.3)], [l, h(l)], [l, h(l) - 0.35], [1.6, h(1.6) - 0.55], [0.3, h(0.3) - 1.5]].map(([d, y]) => s.at(u(d), o, y)); m.sheet(v, cast, CAST); }
+    for (const [d0, y0, d1, y1] of [[0.3, h(0.3) - 1.5, 1.6, h(1.6) - 0.55], [1.6, h(1.6) - 0.55, l, h(l) - 0.35]]) { const v = [s.at(u(d0), -0.22, y0), s.at(u(d1), -0.22, y1), s.at(u(d1), 0.22, y1), s.at(u(d0), 0.22, y0)]; m.sheet(v, cast, CAST); }
   }
   // Lamps under the ceiling.
   for (const [k, d] of [[0.22, 0.25], [0.22, 0.6], [0.6, 0.25], [0.6, 0.6]]) { const [a, b] = up(k), x = a[0] + (b[0] - a[0]) * d, z = a[2] + (b[2] - a[2]) * d, y = a[1] + (b[1] - a[1]) * d; column(f, x, z, 0.09, y - 0.5, y - 0.22, C('#26282a'), 8); column(f, x, z, 0.012, y - 0.25, y, C('#26282a'), 4); cap(f, clockwise([[x - 0.07, z - 0.07], [x + 0.07, z - 0.07], [x + 0.07, z + 0.07], [x - 0.07, z + 0.07]]), y - 0.51, C('#e9dcb8'), STYLE.plain, false); }

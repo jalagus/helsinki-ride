@@ -190,7 +190,7 @@ export function birdTower(m: Mesher, b: Building, t: Terrain) {
     if (right) board(at(TOP.u0 + 0.06, TOP.v0 - 0.04, H - 0.1), at(TOP.u0 + 0.02, TOP.v0 - 0.04, H + RAIL - 0.03), U, 0.09, 0.09, grey);
   }
   // The round way mark on the left leg.
-  { const [u, v] = leg(0, 0.95), n = a.at(0, 1, 0).map((q, k) => q - a.at(0, 0, 0)[k]), p = at(u - 0.11, v + 0.12, 0.95), move = (o: number) => p.map((q, k) => q + n[k] * o); log(move(-0.03), move(0.03), 0.125, C('#e6e2da')); const half = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const g = Math.PI * (1 + k / 8); return move(0.034).map((q, i) => q + (U[i] * Math.cos(g) + UP[i] * Math.sin(g)) * 0.12); }); m.face(half, C('#d9793a'), METAL, false); m.face([...half].reverse(), C('#d9793a'), METAL, false); }
+  { const [u, v] = leg(0, 0.95), n = a.at(0, 1, 0).map((q, k) => q - a.at(0, 0, 0)[k]), p = at(u - 0.11, v + 0.12, 0.95), move = (o: number) => p.map((q, k) => q + n[k] * o); log(move(-0.03), move(0.03), 0.125, C('#e6e2da')); const half = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const g = Math.PI * (1 + k / 8); return move(0.034).map((q, i) => q + (U[i] * Math.cos(g) + UP[i] * Math.sin(g)) * 0.12); }); m.sheet(half, C('#d9793a'), METAL); }
   // Joists along the front, planks across them.
   const inset = LEAN - 0.02; for (let k = 0; k < 7; k++) { const v = -inset - 0.12 - (k * (W - 2 * inset - 0.24)) / 6; board(at(inset, v, H - 0.14), at(W - inset, v, H - 0.14), UP, 0.17, 0.07, dark); }
   const deck = (u0: number, u1: number, v0: number, v1: number, h: number, seed: number) => { const n = Math.round((u1 - u0) / 0.125), w = (u1 - u0) / n; for (let k = 0; k < n; k++) board(at(u0 + (k + 0.5) * w, v0, h - 0.025), at(u0 + (k + 0.5) * w, v1, h - 0.025), U, w - 0.008, 0.05, shade(k + seed)); };

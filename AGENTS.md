@@ -274,6 +274,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `FLIGHTS` and `DUG` in `tools/map/keilaniemi.py` must match `FLIGHTS_AT` and `TERRACE` in `keilaniemi/places.ts`.
 - `slim.ts` empties the page's copy of every still shape once it is on the graphics card: never read or write its arrays after start. Work out what you need first, or give it a dynamic usage. `slim.test.ts` watches the size of the ground.
 - Vertex attributes go to the card in steps of 4 bytes (`packed()`), or Metal keeps a second copy. Large things that move in one piece go into `Post.rollers`, or the blending of frames notches their edges.
+- The materials of houses and ground show both sides of a face: draw each face once, and thin things with `Mesher.sheet()`. Two faces in one plane flicker (`twice.test.ts`). `once()` in `keilaniemi_roofs.py` and `apart()` in `tidy.py` take doubles out of the data.
 - `BORES` in `lamplight.ts` is the most underpasses a map may have.
 - In traffic, "never drive into where someone is now" (`behind`) always holds; "who goes first" (`yieldTo`, `after`) is dropped after a while. `traffic.test.ts` counts overlaps.
 - `src/ui/edges.ts` finds where a map ends in the middle of land (`rimOf()`), which map screen and loading picture hide; `credits.ts` holds the sources shown. `--big` in `styles.css` enlarges menus on large screens.

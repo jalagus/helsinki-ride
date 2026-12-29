@@ -39,8 +39,8 @@ function balcony(m: Mesher, f: Mesher, w: Wall, u: number, y0: number, roof: boo
   for (const v of [u - e + 0.02, u + e - 0.05]) beam(m, s, v, v + 0.03, 0.02, d - 0.04, y0 + 0.05, y0 + 1.05, BAR, METAL);
   if (!roof) return;
   const a = [u - e - 0.1, u + e + 0.1], hi = y0 + 2.75, lo = y0 + 2.45, v = [s.at(a[0], 0, hi), s.at(a[1], 0, hi), s.at(a[1], d + 0.15, lo), s.at(a[0], d + 0.15, lo)], under = v.map(([x, y, z]) => [x, y - 0.14, z]);
-  for (const r of [v, under]) { m.face(r, PANEL, METAL, false); m.face([...r].reverse(), PANEL, METAL, false); }
-  for (const [i, j] of [[1, 2], [2, 3], [3, 0]]) { const q = [under[i], v[i], v[j], under[j]]; m.face(q, BAR, METAL, false); m.face([...q].reverse(), BAR, METAL, false); }
+  for (const r of [v, under]) m.sheet(r, PANEL, METAL);
+  for (const [i, j] of [[1, 2], [2, 3], [3, 0]]) { const q = [under[i], v[i], v[j], under[j]]; m.sheet(q, BAR, METAL); }
 }
 
 export function student(m: Mesher, _b: Building, t: Terrain) {

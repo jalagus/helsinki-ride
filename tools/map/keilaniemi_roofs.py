@@ -124,6 +124,57 @@ def pieces(own, everything):
         yield {"r": rings, "w": walls, **({"s": 1} if slope else {})}
 
 
+def once(parts):
+    """Roofs of the model overlap, and each brought the same wall with it: two walls in one plane flicker in the game, windows and all. The highest stays, of the others only what it leaves uncovered."""
+    flat = [Polygon([q[:2] for q in p["r"][0]]).buffer(0) for p in parts]
+    high = [sum(q[2] for q in p["r"][0]) / len(p["r"][0]) for p in parts]
+    whole = []  # the same roof twice becomes one with the walls of both
+    for i, p in enumerate(parts):
+        same = next((k for k, j in whole if abs(high[i] - high[j]) < 0.5 and flat[i].intersection(flat[j]).area > 0.9 * max(flat[i].area, flat[j].area)), None)
+        if same is None:
+            whole.append((len(whole), i))
+        else:
+            j = whole[same][1]
+            parts[j] = {**parts[j], "w": parts[j]["w"] + p["w"]}
+    if len(whole) < len(parts):
+        print(f"   roofs listed twice: {len(parts)} -> {len(whole)}")
+    parts = [parts[i] for _, i in whole]
+    walls = sorted(((max(w[2], w[5]), i, w) for i, p in enumerate(parts) for w in p["w"]), key=lambda e: -e[0])
+    kept, before = [], len(walls)
+    for _, i, w in walls:
+        todo = [w]
+        for _, k in kept:
+            (ax, az, ah, bx, bz, bh), foot = k[:6], k[6] if len(k) > 6 else None
+            n = math.hypot(bx - ax, bz - az)
+            ux, uz = (bx - ax) / n, (bz - az) / n
+            rest = []
+            for j in todo:
+                p, q, lj = (j[0], j[1]), (j[3], j[4]), math.hypot(j[3] - j[0], j[4] - j[1])
+                u0, u1 = [(x - ax) * ux + (z - az) * uz for x, z in (p, q)]
+                away = max(abs((x - ax) * uz - (z - az) * ux) for x, z in (p, q))
+                lo, hi = max(0, min(u0, u1)), min(n, max(u0, u1))
+                if lj < 0.02 or away > 0.12 or abs(u1 - u0) < 0.97 * lj or hi - lo < 0.08:
+                    rest.append(j)
+                    continue
+                at = lambda u: (u - u0) / (u1 - u0)  # share along j
+                top = lambda s: j[2] + (j[5] - j[2]) * s
+                s0, s1 = sorted((at(lo), at(hi)))
+                over = min(ah, bh)
+                if foot is not None and max(top(s0), top(s1)) <= foot + 0.1 or max(top(s0) , top(s1)) > max(ah, bh) + 0.1 or (min(ah, bh) < max(ah, bh) - 0.1 and max(abs(top(at(u)) - (ah + (bh - ah) * u / n)) for u in (lo, hi)) > 0.1 and max(top(s0), top(s1)) > over):
+                    rest.append(j)  # one stands on the other, or they cross
+                    continue
+                cut = lambda s, e, h=None: [round(v, 2) for v in (p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, top(s) if h is None else h, p[0] + (q[0] - p[0]) * e, p[1] + (q[1] - p[1]) * e, top(e) if h is None else h)] + j[6:]
+                rest += [cut(a, b) for a, b in ((0, s0), (s1, 1)) if (b - a) * lj > 0.08]
+                if foot is not None and foot - (j[6] if len(j) > 6 else -1e9) > 0.35:
+                    rest.append(cut(s0, s1, min(foot, top(s0), top(s1))))
+            todo = rest
+        kept += [(i, j) for j in todo]
+    out = [{**p, "w": [w for i, w in kept if i == n]} for n, p in enumerate(parts)]
+    if sum(len(p["w"]) for p in out) != before:
+        print(f"   walls listed twice: {before} -> {len(kept)}")
+    return out
+
+
 def main():
     all_solids = list(solids(sys.argv[1]))
     out, found = {}, {}
@@ -136,7 +187,7 @@ def main():
         found[name] = parts(faces)
     everything = [p for ps in found.values() for p in ps]
     for name, own in found.items():
-        out[name] = list(pieces(own, everything))
+        out[name] = once(list(pieces(own, everything)))
         print(f"{name:36s} {len(out[name]):3d} parts, {sum(len(p['w']) for p in out[name]):3d} walls, top {max(p[2] for q in out[name] for p in q['r'][0]):.1f}, in it {[round(v, 1) for v in max(own, key=lambda p: p[0].area)[0].representative_point().coords[0]]}")
     head = '''// The offices of Keilaniemi as the city measured them. Written by tools/map/keilaniemi_roofs.py: do not edit.
 // Source: City of Espoo, city model, bldg:building_lod2 (CC BY 4.0, https://kartat.espoo.fi/teklaogcweb/wfs.ashx).

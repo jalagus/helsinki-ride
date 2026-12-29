@@ -62,10 +62,10 @@ export function footbridge(m: Mesher, t: Terrain) {
       for (const [o, r] of [[-0.35, 0.16], [h, 0.12]]) strut(m, p.at(u0, v, y(u0) + o), p.at(u1, v, y(u1) + o), r, black);
       strut(m, p.at(u0, v, y(u0)), p.at(um, v, y(um) + h), 0.07, black); strut(m, p.at(um, v, y(um) + h), p.at(u1, v, y(u1)), 0.07, black);
       // Mesh in every second triangle, blue glass in some.
-      const q = [p.at(um, v, y(um) + h - 0.1), p.at(u1, v, y(u1) + 0.2), p.at(Math.min(L, u1 + (u1 - um)), v, y(Math.min(L, u1 + (u1 - um))) + h - 0.1)], c = blue ? C('#3f86ad') : C('#43494c'), st = blue ? [STYLE.glazed, 3, 0.4] : METAL; if (blue || k % 2 === 0) { const at = [[1.6, 3, 3.4, 3.2], [3.3, 0.2, 3.4, 3.2], [0.1, 3, 3.4, 3.2]]; m.face(q, c, st, false, at); m.face([...q].reverse(), c, st, false, [...at].reverse()); }
+      const q = [p.at(um, v, y(um) + h - 0.1), p.at(u1, v, y(u1) + 0.2), p.at(Math.min(L, u1 + (u1 - um)), v, y(Math.min(L, u1 + (u1 - um))) + h - 0.1)], c = blue ? C('#3f86ad') : C('#43494c'), st = blue ? [STYLE.glazed, 3, 0.4] : METAL; if (blue || k % 2 === 0) { const at = [[1.6, 3, 3.4, 3.2], [3.3, 0.2, 3.4, 3.2], [0.1, 3, 3.4, 3.2]]; m.sheet(q, c, st, at); }
     }
     const o = w / 2 + 0.25, top = [p.at(u0, -o, y(u0) + h + 0.15), p.at(u1, -o, y(u1) + h + 0.15), p.at(u1, o, y(u1) + h + 0.15), p.at(u0, o, y(u0) + h + 0.15)];
-    m.face(top, C('#2a2e30'), METAL); m.face([...top].reverse(), C('#3a3f42'), METAL, false);
+    m.face(top, C('#2a2e30'), METAL); m.face(top.map(([x, h, z]) => [x, h - 0.05, z]).reverse(), C('#3a3f42'), METAL, false);
     if (k % 2) { const [x, z] = p.p(um, 0); box(f, x, z, p.ux, p.uz, 0.7, 0.05, y(um) + h + 0.02, y(um) + h + 0.08, C('#efe6d2'), 0.3, STYLE.metal); }
   }
 }
@@ -122,7 +122,7 @@ export function sail(m: Mesher, t: Terrain, x: number, z: number, a: number) {
   // The left leaf hangs lower and narrower; both curve towards the top, one before the mast and one behind it.
   const p = (k: number, leaf: number, e: number) => { const f = k / n, w = (leaf < 0 ? 1.05 : 1.75) * (1 - f ** 1.5) + 0.12, u = leaf * (0.1 + e * w) - 0.5 * f * f, bow = leaf * (0.16 + 0.55 * Math.sin(f * 2.2) * e), h = 2.5 + (leaf < 0 ? -0.35 * e : 0.5 * e) + f * (H - (leaf < 0 ? 0.3 : 0)); return [x + Math.cos(a) * u - Math.sin(a) * bow, y + h, z + Math.sin(a) * u + Math.cos(a) * bow]; };
   for (const leaf of [-1, 1]) for (let k = 0; k < n; k++) {
-    for (const [e0, e1] of [[0, 0.5], [0.5, 1]]) { const q = [p(k, leaf, e0), p(k + 1, leaf, e0), p(k + 1, leaf, e1), p(k, leaf, e1)]; m.face(q, cloth, style, false); m.face([...q].reverse(), cloth, style, false); }
+    for (const [e0, e1] of [[0, 0.5], [0.5, 1]]) { const q = [p(k, leaf, e0), p(k + 1, leaf, e0), p(k + 1, leaf, e1), p(k, leaf, e1)]; m.sheet(q, cloth, style); }
     strut(m, p(k, leaf, 1), p(k + 1, leaf, 1), 0.035, c); strut(near(m), p(k, leaf, 0), p(k, leaf, 1), 0.02, c); if (k % 3 === 0) strut(m, [x - Math.cos(a) * 0.5 * (k / n) ** 2, y + 2.5 + (k / n) * H, z - Math.sin(a) * 0.5 * (k / n) ** 2], p(k, leaf, 0.55), 0.03, c);
   }
   column(m, x, z, 0.12, y - 0.5, y + 7, c, 10); strut(m, [x, y + 6.9, z], [x - Math.cos(a) * 0.62, y + H + 5.4, z - Math.sin(a) * 0.62], 0.07, c); box(m, x, z, Math.cos(a), Math.sin(a), 0.9, 0.9, y - 0.6, y + 0.25, C('#8a867d'), 0.3);
@@ -165,7 +165,7 @@ export function hut(m: Mesher, b: Building) {
 /** Ramps out on the lagoon. */
 export function lagoon(m: Mesher) {
   // Ramps for wakeboards and the tall masts of the cable.
-  for (const [x, z, h, d] of [[300, 1338, 1.3, 0.3], [268, 1322, 1.0, 1.9], [330, 1330, 1.6, 2.6]] as const) { const p = new Plan([x, z], [x + Math.cos(d), z + Math.sin(d)]); m.face([p.at(0, 0, 0.05), p.at(0, 3, 0.05), p.at(6, 3, h), p.at(6, 0, h)], C('#c9d3d6'), METAL); m.face([p.at(6, 0, 0), p.at(6, 0, h), p.at(6, 3, h), p.at(6, 3, 0)], C('#2f6fb0'), METAL, false); for (const v of [0, 3]) { m.face([p.at(0, v, 0), p.at(6, v, h), p.at(6, v, 0)], C('#2f6fb0'), METAL, false); m.face([p.at(6, v, 0), p.at(6, v, h), p.at(0, v, 0)], C('#2f6fb0'), METAL, false); } }
+  for (const [x, z, h, d] of [[300, 1338, 1.3, 0.3], [268, 1322, 1.0, 1.9], [330, 1330, 1.6, 2.6]] as const) { const p = new Plan([x, z], [x + Math.cos(d), z + Math.sin(d)]); m.face([p.at(0, 0, 0.05), p.at(0, 3, 0.05), p.at(6, 3, h), p.at(6, 0, h)], C('#c9d3d6'), METAL); m.face([p.at(6, 0, 0), p.at(6, 0, h), p.at(6, 3, h), p.at(6, 3, 0)], C('#2f6fb0'), METAL, false); for (const v of [0, 3]) { m.face([p.at(0, v, 0), p.at(6, v, h), p.at(6, v, 0)], C('#2f6fb0'), METAL, false); } }
 }
 
 /** A court for padel on a raft, moored off the quay in the north: green turf within walls of glass and mesh, and a pale shed at its end. */

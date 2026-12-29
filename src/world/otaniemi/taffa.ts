@@ -10,6 +10,7 @@ import { beam, C, cap, chance, clockwise, flight, METAL, type P2, pane, railing,
 import { STYLE, TEXTURE } from '../styles';
 import type { Terrain } from '../terrain';
 import { entrances, frontsOf } from '../entrances';
+import type { Part } from '../keilaniemi/measured';
 import { MEASURED } from './measured';
 
 const CAST = [STYLE.plain, TEXTURE.cast, 0.55], WOOD = [STYLE.plain, TEXTURE.wood, 0.3], RAW = C('#8c877e'), PIER = C('#97928a'), PATCH = C('#aca79e'), SEAM = C('#575248'), COPING = C('#b9bbb8'), GREEN = C('#4f5527'), LEAF = C('#66755a'), DARK = C('#3b4045');
@@ -27,8 +28,23 @@ const SLOTS: [number, number, number, [number, number][]][] = [
   [348.3, -513.2, 0.6, [[2.4, 4.0], [4.4, 5.9]]], [342.45, -512.06, 0.4, [[2.4, 4.0], [4.4, 5.9]]], [336.4, -510.64, 1.0, [[1.4, 2.6]]], [333.4, -511.4, 2.4, [[1.2, 2.7]]], [329.8, -511.75, 2.2, [[1.2, 2.6]]],
 ];
 
+/** Along the stair from its foot and across it, as a place. */
+const onStair = (along: number, across: number): P2 => { const [a, b] = STAIR, l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l; return [a[0] + ux * along - uz * across, a[1] + uz * along + ux * across]; };
+
+/** The measured roof has a notch at the head of the stair that is narrower than the stair: its edge and coping would lie across the top steps. The notch gets the width of the stair with its cheeks, which close it. */
+function openHead(parts: Part[]): Part[] {
+  const [a, b] = STAIR, l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l;
+  const inHead = (x: number, z: number) => { const s = (x - a[0]) * ux + (z - a[1]) * uz, o = Math.abs((z - a[1]) * ux - (x - a[0]) * uz); return s > l - 1.3 && s < l + 0.1 && o < 1; };
+  return parts.map((p) => {
+    const ring = p.r[0], first = ring.findIndex(([x, z], i) => inHead(x, z) && !inHead(ring[(i + ring.length - 1) % ring.length][0], ring[(i + ring.length - 1) % ring.length][1])); if (first < 0) return p;
+    const from = [...ring.slice(first), ...ring.slice(0, first)], rest = from.filter(([x, z]) => !inHead(x, z)), y = ring[first][2], [x0, z0] = from[0], left = (z0 - a[1]) * ux - (x0 - a[0]) * uz < 0;
+    const head = [onStair(l, -0.95), onStair(l, 0.93), onStair(l - 0.95, 0.93)].map(([x, z]) => [x, z, y]);
+    return { ...p, r: [[...(left ? head : head.reverse()), ...rest], ...p.r.slice(1)], w: p.w.filter((w) => !(inHead(w[0], w[1]) && inHead(w[3], w[4]))) };
+  });
+}
+
 export function taffa(m: Mesher, _b: Building, t: Terrain) {
-  const f = near(m), parts = MEASURED.Urdsgjallar, high = parts.filter((p) => p.r[0][0][2] > TOP + 0.6);
+  const f = near(m), parts = openHead(MEASURED.Urdsgjallar), high = parts.filter((p) => p.r[0][0][2] > TOP + 0.6);
   // Roofs of felt behind a broad pale coping; the boxes for machines on them are of white sheet.
   dressed(m, t, parts.map((p) => ({ ...p, w: [] })), { wall: '#8d8679', glass: '#56666b', blind: true, roof: '#7c7a74' });
   dressed(m, t, high.map((p) => ({ ...p, r: [[]] })), { wall: '#d3d5d3', tex: TEXTURE.metal, glass: '#56666b', blind: true, rim: '#c6c9c8', up: 0.12 });
@@ -47,7 +63,7 @@ export function taffa(m: Mesher, _b: Building, t: Terrain) {
       for (const [d0, d1] of rows) if (TOP - d1 > bottom - 0.01) { pane(m, s, u0 + 0.07, u1 - 0.07, TOP - d1, TOP - d0, 0.03, C('#4d5d62'), [STYLE.glazed, 3, chance(x, 1)], u1 - u0 > 1.4 ? 0.8 : 0, d1 - d0); for (const y of [TOP - d1 - 0.05, TOP - d0]) beam(f, s, u0, u1, 0, 0.05, y, y + 0.06, C('#5f7550'), METAL); }
     }
   }
-  entrances(m, t, frontsOf(parts, 0.02).filter(({ s }) => s.at(s.len / 2, 0, 0)[0] > 332)); // the main door is in the prow, and a stair leads to the one on the terrace
+  entrances(m, t, frontsOf(parts, 0.02).filter(({ s }) => { const [x, , z] = s.at(s.len / 2, 0, 0); return x > 332 && z < -508; })); // the main door is in the prow, the low part has its gate, and a stair leads up to the terrace
   prow(m, f, t); letters(m); terrace(m, f, t);
   // Chimney and ducts on the roof.
   column(m, 334.9, -516.4, 0.32, TOP, TOP + 3.4, C('#c9ccca'), 10); column(m, 336, -517.6, 0.24, TOP, TOP + 1.9, C('#b4b8b7'), 8); beam(m, side([343, -517.2], [351.5, -519.6], [347, -521]), 0, 8.8, -0.7, 0, TOP + 0.05, TOP + 0.65, C('#b9bdbd'), METAL);
@@ -68,10 +84,10 @@ function prow(m: Mesher, f: Mesher, t: Terrain) {
   beam(f, door, L - P - 0.05, L - P + 0.25, 0.32, 0.55, y + 2.6, y + 2.8, C('#25282a'), METAL);
   for (const [u, h, c] of [[0.02, 2.35, '#23272a'], [0.27, 2.6, '#cdbb7a'], [0.27, 2.36, '#d9d9d3']] as [number, number, string][]) beam(f, door, u, u + 0.21, 0.32, 0.345, y + h, y + h + 0.2, C(c), METAL);
   // The canopy: deep where it leaves the piers, thin at its tip; its underside climbs outwards, with a dark opening in it. Seen from both sides.
-  const both = (v: number[][], c = PIER, style = CAST) => { m.face(v, c, style, false); m.face([...v].reverse(), c, style, false); };
+  const both = (v: number[][], c = PIER, style = CAST) => m.sheet(v, c, style);
   const l = door.at(a - 0.04, -0.9, 0), r = door.at(b + 0.04, -0.9, 0), up = TOP + 0.95, at = (x: number, z: number, h: number) => [x, h, z], [p, e] = TIP;
   const T = [at(l[0], l[2], top), at(r[0], r[2], top), at(...e, up), at(...p, up)], U = [at(l[0], l[2], head), at(r[0], r[2], head), at(...e, up - 0.32), at(...p, up - 0.32)];
-  { const wide = Math.hypot(U[1][0] - U[0][0], U[1][2] - U[0][2]), out = Math.hypot(U[3][0] - U[0][0], U[3][2] - U[0][2]), w = [[0, 0], [wide, 0], [wide * 0.75, out], [wide * 0.25, out]]; m.face(U, C('#8a7f70'), CAST, false, w); m.face([...U].reverse(), C('#8a7f70'), CAST, false, [...w].reverse()); } m.face(T, C('#7c7a74'), [STYLE.roof, 0, 0.2]); both([U[0], T[0], T[3], U[3]]); both([U[1], T[1], T[2], U[2]]); both([U[2], T[2], T[3], U[3]]);
+  { const wide = Math.hypot(U[1][0] - U[0][0], U[1][2] - U[0][2]), out = Math.hypot(U[3][0] - U[0][0], U[3][2] - U[0][2]), w = [[0, 0], [wide, 0], [wide * 0.75, out], [wide * 0.25, out]]; m.sheet(U, C('#8a7f70'), CAST, w); } m.face(T, C('#7c7a74'), [STYLE.roof, 0, 0.2]); both([U[0], T[0], T[3], U[3]]); both([U[1], T[1], T[2], U[2]]); both([U[2], T[2], T[3], U[3]]);
   // Its pale coping follows the three free edges.
   for (const [i, j] of [[0, 3], [3, 2], [2, 1]]) { const lift = (v: number[], h: number) => [v[0], v[1] + h, v[2]], mid = [302.9, top, -499.2], inner = (v: number[]) => { const d = Math.hypot(mid[0] - v[0], mid[2] - v[2]) || 1; return [v[0] + ((mid[0] - v[0]) / d) * 0.35, v[1] + 0.1, v[2] + ((mid[2] - v[2]) / d) * 0.35]; }; both([lift(T[i], -0.06), lift(T[i], 0.1), lift(T[j], 0.1), lift(T[j], -0.06)], COPING, METAL); both([lift(T[i], 0.1), lift(T[j], 0.1), inner(T[j]), inner(T[i])], COPING, METAL); }
   const mix = (i: number, j: number) => [0, 1, 2].map((k) => { const v = U[0][k] + (U[3][k] - U[0][k]) * j, o = U[1][k] + (U[2][k] - U[1][k]) * j; return v + (o - v) * i - (k === 1 ? 0.02 : 0); });
@@ -97,8 +113,10 @@ function terrace(m: Mesher, f: Mesher, t: Terrain) {
   const [a, b, w, n] = STAIR, g = t.ground(...a), l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l; flight(m, { a: [...a, g], b: [...b, LOW + 0.02], w, n }, [], C('#8f897d'));
   for (const o of [-1, 1]) {
     const c = o * (w / 2 + 0.1), on = (p: P2, e: number, h: number) => [p[0] + nx * (c + e), h, p[1] + nz * (c + e)];
-    railing(m, on(a, 0, g + 0.35), on(b, 0, LOW + 0.35), 0.75);
-    for (const e of [-0.08, 0.08]) { const v = [on(a, e, g - 0.6), on(a, e, g + 0.35), on(b, e, LOW + 0.35), on(b, e, LOW - 0.6)]; m.face(v, PIER, CAST, false); m.face([...v].reverse(), PIER, CAST, false); }
+    const end = o > 0 ? 1 - 0.85 / l : 1; // on the right the rail of the terrace takes over
+    railing(m, on(a, 0, g + 0.35), on([a[0] + (b[0] - a[0]) * end, a[1] + (b[1] - a[1]) * end], 0, g + (LOW - g) * end + 0.35), 0.75);
+    for (const e of [-0.08, 0.08]) { const v = [on(a, e, g - 0.6), on(a, e, g + 0.35), on(b, e, LOW + 0.35), on(b, e, LOW - 0.6)]; m.face(e < 0 ? v : v.reverse(), PIER, CAST, false); }
+    for (const [p, y, k] of [[a, g, 1], [b, LOW, -1]] as [P2, number, number][]) { const v = [on(p, -0.08, y - 0.6), on(p, 0.08, y - 0.6), on(p, 0.08, y + 0.35), on(p, -0.08, y + 0.35)]; m.face(k > 0 ? v.reverse() : v, PIER, CAST, false); }
     m.face([on(a, 0.08, g + 0.35), on(b, 0.08, LOW + 0.35), on(b, -0.08, LOW + 0.35), on(a, -0.08, g + 0.35)], COPING, METAL);
   }
   // Tables and benches up on the terrace; its rail is in the map.
