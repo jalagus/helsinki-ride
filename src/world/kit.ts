@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { box, type Mesher } from './buildings';
 import { type Hole, pierced } from './manor';
-import { beam, C, FLAT, glass, METAL, type P2, type Side, side } from './shapes';
+import { beam, C, FLAT, glass, METAL, type P2, pane, type Side, side } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 
 /** Middle, width, bottom, top, panes across, panes up. */
@@ -107,7 +107,7 @@ export function deck(m: Mesher, s: Side, u0: number, u1: number, out: number, fl
 /** A way in on the face of a wall: glass doors in a frame, a step and a slab overhead with its lamp. `y` is the ground outside. */
 export function portal(m: Mesher, s: Side, u: number, w: number, y: number, frame = DARK, o = 0, high = 2.3) {
   const f = m.fine ?? m, a = u - w / 2, n = Math.max(1, Math.round(w / 1.0)), top = y + 0.08 + high;
-  beam(m, s, a - 0.12, a + w + 0.12, o, o + 0.1, y - 0.4, top + 0.14, frame, METAL); glass(m, s, a, a + w, y + 0.1, top, o + 0.105, w / n, high, 0.62);
+  beam(m, s, a - 0.12, a + w + 0.12, o, o + 0.1, y - 0.4, top + 0.14, frame, METAL); pane(m, s, a, a + w, y + 0.1, top, o + 0.105, C('#8a6a48'), [STYLE.glazed, 7, (Math.abs(s.at(u, 0, 0)[0] * 0.37) % 1) * 0.98], w, high + 0.5);
   for (let k = 0; k <= n; k++) beam(f, s, a + (w * k) / n - 0.045, a + (w * k) / n + 0.045, o + 0.1, o + 0.16, y + 0.08, top, frame, METAL);
   for (const [h, t] of [[0.08, 0.2], [2.06, 0.06], [high, 0.08]]) beam(f, s, a, a + w, o + 0.1, o + 0.15, y + h, y + h + t, frame, METAL);
   for (let k = 0; k < n; k++) { const h = a + (w * (k + (k % 2 ? 0.12 : 0.88))) / n; beam(f, s, h - 0.015, h + 0.015, o + 0.17, o + 0.2, y + 0.9, y + 1.5, C('#b4b8ba'), METAL); }

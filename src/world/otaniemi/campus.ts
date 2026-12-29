@@ -3,11 +3,12 @@
 import type { Mesher } from '../buildings';
 import type { Building } from '../data';
 import type { Part } from '../keilaniemi/measured';
+import { entrances, frontsOf, nameOf, stretches, window } from '../entrances';
 import { type Dress, dressed } from '../keilaniemi/offices';
 import { strut } from '../keilaniemi/parts';
 import { metroBlade, metroDoor } from '../metro';
 import { near } from '../north/masses';
-import { beam, C, cap, clockwise, FLAT, METAL, type P2, pane, side } from '../shapes';
+import { beam, C, cap, clockwise, FLAT, METAL, type P2, pane, side, sidesOf } from '../shapes';
 import { STYLE, TEXTURE } from '../styles';
 import type { Terrain } from '../terrain';
 import { dipoli, roofs } from './dipoli';
@@ -19,8 +20,8 @@ import { raised } from './raised';
 export const burnt = (c: string) => { const q = C(c), h = { h: 0, s: 0, l: 0 }; q.getHSL(h); return `#${q.setHSL(h.h + 0.012, h.s * 0.62, h.l * 1.02).getHexString()}`; };
 const COPPER = '#a5b8ac', RED = burnt('#7d4635');
 /** Aalto's university: dark red brick, ribbons of windows with dark frames at every storey, edges and roofs of copper that has gone green. */
-const aalto: Dress = { wall: RED, tex: TEXTURE.brick, glass: '#56666b', floor: 3.45, sill: 1.05, head: 0.8, bay: 1.35, rim: COPPER, roof: '#8d887f', slope: 'metal', sloped: COPPER };
-const plain = (wall: string, more: Partial<Dress> = {}): Dress => ({ wall: more.tex == null || more.tex === TEXTURE.brick ? burnt(wall) : wall, tex: TEXTURE.brick, glass: '#53646b', floor: 3.5, sill: 1.05, head: 0.75, bay: 1.4, rim: '#8d8f8c', roof: '#76736c', slope: 'metal', sloped: '#858985', ...more });
+const aalto: Dress = { rooms: 'office', wall: RED, tex: TEXTURE.brick, glass: '#56666b', floor: 3.45, sill: 1.05, head: 0.8, bay: 1.35, rim: COPPER, roof: '#8d887f', slope: 'metal', sloped: COPPER };
+const plain = (wall: string, more: Partial<Dress> = {}): Dress => ({ rooms: 'office', wall: more.tex == null || more.tex === TEXTURE.brick ? burnt(wall) : wall, tex: TEXTURE.brick, glass: '#53646b', floor: 3.5, sill: 1.05, head: 0.75, bay: 1.4, rim: '#8d8f8c', roof: '#76736c', slope: 'metal', sloped: '#858985', ...more });
 const pale = (wall: string, more: Partial<Dress> = {}): Dress => plain(wall, { tex: TEXTURE.concrete, ...more });
 
 /** Upright bands of the wall's own brick before its windows, on every wall that has any: metres apart, how far out, how broad. */
@@ -74,7 +75,7 @@ function chapel(m: Mesher, t: Terrain) {
 
 /** Väre: every front has two halves, a grid of upright brick fins and a skin of milky glass. Towards the east the bricks are above, towards the north and the south the glass is; the wide ends take turns. */
 function vare(m: Mesher, t: Terrain) {
-  const f = near(m), brick = C(burnt('#8b4634')), deep = C('#45535a'), milk = C('#aebbbb'), frame = C('#9da7a7'), B = [STYLE.plain, TEXTURE.brick, 0.4], F = 4.05;
+  const f = near(m), brick = C(burnt('#8b4634')), frame = C('#9da7a7'), B = [STYLE.plain, TEXTURE.brick, 0.4], F = 4.05;
   for (const p of MEASURED['Väre ja A Bloc']) for (const w of p.w) {
     if (!fronted(w, t)) continue;
     const [x0, z0, a, x1, z1, c, on] = w, len = Math.hypot(x1 - x0, z1 - z0), top = Math.min(a, c), out: P2 = [(z1 - z0) / len, (x0 - x1) / len], mid: P2 = [(x0 + x1) / 2, (z0 + z1) / 2], s = side([x0, z0], [x1, z1], [mid[0] - out[0], mid[1] - out[1]]);
@@ -83,16 +84,17 @@ function vare(m: Mesher, t: Terrain) {
     if (Math.abs(a - c) > 0.05) { const [ha, hb] = Math.hypot(s.at(0, 0, 0)[0] - x0, s.at(0, 0, 0)[2] - z0) > 0.01 ? [c, a] : [a, c]; m.quad([s.at(0, 0, top), s.at(0, 0, ha), s.at(s.len, 0, hb), s.at(s.len, 0, top)], [-s.dz, 0, s.dx], brick, [[0, 0, 0, 3], [0, ha - top, 0, 3], [s.len, hb - top, 0, 3], [s.len, 0, 0, 3]], B); }
     pane(m, s, 0, s.len, foot - (on == null ? 1.5 : 0.6), y0, 0, C('#5f625f'), [STYLE.plain, TEXTURE.concrete, 0.4]); beam(m, s, 0, s.len, -0.3, 0.12, end, top + 0.05, C('#5b4238'), METAL);
     const [b0, b1, g0, g1] = on != null ? (glassUp ? [0, 0, y0, end] : [y0, end, 0, 0]) : glassUp ? [y0, low, low, end] : [low, end, y0, low];
+    const storeys = Math.max(0, ...[[b0, b1], [g0, g1]].map(([a, e]) => (e > a ? Math.round((a - y0) / F) + Math.max(1, Math.round((e - a) / F)) - 1 : 0)));
     if (g1 > g0) {
       const n = Math.max(1, Math.round((g1 - g0) / F)), h = (g1 - g0) / n; pane(m, s, 0, s.len, g0, g1, 0, C('#a9b4b3'), [STYLE.plain, TEXTURE.metal, 0.3]);
-      for (let k = 0; k < n; k++) { pane(m, s, 0.1, s.len - 0.1, g0 + h * k + 0.55, g0 + h * (k + 1) - 0.45, 0.06, milk, [STYLE.glazed, 3, (seed + k * 0.17) % 1], 1.35, h); beam(m, s, 0, s.len, 0, 0.09, g0 + h * k - 0.05, g0 + h * k + 0.08, frame, METAL); }
+      for (let k = 0; k < n; k++) { const level = Math.round((g0 + h * k - y0) / F), at = g0 + h * k; for (const q of on == null ? stretches(s, t.venues, level, level ? 'office' : 'lobby', level === storeys) : [{ u0: 0, u1: s.len, room: 'office' as const, tint: '#7d8a90' }]) { window(m, s, q, at + (level ? 0.55 : 0.2), at + h - 0.45, 0.06, at, h, (seed + k * 0.17 + q.u0 * 0.07) % 1); nameOf(m, s, q, at + h - 0.44, 0.1, 0.46, C(q.tint).multiplyScalar(0.35)); } beam(m, s, 0, s.len, 0, 0.09, g0 + h * k - 0.05, g0 + h * k + 0.08, frame, METAL); }
       for (let u = 0; u < s.len + 0.01; u += s.len / Math.max(1, Math.round(s.len / 1.35))) beam(f, s, Math.max(0, u - 0.03), Math.min(s.len, u + 0.03), 0, 0.13, g0, g1, frame, METAL);
     }
     if (b1 > b0) {
       const n = Math.max(1, Math.round((b1 - b0) / F)), h = (b1 - b0) / n, wide = Math.max(1, Math.round((s.len - 0.36) / 1.18)), gap = (s.len - 0.36) / wide;
       for (let k = 0; k < n; k++) {
         const y = b0 + h * k, y1 = y + h, closed = !glassUp && on == null && n > 1 && k === n - 1; // the top storey has its machines behind closed brick
-        if (closed) pane(m, s, 0, s.len, y, y1, 0, brick, B); else pane(m, s, 0, s.len, y, y1, 0, deep, [STYLE.glazed, 3, (seed + k * 0.21) % 1], gap, h);
+        if (closed) pane(m, s, 0, s.len, y, y1, 0, brick, B); else { const level = Math.round((y - y0) / F); for (const q of on == null ? stretches(s, t.venues, level, level ? 'office' : 'lobby', level === storeys) : [{ u0: 0, u1: s.len, room: 'office' as const, tint: '#7d8a90' }]) { window(m, s, q, y, y1, 0, y, h, (seed + k * 0.21 + q.u0 * 0.07) % 1); nameOf(m, s, q, y1 - 0.62, 0.47, 0.36); } }
         for (let i = 0; i <= wide; i++) beam(m, s, 0.02 + gap * i, 0.34 + gap * i, 0, closed ? 0.2 : 0.42, y, y1, brick, B); beam(m, s, 0, s.len, 0, 0.46, y1 - 0.24, y1 + 0.06, brick, B);
       }
     }
@@ -170,9 +172,11 @@ function pick(n: string, w: number[]) { const l = Math.hypot(w[3] - w[0], w[4] -
 const ENDS = new Set(['Paikkatietokeskus', 'Kandidaattikeskus', 'Harald Herlin -oppimiskeskus', 'Rakennustekniikka', 'Konetekniikka 1', 'Konetekniikan talo', 'Kemian tekniikka', 'Materiaalitekniikka', 'Puunjalostustekniikka', 'Geologian tutkimuskeskus', 'Jämeräntaival 1', 'Jämeräntaival 3', 'Tietotekniikan talo']);
 
 export function campus(m: Mesher, b: Building, t: Terrain) {
-  const n = b.n!, own = DRESS[n], d: Dress = PIERS[n] ? { ...own, more: piers(n, PIERS[n]) } : own;
+  const n = b.n!, own = DRESS[n], d: Dress = { ...own, ...(PIERS[n] ? { more: piers(n, PIERS[n]) } : {}), doors: true };
   // Two houses may share a name: each draws only what stands on its own ground.
   const all = n !== 'VTT Tietotie 4' ? raised(m, t, n, MEASURED[n]) : MEASURED[n].filter((p) => { const r = p.r[0], c = r.reduce((a, q) => [a[0] + q[0] / r.length, a[1] + q[1] / r.length], [0, 0]); return hugs(b.p, c[0], c[1]); });
+  // Its doors are placed on all its walls together. Dipoli and the manor have their own; Väre's stand out as far as its fins.
+  if (n !== 'Hagalundin kartano' && n !== 'Dipoli') entrances(m, t, frontsOf(all, n === 'Väre ja A Bloc' ? 0.47 : PIERS[n] ? 0.08 : 0.02), own.rim === COPPER ? '#4a3527' : undefined);
   // Walls of another make are dressed by themselves; the rest, the roofs and what is added by hand go with the building's own dress.
   const bare = (p: Part, w: Part['w']): Part => ({ ...p, r: [[p.r[0][0], p.r[0][0], p.r[0][0]]], w });
   (GROUPS[n] ?? []).forEach(([, other], k) => { const own = all.map((p) => bare(p, p.w.filter((w) => pick(n, w) === k))); if (own.some((p) => p.w.length)) dressed(m, t, own, { ...d, ...other, more: undefined }); });
@@ -180,7 +184,7 @@ export function campus(m: Mesher, b: Building, t: Terrain) {
   // Väre's fronts are drawn whole by `vare`; only its low edges are plain wall.
   if (n === 'Väre ja A Bloc') { eastEntrance(m, t); return dressed(m, t, parts.map((p) => ({ ...p, w: p.w.filter((w) => !fronted(w, t)) })), d, n); }
   if (n === 'Hagalundin kartano') return manor(m, b, t);
-  if (n === 'Dipoli') { dressed(m, t, roofs(b, parts), d, n); dipoli(m, b, t, parts); return; }
+  if (n === 'Dipoli') { dressed(m, t, roofs(b, parts), d, n); dipoli(m, b, t, parts); entrances(m, t, sidesOf(b.p).map((s) => ({ s, top: 100, out: 0.02 })), '#5a3a26'); return; }
   if (!ENDS.has(n)) return dressed(m, t, parts, d, n);
   // A straight run of wall 5 to 15 m long between two corners is such an end; the many short pieces of a curve are not.
   const turn = (a: number[], q: number[]) => Math.abs(Math.atan2((a[3] - a[0]) * (q[4] - q[1]) - (a[4] - a[1]) * (q[3] - q[0]), (a[3] - a[0]) * (q[3] - q[0]) + (a[4] - a[1]) * (q[4] - q[1])));

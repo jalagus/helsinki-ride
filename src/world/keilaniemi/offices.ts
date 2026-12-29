@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { type Mesher } from '../buildings';
 import type { Building } from '../data';
-import { portal } from '../kit';
+import { entrances, frontsOf, nameOf, type Room, stretches, window } from '../entrances';
 import { litSign, metroDoor, metroSign } from '../metro';
 import { near } from '../north/masses';
 import { beam, C, FLAT, METAL, type P2, pane, type Side, side } from '../shapes';
@@ -23,6 +23,8 @@ export interface Dress {
   blade?: [number, string];
   /** Ground floor: its height, wall and glass. */
   foot?: [number, string, string];
+  /** What is behind the windows: clear glass with rooms of this sort, and the places the map knows. Without it the glass is coated and shows little. */
+  rooms?: Room;
   roof?: string; rim?: string; up?: number;
   /** Sloping roofs of glass, tile or metal. */
   slope?: 'glass' | 'tile' | 'metal'; sloped?: string;
@@ -69,14 +71,14 @@ export const DRESS: Record<string, Dress> = {
 
 const flat = (s: Side): P2 => [-s.dz, s.dx];
 /** One stretch of wall from `y0` to its top, which may slope, with storeys counted from `base`. */
-function facade(m: Mesher, s: Side, y0: number, a: number, b: number, base: number, d: Dress, colour: THREE.Color, seed: number, atFoot: boolean) {
+function facade(m: Mesher, s: Side, y0: number, a: number, b: number, base: number, d: Dress, colour: THREE.Color, seed: number, atFoot: boolean, t: Terrain) {
   const F = d.floor ?? 3.6, top = Math.min(a, b), style = [STYLE.plain, d.tex ?? 0, 0.3], glass = C(d.glass), bay = d.bay ?? 1.35, [nx, nz] = flat(s);
   if (Math.abs(a - b) > 0.05) m.quad([s.at(0, 0, top), s.at(0, 0, a), s.at(s.len, 0, b), s.at(s.len, 0, top)], [nx, 0, nz], colour, [[0, 0, 0, 3], [0, a - top, 0, 3], [s.len, b - top, 0, 3], [s.len, 0, 0, 3]], style);
   if (top - y0 < 0.1) return;
   if (d.blind || s.len < 1.1 || top - y0 < 2.2) { pane(m, s, 0, s.len, y0, top, 0, colour, style); if (d.blind && d.posts) { const [gap, out, thick, c] = d.posts, n = Math.max(1, Math.round(s.len / gap)); for (let k = 0; k < n; k++) { const u = (s.len * (k + 0.5)) / n; beam(near(m), s, u - thick / 2, u + thick / 2, 0, out, Math.max(y0, base), top, C(c), METAL); } } return; }
   const foot = d.foot && atFoot ? d.foot : undefined, from = foot ? base + foot[0] : base;
   if (y0 < base) pane(m, s, 0, s.len, y0, base, 0, C(foot?.[1] ?? '#77736b'), [STYLE.plain, TEXTURE.concrete, 0.4]);
-  if (foot && from < top) { pane(m, s, 0, s.len, Math.max(y0, base), from, -0.25, C(foot[2]), [STYLE.glazed, 3, seed], 1.9, foot[0]); beam(m, s, 0, s.len, -0.3, 0.02, from - 0.7, from, colour, style); for (let u = 0; u < s.len + 0.1; u += Math.max(3, s.len / Math.max(1, Math.round(s.len / 5.4)))) beam(m, s, Math.max(0, u - 0.22), Math.min(s.len, u + 0.22), -0.3, 0, base, from, C(foot[1]), FLAT); }
+  if (foot && from < top) { const low = Math.max(y0, base); for (const q of stretches(s, t.venues, 0, 'lobby')) { window(m, s, q, low, from, -0.25, base, foot[0], (seed + q.u0 * 0.13) % 1); nameOf(m, s, q, from - 0.62, 0.05); } for (let k = 1, n = Math.round(s.len / 1.9); k < n; k++) beam(near(m), s, (s.len * k) / n - 0.03, (s.len * k) / n + 0.03, -0.26, -0.19, low, from, C('#2e3335'), METAL); beam(m, s, 0, s.len, -0.3, 0.02, from - 0.7, from, colour, style); for (let u = 0; u < s.len + 0.1; u += Math.max(3, s.len / Math.max(1, Math.round(s.len / 5.4)))) beam(m, s, Math.max(0, u - 0.22), Math.min(s.len, u + 0.22), -0.3, 0, base, from, C(foot[1]), FLAT); }
   // Storeys: a pane from end to end, with wall below and above it standing a hand's breadth out.
   const k0 = Math.max(0, Math.floor((Math.max(y0, from) - from) / F + 0.02)), rest = top - from - 0.3 - F * Math.floor((top - from - 0.3) / F + 0.05), count = Math.floor((top - from - 0.3) / F + 0.05) + (d.skin && rest > 1.2 ? 1 : 0), print = C(d.skin ?? d.wall);
   const edge = s.len > 6 ? 0.45 : 0.2;
@@ -84,7 +86,8 @@ function facade(m: Mesher, s: Side, y0: number, a: number, b: number, base: numb
     const y = from + k * F, lo = Math.max(y0, y), hi = k === count - 1 ? top : y + F; if (hi - lo < 1) continue;
     const g0 = Math.max(lo, y + (d.sill ?? 0.9)), g1 = Math.min(hi - (d.skin ? 0.35 : 0), y + F - (d.head ?? 0.6));
     if (g1 - g0 > 0.5) {
-      pane(m, s, 0, s.len, g0, g1, -0.1, glass, [STYLE.glazed, 3, (seed + k * 0.137) % 1], bay, g1 - g0 + 0.9);
+      if (d.rooms) for (const q of stretches(s, t.venues, k - k0 + (atFoot ? 0 : 1), d.rooms, k === count - 1)) window(m, s, q, g0, g1, -0.1, y, F, (seed + k * 0.137 + q.u0 * 0.13) % 1);
+      else pane(m, s, 0, s.len, g0, g1, -0.1, glass, [STYLE.glazed, 3, (seed + k * 0.137) % 1], bay, g1 - g0 + 0.9);
       for (const [u0, u1] of [[0, edge], [s.len - edge, s.len]]) beam(m, s, u0, u1, -0.14, 0, g0, g1, colour, style);
       for (const [a, z] of [[lo, g0], [g1, hi]]) if (d.skin) pane(m, s, 0, s.len, a, z, 0, print, [STYLE.glazed, 3, 0.1], bay, z - a + 0.01); else pane(m, s, 0, s.len, a, z, 0, colour, style);
       m.face([s.at(0, 0, g0), s.at(s.len, 0, g0), s.at(s.len, -0.12, g0), s.at(0, -0.12, g0)], colour, FLAT); m.face([s.at(0, 0, g1), s.at(s.len, 0, g1), s.at(s.len, -0.12, g1), s.at(0, -0.12, g1)], colour, FLAT, false);
@@ -105,7 +108,7 @@ function lie(q: number[][]): number[][] {
 export const office = (m: Mesher, b: Building, t: Terrain) => dressed(m, t, MEASURED[b.n!], DRESS[b.n!], b.n);
 /** Masses measured by the city, dressed. */
 export function dressed(m: Mesher, t: Terrain, parts: Part[], d: Dress, name = '') {
-  const colour = C(d.wall), low = parts.flatMap((p) => p.w).filter((w) => w.length < 7), foot = low.map((w) => t.ground(w[0], w[1])), base = foot.length ? foot.reduce((s, v) => s + v, 0) / foot.length : Math.min(...parts.flatMap((p) => p.w).map((w) => w[6])); let best: Side | undefined, top = 0;
+  const colour = C(d.wall), low = parts.flatMap((p) => p.w).filter((w) => w.length < 7), foot = low.map((w) => t.ground(w[0], w[1])), base = foot.length ? foot.reduce((s, v) => s + v, 0) / foot.length : Math.min(...parts.flatMap((p) => p.w).map((w) => w[6])); let top = 0;
   parts.forEach((p, i) => {
     const flatRing = p.r.map((r) => r.map(([x, z]) => new THREE.Vector2(x, z))), all = p.r.flat(), edge = d.up ?? 0.35;
     for (const [, , y] of all) top = Math.max(top, y);
@@ -117,12 +120,11 @@ export function dressed(m: Mesher, t: Terrain, parts: Part[], d: Dress, name = '
     for (const w of p.w) {
       const [x0, z0, a, x1, z1, c, on] = w, len = Math.hypot(x1 - x0, z1 - z0), into: P2 = [(z0 - z1) / len, (x1 - x0) / len], mid: P2 = [(x0 + x1) / 2, (z0 + z1) / 2], s = side([x0, z0], [x1, z1], [mid[0] + into[0], mid[1] + into[1]]), turned = Math.hypot(s.at(0, 0, 0)[0] - x0, s.at(0, 0, 0)[2] - z0) > 0.01, [ha, hb] = turned ? [c, a] : [a, c];
       const y0 = on == null ? Math.min(t.ground(x0, z0), t.ground(x1, z1), base) - 1.5 : on - 0.6, other = d.other?.(mid[0], mid[1], into[0], into[1]);
-      facade(m, s, y0, ha, hb, on == null ? base : base + Math.max(0, Math.ceil((on - base) / (d.floor ?? 3.6) - 0.3)) * (d.floor ?? 3.6), d, other ? C(other) : colour, (i * 0.31 + mid[0] * 0.013) % 1 < 0 ? 0.4 : (i * 0.31 + mid[0] * 0.013) % 1, on == null);
+      facade(m, s, y0, ha, hb, on == null ? base : base + Math.max(0, Math.ceil((on - base) / (d.floor ?? 3.6) - 0.3)) * (d.floor ?? 3.6), d, other ? C(other) : colour, (i * 0.31 + mid[0] * 0.013) % 1 < 0 ? 0.4 : (i * 0.31 + mid[0] * 0.013) % 1, on == null, t);
       if (!p.s && Math.abs(ha - hb) < 0.05) beam(m, s, 0, s.len, -0.22, 0.05, ha - 0.25, ha + edge, C(d.rim ?? '#8d8f8e'), METAL);
-      if (on == null && s.len > 6 && (!best || s.len > best.len)) best = s;
     }
   });
-  if (best && !d.blind && !d.doors) { const g = best.at(best.len / 2, 1.5, 0); portal(m, best, best.len / 2, 3, t.ground(g[0], g[2])); }
+  if (!d.doors) entrances(m, t, frontsOf(parts));
   // Machines on the largest level roofs.
   parts.filter((p) => !p.s).forEach((p, i) => {
     const r = p.r[0], xs = r.map((q) => q[0]), zs = r.map((q) => q[1]), size = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs)); if (size < 260 || d.blind || d.roof === '#77664c' || name === 'Keilalahdentie 6') return;

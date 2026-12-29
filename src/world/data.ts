@@ -46,7 +46,7 @@ export interface Bridge {
 }
 /** Outdoor stairs: middle of the foot and of the top as [x, z, height], width, number of steps. */
 export interface Stairs { a: [number, number, number]; b: [number, number, number]; w: number; n: number }
-export interface Floor { o: [number, number][]; y: number; holes: [number, number, number][]; /** Stands on posts: the ground beneath keeps its own shape. */ up?: 1 }
+export interface Floor { o: [number, number][]; y: number; holes: [number, number, number][]; /** Stands on posts: the ground beneath keeps its own shape. */ up?: 1; /** The flights up to it, if `terraces.ts` draws it and them. */ f?: Stairs[] }
 /**
  * A straight passage below an embankment: middle of the floor at both mouths as [x, z, height], clear width, height of the ceiling,
  * floor surfaces as [class, from, to] across it, and heights of the ground above by node of the 1 m grid.
@@ -55,6 +55,8 @@ export interface Underpass { a: [number, number, number]; b: [number, number, nu
 /** One surface of one tile: class, points, corners, where its numbers begin, whether they need 32 bits, and level. */
 export type TilePart = [number, number, number, number, 0 | 1, Level];
 export interface World {
+  /** Goes up by one when the build gets rules that tests or the game must know of; none in older maps. */
+  rules?: number;
   /** Which area this is; none means Lauttasaari. */
   area?: string;
   half: number; grid: number; tile: number;
@@ -67,6 +69,14 @@ export interface World {
   drives?: Edge[];
   /** x, z, kind, height (length of a fallen `log`), and the radius of the crown where it is known. */
   trees: [number, number, 'pine' | 'spruce' | 'birch' | 'alder' | 'leaf' | 'apple' | 'bush' | 'log' | 'snag', number, number?][];
+  /** Where ways lead into houses: x, z and 0 for the end of a path, 1 for a main entrance, 2 for another the map marks, 3 for a drive (tools/map/entries.py, drawn by `entrances.ts`). */
+  doors?: [number, number, 0 | 1 | 2 | 3][];
+  /** Raised platforms of trams between ways that cross them (tools/map/stops.py): middle, heading, length, width, on which sides the track is (1 right, -1 left, seen along the heading), name, Swedish name, shelters (metres along and length) and railings along the back. */
+  platforms?: { x: number; z: number; a: number; l: number; w: number; t: (1 | -1)[]; n: string; o?: string; s: [number, number][]; r?: [number, number][] }[];
+  /** Rows of bicycle parking (tools/map/racks.py): middle, heading of the bicycles, places, metres between them, 0 for hoops that hold two or 1 for slots, in `c` what a roof covers (from, to along the row, from, to across it; one for all rows beneath), and 1 in `g` where slabs are laid on grass for it. */
+  racks?: { x: number; z: number; a: number; n: number; d: number; k: 0 | 1; c?: number[]; g?: 1 }[];
+  /** Restaurants, shops, gyms and libraries: x, z, sort of room, storey from the ground, name. */
+  venues?: [number, number, 'food' | 'shop' | 'gym' | 'study', number, string][];
   piers: [number, number][][]; /** x, z, heading, and 1 for a tall mast with several heads on a square, 2 for a bollard. */ lamps: [number, number, number, (1 | 2)?][]; /** Lamps on wires over the street. */ hung?: [number, number][]; benches: [number, number, number][];
   bins: [number, number][]; shelters: [number, number, number][];
   /** `m` is what a wall or the posts of a gate are made of, none for concrete; `o` the side on which an open gate's leaves stand (1 or -1, seen along `p`), 0 when shut, ±2 or ±3 when it is slid aside past its second or first post, ±4 when half to each; `y` the year of the house a gate belongs to. */

@@ -40,7 +40,7 @@ describe.each(BUILT.map((a) => a.id))('%s', (id) => {
   });
   it('draws them as they are ridden, with nothing of the ground above', () => {
     const hole = (p: Placed) => { for (let x = p.x0; x < p.x1; x += 0.5) for (let z = p.z0; z < p.z1; z += 0.5) if (p.covers(x, z)) { const y = t.side(x, z, 0); expect(t.below(x, z, y)).toBeLessThan(t.ground(x, z) - 0.05); } };
-    for (const p of t.parks) { hole(p); const { pos, nor } = parkShape(p.park, (x, z) => t.side(x, z, 0)); expect(pos.every(Number.isFinite) && nor.every(Number.isFinite)).toBe(true); expect(pos.length).toBeGreaterThan(50); }
+    for (const p of t.parks.filter((q) => !q.park.own)) { hole(p); const { pos, nor } = parkShape(p.park, (x, z) => t.side(x, z, 0)); expect(pos.every(Number.isFinite) && nor.every(Number.isFinite)).toBe(true); expect(pos.length).toBeGreaterThan(50); }
   });
   it('has padel courts that are entered beside the net only', () => {
     const { courts } = courtsOf(world), want = { lauttasaari: 3, otaniemi: 4 }[id as string] ?? 0; expect(courts).toHaveLength(want);
@@ -86,8 +86,9 @@ describe.each(BUILT.map((a) => a.id))('%s', (id) => {
     expect(bad).toEqual([]);
   });
   it('has no slab standing over a way', () => {
+    // Platforms of trams are looked at in stops.test.ts.
     // Along every way near one, at its middle and both edges: no step higher than a kerb where a slab begins, nor between the middle and the edges.
-    const LEDGE = 0.2, bad: string[] = [], over = (x: number, z: number) => t.parks.find((p) => p.covers(x, z)), near = (x: number, z: number) => t.parks.some((p) => x > p.x0 - 3 && x < p.x1 + 3 && z > p.z0 - 3 && z < p.z1 + 3);
+    const LEDGE = 0.2, bad: string[] = [], slabs = t.parks.filter((q) => !q.park.own), over = (x: number, z: number) => slabs.find((p) => p.covers(x, z)), near = (x: number, z: number) => slabs.some((p) => x > p.x0 - 3 && x < p.x1 + 3 && z > p.z0 - 3 && z < p.z1 + 3);
     // At bends and junctions the whole width counts all round: a turn cuts across the corner.
     for (const e of [...world.edges, ...(world.drives ?? [])]) if (e.d == null) for (const [x, z] of e.p) if (near(x, z)) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * (e.w / 2 + 0.2), v = z + Math.sin(a) * (e.w / 2 + 0.2); if (over(x, z) !== over(u, v) && Math.abs(t.ground(x, z) - t.ground(u, v)) > LEDGE) bad.push(`${u.toFixed(1)},${v.toFixed(1)} round a bend`); }
     for (const e of [...world.edges, ...(world.drives ?? [])]) if (e.d == null) for (let i = 1; i < e.p.length; i++) {

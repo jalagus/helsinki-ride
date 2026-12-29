@@ -6,6 +6,7 @@ import { Perch, TOWER } from './perch';
 import { Placed, skateParks } from './skate';
 import { UNIT, type Bridge, type Floor, type Level, type MapData, type Stairs, type Underpass } from './data';
 import { pads } from './pads';
+import { platformParks } from './platforms';
 import { rockRise, rockRoom } from './rock';
 import type { Cover } from './groundMap';
 import { spanOf } from './north/spans';
@@ -117,10 +118,12 @@ const NONE: Stairs[] = [];
 
 export class Terrain {
   readonly half: number;
+  /** What the map knows of the insides of houses; nothing on the ground depends on it, so the worker that makes the ground does not get it. */
+  readonly doors: NonNullable<MapData['world']['doors']>; readonly venues: NonNullable<MapData['world']['venues']>;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'ponds' | 'area' | 'edges' | 'rails' | 'upper' | 'stairs' | 'floors' | 'steps' | 'under' | 'flush' | 'buildings' | 'yards' | 'turf'>> }) {
-    this.half = data.world.half;
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'platforms' | 'doors' | 'venues' | 'ponds' | 'area' | 'edges' | 'rails' | 'upper' | 'stairs' | 'floors' | 'steps' | 'under' | 'flush' | 'buildings' | 'yards' | 'turf'>> }) {
+    this.half = data.world.half; this.doors = data.world.doors ?? []; this.venues = data.world.venues ?? [];
     this.room = rockRoom(data.surface, 2 * this.half, ROCK, areaOf(data.world));
     this.boxes = data.world.bridges.map((b) => {
       const xs = b.o.map((p) => p[0]), zs = b.o.map((p) => p[1]);
@@ -143,6 +146,7 @@ export class Terrain {
     // Once the ground is complete, and all at once: what lies on it already must not lift the next.
     this.laid = layOut(data.world.steps ?? [], (x, z) => this.ground(x, z), (x, z) => { const s = this.surface(x, z); return s >= 128 && s < WATER; }, data.world.edges); for (const s of this.laid) this.keep(s);
     this.kerbs = this.lowerKerbs();
+    this.parks.push(...platformParks(data.world, (x, z) => this.street(x, z)).map((p) => new Placed(p)));
     const tower = data.world.buildings?.find((b) => b.n === TOWER);
     this.perch = tower && new Perch(tower, this);
     this.openings();
@@ -281,7 +285,7 @@ export class Terrain {
   ground(x: number, z: number): number { for (const p of this.parks) if (p.covers(x, z)) return p.height(x, z); return Math.max(this.survey(x, z, this.level(x, z)) + this.rise(x, z), this.stair(x, z), this.boards(x, z)); }
 
   /** Height of what wheels touch: roads lie a kerb lower than the ground around them. */
-  street(x: number, z: number): number { return this.ground(x, z) - (isRoad(this.surface(x, z)) ? this.sunk(x, z) : 0); }
+  street(x: number, z: number): number { for (const p of this.parks) if (p.park.own && p.covers(x, z)) return p.height(x, z); return this.ground(x, z) - (isRoad(this.surface(x, z)) ? this.sunk(x, z) : 0); }
 
   /** Height of the bare ground, taken from the upper or the lower side at a drop. */
   side(x: number, z: number, level: Level): number { return this.survey(x, z, level) + this.rise(x, z); }

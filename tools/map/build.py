@@ -38,9 +38,11 @@ import curves
 import cars as car_parks
 import tiles as tiles_
 import facades
+import entries
 import far
 import bays as bays_
 import guards
+import tidy
 import kerbside
 import kinds
 import lanes as driving
@@ -49,11 +51,13 @@ import outcrops
 import passages
 import plots
 import ponds
+import racks as bike_racks
 import rails
 import roofs as open_roofs
 import signals
 import sports
 import steps
+import stops as platforms
 import national
 import underpass
 import wings
@@ -3052,6 +3056,11 @@ def main():
     layers = no_islets(layers, polys(footprints), deck_all.buffer(3))
     layers = no_slots(layers, deck_all.buffer(3))
     layers = no_verges(layers, land, union([solid_all, deck_all.buffer(3)]), image, given("VERGES") or [])
+    stairs += tidy.ways_up(given("TERRACES"))
+    flights = steps.collect([w for w in osm.ways if w["id"] not in given("SHUT")], way_width, AREA.buffer(-3).difference(sea), [s.EDGE.buffer(3).union(s.UPPER) for s in SITES] + [church.AREA.buffer(3), bjerges.PLOT.buffer(1), sights.TOWER, deck_all] + [Polygon(p) for p in given("OWN_PLOTS")], [Polygon(b["p"]) for b in bldg], stairs, say)
+    steps_ = tidy.treads(flights + stairs)
+    layers = tidy.slivers(layers, solid, [LineString(w["pts"]) for w in osm.ways if w["t"].get("barrier") in ("wall", "retaining_wall") and len(w["pts"]) > 1], steps_, union([deck_all.buffer(3), sea.buffer(2)] + [s.EDGE.buffer(4).union(s.UPPER) for s in SITES]), say)
+    layers = tidy.specks(layers, union([solid_all, deck_all.buffer(3)]), say)
     layers = level_paint(layers)
     geoms = np.array([g for _, g in layers], dtype=object)
     tree = STRtree(geoms)
@@ -3324,6 +3333,8 @@ def main():
         grown = STRtree([LineString(b["p"]) for b in barriers if b["k"] != "gate"])
         trees = [t for t in trees if (t[0], t[1]) in hand_set or not len(grown.query(Point(t[0], t[1]), predicate="dwithin", distance=max(0.9, t[3] / 2) if t[2] == "log" else 0.9 if t[2] == "bush" else 0.4))]
 
+    barriers = tidy.rails(barriers, flights, fine, surface, solid, by_hand_, say)
+    trees = tidy.trees(trees, barriers, drops, flights + stairs, surface, solid, riding_room(edges, 0.35).union(tram_room), hand_set, tidy.in_leaf(lambda x, z: plots.pick(image, x, z)) if HERE.sources and image is not None else None, say)
     lost = [t[:2] for t in sights.TREES if not any(math.hypot(u[0] - t[0], u[1] - t[1]) < 0.1 for u in trees)]
     say("trees set by hand", len(sights.TREES), "dropped", lost)
 
@@ -3369,7 +3380,6 @@ def main():
     # None stands across a wall or on a bank.
     level = lambda c: (lambda y: max(y) - min(y) < 0.9)([float(fine[int(round(z)) + HALF, int(round(x)) + HALF]) for x, z in car_parks.box(*c[:3])])
     parked = [c for c in parked if level(c) and not len(faces.query(Polygon(car_parks.box(*c[:3])), predicate="intersects"))]
-    flights = steps.collect([w for w in osm.ways if w["id"] not in given("SHUT")], way_width, AREA.buffer(-3).difference(sea), [s.EDGE.buffer(3).union(s.UPPER) for s in SITES] + [church.AREA.buffer(3), bjerges.PLOT.buffer(1), sights.TOWER, deck_all] + [Polygon(p) for p in given("OWN_PLOTS")], [Polygon(b["p"]) for b in bldg], stairs, say)
     steps.beside(flights, edges, say)
     # Places built by hand have their own rails.
     own_rails = union([s.EDGE.buffer(4).union(s.UPPER) for s in SITES] + [church.AREA.buffer(4), bjerges.PLOT.buffer(2), sights.TOWER.buffer(2)] + [Polygon(p) for p in given("OWN_PLOTS")])
@@ -3393,6 +3403,9 @@ def main():
         fast = STRtree([LineString(e["p"]).buffer(e["w"] / 2 + 1) for e in [*edges, *drives] if e["k"].startswith(("motorway", "trunk", "primary"))])
         parked = [c for c in parked if not len(fast.query(Polygon(car_parks.box(*c[:3])), predicate="intersects"))]
     say("parked cars", len(parked))
+    terraces, barriers, drops, walled = tidy.terraces(given("TERRACES"), bldg, surface, barriers, drops)
+    # Rails above drops have come in since the trees were looked at.
+    trees = tidy.trees(trees, barriers, drops, flights + stairs, surface, solid, union([riding_room(edges, 0.35), tram_room] + [Polygon(car_parks.box(*c[:3])).buffer(0.4) for c in parked]), hand_set, None, say)
     # A street may run on for some metres over the end of a footbridge: two lanes do not fit between its rails, so cars turn before it.
     narrow = STRtree([d["outline"] for d in decks if d["body"].area / max(1, d["axis"].length) < 5 and not any(w["t"]["highway"] in driving.STREETS for w in d["ways"])] or [Polygon()])
     many = Counter(n for e in edges + drives if e["k"] in driving.STREETS for n in (e["a"], e["b"]))
@@ -3420,6 +3433,7 @@ def main():
     if not HOME:
         lamps = [[*p, lights.BOLLARD] if k in low else p for low in [lights.low(lamps)] for k, p in enumerate(lamps)]
     lamps += [[*facing(Point(x, z)), *([kind] if kind else [])] for x, z, kind in dark.new]
+    lamps = tidy.lamps(lamps, flights, say)
 
     places = [{"n": t["name"], "x": round(p.x, 1), "z": round(p.y, 1), "k": t.get("place") or t.get("natural") or t.get("railway") or t.get("highway") or t.get("shop") or t.get("amenity") or ""}
               for t, p in osm.nodes if t.get("name") and AREA.contains(p) and (t.get("place") or t.get("natural") or t.get("railway") in ("station", "tram_stop"))]
@@ -3427,15 +3441,17 @@ def main():
     shore = [ring_ for p in polys(land) for ring_ in [p.exterior, *p.interiors]]
     shore = [np.round(np.array(r.simplify(0.04 if sandy.dwithin(r, 1) else 0.15).coords), 2).tolist() for r in shore if r.length > 8]
     world = {
-        "area": ID, "half": HALF, "grid": GRID, "tile": TILE, "tiles": rows, "origin": [E0, N0],
+        "area": ID, "rules": 1, "half": HALF, "grid": GRID, "tile": TILE, "tiles": rows, "origin": [E0, N0],
         "buildings": bldg, "bridges": deck_out, "nodes": nodes, "edges": edges, **({"drives": drives} if drives else {}), "trees": trees,
         "signals": signals.collect(osm, AREA, say),
         "rubble": [[[round(x, 1), round(z, 1)] for x, z in p] for p in given("RUBBLE")],
         "piers": [ring(p) for p in piers], "lamps": lamps, "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p, street_tree, streets) for p in shelters], "hung": [facing(p, street_tree, streets)[:2] for p in hung],
         "cars": parked, "barriers": barriers, "yards": courts, **mats, **track, "steps": flights, "stacks": stacks, "roofs": roofs, "places": places, "shore": shore, "stony": stony, **({"brook": brook.COURSE} if HOME else {"ponds": ponds.world(lakes, ponds.reeds(lakes, None if HERE.sources else image, plots.pick))}),
-        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS + given("FLOORS"), "under": under, "far": far.build(say, [b["p"] for b in bldg]), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK + given("BLOCK"), "drops": drops, "flush": given("KERBLESS") + unkerbed + level_drives,
+        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS + given("FLOORS") + terraces, "under": under, "far": far.build(say, [b["p"] for b in bldg]), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK + given("BLOCK") + walled, "drops": drops, **entries.find(say), "flush": given("KERBLESS") + unkerbed + level_drives,
     }
+    world.update(platforms.find(world, say))
+    world.update(bike_racks.find(world, surface, say))  # after the platforms, which take room
     OUT.mkdir(parents=True, exist_ok=True)
     tiles_.write(world, struct.pack("<II", *heights.shape) + heights.tobytes() + b"\0" * (-heights.nbytes % 4) + surface.tobytes() + struct.pack("<I", len(cells)) + cells.tobytes() + blocks.astype("<i2").tobytes() + cut_cells + bytes(blob), OUT, say)
     # Over 3 GB something compares everything with everything, or a whole photo is kept as decimals.

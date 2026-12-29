@@ -155,15 +155,27 @@ export class Town {
 
 /** Give a building its ways in: a stair every 19 m or so on the shady side of blocks of flats, a door on each house and shed. Only where the ground outside allows. */
 function waysIn(walls: Wall[], b: Building, terrain: Terrain, floor: number, top: number, flats: boolean, town?: Town, easy = false) {
+  // Where the map has a path that ends at a wall, there is the door; only without any such they are placed by rule.
+  if (!easy && b.u !== 'shed') {
+    let any = false; const xs = b.p.map((p) => p[0]), zs = b.p.map((p) => p[1]), x0 = Math.min(...xs) - 2, x1 = Math.max(...xs) + 2, z0 = Math.min(...zs) - 2, z1 = Math.max(...zs) + 2;
+    for (const [x, z, kind] of terrain.doors) {
+      if (kind === 3 || x < x0 || x > x1 || z < z0 || z > z1) continue;
+      let best: { w: Wall; k: number; g: number } | undefined, least = 2.2;
+      for (const w of walls) { const u = (x - w.ax) * w.dx + (z - w.az) * w.dz, d = Math.abs((x - w.ax) * w.dz - (z - w.az) * w.dx); if (d >= least || u < -0.5 || u > w.len + 0.5) continue; const n = Math.round(w.len / w.bay), k = Math.max(0, Math.min(n - 1, Math.floor(u / w.bay))), g = w.ways.has(k) ? null : reach(w, k, true); if (g !== null) { best = { w, k, g }; least = d; } }
+      if (best) { best.w.ways.set(best.k, best.g); any = true; }
+    }
+    if (any) return;
+  }
   const tried = walls.filter((w) => w.len > (flats && !easy ? 9 : 2)).sort((p, q) => q.len * (1.2 + q.dx * 0.4) - p.len * (1.2 + p.dx * 0.4));
-  const outside = (w: Wall, k: number) => {
+  function reach(w: Wall, k: number, easy: boolean) {
     const at = (o: number): [number, number] => { const u = (k + 0.5) * w.bay; return [w.ax + w.dx * u + w.dz * o, w.az + w.dz * u - w.dx * o]; }, [near, far] = [at(0.6), at(1.8)];
     if ((terrain.surface(...near) | terrain.surface(...far)) & SOLID || openings(b.t, w).some(([u0, u1]) => k * w.bay < u1 + 0.3 && (k + 1) * w.bay > u0 - 0.3)) return null;
     const g = terrain.ground(...near); if (!(Math.abs(terrain.ground(...far) - g) < (easy ? 1.3 : 0.6) && g < (easy || flats ? top - 2.8 : floor + 0.45) && g > floor - (easy ? 4 : 2.2))) return null;
     // Nor may a wall of a neighbour stand in the way.
     const u = (k + 0.5) * w.bay; for (const e of [-0.8, 0, 0.8]) for (const o of [0.12, 0.4, 0.8, 1.2]) if (town?.filled(w.ax + w.dx * (u + e) + w.dz * o, w.az + w.dz * (u + e) - w.dx * o, g + 0.1, g + 2.5, b)) return null;
     return g;
-  };
+  }
+  const outside = (w: Wall, k: number) => reach(w, k, easy);
   for (const w of tried) {
     const bays = Math.round(w.len / w.bay), n = Math.max(1, Math.round(w.len / (flats ? 19 : b.u === 'work' ? 45 : b.u === 'shed' ? 60 : 11)));
     for (let i = 0; i < n; i++) for (const d of easy ? Array.from({ length: 2 * bays + 1 }, (_, i) => (i % 2 ? (i + 1) / 2 : -i / 2)) : [0, 1, -1, 2, -2]) {
@@ -708,6 +720,98 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           }
           { float l = 0.14 * inv.z; vec2 g = q + d.xy * l; float n = floor(g.x / 4.9 + id * 3.0), x = fract(g.x / 4.9 + id * 3.0) * 4.9; if (l < t && x < 0.55 + 0.75 * rnd(vec2(n, 1.0 + id))) { c = vec3(0.44, 0.47, 0.42) * (0.72 + 0.28 * sin(g.x * 47.0 + 2.0 * sin(g.x * 9.0))); h.z = 0.14; lamp = 0.0; } }
           return vec4(c * (0.40 + 0.75 * exp(-h.z * 0.30)), lamp);
+        }
+        /** Someone standing, or sitting on a chair, at the foot of g. In w, whether g is on them. */
+        vec4 somebody(vec2 g, float id, float sits) {
+          float y = g.y + 0.44 * sits, x = g.x; vec3 top = mix(vec3(0.10, 0.12, 0.17), mix(vec3(0.42, 0.40, 0.37), vec3(0.34, 0.12, 0.10), step(0.6, fract(id * 7.7))), step(0.45, fract(id * 3.3)));
+          if (length(vec2(x, (y - 1.60) * 0.82)) < 0.098) return vec4(y > 1.63 + 0.03 * sin(id * 40.0) ? mix(vec3(0.05, 0.035, 0.025), vec3(0.30, 0.20, 0.10), step(0.6, fract(id * 5.1))) : vec3(0.46, 0.31, 0.24), 1.0);
+          if (y > 0.88 && y < 1.45 && abs(x) < 0.225 - 0.10 * smoothstep(1.32, 1.45, y) - 0.03 * smoothstep(1.2, 0.95, y)) return vec4(top, 1.0);
+          if (sits < 0.5 && y < 0.88 && abs(abs(x) - 0.085) < 0.07) return vec4(0.06, 0.07, 0.10, 1.0);
+          return vec4(0.0);
+        }
+        /** Rooms behind glass, by sort: 4 a restaurant, 5 a shop, 6 a gym, 7 a lobby, 9 offices, 10 a reading room. q in metres from the floor and along the front, d the way one looks, size the front and the height. In w, how much of it is a lamp. */
+        vec4 venue(vec2 q, vec3 d, vec2 size, float id, int sort, vec3 tint) {
+          bool food = sort == 4, shop = sort == 5, gym = sort == 6, lobby = sort == 7, desk = sort == 9;
+          float deep = food ? 7.0 : shop ? 8.5 : gym ? 9.5 : lobby ? 6.0 : desk ? 5.2 : 8.5, H = size.y - (desk ? 0.35 : 0.25);
+          // Offices are a row of rooms.
+          if (desk) { float n = max(1.0, floor(size.x / 6.6)), w = size.x / n, k = min(floor(q.x / w), n - 1.0); q.x -= k * w; size.x = w; id = rnd(vec2(k, id * 37.0)); }
+          vec3 inv = 1.0 / (abs(d) + 1e-4); float tx = (d.x > 0.0 ? size.x - q.x : q.x) * inv.x, ty = (d.y > 0.0 ? max(H - q.y, 0.0) : q.y) * inv.y, tz = deep * inv.z, t = min(tx, min(ty, tz)), lamp = 0.0; vec3 h = vec3(q, 0.0) + d * t, c, wall = food ? vec3(0.42, 0.37, 0.31) : gym ? vec3(0.27, 0.28, 0.30) : lobby ? vec3(0.60, 0.58, 0.54) : vec3(0.66, 0.65, 0.62);
+          if (t == ty && d.y > 0.0) {
+            c = food ? vec3(0.13, 0.125, 0.12) : gym ? vec3(0.08) : vec3(0.60);
+            if (food) { if (abs(fract(h.z / 2.6) - 0.5) < 0.07) c = vec3(0.30, 0.31, 0.32); } // ducts
+            else { vec2 l = vec2(fract(h.x / (gym ? 2.4 : 3.0)), fract(h.z / (shop ? 1.7 : 2.4))); if (gym ? abs(l.x - 0.5) < 0.022 : abs(l.y - 0.5) < 0.035 && abs(l.x - 0.5) < 0.40) { c = vec3(0.95); lamp = 0.85; } else if (!gym) c *= 1.0 - 0.10 * step(0.96, max(fract(h.x / 0.6), fract(h.z / 0.6))); }
+          } else if (t == ty) {
+            c = food ? vec3(0.34, 0.25, 0.165) * (0.82 + 0.32 * rnd(vec2(floor(h.z / 0.15), 3.0))) : gym ? vec3(0.07, 0.072, 0.075) : shop ? vec3(0.50, 0.49, 0.47) : lobby ? vec3(0.36, 0.35, 0.335) : vec3(0.27, 0.28, 0.29);
+            if (shop || lobby) c *= 1.0 - 0.14 * step(0.975, max(fract(h.x / 0.6), fract(h.z / 0.6)));
+          } else if (t == tx) {
+            c = wall * 0.88; if (h.y < 0.1) c = vec3(0.12);
+            if (gym && abs(h.y - 2.05) < 0.16) c = tint; if (sort == 10 && h.y < 2.2) { vec2 b = vec2(h.z / 0.05, h.y / 0.34); c = fract(b.y) < 0.08 ? vec3(0.45, 0.33, 0.2) : mix(vec3(0.12, 0.10, 0.09), mix(vec3(0.40, 0.14, 0.10), vec3(0.50, 0.46, 0.36), step(0.5, rnd(floor(b) + 3.0))), step(0.25, rnd(floor(b)))); }
+          } else if (food) {
+            // The counter with a front in the colour of the place, tiles and shelves behind it, and the menu above.
+            float x = h.x - size.x * 0.5, w = min(size.x * 0.42, 4.6); c = wall;
+            if (abs(x) < w) {
+              if (h.y < 1.06) c = tint * (0.85 + 0.15 * step(0.12, fract(h.x / 0.14))); else if (h.y < 1.12) c = vec3(0.62, 0.60, 0.56);
+              else if (h.y < 1.95) { vec2 b = h.xy / vec2(0.2, 0.1); b.x += 0.5 * mod(floor(b.y), 2.0); c = vec3(0.62, 0.63, 0.60) * (fract(b.x) < 0.05 || fract(b.y) < 0.09 ? 0.7 : 1.0); if (abs(h.y - 1.62) < 0.015) c = vec3(0.35, 0.24, 0.14); else if (h.y > 1.635 && h.y < 1.80 && rnd(vec2(floor(h.x / 0.13), 4.0)) > 0.45 && abs(fract(h.x / 0.13) - 0.5) < 0.33) c = mix(tint, vec3(0.75, 0.72, 0.64), step(0.6, rnd(vec2(floor(h.x / 0.13), 5.0)))); }
+              else if (h.y > 2.05 && h.y < 2.62) { float p = fract(h.x / 1.12); if (p > 0.04 && p < 0.96) { c = vec3(0.035); lamp = 0.10; vec2 l = vec2((p - 0.12) / 0.76, (2.52 - h.y) / 0.075); float r = floor(l.y), k = floor(h.x / 1.12); if (l.x > 0.0 && r >= 0.0 && r < 6.0 && fract(l.y) < 0.42 && l.x < 0.55 + 0.45 * rnd(vec2(r, k)) && !(l.x > 0.62 && l.x < 0.8)) { c = r < 1.0 ? tint * 1.4 : vec3(0.72, 0.70, 0.62); lamp = 0.45; } } }
+            } else if (h.y > 1.0 && h.y < 2.1 && abs(fract(h.x / 1.9) - 0.5) < 0.28) c = mix(tint, vec3(0.7, 0.66, 0.55), step(0.5, rnd(floor(h.xy * 3.0) + id)));
+          } else if (shop) {
+            // Coolers along the back, lit from within.
+            float p = fract(h.x / 0.95), k = floor(h.x / 0.95); c = h.y > 2.85 ? wall : h.y > 2.35 ? tint : vec3(0.55); if (h.y > 2.35 && h.y < 2.85) lamp = 0.25;
+            if (h.y > 0.18 && h.y < 2.2 && p > 0.05 && p < 0.95) { vec2 b = vec2(h.x / 0.105, h.y / 0.36), f = fract(b); float r = rnd(floor(b) * 1.7 + k); c = f.y < 0.07 ? vec3(0.75) : f.y < 0.8 && abs(f.x - 0.5) < 0.38 ? mix(mix(vec3(0.62, 0.62, 0.58), vec3(0.16, 0.34, 0.50), step(0.45, r)), mix(vec3(0.60, 0.22, 0.10), vec3(0.24, 0.42, 0.18), step(0.85, r)), step(0.7, r)) : vec3(0.30); lamp = 0.18; }
+          } else if (gym) {
+            // A wall of mirrors with a stripe in the colour of the place over it.
+            c = h.y < 0.25 ? vec3(0.06) : h.y < 1.88 ? vec3(0.23, 0.245, 0.26) * (0.8 + 0.4 * rnd(floor(h.xy * vec2(2.3, 1.6)))) * (fract(h.x / 1.5) < 0.012 ? 0.4 : 1.0) : abs(h.y - 2.05) < 0.16 ? tint : wall; if (abs(h.y - 2.28) < 0.018) { c = vec3(0.95); lamp = 0.7; }
+          } else if (lobby) {
+            // Slats of timber behind a desk; doors to a corridor beside them.
+            float x = h.x - size.x * (0.35 + 0.3 * fract(id * 7.0)), w = min(size.x * 0.3, 3.2); c = wall;
+            if (abs(x) < w) { c = tint * (0.55 + 0.45 * step(0.35, fract(h.x / 0.09))); if (h.y < 1.08 && abs(x) < w * 0.7) c = vec3(0.58, 0.565, 0.54); if (abs(h.y - 1.1) < 0.03 && abs(x) < w * 0.7) { c = vec3(0.9, 0.85, 0.75); lamp = 0.4; } }
+            else if (h.y < 2.1 && abs(fract(h.x / 2.7) - 0.5) < 0.17) c = vec3(0.23, 0.21, 0.19); else if (abs(h.y - 1.6) < 0.4 && abs(fract(h.x / 2.7)) < 0.16) c = mix(tint, vec3(0.2, 0.3, 0.36), rnd(floor(h.xy * 2.5)));
+          } else if (desk) {
+            // Shelves with files, a white board or a door.
+            c = mix(wall, vec3(0.42, 0.47, 0.48), step(0.7, fract(id * 3.7))); float x = h.x - size.x * 0.5, sort_ = fract(id * 11.0);
+            if (sort_ < 0.45) { if (h.y < 2.0 && abs(x) < size.x * 0.36) { vec2 b = vec2(h.x / 0.075, h.y / 0.38); c = fract(b.y) < 0.07 || fract(h.x / 0.9) < 0.03 ? vec3(0.62, 0.60, 0.56) : rnd(floor(b)) < 0.7 && fract(b.y) < 0.86 ? mix(vec3(0.16, 0.20, 0.27), vec3(0.62, 0.60, 0.55), rnd(floor(b) + 9.0)) : vec3(0.22); } }
+            else if (sort_ < 0.75) { if (abs(h.y - 1.55) < 0.58 && abs(x) < 1.15) { c = vec3(0.80); if (abs(fract(h.y * 6.0 + 0.1 * sin(h.x * 9.0)) - 0.5) < 0.05 && rnd(floor(vec2(h.x * 2.0, h.y * 6.0)) + id) > 0.5) c = vec3(0.12, 0.2, 0.42); } }
+            if (h.y < 2.08 && abs(h.x - size.x * 0.88) < 0.44) c = vec3(0.40, 0.31, 0.21);
+          } else {
+            vec2 b = vec2(h.x / 0.052, h.y / 0.34); float r = rnd(floor(b)); c = h.y > 2.45 ? wall : fract(b.y) < 0.07 || fract(h.x / 0.95) < 0.035 ? vec3(0.50, 0.37, 0.23) : r < 0.18 || fract(b.y) > 0.62 + 0.36 * fract(r * 17.0) ? vec3(0.07, 0.055, 0.045) : mix(mix(vec3(0.34, 0.11, 0.09), vec3(0.13, 0.19, 0.27), step(0.4, r)), vec3(0.52, 0.47, 0.37), step(0.72, r));
+          }
+          // What stands in the room, as flat rows one behind the other, the nearest first.
+          for (int i = 0; i < 4; i++) {
+            float fi = float(i), z = food ? 0.9 + 1.35 * fi : shop ? 1.7 + 1.9 * fi : gym ? 1.15 + 2.1 * fi : lobby ? 1.7 + 1.5 * fi : desk ? 1.0 + 1.7 * fi : 1.2 + 1.8 * fi, l = z * inv.z; if (l > t || z > deep - 0.6) break;
+            vec2 g = q + d.xy * l; if (g.y > H) continue; float step_ = food ? 2.15 : shop ? 5.4 : gym ? (i == 0 ? 1.35 : 2.6) : lobby ? 3.4 : desk ? 2.2 : 2.8, n = floor(g.x / step_ + 0.41 * fi), r = rnd(vec2(n, fi + id * 13.0)), r2 = rnd(vec2(n + 0.5, fi + id * 29.0)), x = (fract(g.x / step_ + 0.41 * fi) - 0.5) * step_, y = g.y, glow = 0.0; vec3 o = vec3(-1.0);
+            if (food) {
+              float u = abs(abs(x) - 0.68); vec4 p = r > 0.62 ? somebody(vec2(x + 0.70 + 0.1 * (r2 - 0.5), y + 0.12 * (fract(r * 31.0) - 0.4)), r, 1.0) : vec4(0.0); if (p.w < 0.5 && r2 > 0.66) p = somebody(vec2(x - 0.72 + 0.1 * (r - 0.5), y + 0.12 * (fract(r2 * 31.0) - 0.4)), r2, 1.0); if (p.w > 0.5) o = p.rgb;
+              else if (abs(y - 0.74) < 0.02 && abs(x) < 0.40) o = vec3(0.52, 0.39, 0.25); else if (y > 0.76 && y < 0.86 && abs(abs(x) - 0.19) < 0.07 && r > 0.45) o = vec3(0.80, 0.78, 0.74); else if (abs(x) < 0.026 && y < 0.74) o = vec3(0.04);
+              else if (u < 0.20 && (abs(y - 0.45) < 0.022 || (y < 0.45 && u > 0.178))) o = vec3(0.10, 0.085, 0.07); else if (abs(abs(x) - 0.88) < 0.016 && y > 0.45 && y < 0.84) o = vec3(0.10, 0.085, 0.07);
+              else if (i < 3 && abs(x) < 0.007 && y > 2.05) o = vec3(0.02); else if (i < 3 && length(vec2(x, (y - 1.98) * 1.15)) < 0.17) { o = mix(vec3(1.0, 0.86, 0.62), tint * 1.5, 0.35); glow = 0.75; }
+            } else if (shop) {
+              if (y < 1.52 && abs(x) < 2.05) { vec2 b = vec2(g.x / 0.13, y / 0.37), f = fract(b); float k = rnd(floor(b) + fi * 5.0); vec3 many = mix(mix(tint, vec3(0.62, 0.52, 0.20), step(0.35, k)), mix(vec3(0.62, 0.60, 0.56), vec3(0.22, 0.38, 0.20), step(0.82, k)), step(0.6, k)); o = f.y < 0.09 ? vec3(0.62) : abs(f.x - 0.5) < 0.42 && f.y < 0.55 + 0.4 * fract(k * 9.0) ? many : vec3(0.20); if (y > 1.44) o = vec3(0.7); }
+              else if (abs(x) > 2.2 && r > 0.35) { vec4 p = somebody(vec2(abs(x) - 2.45, y), r, 0.0); if (p.w > 0.5) o = p.rgb; }
+            } else if (gym) {
+              if (i == 0) { // treadmills, their screens towards the window
+                vec4 p = r > 0.62 ? somebody(vec2(x, y - 0.2), r2, 0.0) : vec4(0.0);
+                if (abs(x) < 0.29 && y > 1.12 && y < 1.44) { o = vec3(0.05); if (abs(x) < 0.21 && abs(y - 1.29) < 0.10) { o = mix(vec3(0.20, 0.45, 0.60), tint, step(1.29, y)); glow = 0.35; } } else if (abs(abs(x) - 0.33) < 0.035 && y < 1.2) o = vec3(0.32, 0.33, 0.34); else if (y < 0.20 && abs(x) < 0.40) o = vec3(0.045); else if (p.w > 0.5) o = p.rgb;
+              } else if (i == 1) { // racks with bars and plates
+                if (abs(abs(x) - 0.62) < 0.045 && y < 2.25) o = tint * 0.7; else if (abs(y - 2.2) < 0.045 && abs(x) < 0.62) o = tint * 0.7; else if (abs(y - 1.36) < 0.017 && abs(x) < 1.08) o = vec3(0.55, 0.56, 0.57); else if (abs(abs(x) - 0.88) < 0.085 && abs(y - 1.36) < 0.225) o = r > 0.5 ? vec3(0.04) : tint * 0.6; else if (r2 > 0.5) { vec4 p = somebody(vec2(x, y), r2, 0.0); if (p.w > 0.5) o = p.rgb; }
+              } else { // shelves of dumbbells and big balls
+                float k = abs(fract(g.x / 0.34) - 0.5) * 0.34; if (abs(y - 0.42) < 0.02 || abs(y - 0.82) < 0.02) o = vec3(0.30); else if ((abs(y - 0.51) < 0.07 || abs(y - 0.91) < 0.07) && k > 0.05 && k < 0.13) o = vec3(0.035); else if (r > 0.7 && length(vec2(x, y - 1.24)) < 0.29) o = mix(tint, vec3(0.2, 0.3, 0.5), r2);
+              }
+            } else if (lobby) {
+              if (i == 0) { float s = abs(x); if (r > 0.45) { if (y < 0.50 && s < 0.23) o = vec3(0.30, 0.295, 0.285); else if (y < 1.95 && length(vec2(x * 1.35, y - 1.20)) < 0.58 + 0.16 * sin(atan(x, y - 0.6) * 13.0 + r * 9.0)) o = vec3(0.055, 0.105, 0.045) * (0.7 + 0.8 * rnd(floor(g * 14.0))); } }
+              else if (i == 1) { if (r > 0.3 && y < 0.78 && y > 0.10 && abs(x) < 1.0) o = mix(tint, vec3(0.16, 0.22, 0.26), step(0.5, r2)) * (y > 0.42 || abs(x) > 0.86 ? 0.85 : 1.15); else if (r > 0.6) { vec4 p = somebody(vec2(x - 0.3, y), r2, 1.0); if (p.w > 0.5) o = p.rgb; } }
+              else if (r > 0.4) { vec4 p = somebody(vec2(x, y), r2, 0.0); if (p.w > 0.5) o = p.rgb; }
+              if (o.x < 0.0 && i < 2 && H > 2.9) { if (length(vec2(x * 1.0, (y - H + 0.72) * 1.4)) < 0.21) { o = vec3(1.0, 0.90, 0.72); glow = 0.7; } else if (abs(x) < 0.006 && y > H - 0.7) o = vec3(0.03); }
+            } else if (desk) {
+              vec4 p = r > 0.62 ? somebody(vec2(x + 0.12, y), r2, 1.0) : vec4(0.0);
+              if (abs(y - 0.73) < 0.02 && abs(x) < 0.82) o = vec3(0.60, 0.58, 0.54); else if (abs(abs(x) - 0.76) < 0.022 && y < 0.73) o = vec3(0.35); else if (abs(y - 1.04) < 0.19 && abs(x - 0.1) < 0.31) { o = vec3(0.03); if (abs(y - 1.04) < 0.17 && abs(x - 0.1) < 0.29 && r2 > 0.4) { o = mix(vec3(0.30, 0.42, 0.50), vec3(0.62, 0.64, 0.64), rnd(floor(g * 11.0))); glow = 0.22; } } else if (abs(x - 0.1) < 0.03 && y > 0.75 && y < 0.88) o = vec3(0.04);
+              else if (p.w > 0.5) o = p.rgb; else if (y > 0.42 && y < 1.02 && abs(x + 0.12) < 0.22) o = vec3(0.09, 0.10, 0.115);
+            } else {
+              vec4 p = r > 0.4 ? somebody(vec2(x + 0.75, y), r, 1.0) : vec4(0.0); if (p.w < 0.5 && r2 > 0.55) p = somebody(vec2(x - 0.55, y), r2, 1.0);
+              if (abs(y - 0.74) < 0.025) o = vec3(0.46, 0.33, 0.20); else if (abs(abs(x) - 1.3) < 0.03 && y < 0.74) o = vec3(0.09); else if (abs(y - 1.17) < 0.05 && abs(x) < 0.26) { o = vec3(1.0, 0.86, 0.58); glow = 0.6; } else if (abs(x) < 0.012 && y > 0.74 && y < 1.17) o = vec3(0.35, 0.28, 0.12); else if (p.w > 0.5) o = p.rgb; else if (abs(y - 0.87) < 0.10 && abs(x + 0.35) < 0.16 && r > 0.4) o = vec3(0.42, 0.44, 0.45);
+            }
+            if (o.x >= 0.0) { c = o; h.z = z; lamp = glow; break; }
+          }
+          return vec4(c * (0.42 + 0.62 * exp(-h.z * 0.20)), lamp);
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
@@ -780,6 +884,20 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             float wing = rnd(vec2(floor((cell.x + 4.0 * rnd(vec2(cell.y, 5.0))) / 7.0), cell.y) + vStyle.z * 57.0), on = step(0.62, wing) * (0.40 + 0.60 * fract(wing * 23.0)) + 0.03, day = clamp(1.18 - emissive.r, 0.05, 1.0);
             gGlow = (1.0 - f) * (mix(inside * vec3(0.10), vec3(0.030), slab) * (0.35 + 1.3 * tint) * day + (1.0 - slab) * inside * vec3(1.0, 0.80, 0.56) * emissive.r * on);
             gTint = 0.05 + 0.40 * tint; c = mix(vec3(0.012), vec3(0.34) * (0.6 + 0.8 * tint), f); gGlass = 1.0 - f; gRough = 0.5; gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.012;
+          }
+          else if (kind == 8 && tex >= 4) {
+            // Clear glass with a furnished room behind it. Lamps are on by day too, so that one sees in; after dark offices are lit here and there, and whatever is open to people all along.
+            bool desk = tex == 9; vec3 tint = c; float id = fract(vStyle.z * 7.31), night = emissive.r, on = 1.0, f = 0.0; vec4 inside = venue(p, e, vWall.zw, id, tex, tint); vec2 cell = vec2(floor(p.x / 1.35), 1.0);
+            // From afar the furniture melts into one tone.
+            inside = mix(inside, vec4(vec3(0.27, 0.26, 0.24), 0.05), smoothstep(0.05, 0.22, fw));
+            if (desk) {
+              float n = max(1.0, floor(vWall.z / 6.6)), k = min(floor(p.x / (vWall.z / n)), n - 1.0), way = rnd(vec2(k, vStyle.z * 57.0)); on = step(0.62, way) * (0.45 + 0.55 * fract(way * 23.0)) + 0.035;
+              float gap = vWall.z / max(1.0, floor(vWall.z / 1.35 + 0.5)), x = p.x - gap * floor(p.x / gap); x = min(x, gap - x); f = 1.0 - smoothstep(0.028, 0.028 + fw, x); cell.x = floor(p.x / gap); float b = rnd(cell + vStyle.z * 91.0), low = vWall.w - 0.55 - 1.5 * fract(b * 71.0);
+              if (b > 0.66 && p.y > low) inside = vec4(vec3(0.56, 0.555, 0.53) * (0.82 + 0.18 * smoothstep(0.2, 0.5, fract(p.y * 20.0))), 0.0);
+            }
+            float day = clamp(1.15 - night, 0.0, 1.0); inside.w *= day > 0.0 ? mix(on > 0.3 ? 1.0 : 0.0, 1.0, desk ? 0.35 * day : 1.0) : 1.0;
+            gGlow = (1.0 - f) * (inside.rgb * (vec3(0.300, 0.298, 0.290) * day + vec3(1.0, 0.76, 0.50) * night * 0.34 * on) + inside.w * inside.rgb * (1.1 * day + 0.9 * night));
+            gTint = vec3(0.055); c = mix(vec3(0.010), vec3(0.05, 0.052, 0.055), f); gGlass = 1.0 - f; gRough = 0.5; gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.010;
           }
           else if (kind == 8) {
             // A wall of glass between slender posts. Room for one storey behind each row of panes.

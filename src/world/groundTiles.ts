@@ -7,7 +7,7 @@ import { send } from './slim';
 import type { Terrain } from './terrain';
 import { fetchTile, type Outline } from './tileFile';
 
-export type GroundData = Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'mesh' | 'source'> & { world: Pick<MapData['world'], 'area' | 'stamp' | 'yards' | 'turf' | 'half' | 'grid' | 'tile' | 'tiles' | 'bridges' | 'edges' | 'rails' | 'upper' | 'stairs' | 'steps' | 'under' | 'flush' | 'buildings'> };
+export type GroundData = Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'mesh' | 'source'> & { world: Pick<MapData['world'], 'area' | 'stamp' | 'yards' | 'turf' | 'half' | 'grid' | 'tile' | 'tiles' | 'bridges' | 'edges' | 'rails' | 'platforms' | 'upper' | 'stairs' | 'steps' | 'under' | 'flush' | 'buildings'> };
 /** One tile to be made. */
 export interface Wish { tile: number; rough: boolean }
 /** One mesh as numbers: attributes as [name, values, how many per point, whole numbers that stand for 0 to 1]. */
@@ -45,7 +45,7 @@ export class GroundTiles {
     // Only what the ground needs.
     const lean: GroundData = {
       heights: data.heights, size: data.size, surface: data.surface, fine: data.fine, rough: data.rough, cuts: data.cuts, mesh: data.mesh, source: data.source,
-      world: { area: w.area, stamp: w.stamp, half: w.half, grid: w.grid, tile: w.tile, tiles: w.tiles, bridges: w.bridges, edges: w.edges, rails: w.rails, upper: w.upper, stairs: w.stairs, steps: w.steps, under: w.under, flush: w.flush, yards: w.yards, turf: w.turf, buildings: w.buildings.filter((b) => b.n === TOWER) },
+      world: { area: w.area, stamp: w.stamp, half: w.half, grid: w.grid, tile: w.tile, tiles: w.tiles, bridges: w.bridges, edges: w.edges, rails: w.rails, platforms: w.platforms, upper: w.upper, stairs: w.stairs, steps: w.steps, under: w.under, flush: w.flush, yards: w.yards, turf: w.turf, buildings: w.buildings.filter((b) => b.n === TOWER) },
     };
     const many = Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency || 2) / 2) - 1));
     try {

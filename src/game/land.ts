@@ -19,6 +19,10 @@ import { sportsMats } from '../world/mats';
 import { Obstacles } from '../world/obstacles';
 import { padelGlow, padelLines } from '../world/padel';
 import { padelCourts } from '../world/padelDraw';
+import { platformGlow, platformLines, platformPosts } from '../world/platforms';
+import { tramStops } from '../world/platformDraw';
+import { rackLines } from '../world/racks';
+import { parkedBikes, rackCovers } from './parkedBikes';
 import { pitchCovers, pitches } from '../world/pitchDraw';
 import { toWorld } from '../world/plane';
 import { type Flora, Plants } from '../world/plants';
@@ -35,7 +39,9 @@ import { whole } from '../world/seams';
 import { Sender, sending } from '../world/slim';
 import { railLines } from '../world/steps';
 import { groundMaterial, type SurfaceUniforms, WATER } from '../world/surfaces';
+import { terraces } from '../world/terraces';
 import { Terrain } from '../world/terrain';
+import { treePits } from '../world/treePits';
 import { cabinLines, wcCovers, wcGlow } from '../world/toilets';
 import { Tracks } from '../world/tracks';
 import { Trams } from '../world/trams';
@@ -114,10 +120,10 @@ export class Land {
     this.renderer = renderer; const tiles = this.tiles = new GroundTiles(data, () => this.terrain, near), trees = this.trees = kit.flora ? undefined : new TreesAhead(), later: Later = {}, rest = () => later.rest!;
     const terrain = this.terrain = new Terrain(data); yield;
     yield* SeaBed.make(terrain, world); const stones = scatterBoulders(world, terrain); yield;
-    this.obstacles = new Obstacles({ ...world, block: [...(world.block ?? []), ...(hand.lines ?? []), ...cabinLines(hand.toilets), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...skateLines(world, terrain.parks), ...padelLines(world), ...carLines(world)] }, [...stones, ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails(), [...terrain.laid, ...terrain.flights]);
+    this.obstacles = new Obstacles({ ...world, block: [...(world.block ?? []), ...(hand.lines ?? []), ...cabinLines(hand.toilets), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...skateLines(world, terrain.parks), ...padelLines(world), ...platformLines(world), ...rackLines(world), ...carLines(world)] }, [...stones, ...platformPosts(world), ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails(), [...terrain.laid, ...terrain.flights]);
     yield ['sky', 0];
     const land = new THREE.Group();
-    yield; this.around = new GroundMap(land, [...terrain.deckCovers(), ...terrain.stepCovers(), ...parkCovers(terrain), ...pitchCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, terrain) ?? [])], this.at); this.tracks = new Tracks(terrain);
+    yield; this.around = new GroundMap(land, [...terrain.deckCovers(), ...terrain.stepCovers(), ...parkCovers(terrain), ...pitchCovers(world), ...rackCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, terrain) ?? [])], this.at); this.tracks = new Tracks(terrain);
     yield; const ground = this.ground = groundMaterial(noise, surfaces, this.around.uniforms, this.tracks.uniforms);
     this.facade = facadeMaterial(noise, surfaces);
     yield; this.shelter = yield* shelterParts(data.surface, world.half, WATER);
@@ -137,7 +143,7 @@ export class Land {
     this.plants = new Plants(world, terrain, surfaces, kit.flora!, later); yield* rest(); while (this.plants.woods.update(near[0], near[1])) yield;
     this.boulders = new Boulders(stones, terrain, ground, later); yield* rest();
     for (const make of hand.scenes ?? []) { const s = make({ world, terrain, facade: this.facade, ground, time: this.plants.time }); this.scenes.push('next' in s ? yield* s : s); yield; }
-    for (const make of [() => sportsMats(world, terrain, hand.floods), () => skatePlaces(world, terrain), () => padelCourts(world, terrain), () => pitches(world, terrain)]) { const s = make(); if (s) this.scenes.push(s); yield; }
+    for (const make of [() => sportsMats(world, terrain, hand.floods), () => skatePlaces(world, terrain), () => padelCourts(world, terrain), () => pitches(world, terrain), () => tramStops(world, terrain), () => parkedBikes(world, terrain, this.props.fences), () => treePits(world, terrain, ground), () => terraces(world, terrain, ground, this.facade)]) { const s = make(); if (s) this.scenes.push(s); yield; }
     this.grass = new Grass(data, terrain, this.around.uniforms, noise); yield;
     for (let from = performance.now(); ; ) {
       const done = tiles.done(); yield ['ground', done]; if (done === 1) break;
@@ -169,7 +175,7 @@ export class Land {
     yield ['light', 0];
     const high = (x: number, z: number) => terrain.ground(x, z);
     this.open = new SkyView(renderer, data, houses, high, later); yield* rest(); yield;
-    this.lamplight = new Lamplight(world, terrain, this.open, [...(hand.glow?.(terrain) ?? []), ...padelGlow(world, high), ...wcGlow(hand.toilets, world.buildings, terrain)]);
+    this.lamplight = new Lamplight(world, terrain, this.open, [...(hand.glow?.(terrain) ?? []), ...padelGlow(world, high), ...platformGlow(world, high), ...wcGlow(hand.toilets, world.buildings, terrain)]);
     yield; this.bounce = new Bounce(renderer, data, sky, this.open); this.bounce.lamps = this.lamplight.map; yield;
     // What stands or moves by the water is drawn once more for its mirror image.
     for (const g of [land, shore, bridges, houses, ...this.scenes.map((s) => s.group), this.props.group, this.boulders.group, this.reeds.group, this.farShore.group, this.sailing.group, ...this.plants.pictures]) g.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); });

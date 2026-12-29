@@ -381,11 +381,17 @@ export class Props {
   }
 }
 
+/** The heading from a shelter to the track if a tram stops right in front of it. */
+export function besideTram(world: Pick<World, 'rails'>, x: number, z: number): number | null {
+  let best = 5, to: number | null = null;
+  for (const r of world.rails ?? []) { let at = 0; for (let i = 1; i < r.p.length; i++) { const [ax, az] = r.p[i - 1], ux = r.p[i][0] - ax, uz = r.p[i][1] - az, l = Math.hypot(ux, uz) || 1, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (l * l))), dx = ax + ux * k - x, dz = az + uz * k - z, d = Math.hypot(dx, dz); if (d < best && r.s.some(([s]) => Math.abs(s - at - l * k) < 45)) { best = d; to = Math.atan2(dx, dz); } at += l; } }
+  return to;
+}
 /** Where a shelter may slide to, metres towards the kerb and along it, the nearest first. */
 const SLIDES = Array.from({ length: 41 * 41 }, (_, k): [number, number] => [(k % 41 - 20) * 0.25, (Math.floor(k / 41) - 20) * 0.25]).filter(([a, b]) => a || b).sort((p, q) => Math.hypot(p[0], p[1] * 1.5) - (p[0] > 0 ? 0.3 : 0) - Math.hypot(q[0], q[1] * 1.5) + (q[0] > 0 ? 0.3 : 0));
 /** Puts right what the map has in impossible places: lamps and bins in the roadway, in houses or in the sea, and shelters with their back to the street. */
 export function settle(world: World, t: Terrain) {
-  const bad = (x: number, z: number) => { const c = t.surface(x, z); return t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
+  const raised = (x: number, z: number) => t.parks.some((p) => p.park.own && p.covers(x, z)), bad = (x: number, z: number) => { const c = t.surface(x, z); return !raised(x, z) && t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
   const ways = world.edges.filter((e) => e.d == null && !e.t).map((e) => ({ p: e.p, k: e.k, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
   const rail = railsNear(world), lane = lanesNear(world), cycled = lanesNear(world, true);
   /** Is a lamp here in the way of a tram, a car or a cyclist in their lanes, or someone who follows the middle of a street or path? */
@@ -394,7 +400,7 @@ export function settle(world: World, t: Terrain) {
   const behind = (x: number, z: number) => t.surface(x, z) >= SOLID && world.buildings.some((b) => b.h > 6 && inRing(x, z, b.p));
   // To the nearest place beside the way; in a yard that is asphalt all over, to asphalt that nobody drives on, or it is left out. An island in the middle of a street keeps its lamps.
   for (let i = world.lamps.length - 1; i >= 0; i--) {
-    const s = world.lamps[i], [x, z] = s, inside = behind(x, z); if (t.deck(x, z) != null || (!inside && !blocks(x, z))) continue;
+    const s = world.lamps[i], [x, z] = s, inside = behind(x, z); if (t.deck(x, z) != null || raised(x, z) || (!inside && !blocks(x, z))) continue;
     const move = (far: number, free: (u: number, v: number) => boolean) => { for (let r = 0.4; r < far; r += 0.4) for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r; if (free(u, v)) { s[0] = u; s[1] = v; return true; } } return false; };
     const round = (u: number, v: number, r: number, f: (u: number, v: number) => boolean) => [0, 1, 2, 3, 4, 5, 6, 7].every((k) => f(u + Math.cos(k * 0.785) * r, v + Math.sin(k * 0.785) * r)), beside = (u: number, v: number) => !bad(u, v) && t.surface(u, v) !== 12;
     // Just behind a wall its head would stick out of the house; deep inside nobody sees it.
@@ -433,10 +439,12 @@ export function settle(world: World, t: Terrain) {
   for (const s of world.lamps) if (!paved(s as number[], 1) && paved(s as number[], -1)) s[2] += Math.PI;
   const road = (s: number[], k: number) => { for (let d = 1; d < 9; d += 0.5) { const c = t.surface(s[0] + Math.sin(s[2]) * d * k, s[1] + Math.cos(s[2]) * d * k); if (c === 1 || c === 16) return d; } return 99; };
   for (let i = world.shelters.length - 1; i >= 0; i--) { const s = world.shelters[i]; if (t.surface(s[0], s[1]) >= SOLID) world.shelters.splice(i, 1); else if (road(s, 1) === 99 && road(s, -1) < 99) s[2] += Math.PI; }
+  // At a tram stop it opens towards the track, also where a street runs closer behind it.
+  for (const s of world.shelters) { const to = besideTram(world, s[0], s[1]); if (to != null) s[2] = to; }
   // Nobody rides through its glass: every wall stays out of the ways, or the whole shelter slides: a short way first, and towards the kerb rather than along it.
   for (let i = world.shelters.length - 1; i >= 0; i--) {
     const s = world.shelters[i], c = Math.cos(s[2]), n = Math.sin(s[2]), trunk = (x: number, z: number) => world.trees.some((o) => o[2] !== 'bush' && Math.abs(o[0] - x) < 2.1 && Math.abs(o[1] - z) < 0.9);
-    const free = (by: number, along: number) => { for (let u = -1.95; u <= 1.96; u += 0.39) for (const v of [-0.72, 0, 0.55]) { if (v > -0.7 && Math.abs(u) < 1.9) continue; const x = s[0] + c * (u + along) + n * (v + by), z = s[1] - n * (u + along) + c * (v + by); if (blocks(x, z) || ((by || along) && (bad(x, z) || t.surface(x, z) === 12 || fence(x, z, 0.1)))) return false; } return !(by || along) || !trunk(s[0] + n * by + c * along, s[1] + c * by - n * along); };
+    const free = (by: number, along: number) => { if ([-2.1, 0, 2.1].some((u) => rail(s[0] + c * (u + along) + n * (0.95 + by), s[1] - n * (u + along) + c * (0.95 + by), 1.5))) return false; for (let u = -1.95; u <= 1.96; u += 0.39) for (const v of [-0.72, 0, 0.55]) { if (v > -0.7 && Math.abs(u) < 1.9) continue; const x = s[0] + c * (u + along) + n * (v + by), z = s[1] - n * (u + along) + c * (v + by); if (blocks(x, z) || ((by || along) && (bad(x, z) || t.surface(x, z) === 12 || fence(x, z, 0.1)))) return false; } return !(by || along) || !trunk(s[0] + n * by + c * along, s[1] + c * by - n * along); };
     // On a wide street it may stand on the asphalt and yet outside every lane: then it moves back to the pavement, if there is room.
     const stands = free(0, 0), off = ![-1.95, 0, 1.95].some((u) => [-0.72, 0.55].some((v) => { const k = t.surface(s[0] + c * u + n * v, s[1] - n * u + c * v); return k === 1 || k === 16; }));
     if (stands && off) continue; const place = SLIDES.find(([by, along]) => free(by, along));

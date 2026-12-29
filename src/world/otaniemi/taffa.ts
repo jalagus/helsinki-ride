@@ -9,6 +9,7 @@ import { joints, near } from '../north/masses';
 import { beam, C, cap, chance, clockwise, flight, METAL, type P2, pane, railing, side, sign } from '../shapes';
 import { STYLE, TEXTURE } from '../styles';
 import type { Terrain } from '../terrain';
+import { entrances, frontsOf } from '../entrances';
 import { MEASURED } from './measured';
 
 const CAST = [STYLE.plain, TEXTURE.cast, 0.55], WOOD = [STYLE.plain, TEXTURE.wood, 0.3], RAW = C('#8c877e'), PIER = C('#97928a'), PATCH = C('#aca79e'), SEAM = C('#575248'), COPING = C('#b9bbb8'), GREEN = C('#4f5527'), LEAF = C('#66755a'), DARK = C('#3b4045');
@@ -16,8 +17,8 @@ const CAST = [STYLE.plain, TEXTURE.cast, 0.55], WOOD = [STYLE.plain, TEXTURE.woo
 const TOP = 19.11, LOW = 15.19, LIFT = 14.75;
 /** Foot of the piers by the door, left and right as one goes in, and the point of the canopy. */
 const LEFT: P2 = [303, -501.01], RIGHT: P2 = [304.83, -498.42], TIP: [P2, P2] = [[301.28, -498.45], [301.74, -497.69]], ROOM: P2 = [309, -503.5];
-/** The stair to the terrace: foot, top, width, steps. It is also a line in `BLOCK` in tools/map/otaniemi.py. */
-export const STAIR: [P2, P2, number, number] = [[324.6, -499.6], [330.05, -504.55], 1.5, 20];
+/** The stair to the terrace: foot, top, width, steps. The same flight is in `TERRACES` in tools/map/otaniemi.py, with the outline of the terrace and its rails. */
+export const STAIR: [P2, P2, number, number] = [[324.6, -499.6], [330.45, -504.9], 1.5, 20];
 
 /** Slots with windows in them: a point on the wall, width, and its panes as metres below the top (from, to); what is left is green board. */
 const SLOTS: [number, number, number, [number, number][]][] = [
@@ -46,6 +47,7 @@ export function taffa(m: Mesher, _b: Building, t: Terrain) {
       for (const [d0, d1] of rows) if (TOP - d1 > bottom - 0.01) { pane(m, s, u0 + 0.07, u1 - 0.07, TOP - d1, TOP - d0, 0.03, C('#4d5d62'), [STYLE.glazed, 3, chance(x, 1)], u1 - u0 > 1.4 ? 0.8 : 0, d1 - d0); for (const y of [TOP - d1 - 0.05, TOP - d0]) beam(f, s, u0, u1, 0, 0.05, y, y + 0.06, C('#5f7550'), METAL); }
     }
   }
+  entrances(m, t, frontsOf(parts, 0.02).filter(({ s }) => s.at(s.len / 2, 0, 0)[0] > 332)); // the main door is in the prow, and a stair leads to the one on the terrace
   prow(m, f, t); letters(m); terrace(m, f, t);
   // Chimney and ducts on the roof.
   column(m, 334.9, -516.4, 0.32, TOP, TOP + 3.4, C('#c9ccca'), 10); column(m, 336, -517.6, 0.24, TOP, TOP + 1.9, C('#b4b8b7'), 8); beam(m, side([343, -517.2], [351.5, -519.6], [347, -521]), 0, 8.8, -0.7, 0, TOP + 0.05, TOP + 0.65, C('#b9bdbd'), METAL);
@@ -99,8 +101,7 @@ function terrace(m: Mesher, f: Mesher, t: Terrain) {
     for (const e of [-0.08, 0.08]) { const v = [on(a, e, g - 0.6), on(a, e, g + 0.35), on(b, e, LOW + 0.35), on(b, e, LOW - 0.6)]; m.face(v, PIER, CAST, false); m.face([...v].reverse(), PIER, CAST, false); }
     m.face([on(a, 0.08, g + 0.35), on(b, 0.08, LOW + 0.35), on(b, -0.08, LOW + 0.35), on(a, -0.08, g + 0.35)], COPING, METAL);
   }
-  // Rail, tables and benches up on the terrace.
-  for (const [p, q] of [[[340.3, -493.9], [331.3, -503.2]], [[343.4, -496.4], [345.7, -494.2]], [[345.9, -494.2], [351.6, -499.7]], [[352, -500], [340.4, -505]]] as [P2, P2][]) railing(f, [p[0], LOW + 0.1, p[1]], [q[0], LOW + 0.1, q[1]], 1.0);
+  // Tables and benches up on the terrace; its rail is in the map.
   const board = C('#8a7862'); for (const [x, z] of [[333.5, -503], [335.4, -501.2], [337.4, -499], [338.2, -506.8], [336.6, -508.6], [347, -497.6]] as P2[]) { const s = side([x - 0.8, z], [x + 0.8, z], [x, z - 1]); beam(f, s, 0, 1.6, -0.4, 0.4, LOW + 0.68, LOW + 0.74, board, WOOD); for (const o of [-0.85, 0.6]) beam(f, s, 0, 1.6, o, o + 0.26, LOW + 0.4, LOW + 0.45, board, WOOD); for (const u of [0.2, 1.3]) beam(f, s, u, u + 0.08, -0.7, 0.7, LOW, LOW + 0.68, C('#5d5344'), WOOD); }
   cap(f, clockwise([[333, -508.6], [335.2, -509.6], [336, -507.6], [333.8, -506.8]]), LOW + 0.02, C('#908b82'), STYLE.plain);
 }

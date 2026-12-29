@@ -26,5 +26,7 @@ export function mapOf(id: AreaId): MapData {
  * out for older ones: `MAPS=<folder>` checks a new map before it is installed, and these tests start by themselves once it is.
  */
 export const isNew = (id: AreaId) => isBuilt(id) && mapOf(id).world.signals !== undefined;
+/** Whether a map was built with the rules of `tidy.py`: nothing grows on steps, rails guard something, terraces can be walked on. */
+export const isTidy = (id: AreaId) => isBuilt(id) && (mapOf(id).world.rules ?? 0) >= 1;
 /** Areas with a tram track long enough for trams to run on. */
 export const TRAMMED = BUILT.filter((a) => (mapOf(a.id).world.rails ?? []).some((r) => r.p.reduce((s, [x, z], i) => s + (i ? Math.hypot(x - r.p[i - 1][0], z - r.p[i - 1][1]) : 0), 0) >= 400));

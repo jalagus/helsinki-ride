@@ -12,6 +12,8 @@ import { scatterBoulders } from '../src/world/boulders';
 import { carLines } from '../src/world/cars';
 import { crossed } from '../src/world/plane';
 import { parseMap } from '../src/world/data';
+import { platformLines, platformPosts } from '../src/world/platforms';
+import { rackLines } from '../src/world/racks';
 import { Obstacles } from '../src/world/obstacles';
 import { Props } from '../src/world/props';
 import { isHook, strayKerbs, turnings } from './junctions';
@@ -27,7 +29,7 @@ export function game(id: AreaId, maps: string) {
   const area = areaBy(id), hand = area.hand, read = (f: string) => { const b = gunzipSync(readFileSync(`${maps}/${area.path}${f}`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
   const data = parseMap(read('world.json.gz'), read('ground.bin.gz')); data.world.area = id;
   const terrain = new Terrain(data), stones = scatterBoulders(data.world, terrain);
-  const obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...(hand.lines ?? []), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...carLines(data.world)] }, [...stones, ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails(), [...terrain.laid, ...terrain.flights]);
+  const obstacles = new Obstacles({ ...data.world, block: [...(data.world.block ?? []), ...(hand.lines ?? []), ...(hand.rails?.(terrain) ?? []), ...railLines(terrain.laid), ...platformLines(data.world), ...rackLines(data.world), ...carLines(data.world)] }, [...stones, ...platformPosts(data.world), ...(hand.solid ?? [])], terrain.bores, terrain.perch, terrain.rails(), [...terrain.laid, ...terrain.flights]);
   const graph = new RoadGraph(data.world); new Props(data.world, terrain, new THREE.Texture(), new THREE.MeshStandardMaterial(), hand);
   return { id, terrain, obstacles, graph, world: data.world };
 }

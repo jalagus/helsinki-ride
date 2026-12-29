@@ -8,6 +8,7 @@ import { STYLE, TEXTURE } from '../styles';
 import type { Terrain } from '../terrain';
 import { lids, type Wall, wallOf } from './agrid';
 import { burnt } from './campus';
+import { entrances, frontsOf } from '../entrances';
 import { MEASURED } from './measured';
 
 const BRICK = [STYLE.plain, TEXTURE.brick, 0.35], CAST = [STYLE.plain, TEXTURE.concrete, 0.3], RED = C(burnt('#a8593f')), WHITE = C('#dcd8cd'), SLAB = C('#b5aa95'), BAR = C('#2a2d30'), FRAME = C('#2f3336'), GREY = C('#6c767b'), PANEL = C('#3f464c'), EDGE = C('#34383b'), PLINTH = C('#b3b0a8');
@@ -43,7 +44,7 @@ function balcony(m: Mesher, f: Mesher, w: Wall, u: number, y0: number, roof: boo
 }
 
 export function student(m: Mesher, _b: Building, t: Terrain) {
-  const f = near(m), parts = MEASURED['Otakaari 15'];
+  const f = near(m), parts = MEASURED['Otakaari 15']; entrances(m, t, frontsOf(parts, 0.05));
   lids(m, t, parts, '#77756f');
   for (const p of parts) for (const raw of p.w) {
     const w = wallOf(raw, t); if (!w) continue; const { s, top } = w, L = s.len, y0 = w.on == null ? w.low - 1.5 : w.on - 0.4;

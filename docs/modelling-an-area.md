@@ -273,6 +273,7 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Tram streets had no tracks, and trees and parked cars stood on them | Lay every mapped tram way as one line per track, keep its room free, and hang the wire from house walls or posts | In the build: `rails.py`; drawn by `rails.ts`, run by `trams.ts`. Give the lines and their termini in the area's `trams` |
 | Trams did not stop anywhere | Stops are mapped in three ways: as `tram_stop` on the track or its platform, or only as a `station` between platforms. Read them all, and compare their names with the line's | In the build: `rails.py`; the log gives the number of stops |
 | Tram streets were dark at night | Their lamps hang from the trams' wires, and the city's register leaves them out. Hang one every 30 m where none is near | In the build, after the lamps; drawn by `hung.ts` |
+| A light rail stop was a small bus shelter, askew and on the level of the street | Where a platform is mapped as an area it is raised by the height of the tram's floor, runs along its track, ends in ramps, and stops short of every way across. Shelter, railing, bin and lamps belong to it and are taken from the ordinary lists. Measure the length of its shelter in the photo | `stops.py`, `CANOPIES` in the area's module; drawn by `platformDraw.ts`; `stops.test.ts` |
 | Trams vanished at the terminus | A siding had taken over the loop it feeds. Where tracks join, the longer run goes on. The ends of each track must lie on the map's edge | In the build; look at the ends in `world.rails` |
 | A main street was bare asphalt, with no name and no traffic | Lists of road kinds had only those of the first area, and dropped the rest without a word. One table for all tools; an unknown kind stops the build | `kinds.py` |
 | At a corner the bike first turned 90° one way, then almost right round | The line beside the middle of the road was kept through the corner, where it ran backwards. It has only the room there is inside the corner: compare how far the line turns with how far the heading changes | In the game: `Route.corner()`; `junctions.test.ts`, `tools/ride.mjs` |
@@ -356,6 +357,10 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Mapped steps were missing, or a rail stood across a path | A mapped number of steps outranks a flat survey. Flights end at the edge of the way they meet, and rails open there | `steps.ts` |
 | Front steps ended in the grass | A door is served only by paving that is joined to a street | In the build: `joined()` in `plots.py` |
 | Wood and gravel flickered on one step | Two faces never share a plane: a filling begins behind the front board | Look from the foot of the flight |
+| A stair led to a roof nobody could walk on, or an invisible wall stood at the foot of steps | The register's outline of a house takes in low roofs that people walk on. Compare it with the measured heights: a roof level with the ground beside it, or with a stair up to it, is a terrace. Give outline, height, flights and rails | `TERRACES` in the area's module, `terraces()` in `tidy.py`, drawn by `terraces.ts` |
+| A stair flickered all over | It was drawn twice: by its model and by the rule for mapped steps. Name the way in `OWN_STEPS` | The area's module; `tidy.test.ts` for Täffä |
+| Steps that looked right could not be climbed | Looking is not enough: let the real `Walker` go up every flight of every map | `tidy.test.ts`; what is still shut stands in `KNOWN` there |
+| A lamp post stood in the middle of a flight | Registers place lamps to within a metre or so. Those on mapped steps go to the nearer side | In the build: `lamps()` in `tidy.py` |
 
 #### Buildings
 
@@ -405,6 +410,12 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A museum was right from the lawn and wrong from above | Check a house made by hand from the ground and from above | Check |
 | Villas across the street from a museum had steps but no path | `OWN_PLOTS` keeps the plot rules away from everything inside it, so it ends at the street. List the houses inside each such plot | The area's module |
 | A museum modelled by hand had the wrong roof, though its front was right | Check a house modelled by hand from above as well: a flat strip of roof is not seen from the lawn | City's photo beside a picture from the same height |
+| Houses modelled from measurements had no way in, or one door guessed on the longest wall | The map knows most doors: as points on the outline, and as paths that end at a wall. Put a door at each where the ground before it is free, and guess only for a house without any | `entries.py`, `entrances()` in `entrances.ts`; `entrances.test.ts` wants one for every measured house |
+| A mapped door was refused though one could stand before it | The measured wall lies up to 2 m inside the mapped outline. Look for the first free ground in front, not at a fixed distance | `ahead()` in `entrances.ts` |
+| Every door of a campus was the same | Colour and frame belong to the house, one kind for all doors of one house. A drive that ends at a wall is a shutter, not a door | `FRAMES`, `shutter` |
+| A quarter felt eerie: dark glass everywhere and nobody behind it | Large panes show rooms, drawn in the shader without geometry: desks, shelves, tables, people. Restaurants, shops and gyms stand on the map with name and storey, so put the right room and its name at the right place | `world.venues`, `stretches()`, `venue` in the shader of `buildings.ts` |
+| A gym was on the wrong storey | `level` in the map counts from different floors. Compare with a photo or somebody who has been there | `VENUES` in the area's module |
+| A notch in a roof showed the sky | The city's model lacks a piece. List walls whose upper edge touches no roof, and holes between roofs, and compare each with the photo | `holes()` prints them; add the piece to `MISSING` in the area's `*_roofs.py` |
 
 #### Walls, fences and gates
 
@@ -428,6 +439,8 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | A terrace set by hand lay across a footway | Its outline had been read from the fence of a building site. Compare it with the city's paving plan, the survey and every mapped way: if a way runs through it, suspect the outline | `tools/ride.mjs` |
 | A second wall stood across the stairs of a modelled one | The survey shows the same wall. Give its outline to `NO_CUTS` | The area's module |
 | Drops beside service ways had no rail | It was refused because it stood in the way's room, though the wall was there already. On a standing wall a rail closes nothing new | In the build: `guards.py` |
+| A fence stood in the asphalt at the corner of a house and guarded nothing | Registers keep fences that are gone. Short ones near a house, with paving on both sides and no drop, are left out | In the build: `rails()` in `tidy.py` |
+| A rail ran askew beside steps that had one already | A rail mapped beside a flight is that flight's own: draw it there, not where it was drawn by eye. One on top of a wall stays | In the build: `rails()` in `tidy.py` |
 | An open gate showed through its stone post | Hang leaves clear of the post by more than its stones stand out | Look at a gate from the street |
 | A bank of earth lies on the paving at the foot of a wall | A square metre the wall goes through is part top, part foot, and the survey gives it something in between; so does the next one | `wall_feet()` in `build.py` asks the paving for its height 3 to 5 m out. Compare the heights with and without it as shaded pictures before a build, and look at every place it lowers by more than a metre: it first dug away the ground under stairs given by hand (`FLIGHTS`), which it did not know of |
 
@@ -440,6 +453,10 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Pines stood in an avenue of lindens | Canopy between registered trees takes their kind | In the build |
 | Young trees were 9 m high | Without a size and without canopy above it, a tree is young: 3 to 4 m | In the build |
 | Trees grew through sculptures | Everything set by hand needs a `CLEAR` wider than itself | The area's module, with a test |
+| Trees grew through steps, fences and hedges | Trees are planted before steps and fences are known. Check them once more at the end: they move aside, and are left out only where there is no soil | In the build: `trees()` in `tidy.py` |
+| Trees grew out of bare asphalt | The register knows the tree, no map its bed: give it an opening with setts and crushed stone. In Espoo ask the photo first, since every second one is gone. Helsinki's photo is taken before the leaves and cannot tell | `treePits.ts`; `in_leaf()` in `tidy.py` |
+| Bushes in a strip half a metre wide between a wall and the asphalt | It is no bed but the gap between two drawings. Below a metre it is paved, beside steps below 1.6 m. Beds drawn as such stay | In the build: `slivers()` in `tidy.py` |
+| A tuft of grass in the middle of an asphalt path | Two drawings of paving did not quite meet. Holes in paving under 4 m², or nowhere wider than 1 m, take the surface around them, but not islands in streets or beds drawn as such | In the build: `specks()` in `tidy.py` |
 | A tree set by hand was missing without a word | Rules may not drop what is set by hand silently: the build prints it and the audit fails | In the build: `hand_set` |
 | Trees looked like furry clumps | Grow wood first, then places for twigs, and give each place a twig with real leaves close by and a picture of that same twig further off. Compare each kind with a photo at 2, 8, 20 and 60 m, with the sun behind and against it | `crowns.ts`; `grown.test.ts` |
 | Shrubs were a few tufts on bare stems | Among trees and from above they had looked passable. Judge a shrub alone and from eye height | `GROWN` in `crowns.ts` |
@@ -478,6 +495,9 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Lamps, shelters and bins stood in ways and on tracks | One rule for all maps. Test the whole box of a thing against the room riders need, not its middle | In the game: `settle()` in `props.ts` |
 | A bus shelter stood on the asphalt of a wide street | Outside every lane is not enough: no corner may stand on the carriageway while there is pavement within reach | In the game: `settle()` in `props.ts` |
 | Things of the map were left out without a word | Every rule that places something needs a last resort, and a test that as many are drawn as are mapped | `hung.test.ts` |
+| Shelters at tram stops had their back to the tram | They faced the nearest street. Within 5 m of a track, at one of its stops, they face the track | `besideTram()` in `props.ts`; `stops.test.ts` |
+| A campus had not one parked bicycle | The map knows racks as points and areas with a number of places. Test every single place against ways, doors, steps, tracks and trees; let a row slide up to 3 m, and lay slabs where the survey shows grass. Fill them by chance that is the same each time | `racks.py`, `RACKS` in the area's module; drawn by `parkedBikes.ts`; `racks.test.ts` |
+| A bike rack made riders swing at a corner of two paths | The space beside a way is not enough: the inside of a corner, 4 m along both ways, stays free too. Ride the map again after adding anything solid | In the build: `CORNER` in `racks.py`; `tools/ride.mjs` lists it as `hook` |
 | Tram posts stood in cycleways | Keep clear of the way's edge, not of its middle | `trams.test.ts` |
 | Clouds were salmon pink in ponds | A weak mirror image keeps the warm tint that film bleaches out of bright things: pale it | `MIRROR_PALE` in `skyView.ts` |
 | Signs turned white in the light of the helmet lamp | Look at everything pale or shiny at 23.5 h from 3, 7 and 15 m with the lamp on | `post.ts` |

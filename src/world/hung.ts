@@ -3,6 +3,7 @@
 import { barrierLines } from './barriers';
 import type { World } from './data';
 import { SOLID, WATER } from './surfaces';
+import { standsOn } from './platforms';
 import { inRing, type Terrain } from './terrain';
 
 /** A lamp on its wire: where it hangs, the way across the street, both ends of the wire, and the posts it needs. */
@@ -56,7 +57,7 @@ export function spans(world: World, t: Terrain, spots: readonly (readonly [numbe
   const ridden = (x: number, z: number, wide = false) => (strips.get(`${Math.floor(x / 8)},${Math.floor(z / 8)}`) ?? []).some(([ax, az, bx, bz, half]) => { const ux = bx - ax, uz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1))); return Math.hypot(x - ax - ux * k, z - az - uz * k) < (wide ? Math.max(1.1, half) : 1.1); });
   // On a bridge the class of the ground tells what is beneath it: a post may stand only at the deck's rim, by the railing.
   const over = (x: number, z: number) => t.deck(x, z) != null, rim = (x: number, z: number, sx: number, sz: number) => over(x, z) && !over(x + sx * 0.7, z + sz * 0.7) && !ridden(x, z, !!taken) && !lit(x, z) && !kept(x, z);
-  const free = (x: number, z: number) => !over(x, z) && [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].every(([i, j]) => { const c = t.surface(x + i, z + j); return c < SOLID && c !== WATER && !ROAD.has(c) && c !== KERB; })
+  const free = (x: number, z: number) => !over(x, z) && standsOn(world, x, z) !== false && (standsOn(world, x, z) || [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].every(([i, j]) => { const c = t.surface(x + i, z + j); return c < SOLID && c !== WATER && !ROAD.has(c) && c !== KERB; }))
     && !fence(x, z, 0.2) && !ridden(x, z, true) && !trunks(x, z) && !lit(x, z) && !parked(x, z) && !huts(x, z) && !kept(x, z);
   // For lamps: no post in the tram bed, no wire through a house, and none through the thick of a crown if there is another way.
   const rails = taken || !spots.length ? [] : (world.rails ?? []).flatMap((q) => q.p.slice(1).map((b, i) => [...q.p[i], ...b])).filter(([ax, az]) => near(spots, ax, az, 60));

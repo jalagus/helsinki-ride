@@ -9,7 +9,7 @@ import { underTyres } from '../world/contact';
 import { CHEST, FORE, PELVIS, Person, SHIN, type Stance, THIGH, UPPER } from './person';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const R = 0.34, REAR = V(0, R, -0.53), FRONT = V(0, R, 0.57), CRANK = V(0, 0.29, -0.06), LONG = 0.165, HEAD = V(0, 0.84, 0.31), LOW = V(0, 0.60, 0.40);
+export const R = 0.34, REAR = V(0, R, -0.53), FRONT = V(0, R, 0.57), CRANK = V(0, 0.29, -0.06), LONG = 0.165, HEAD = V(0, 0.84, 0.31), LOW = V(0, 0.60, 0.40);
 /** Where the hands hold the bars, seen from the top of the head tube. */
 const GRIP = V(0.265, 0.215, -0.130);
 
@@ -18,7 +18,8 @@ type Shapes = Record<'frame' | 'dark' | 'metal' | 'saddle' | 'fork' | 'bars' | '
 let made: Shapes | null = null;
 const arc = (at: THREE.Vector3, r: number, from: number, to: number) => { const g = new THREE.TorusGeometry(r, 0.022, 5, 26, to - from).scale(1, 1, 1.1).rotateZ(from).rotateY(-Math.PI / 2); return g.translate(at.x, at.y, at.z); };
 const curve = (p: THREE.Vector3[], r: number, n = 20) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p, false, 'centripetal'), n, r, 8);
-function shapes(): Shapes {
+/** Its parts, also for the bicycles that stand in racks (`parkedBikes.ts`): fork, bars, basket and light are counted from `HEAD`. */
+export function shapes(): Shapes {
   if (made) return made;
   const seat = V(0, 0.60, -0.16), both = [-1, 1], rel = (v: THREE.Vector3) => v.clone().sub(HEAD), front = rel(FRONT);
   const spokes = Array.from({ length: 20 }, (_, i) => { const a = (i / 20) * Math.PI * 2; return tube(V((i % 2 ? 1 : -1) * 0.028, 0, 0), V(0, Math.sin(a) * (R - 0.05), Math.cos(a) * (R - 0.05)), 0.0014); });

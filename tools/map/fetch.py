@@ -131,6 +131,9 @@ jobs += [(
     for layer in ("Kantakartan_maastotiedot", "Vinovalovarjoste_2017_MDHS_05m") for place, (x0, z0, x1, z1) in CHECKS.items()]
 jobs.append((CACHE / "osm.json", "https://overpass-api.de/api/interpreter",
              urllib.parse.urlencode({"data": OSM}).encode()))
+# Places to leave a bicycle (racks.py).
+jobs.append((CACHE / "bikes.json", "https://overpass-api.de/api/interpreter",
+             urllib.parse.urlencode({"data": f'[out:json][timeout:60][bbox:{OSM_BBOX}];nwr["amenity"="bicycle_parking"];out geom;'}).encode()))
 # Where trees stand and how high they are, what grows in the habitats that have been surveyed, and m3/ha by kind on a 16 m grid.
 WFS = "service=WFS&version=2.0.0&request=GetFeature&outputFormat=application/json&srsName=EPSG:3879"
 jobs += [(CACHE / "woods" / f"canopy_{c}.json", f"https://kartta.hsy.fi/geoserver/wfs?{WFS}&typeNames=asuminen_ja_maankaytto:latvuspeitto_puusto_{c}_2024"

@@ -3,6 +3,7 @@
 // Masses are the city's (`measured.ts`); bands, posts and heights below were read from the facade pictures of Espoo's city model and from Aalto University's photographs.
 import type { Mesher } from '../buildings';
 import type { Building } from '../data';
+import { entrances, frontsOf } from '../entrances';
 import type { Part } from '../keilaniemi/measured';
 import { dressed } from '../keilaniemi/offices';
 import { column, strut } from '../keilaniemi/parts';
@@ -145,6 +146,7 @@ function hall(m: Mesher, t: Terrain, c: ReturnType<typeof C>) {
 export function agrid(m: Mesher, _b: Building, t: Terrain) {
   const parts = MEASURED['Otakaari 5'], c = C(burnt('#a65239')), dark = C(burnt('#82452f'));
   lids(m, t, parts, '#7f7b74'); hall(m, t, c); corridor(m, t);
+  entrances(m, t, frontsOf(parts, 0.06).filter(({ s }) => s.at(s.len / 2, 0, 0)[0] > 190)); // the hall has doors of its own
   wall(m, t, [306.38, -913.13, 19.24, 306.55, -913.13, 19.24], c, null, false); // the step between two walls that the survey leaves open
   for (const p of parts) for (const w of p.w.map(down)) {
     const l = Math.hypot(w[3] - w[0], w[4] - w[1]), x = (w[0] + w[3]) / 2, z = (w[1] + w[4]) / 2, nz = Math.abs((w[0] - w[3]) / l), top = Math.min(w[2], w[5]);
@@ -160,7 +162,7 @@ export function agrid(m: Mesher, _b: Building, t: Terrain) {
 /** Otakaari 7: the same bands behind upright brick, a closed storey on top towards the yard; the bridge to the A Grid is drawn with it. */
 export function seven(m: Mesher, _b: Building, t: Terrain) {
   const parts = MEASURED['Otakaari 7'].filter((p) => Math.abs(p.r[0][0][2] - BRIDGE.top) > 0.03), c = C(burnt('#9b4d38'));
-  lids(m, t, parts, '#8b857c'); bridge(m);
+  lids(m, t, parts, '#8b857c'); bridge(m); entrances(m, t, frontsOf(parts, 0.13));
   for (const p of parts) for (const w of p.w.map(down)) {
     const l = Math.hypot(w[3] - w[0], w[4] - w[1]), nz = Math.abs((w[0] - w[3]) / l), nx = (w[4] - w[1]) / l, top = Math.min(w[2], w[5]);
     wall(m, t, w, c, top > 24 || nz > 0.7 || l < 9 ? null : { head: nx < 0 && top > 21 ? 4.9 : 1.6, high: 1.35, pitch: 3.4, piers: 7.2 }, !!p.s);

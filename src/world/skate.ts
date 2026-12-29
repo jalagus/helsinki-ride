@@ -26,6 +26,8 @@ export interface Park {
   drains?: Spot[];
   /** Everything at one height: no curves to cut finely. */
   flat?: true;
+  /** Drawn by a module of its own. */
+  own?: true;
 }
 /** Painted ground without anything poured on it: outline, colour and the lines on it. */
 export interface Painted { o: Spot[]; c: string; line?: string; rings?: Spot[][] }

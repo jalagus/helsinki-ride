@@ -20,7 +20,7 @@ function blocked(m: Mesher, [ax, az]: number[], [bx, bz]: number[], y: number) {
 }
 
 describe('a way through a house', () => {
-  const b: Building = { p: [[0, 0], [30, 0], [30, 12], [0, 12]], h: 16, f: 5, u: 'home', r: 'gabled', y: 1930, m: 'plaster', t: [[14, 0, 17, 12, 3, 3]] }, flat = { ground: () => 0, surface: () => 0 } as unknown as Terrain, m = new Mesher(); m.fine = new Mesher(); addBuilding(m, b, flat, true);
+  const b: Building = { p: [[0, 0], [30, 0], [30, 12], [0, 12]], h: 16, f: 5, u: 'home', r: 'gabled', y: 1930, m: 'plaster', t: [[14, 0, 17, 12, 3, 3]] }, flat = { ground: () => 0, surface: () => 0, doors: [], venues: [] } as unknown as Terrain, m = new Mesher(); m.fine = new Mesher(); addBuilding(m, b, flat, true);
   const o = new Obstacles({ buildings: [b], trees: [], lamps: [], stacks: [] }), out = { x: 0, z: 0 };
 
   it('lets a rider through along its middle, but not beside it', () => {
@@ -42,7 +42,7 @@ describe('a way through a house', () => {
 });
 
 describe('a way that bends inside a house', () => {
-  const b: Building = { p: [[0, 0], [30, 0], [30, 20], [0, 20]], h: 16, f: 5, u: 'home', r: 'flat', y: 1930, m: 'plaster', t: [[10, 0, 10, 9, 3, 3], [10, 9, 17, 20, 3, 3]] }, flat = { ground: () => 0, surface: () => 0 } as unknown as Terrain, m = new Mesher(); m.fine = new Mesher(); addBuilding(m, b, flat, true);
+  const b: Building = { p: [[0, 0], [30, 0], [30, 20], [0, 20]], h: 16, f: 5, u: 'home', r: 'flat', y: 1930, m: 'plaster', t: [[10, 0, 10, 9, 3, 3], [10, 9, 17, 20, 3, 3]] }, flat = { ground: () => 0, surface: () => 0, doors: [], venues: [] } as unknown as Terrain, m = new Mesher(); m.fine = new Mesher(); addBuilding(m, b, flat, true);
   const o = new Obstacles({ buildings: [b], trees: [], lamps: [], stacks: [] }), out = { x: 0, z: 0 };
   it('is open all along, and its walls meet in the corner', () => {
     for (const [ax, az, bx, bz] of b.t!) for (let k = 0; k <= 1; k += 0.02) expect(o.push(ax + (bx - ax) * k, az + (bz - az) * k, 0.5, out, 0), `${ax} ${k}`).toBe(false);

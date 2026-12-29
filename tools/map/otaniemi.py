@@ -58,7 +58,7 @@ CLEAR = [(566.6, -862.6, 3), (569, -856, 3), (488, -675, 4), (284, -380, 2.5), (
          (321, -624, 14), (311, -617, 8), (353, -624, 9), (344, -607, 9), (335, -592, 8), (313, -601, 9), (303, -613, 7), (312, -648, 8), (325, -656, 7), (340, -650, 8), (353, -641, 6), (307, -635, 7), (299, -640, 4),
          (304, -497.5, 4), (301, -503, 3), (323, -501, 3), (303, -490, 7), (313, -497, 7), (311, -487, 6), (322, -492, 7), (332, -491, 8), (292, -491, 6)]        # before the door of Täffä and its stair; room to keep free of trees: (x, z, radius)
 TREES = [(-44.3, -431.5, "leaf", 14.5, 9.7), (-43.2, -474, "leaf", 12, 6.4),
-         (317, -622, "birch", 6.5, 1.4), (321, -618, "birch", 6, 1.3), (322.5, -626, "birch", 6.5, 1.4), (313.5, -625, "birch", 5.5, 1.2), (309, -629, "birch", 6, 1.3),  # planted in the yard of Otakaari 15
+         (317, -622, "birch", 6.5, 1.4), (321, -618, "birch", 6, 1.3), (322.5, -626, "birch", 6.5, 1.4), (317.5, -626.5, "birch", 5.5, 1.2), (312.8, -632, "birch", 6, 1.3),  # planted in the beds of the yard of Otakaari 15
          (308.2, -514.2, "leaf", 6, 1.9), (306.6, -511.2, "leaf", 4.5, 1.5),  # rowans at the wall of Täffä
          # Before its door, placed from the owner's photo: birches in groups, two tall pines at the wall.
          (301.4, -489.2, "birch", 15, 3.2), (301.8, -488.6, "birch", 14, 2.6), (303.2, -491.5, "birch", 9, 1.4), (307.3, -485.6, "birch", 15, 2.4), (307.8, -485.1, "birch", 14, 2.2), (309, -484.8, "birch", 14, 2.4),
@@ -70,7 +70,7 @@ _square = _square.difference(Point(-45, -431).buffer(8.5)).difference(Polygon([(
 # The running track goes on in red at both ends of the grass; the high jumpers' corner is of stone dust.
 YARD_ASPHALT, PLANTS = 13, 11
 # The yard of Otakaari 15 and its way down to Teekkaripolku, with beds in it.
-GROUND = [(YARD_ASPHALT, Polygon([(331, -628), (323.4, -609.7), (315.3, -613), (307.5, -619), (300, -631), (289.5, -644), (292, -647), (303, -640), (314.8, -641), (320.6, -635)])), (PLANTS, Polygon([(326, -626), (321, -613.5), (316, -615.5), (313, -623), (318.5, -629.5)])),
+GROUND = [(YARD_ASPHALT, Polygon([(332, -626), (323.4, -609.7), (315.3, -613), (307.5, -619), (300, -631), (289.5, -644), (292, -647), (303, -640), (314.8, -641), (317, -642.5), (323, -636.5), (335, -631.5)])), (PLANTS, Polygon([(326, -626), (321, -613.5), (316, -615.5), (313, -623), (318.5, -629.5)])),
           (PAVER, Polygon([(151.5, -822), (152.3, -828.3), (156, -830.2), (161, -830.4), (165.6, -832.2), (175.5, -834.5), (180, -826.5), (175, -820.5), (178.5, -816), (174.5, -811), (172, -812), (168, -818), (163.5, -820.6), (158, -820)])),  # large slabs from the street to the doors of the A Grid
           # Open decks that the map has as houses: by Jämeräntaival and beside Innopoli.
           (YARD_ASPHALT, Polygon([(603.5, -856.2), (620.1, -851.1), (628.2, -877.8), (611.7, -882.9)])), (YARD_ASPHALT, Polygon([(-639.2, -224.6), (-618.4, -228.3), (-619.4, -233.1), (-615, -233.9), (-619.1, -254.9), (-615.9, -257.3), (-618.3, -264.2), (-625, -262.5), (-625.7, -267.7), (-662.2, -261.4), (-659.9, -249), (-652.1, -246), (-650.7, -238.5), (-645.6, -236)])),
@@ -84,7 +84,18 @@ FLOORS = []       # boarded terraces: {"o": outline, "y": height, "holes": [[x, 
 STAIRS = [((571.35, -854.15), (569.6, -854.75), 7.6, 4)]  # up to the chapel's yard, drawn by `chapelYard` in houses.ts; (foot, top, width, steps), laid on the ground as surveyed
 BLOCK = [[[568.6, -850.4], [554, -855.1]], [[574.8, -868.4], [571.9, -858.9]],
          [[-575.6, -301.1], [-577.1, -303.3], [-579.2, -305.1], [-581.6, -306.4], [-584.3, -307.0], [-587.0, -306.9], [-589.6, -306.1], [-591.9, -304.6], [-593.8, -302.7], [-595.2, -300.3], [-595.9, -297.7], [-595.9, -295.0], [-595.3, -292.3]]]  # the slats and the wall of that yard, and the ramp of the car park by Tietotie; lines that stop people
-BLOCK += [[[329.48, -505.18], [324.03, -500.23], [325.17, -498.97], [330.62, -503.92]]]  # the stair to the terrace of Täffä, `STAIR` in src/world/otaniemi/taffa.ts: the roof it leads to cannot be walked on
+OWN_STEPS = {129532201}  # the stair to the terrace of Täffä, drawn with the house
+# Roofs that people walk on, cut out of the house below them (`terraces` in tidy.py): outline, height, flights up to them (foot, top, width, steps) and rails. `drawn` False where the model of the house has it all.
+TERRACES = [
+    # Täffä: the low part of the house, as measured. The flight is `STAIR` in src/world/otaniemi/taffa.ts.
+    {"o": [(329.7, -505.52), (330.8, -504.45), (330.28, -503.67), (340.71, -493.0), (341.09, -493.29), (340.68, -493.71), (343.11, -496.05), (345.73, -493.46), (352.08, -499.71), (353.0, -499.38), (353.27, -499.76), (339.84, -505.26), (338.72, -511.13), (335.4, -510.37), (331.64, -512.32), (328.06, -511.19)],
+     "y": 15.2, "drawn": False, "flights": [((324.6, -499.6, 11.82), (330.45, -504.9, 15.2), 1.5, 20)],
+     "rails": [[(331.05, -504.25), (330.5, -503.68), (340.7, -493.2), (340.92, -493.3), (340.5, -493.72), (343.11, -496.22), (345.73, -493.65), (351.95, -499.8), (339.7, -505.12), (338.6, -510.95)], [(329.88, -505.6), (328.3, -511.05)]]},
+    # The walk round the low corner of the undergraduate centre, on the roof of what lies below: level with the foot of the steps from the square, and 3 m above the yard to the west, from where other steps lead up.
+    {"o": [(-19.04, -428.32), (-25.38, -408.66), (-14.77, -398.67), (-11.27, -402.31), (-22.14, -412.49), (-17.07, -428.28), (-10.8, -426.27), (-10.31, -427.68), (-11.42, -428.03), (-10.83, -429.88), (-11.4, -430.06), (-10.3, -433.58), (-17.07, -435.77), (-19.34, -428.64)],
+     "y": 8.4, "flights": [((-14.1, -440.9, 5.5), (-15.75, -435.2, 8.4), 2.2, 18)], "rails": [[(-14.45, -434.8), (-10.5, -433.75)], [(-18.8, -428.2), (-25.08, -408.75), (-15.2, -399.4)]]}]
+# Its cheeks.
+BLOCK += [[[325.17, -498.97], [331.02, -504.27]], [[324.03, -500.23], [329.88, -505.53]]]
 # The outer edge of the heaps of rock at the foot of Dipoli, as `rubble` in src/world/otaniemi/dipoli.ts lays them.
 BLOCK += [[[291.3, -384.5], [291.2, -384.5], [292.2, -381.3], [291.6, -380.2], [292.8, -379.0], [292.7, -376.0], [293.5, -375.5], [293.8, -374.2], [293.0, -373.5], [293.4, -372.5], [292.6, -371.7], [293.4, -370.8], [293.2, -369.2], [292.1, -368.3], [292.0, -366.5], [292.8, -365.7], [292.6, -364.0], [291.9, -363.5], [291.6, -362.4], [292.2, -360.7], [293.4, -360.9], [293.7, -360.7]],
           [[294.0, -379.2], [293.4, -379.6], [293.5, -380.6], [293.6, -380.6]],
@@ -149,3 +160,8 @@ WALLS = [[(206.8, 90, 8.55, 8.15), (205, 86, 8.75, 7.75), (203, 81.5, 8.9, 7.2),
          [(65.25, 985.0, 6.25, 6.1), (66.9, 979.5, 6.35, 4.1), (68.9, 973.5, 6.6, 3.0), (69, 971, 6.7, 2.98), (72.9, 972.4, 6.5, 2.98), (74.4, 968.6, 6.8, 2.97), (77.5, 960.8, 7.1, 2.95)],
          # The end of the wall along the upper yard, cut to pieces in the survey by the crowns above it.
          [(230.6, 244.6, 12.0, 9.28), (224, 246.0, 12.2, 9.33), (217, 247.4, 12.2, 9.6), (208, 249.6, 12.2, 9.75)]]
+# Shelters on the platforms of the light rail, from the city's photo: a point under each and its length.
+CANOPIES = [(26.3, -319.9, 9.5), (23.4, -334.8, 12.5), (405.8, 58.7, 11), (401.1, 76.2, 8.5), (207.5, 483.2, 6), (204.5, 475.7, 6), (201.6, 468.4, 6)]
+
+# The map counts its storey from one, as Finns do: it is the one above the shops (the owner knows the place).
+VENUES = [("Liikku Kuntokeskus", "gym", 1)]
