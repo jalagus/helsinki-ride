@@ -78,7 +78,5 @@ export interface Area {
   path: string;
   /** What the map screen shows first: its middle and the metres across. */
   map: { x: number; z: number; across: number };
-  /** From where the picture on the loading screen is seen, and what it looks at. */
-  picture: { eye: { x: number; y: number; z: number }; aim: { x: number; y: number; z: number } };
   starts: Start[]; sights: Sight[]; hand: Hand;
 }

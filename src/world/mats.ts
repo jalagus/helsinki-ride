@@ -1,5 +1,6 @@
 // Artificial turf laid as thin mats over the ground, and the white lines of tracks and football fields. Outlines and lines come from tools/map/sports.py; the running tracks themselves are the ground's own red rubber.
 import * as THREE from 'three';
+import { pooled } from './pool';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
 import { courtsOf } from './padel';
@@ -69,7 +70,7 @@ export const geometry = (pos: number[], y: (x: number, z: number) => number) => 
 const flooded = ({ at, h, power = 150 }: Floods) => (at.length ? `{ float e = 0.0; ${at.map(([x, z]) => `{ vec3 l = vec3(vec2(${x.toFixed(1)}, ${z.toFixed(1)}) - vMat, ${h.toFixed(1)}); float d = length(l); e += ${h.toFixed(1)} / (d * d * d); }`).join(' ')}
   vec3 lampC = material.diffuseColor * vec3(1.0, 0.93, 0.82) * e * ${power.toFixed(1)} * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC; }\n#include <lights_fragment_end>` : '#include <lights_fragment_end>');
 
-function material(colour: string, name: string, paint: string, relief: string, floods: Floods) {
+const material = (colour: string, name: string, paint: string, relief: string, floods: Floods) => pooled(`mat ${colour} ${name} ${floods.at.flat()} ${floods.h} ${floods.power}`, () => {
   const m = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.92, envMapIntensity: 0.6 });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMat;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = position.xz;');
@@ -77,7 +78,7 @@ function material(colour: string, name: string, paint: string, relief: string, f
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${relief}`).replace('#include <lights_fragment_end>', flooded(floods));
   };
   m.customProgramCacheKey = () => `mats ${name} ${floods.at.flat().join(' ')}`; return m;
-}
+});
 
 // Pile brushed one way and the other by the machine that tends it, black grains between the blades, and wear in broad patches.
 const TURF = `float wide = cloud(vec3(p * 0.30, 1.0)), big = cloud(vec3(p * 0.045, 4.0)), tuft = mix(0.5, cloud(vec3(p.x * 95.0, p.y * 210.0, 3.0)), close), clump = mix(0.5, cloud(vec3(p.x * 26.0, p.y * 38.0, 6.0)), mid), streak = cloud(vec3(p.x * 0.9, p.y * 6.5, 11.0));
@@ -97,7 +98,7 @@ export const turfMaterial = (colour: string, floods: Floods, dyed = false) => ma
 export const looseMaterial = (colour: string) => material(colour, 'line', WORN, '', { at: [], h: 1 });
 export const whiteLines = (floods: Floods) => material('#d9dad3', 'line', WORN, '', floods);
 
-/** Everything of the kind in the area, or nothing. Padel courts have their own (`padelDraw.ts`). */
+/** Everything of the kind in a block, or nothing. Padel courts have their own (`padelDraw.ts`). */
 export function sportsMats(world: Pick<World, 'turf' | 'lines' | 'yards' | 'area'>, t: Terrain, floods: Floods = { at: [], h: 1 }): Scene | null {
   const { courts } = courtsOf(world), padel = (r: P2[]) => { const x = r.reduce((s, p) => s + p[0], 0) / r.length, z = r.reduce((s, p) => s + p[1], 0) / r.length; return r.length === 4 && courts.some((c) => Math.hypot(c.x - x, c.z - z) < 5); }, turf = (world.turf ?? []).filter((r) => !padel(r)), { lines = [] } = world; if (!turf.length && !lines.length) return null;
   const y = (x: number, z: number) => t.street(x, z), group = new THREE.Group(), boxes = turf.map((r) => ({ r, x0: Math.min(...r.map((p) => p[0])), x1: Math.max(...r.map((p) => p[0])), z0: Math.min(...r.map((p) => p[1])), z1: Math.max(...r.map((p) => p[1])) }));

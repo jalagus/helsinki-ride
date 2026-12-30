@@ -35,6 +35,8 @@ export function fences(world: Sided) {
   };
 }
 
+/** The lamps were hung when the map was made. */
+export const hangAs = (world: World, list: Hung[]) => void DONE.set(world, list);
 export function hang(world: World, t: Terrain): Hung[] {
   const known = DONE.get(world); if (known) return known; // each lamp is drawn, however hard it is to find it a hold
   const list = spans(world, t, world.hung ?? [], UP, TOP); DONE.set(world, list); return list;

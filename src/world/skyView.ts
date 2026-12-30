@@ -51,13 +51,13 @@ const FILL = `varying vec2 vUv; uniform highp sampler2DArray uRaw; uniform int u
 /** Points across the block of reflected light. */
 export const FLOW = 128;
 const ABOVE = `float skyLevel(float h) { return ${LEVELS.slice(1).map((v, i) => `clamp((h - ${LEVELS[i].toFixed(1)}) / ${(v - LEVELS[i]).toFixed(1)}, 0.0, 1.0)`).join(' + ')}; }`;
-const PARS = `uniform highp sampler2DArray uSkyView; uniform sampler2D uSkyLand; uniform float uSkySize, uSkyHalf, uSkyOn;
+const PARS = `uniform highp sampler2DArray uSkyView; uniform sampler2D uSkyLand; uniform float uSkySize, uSkyHalf, uSkyOn; uniform highp vec2 uSkyMid;
   uniform highp sampler3D uFlowR, uFlowG, uFlowB; uniform vec2 uFlowAt; uniform float uFlowOn, uFlowGain; uniform vec3 uBelowSky;
   ${ABOVE}
   /** What is seen of the sky at a point: x how much of it, yzw which way the open part lies. */
   vec4 skyView(vec3 p) {
-    float h = p.y - texture2D(uSkyLand, ((p.xz + uSkyHalf) / ${STEP.toFixed(1)} + 0.5) / uSkySize).r, l = skyLevel(h);
-    vec2 uv = p.xz / (2.0 * uSkyHalf) + 0.5; float a = floor(l), f = l - a;
+    float h = p.y - texture2D(uSkyLand, ((p.xz - uSkyMid + uSkyHalf) / ${STEP.toFixed(1)} + 0.5) / uSkySize).r, l = skyLevel(h);
+    vec2 uv = (p.xz - uSkyMid) / (2.0 * uSkyHalf) + 0.5; float a = floor(l), f = l - a;
     vec4 v = mix(texture(uSkyView, vec3(uv, a)), texture(uSkyView, vec3(uv, min(a + 1.0, ${(LEVELS.length - 1).toFixed(1)}))), f); v.yzw = v.yzw * 2.0 - 1.0;
     float out_ = max(max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0 - 0.97, 0.0) / 0.03; return mix(v, vec4(1.0, 0.0, 0.5, 0.0), clamp(max(out_, (h - 45.0) / 25.0), 0.0, 1.0));
   }
@@ -67,7 +67,7 @@ const PARS = `uniform highp sampler2DArray uSkyView; uniform sampler2D uSkyLand;
   float flowAt(vec3 p, out mat3 way, out vec3 mean) {
     way = mat3(0.0); mean = vec3(0.0);
     vec2 uv = (p.xz - uFlowAt) / ${(FLOW * STEP).toFixed(1)} + 0.5; float in_ = uFlowOn * smoothstep(0.49, 0.42, max(abs(uv.x - 0.5), abs(uv.y - 0.5))); if (in_ <= 0.0) return 0.0;
-    vec3 q = vec3(uv, (skyLevel(p.y - texture2D(uSkyLand, ((p.xz + uSkyHalf) / ${STEP.toFixed(1)} + 0.5) / uSkySize).r) + 0.5) / ${LEVELS.length.toFixed(1)});
+    vec3 q = vec3(uv, (skyLevel(p.y - texture2D(uSkyLand, ((p.xz - uSkyMid + uSkyHalf) / ${STEP.toFixed(1)} + 0.5) / uSkySize).r) + 0.5) / ${LEVELS.length.toFixed(1)});
     vec4 r = texture(uFlowR, q), g = texture(uFlowG, q), b = texture(uFlowB, q); mean = vec3(r.x, g.x, b.x) * uFlowGain; way = mat3(r.yzw, g.yzw, b.yzw) * uFlowGain; return in_;
   }`;
 /** What a smooth surface mirrors, looked for in the picture of the frame before. The picture's alpha holds how far away each point was. Water sets its own `MIRROR_MOST`, `MIRROR_STEPS` and `MIRROR_PALE`: it mirrors wide views, and what is in bright sun has a warm
@@ -167,22 +167,24 @@ export function passable(surface: ArrayLike<number>, half: number, m: number): U
   return out;
 }
 
-/** The picture of the frame before, which all shiny things look into, wherever they are; the way it was seen is each area's own. */
+/** The picture of the frame before, which all shiny things look into, wherever they are; the way it was seen goes with it. */
 export const lastFrame = { uLast: { value: null as THREE.Texture | null }, uLastOn: { value: 0 } };
 
 export class SkyView {
   readonly pars = `${PARS}\n${MIRROR}`;
   readonly light = LIGHT;
-  readonly uniforms = { uSkyView: { value: null as THREE.Texture | null }, uSkyLand: { value: null as THREE.Texture | null }, uSkySize: { value: 1 }, uSkyHalf: { value: 1 }, uSkyOn: { value: 1 },
+  readonly uniforms = { uSkyView: { value: null as THREE.Texture | null }, uSkyLand: { value: null as THREE.Texture | null }, uSkySize: { value: 1 }, uSkyHalf: { value: 1 }, /** The middle of the square that is known. */ uSkyMid: { value: new THREE.Vector2() }, uSkyOn: { value: 1 },
     uFlowR: { value: null as THREE.Texture | null }, uFlowG: { value: null as THREE.Texture | null }, uFlowB: { value: null as THREE.Texture | null }, uFlowAt: { value: new THREE.Vector2() }, uFlowOn: { value: 0 }, uFlowGain: { value: 2.2 }, uBelowSky: { value: new THREE.Color() },
     ...lastFrame, uLastView: { value: new THREE.Matrix4() }, uLastEye: { value: new THREE.Vector3() },  };
   /** Kept for bounce.ts: roofs, crowns and land from above, and the colour of walls. */
-  /** Pictures that go with the area (see `letGo`). */
+  /** Pictures to let go of when the square is worked out anew. */
   readonly drawn: THREE.WebGLRenderTarget[] = [];
-  maps!: Record<'uTop' | 'uWood' | 'uLand' | 'uSize' | 'uWalls', THREE.IUniform>;
+  readonly maps: Record<'uTop' | 'uWood' | 'uLand' | 'uSize' | 'uWalls', THREE.IUniform> = { uTop: { value: null }, uWood: { value: null }, uLand: { value: null }, uSize: { value: 1 }, uWalls: { value: null } };
 
   constructor(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number, later?: Later) { begin(this.raise(renderer, data, houses, ground), later); }
-  private *raise(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number): Parts {
+  private *raise(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number): Parts { (yield* this.renew(renderer, data, houses, ground))(); }
+  /** Work all out for a square round `mid`; what is returned puts it in the place of what was there. `data` counts from that middle, but trees, houses and `ground` are where they are. */
+  *renew(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number, mid: readonly [number, number] = [0, 0]): Parts<() => void> {
     const half = data.world.half, n = (2 * half) / STEP, m = (2 * half) / FINE, r = renderer, auto = r.autoClear;
     const land = new THREE.DataTexture(Uint16Array.from(data.heights, THREE.DataUtils.toHalfFloat), data.size, data.size, THREE.RedFormat, THREE.HalfFloatType);
     land.minFilter = land.magFilter = THREE.LinearFilter; land.needsUpdate = true;
@@ -190,16 +192,16 @@ export class SkyView {
     // Houses from above, as heights.
     const heights = () => new THREE.WebGLRenderTarget(m, m, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false }), roofs = heights(), under = heights(), top = heights();
     const above = new THREE.OrthographicCamera(half, -half, half, -half, 1, 600), scene = new THREE.Scene(), home = houses.parent;
-    above.up.set(0, 0, 1); above.position.set(0, 400, 0); above.lookAt(0, 0, 0);
+    above.up.set(0, 0, 1); above.position.set(mid[0], 400, mid[1]); above.lookAt(mid[0], 0, mid[1]);
     // Seen from above with south up, so that rows run the way z does. That would mirror x, so left and right are swapped above.
     scene.add(houses);
     scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'varying float vY; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying float vY; void main() { gl_FragColor = vec4(vY, 0.0, 0.0, 1.0); }' });
     const colour = r.getClearColor(new THREE.Color()).clone(), alpha = r.getClearAlpha();
     r.setClearColor('#000000', 1); r.setRenderTarget(roofs); r.render(scene, above);
     // And from below: the lowest side that faces down, higher than a door. Only what is no ground of a house itself is open beneath it.
-    const below = new THREE.OrthographicCamera(-half, half, half, -half, 1, 900); below.up.set(0, 0, 1); below.position.set(0, -200, 0); below.lookAt(0, 0, 0); scene.overrideMaterial.dispose();
-    scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size } }, vertexShader: 'varying vec3 vP; varying float vN; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal).y; gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: `varying vec3 vP; varying float vN; uniform sampler2D uLand; uniform float uHalf, uSize; void main() { if (vN > -0.5 || vP.y < textureLod(uLand, ((vP.xz + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r + 1.9) discard; gl_FragColor = vec4(vP.y, 0.0, 0.0, 1.0); }` });
+    const below = new THREE.OrthographicCamera(-half, half, half, -half, 1, 900); below.up.set(0, 0, 1); below.position.set(mid[0], -200, mid[1]); below.lookAt(mid[0], 0, mid[1]); scene.overrideMaterial.dispose();
+    scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size }, uMid: { value: new THREE.Vector2(...mid) } }, vertexShader: 'varying vec3 vP; varying float vN; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal).y; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `varying vec3 vP; varying float vN; uniform sampler2D uLand; uniform float uHalf, uSize; uniform highp vec2 uMid; void main() { if (vN > -0.5 || vP.y < textureLod(uLand, ((vP.xz - uMid + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r + 1.9) discard; gl_FragColor = vec4(vP.y, 0.0, 0.0, 1.0); }` });
     r.setRenderTarget(under); r.render(scene, below);
     const free = new THREE.DataTexture(passable(data.surface, half, m), m, m, THREE.RedFormat); free.needsUpdate = true;
     const both = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, depthTest: false, depthWrite: false, uniforms: { uRoofs: { value: roofs.texture }, uUnder: { value: under.texture }, uFree: { value: free } },
@@ -216,7 +218,7 @@ export class SkyView {
     for (const [x, z, kind, h, r] of data.world.trees) {
       if (!(++nth & 255)) yield;
       const [wide, low, loss] = CROWN[kind]; if (!loss || h < 3) continue;
-      const g = ground(x, z), rad = r ?? wide * h, i0 = (x + half) / FINE, j0 = (z + half) / FINE, k = Math.ceil(rad / FINE);
+      const g = ground(x, z), rad = r ?? wide * h, i0 = (x - mid[0] + half) / FINE, j0 = (z - mid[1] + half) / FINE, k = Math.ceil(rad / FINE);
       for (let j = Math.max(0, Math.floor(j0 - k)); j <= Math.min(m - 1, j0 + k); j++) for (let i = Math.max(0, Math.floor(i0 - k)); i <= Math.min(m - 1, i0 + k); i++) {
         const d = Math.hypot(i + 0.5 - i0, j + 0.5 - j0) * FINE; if (d > rad + 0.8) continue;
         const o = (j * m + i) * 4, up = g + h * (kind === 'spruce' ? 1 - 0.85 * Math.min(1, d / rad) : 1 - 0.22 * Math.min(1, d / rad) ** 2), from = g + h * low;
@@ -235,7 +237,10 @@ export class SkyView {
     LEVELS.forEach((_, i) => { (fill.material as THREE.ShaderMaterial).uniforms.uLayer.value = i; r.setRenderTarget(done, i); fill.render(r); });
     r.setRenderTarget(null); r.autoClear = auto;
     for (const q of [look, fill]) { (q.material as THREE.Material).dispose(); q.dispose(); }
-    raw.dispose(); this.drawn.push(top, walls, done); this.maps = { uTop: { value: top.texture }, uWood: { value: trees }, uLand: { value: land }, uSize: { value: data.size }, uWalls: { value: walls.texture } };
-    const u = this.uniforms; u.uSkyView.value = done.texture; u.uSkyLand.value = land; u.uSkySize.value = data.size; u.uSkyHalf.value = half;
+    raw.dispose(); return () => {
+      for (const t of this.drawn.splice(0)) t.dispose(); (this.maps.uWood.value as THREE.Texture | null)?.dispose(); (this.maps.uLand.value as THREE.Texture | null)?.dispose(); this.drawn.push(top, walls, done);
+      const m = this.maps, u = this.uniforms; m.uTop.value = top.texture; m.uWood.value = trees; m.uLand.value = land; m.uSize.value = data.size; m.uWalls.value = walls.texture;
+      u.uSkyView.value = done.texture; u.uSkyLand.value = land; u.uSkySize.value = data.size; u.uSkyHalf.value = half; u.uSkyMid.value.set(...mid);
+    };
   }
 }

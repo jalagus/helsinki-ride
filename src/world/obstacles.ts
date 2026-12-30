@@ -43,12 +43,12 @@ export function besideSteps(a: Spot, b: Spot, flights: readonly Pick<Stairs, 'a'
   return left.map(([p, q]) => [[a[0] + dx * p, a[1] + dz * p], [a[0] + dx * q, a[1] + dz * q]]);
 }
 
-export class Obstacles {
+class Standing {
   private cells = new Map<number, Cell>();
   /** Lamps are still being moved out of the roadway when this is made, so what stands in the street is entered at the first question. */
   private late: (() => void) | null;
 
-  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges' | 'bridges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = [], flights: readonly Pick<Stairs, 'a' | 'b' | 'w'>[] = []) {
+  constructor(world: Pick<World, 'buildings' | 'trees' | 'lamps' | 'stacks'> & Partial<Pick<World, 'block' | 'drops' | 'barriers' | 'edges' | 'bridges'>>, boulders: { x: number; z: number; r: number }[] = [], bores: Bore[] = [], perch?: Terrain['perch'], rails: Wall[] = [], flights: readonly Pick<Stairs, 'a' | 'b' | 'w'>[] = [], /** Posts of signs and the like: x, z, radius. */ posts: readonly number[][] = []) {
     const solid = (ax: number, az: number, bx: number, bz: number) => this.cover(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), (c) => c.walls.push([ax, az, bx, bz]));
     for (const b of world.buildings) {
       if ((b.lo ?? 0) > HEADROOM || (perch && b.n === TOWER)) continue;
@@ -90,6 +90,7 @@ export class Obstacles {
       const more = world.edges && LATER.get(world.edges); for (const [x, z, r] of more?.posts ?? []) post(x, z, r); for (const [ax, az, bx, bz] of more?.lines ?? []) low([ax, az, bx, bz, -99, 99]);
     };
     for (const [x, z, r] of world.stacks) if (!perch?.covers(x, z)) post(x, z, r);
+    for (const [x, z, r] of posts) post(x, z, r);
     // Anything lower can be stepped over.
     for (const b of boulders) if (b.r > 0.4) post(b.x, b.z, b.r * 0.75);
   }
@@ -102,6 +103,9 @@ export class Obstacles {
       visit(c);
     }
   }
+
+  /** North-west corners of the squares of 16 m where something stands. */
+  *where(): Generator<[number, number]> { if (this.late) { const f = this.late; this.late = null; f(); } for (const k of this.cells.keys()) { const i = Math.round(k / 4096); yield [i * CELL, (k - i * 4096) * CELL]; } }
 
   /** Inside a building? */
   indoors(x: number, z: number): boolean {
@@ -168,3 +172,43 @@ export class Obstacles {
     return !!c && c.walls.some((w) => w[4] == null && Math.hypot(...fromWall(w, x, z)) < r);
   }
 }
+
+/** What stands in the way: on a sheet or a block (`Standing`), or on all blocks that are here (`Walls`). */
+export type Obstacles = Pick<Standing, keyof Standing>;
+export const Obstacles = Standing;
+
+const SQUARE = 64; // metres
+interface Part { own: Obstacles; dx: number; dz: number; squares: number[] }
+/** What stands on the blocks that are here, asked for in the world's metres. Each keeps its own; a house may reach into the next block, so all are asked that have something near. */
+export class Walls implements Obstacles {
+  private parts = new Map<string, Part>(); private squares = new Map<number, Part[]>();
+  private key(x: number, z: number) { return Math.floor(x / SQUARE) * 65536 + Math.floor(z / SQUARE); }
+  /** `dx`, `dz` lead from the block's own metres to the world's. */
+  add(name: string, own: Obstacles, dx: number, dz: number) {
+    this.remove(name); const keys = new Set<number>(); for (const [x, z] of own.where()) for (const a of [0, CELL]) for (const b of [0, CELL]) keys.add(this.key(x + dx + a, z + dz + b));
+    const p: Part = { own, dx, dz, squares: [...keys] }; this.parts.set(name, p); for (const k of keys) { const l = this.squares.get(k); if (l) l.push(p); else this.squares.set(k, [p]); }
+  }
+  remove(name: string) { const p = this.parts.get(name); if (!p) return; this.parts.delete(name); for (const k of p.squares) { const l = this.squares.get(k)!.filter((q) => q !== p); if (l.length) this.squares.set(k, l); else this.squares.delete(k); } }
+  private near(x0: number, z0: number, x1 = x0, z1 = z0): Iterable<Part> {
+    const i0 = Math.floor(x0 / SQUARE), i1 = Math.floor(x1 / SQUARE), j0 = Math.floor(z0 / SQUARE), j1 = Math.floor(z1 / SQUARE); if (i0 === i1 && j0 === j1) return this.squares.get(i0 * 65536 + j0) ?? NOBODY;
+    const all = new Set<Part>(); for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const p of this.squares.get(i * 65536 + j) ?? NOBODY) all.add(p); return all;
+  }
+  *where(): Generator<[number, number]> { for (const { own, dx, dz } of this.parts.values()) for (const [x, z] of own.where()) yield [x + dx, z + dz]; }
+  indoors(x: number, z: number) { for (const p of this.near(x, z)) if (p.own.indoors(x - p.dx, z - p.dz)) return true; return false; }
+  private one = { x: 0, z: 0 };
+  push(x: number, z: number, r: number, out: { x: number; z: number }, y = 50, aloft = false): boolean {
+    let most = 0, hit = false; out.x = out.z = 0; const { one } = this;
+    for (const p of this.near(x - r, z - r, x + r, z + r)) {
+      if (!p.own.push(x - p.dx, z - p.dz, r, one, y, aloft)) continue; hit = true; const inside = !aloft && p.own.indoors(x - p.dx, z - p.dz), d = Math.hypot(one.x, one.z);
+      if (inside || d > most) { most = d; out.x = one.x; out.z = one.z; } if (inside) return true; // out of the house first
+    }
+    return hit;
+  }
+  hides(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, floor: (x: number, z: number) => number): boolean {
+    for (const { own, dx, dz } of this.near(Math.min(a.x, b.x), Math.min(a.z, b.z), Math.max(a.x, b.x), Math.max(a.z, b.z))) if (own.hides({ x: a.x - dx, y: a.y, z: a.z - dz }, { x: b.x - dx, y: b.y, z: b.z - dz }, (x, z) => floor(x + dx, z + dz))) return true;
+    return false;
+  }
+  sight(ax: number, az: number, bx: number, bz: number, margin: number): number { let least = 1; for (const { own, dx, dz } of this.near(Math.min(ax, bx) - margin, Math.min(az, bz) - margin, Math.max(ax, bx) + margin, Math.max(az, bz) + margin)) least = Math.min(least, own.sight(ax - dx, az - dz, bx - dx, bz - dz, margin)); return least; }
+  round(x: number, z: number, dx: number, dz: number, clear: number, along: number): number { let most = 0; for (const p of this.near(x - 2 * CELL, z - 2 * CELL, x + 2 * CELL, z + 2 * CELL)) { const by = p.own.round(x - p.dx, z - p.dz, dx, dz, clear, along); if (Math.abs(by) > Math.abs(most)) most = by; } return most; }
+}
+const NOBODY: Part[] = [];

@@ -1,9 +1,7 @@
 // The land across the water: in the right places, off the map, small enough to load, joined to the map's edge, and with the houses our other maps know.
 import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import * as THREE from 'three';
-import { FarGround, FarShore } from '../src/world/farShore';
-import type { Plants } from '../src/world/plants';
+import { FarGround } from '../src/world/farShore';
 import { WATER } from '../src/world/surfaces';
 import { inRing, Terrain } from '../src/world/terrain';
 import { OFFSET } from '../src/world/crossings';
@@ -23,16 +21,6 @@ describe.each(BUILT.map((a) => a.id))('the far shore of %s', (id) => {
     expect(over).toBeLessThan(40); // where an outline ends between two points of the grid
   });
   it('stands houses on land', () => { let wet = 0; for (const [, , x, z] of far.houses) if (!(g.at(x, z) > -1.5)) wet++; expect(wet / far.houses.length).toBeLessThan(0.03); });
-
-  it('begins at the height of the map all along its edge', () => {
-    const m = new THREE.MeshBasicMaterial(), plants = { beyond: () => new THREE.InstancedMesh(new THREE.BufferGeometry(), m, 1) } as unknown as Plants, group = new FarShore(world, terrain, m, plants, new THREE.Texture()).group;
-    // Corners of the far land by square metre, highest first.
-    const at = new Map<string, number>(); for (const o of group.children) { const p = (o as THREE.Mesh).geometry.getAttribute('position'); if (!p || !((o as THREE.Mesh).material as THREE.Material).customProgramCacheKey().includes('far land')) continue; for (let k = 0; k < p.count; k++) { const key = `${Math.round(p.getX(k))},${Math.round(p.getZ(k))}`; at.set(key, Math.max(at.get(key) ?? -99, p.getY(k))); } }
-    const off: string[] = []; let seen = 0;
-    const check = (x: number, z: number, u: number, v: number) => { const y = at.get(`${Math.round(x)},${Math.round(z)}`); if (y == null || terrain.surface(u, v) === WATER) return; const own = terrain.ground(u, v); if (own < 1) return; seen++; if (Math.abs(own - y) > 0.8) off.push(`${x}, ${z}: map ${own.toFixed(1)}, beyond ${y.toFixed(1)}`); };
-    const e = world.half; for (let s = -e + 20; s < e - 20; s += 4) { check(-e, s, -e + 1.4, s); check(e, s, e - 1.4, s); check(s, -e, s, -e + 1.4); check(s, e, s, e - 1.4); if (id === 'otaniemi') { check(-700, s, -698.6, s); check(900, s, 898.6, s); } }
-    expect(seen).toBeGreaterThan(20); expect(off.length / seen, off.slice(0, 5).join('; ')).toBeLessThan(0.06);
-  });
 
   it('has the houses of our other maps, as high as they are there', () => {
     // Buildings with measured roofs stand here in parts, with heights of their own.

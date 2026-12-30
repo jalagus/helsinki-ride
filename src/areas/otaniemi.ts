@@ -59,7 +59,6 @@ function joined(a: Hand, b: Hand): Hand {
 export const OTANIEMI: Area = {
   id: 'otaniemi', name: 'Otaniemi and Keilaniemi', path: 'otaniemi/',
   map: { x: 0, z: 0, across: 2400 },
-  picture: { eye: { x: 1100, y: 1150, z: 2150 }, aim: { x: 120, y: 0, z: -100 } },
   starts: [...STARTS, ...keilaniemi.STARTS], sights: [...SIGHTS, ...keilaniemi.SIGHTS],
   hand: joined(HAND, keilaniemi.HAND),
 };

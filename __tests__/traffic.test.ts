@@ -78,20 +78,3 @@ describe.each(BUILT.map((a) => [a.id, a] as const))('life around the player: %s'
     chance.mockRestore(); expect(odd).toEqual([]);
   });
 });
-
-describe.each(BUILT.map((a) => [a.id, a] as const))('cars that leave the map: %s', (id, area) => {
-  it('go round houses, trees and shelters', () => {
-    const { world, ...rest } = mapOf(id), terrain = new Terrain({ world, ...rest }); settle(world, terrain); const walls = new Obstacles(world, [], terrain.bores, terrain.perch), life = new Life(world, terrain, walls, area.hand), out = { x: 0, z: 0 };
-    type Leg = { e: number; dir: 1 | -1 }; type Car = { x: number; z: number; y: number; course: number; v: number; trip: object | null; beyond: { x: number; z: number }[] | null };
-    const inner = life as unknown as { movers: Car[]; ways: { car: { list: number[]; edges: { o?: number }[]; may(l: Leg): boolean; onwards(l: Leg): unknown[]; pose(l: Leg, s: number): { x: number; z: number; dx: number; dz: number }; lane(l: Leg, s: number): number } }; check(): void; onward(m: Car): Car['beyond']; leave(m: Car, dt: number, v: object): boolean; seen(): boolean };
-    const w = inner.ways.car, hit: string[] = [], wait: string[] = []; inner.seen = () => true; const before = w.list.length; inner.check(); let ends = 0, left = 0; const m = { ...inner.movers[0], trip: {}, v: 8 };
-    for (const e of w.list) for (const dir of [1, -1] as const) {
-      const l = { e, dir }; if (!w.may(l) || (w.edges[e].o && dir < 0) || w.onwards(l).length) continue; const p = w.pose(l, 1e9), o = w.lane(l, 1e9); ends++;
-      m.x = p.x - p.dz * o; m.z = p.z + p.dx * o; m.course = Math.atan2(p.dx, p.dz); m.y = terrain.ride(m.x, m.z, terrain.ground(m.x, m.z)); m.v = 8; m.beyond = inner.onward(m); if (!m.beyond) { wait.push(`${m.x.toFixed(0)}, ${m.z.toFixed(0)}`); continue; } left++; const from = `${m.x.toFixed(0)}, ${m.z.toFixed(0)}`;
-      for (let k = 0; k < 400 && Math.max(Math.abs(m.x), Math.abs(m.z)) < world.half; k++) { if (!inner.leave(m, 0.05, {})) break; if (walls.indoors(m.x, m.z) || walls.push(m.x, m.z, 0.8, out, m.y)) { hit.push(`${from} at ${m.x.toFixed(0)}, ${m.z.toFixed(0)}`); break; } if (k === 399) hit.push(`${from} never gets out`); }
-    }
-    expect(hit).toEqual([]); expect(left, `${left} of ${ends}, waiting: ${wait.join(' | ')}`).toBe(ends); expect(ends).toBeGreaterThan(0); expect(w.list.length, `${w.list.length} of ${before}`).toBeGreaterThan(before * 0.93);
-    // In the middle of the map nobody sets off across country.
-    m.x = m.z = 0; expect(inner.onward(m)).toBeNull();
-  });
-});

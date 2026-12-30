@@ -27,6 +27,23 @@ describe.each(AREAS.filter((a) => a.id !== 'lauttasaari' && existsSync(resolve(F
     return out;
   };
   it('are in the map', () => expect(ponds.length).toBeGreaterThanOrEqual(KNOWN[id] ?? 0));
+  it('have a shoreline that follows their outline, without teeth', () => {
+    // The outline runs half a metre outside the water: there it is dry, and as far on the other side it is wet.
+    const bad = ponds.filter((p) => p.k !== 'pool').map((p) => {
+      let off = 0, all = 0;
+      p.o.forEach(([ax, az], i) => {
+        const [bx, bz] = p.o[(i + 1) % p.o.length], l = Math.hypot(bx - ax, bz - az), nx = (bz - az) / l, nz = (ax - bx) / l;
+        for (let t = 0.6; t < l - 0.6; t += 0.3) {
+          const x = ax + (bx - ax) * t / l, z = az + (bz - az) * t / l, s = inRing(x + nx * 0.1, z + nz * 0.1, p.o) ? 1 : -1, at = (d: number) => terrain.ground(x + nx * s * d, z + nz * s * d) - p.y;
+          if (terrain.deck(x, z) != null) continue;
+          all++; if (at(0.15) < 0 || at(0.85) > 0) off++;
+        }
+      });
+      return [Math.round(p.o[0][0]), Math.round(p.o[0][1]), +(off / Math.max(1, all)).toFixed(2)];
+    });
+    if (process.env.SHOW) console.log(id, JSON.stringify(bad));
+    expect(bad.filter(([, , share]) => share > 0.15)).toEqual([]);
+  });
   it('hold their water: the bed lies below it, and nobody rides or walks there', () => {
     const bad = ponds.flatMap((p, k) => inside(p.o, p.i ?? [], 2).filter(([x, z]) => terrain.deck(x, z) == null && (terrain.ground(x, z) > p.y - 0.05 || terrain.surface(x, z) !== WATER || !terrain.wet(x, z, p.y))).slice(0, 1).map((q) => `${p.n ?? p.k} ${k} at ${q.map(Math.round)}`));
     expect(bad).toEqual([]);

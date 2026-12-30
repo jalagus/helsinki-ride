@@ -81,8 +81,16 @@ const flat = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, d
 /** Something that lies on the ground or close above it, as triangles (x, z), and its surface; without one it counts as slabs. */
 export interface Cover { k?: number; p: number[] }
 
+/** Covers as one shape. */
+export function coverMesh(covers: readonly Cover[]): THREE.Mesh {
+  const g = new THREE.BufferGeometry(), n = covers.reduce((s, c) => s + c.p.length / 2, 0), at = new Float32Array(n * 3), kind = new Float32Array(n), bare = SURFACES.indexOf('paver'); let v = 0;
+  for (const c of covers) for (let i = 0; i < c.p.length; i += 2, v++) { at.set([c.p[i], 250, c.p[i + 1]], v * 3); kind[v] = c.k ?? bare; }
+  g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('aClass', new THREE.BufferAttribute(kind, 1));
+  const m = new THREE.Mesh(g); m.frustumCulled = false; return m;
+}
+
 export class GroundMap {
-  readonly uniforms = { uGroundMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) }, /** Where the middle of this area lies in the world, for patterns that run on into the next. */ uMiddle: { value: new THREE.Vector2() } };
+  readonly uniforms = { uGroundMap: { value: null as THREE.Texture | null }, uNearAt: { value: new THREE.Vector2(1e6, 1e6) }, uFarAt: { value: new THREE.Vector2(1e6, 1e6) }, /** Where the middle of these metres lies in the world; 0 but for single sheets in tools. */ uMiddle: { value: new THREE.Vector2() } };
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera();
   private classes = new THREE.ShaderMaterial({
@@ -102,12 +110,7 @@ export class GroundMap {
   /** Nothing grows under `covers`. */
   constructor(private ground: THREE.Group, covers: Cover[] = [], middle: readonly [number, number] = [0, 0]) {
     this.uniforms.uMiddle.value.set(...middle);
-    if (covers.length) {
-      const g = new THREE.BufferGeometry(), n = covers.reduce((s, c) => s + c.p.length / 2, 0), at = new Float32Array(n * 3), kind = new Float32Array(n), bare = SURFACES.indexOf('paver'); let v = 0;
-      for (const c of covers) for (let i = 0; i < c.p.length; i += 2, v++) { at.set([c.p[i], 250, c.p[i + 1]], v * 3); kind[v] = c.k ?? bare; }
-      g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('aClass', new THREE.BufferAttribute(kind, 1));
-      const m = new THREE.Mesh(g); m.frustumCulled = false; this.scene.add(m);
-    }
+    if (covers.length) this.scene.add(coverMesh(covers));
     this.camera.up.set(0, 0, -1);
     this.uniforms.uGroundMap.value = this.out.texture;
   }

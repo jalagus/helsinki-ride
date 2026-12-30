@@ -4,7 +4,7 @@ import { lanesOf } from '../src/game/lane';
 import { Rider } from '../src/game/rider';
 import { RoadGraph, roomInside } from '../src/game/roads';
 import { about, bearings, swing } from '../src/game/swing';
-import { crossed } from '../src/world/plane';
+import { ownerAt, toWorld } from '../src/world/plane';
 import { Obstacles } from '../src/world/obstacles';
 import { Terrain } from '../src/world/terrain';
 import { isHook, strayKerbs, turnings } from '../tools/junctions';
@@ -62,7 +62,7 @@ describe.each(BUILT.map((a) => a.id))('junctions of %s', (id) => {
   it('have no turn that swings the wrong way first', () => { expect(turns.length).toBeGreaterThan(200); expect(turns.filter((t) => isHook(t, id)).map((t) => `${t.x}, ${t.z}: ${graph.edges[t.from].k} into ${graph.edges[t.to].k}`)).toEqual([]); });
   it('have no step across the way, and no crumbs of ground in the asphalt', () => {
     // Drives along loading docks and banks are off by a metre on the map: tools/ride.mjs lists those as ledges. Higher steps are the mouths of underpasses, with a road above.
-    const terrain = new Terrain(map), stray = strayKerbs(graph, terrain, turns, (x, z) => !!crossed(id, x, z)), high = stray.filter((s) => s.kind === 'across' && s.h > 0.3 && s.h < 1.5 && graph.edges[s.e].k !== 'service');
+    const terrain = new Terrain(map), stray = strayKerbs(graph, terrain, turns, (x, z) => ownerAt(...toWorld(id, x, z)) !== id), high = stray.filter((s) => s.kind === 'across' && s.h > 0.3 && s.h < 1.5 && graph.edges[s.e].k !== 'service');
     expect(high.map((s) => `${s.x}, ${s.z}: ${s.h} m on ${graph.edges[s.e].k}`)).toEqual([]);
     expect(stray.filter((s) => s.kind === 'crumb').map((s) => `${s.x}, ${s.z}: ${s.h} m2`)).toEqual([]);
   });

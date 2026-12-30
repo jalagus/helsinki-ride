@@ -14,7 +14,7 @@ Every rule here comes from something that was wrong and had to be fixed, first i
 Tick them off in this order. An area is done when every step is, not when it looks good from the start.
 
 1. Choose the area, research it, register it, get the data, build.
-2. Join it to its neighbours.
+2. Join it to the world.
 3. Find what is missing.
 4. Compare with the real place.
 5. Fix by rule, then by hand.
@@ -25,8 +25,8 @@ Steps 3 to 6 are a loop. Go round it until a round finds nothing that someone wh
 
 ### 1. Choose the area and get the data
 
-**Choose the square.** The middle is rounded to 50 m, half the width is a multiple of 400 m: 1200 is a district, 1600 the largest so far. Two districts on one piece of land belong in one map, since a loading break
-in the middle of a street is worse than a large file. Neighbouring maps meet at a bridge or causeway, and overlap there by 40 m or more.
+**Choose the square.** The middle is rounded to 50 m, half the width is a multiple of 400 m: 1200 is a district, 1600 the largest so far. Two districts on one piece of land are easiest in one sheet, since fewer houses and roads
+lie on a seam. Neighbouring sheets overlap by a few hundred metres on land, and by 40 m or more at a bridge or causeway.
 
 ```bash
 uv run tools/map/place.py munkkiniemi 60.198 24.876 1200   # name, latitude and longitude of the middle, half the width: prints the lines to copy
@@ -91,17 +91,24 @@ the region's aerial photo (`Ortoilmakuva_2023_HSY_5cm`) and tree cover (HSY). Le
 **Research before modelling.** List what people know the place for, with position, looks, size and a source for each fact, and check in the newest aerial photo that it still stands:
 a shopping centre that every web page describes had been pulled down. If the person who asked knows the place, ask for photos of what matters most to them: they settled the church stairs, the bird tower, the café and the exercise stairs.
 
-### 2. Join it to its neighbours
+### 2. Join it to the world
 
-Draw the seam: a line in `SEAMS` (`src/world/plane.ts`) for each neighbour whose square overlaps, in Lauttasaari's metres (add its offset from `OFFSET`), with the names the signs give each side. It says which map a place belongs to, so that each house, tree and piece of ground is there once.
-It may lie anywhere, on land too. The player goes over it wherever there is ground or a deck, and every road over it leads on; nothing else has to be listed.
-- The line runs steadily along one axis, with at most eight points, and an area has at most three neighbours. The game loads the next area during the ride and draws both, each on its own side of the line.
-- Every road over it must go on for 12 m or more on both maps, and both must draw the same there: houses, heights, lanes, colours. Let the squares overlap by a few hundred metres and lay the line well inside.
-- Water is best, then open ground and streets. Trees, lamps and cars are never cut, but houses are: they fit only if both maps make them alike, so go round those modelled by hand.
-- A bridge near the border needs its model in both maps (`north/spans.ts`). If the edge of a map cuts the way over it off, name its ends in `BRIDGES` in `crossings.ts`.
+The game knows one world and no areas. What `build.py` makes is a sheet, a working copy with metres of its own; it is cut into blocks of 200 m and joined to the rest, and players never learn where one sheet ended.
 
-Put the new map's half width into `HALF`. `plane.test.ts` finds land that would be lost, steps along the line and roads without room; `landBorder.test.ts` shows how to try a line before it is used.
-Then ride over it both ways, with and without following the road, and compare the picture just before and just after along the line from a few metres up: that shows patterns that stop at it.
+Draw the seam: a line in `SEAMS` (`src/world/plane.ts`) for each neighbour whose square overlaps, in the world's metres (add the sheet's offset from `OFFSET`). It says from which sheet a place is taken, so that each house, tree and piece of ground is there once.
+- The line runs steadily along one axis, with at most eight points, and a sheet has at most three neighbours. It may lie on land.
+- Every road over it must go on for 12 m or more on both sheets, and both must draw the same there: houses, heights, lanes, colours. Let the squares overlap by a few hundred metres and lay the line well inside.
+- Water is best, then open ground and streets. Go round houses modelled by hand.
+- A bridge near the line needs its model in both sheets (`north/spans.ts`). If the edge of a sheet cuts the way over it off, name its ends in `BRIDGES` in `crossings.ts`.
+
+Put the new sheet's half width into `HALF` and its name into `SHEETS` in `tools/join.mjs`, then, after every build of any sheet:
+
+```bash
+node tools/join.mjs                                            # posts and lamps, the rough world, the blocks, facts about the whole: about 2 min
+AREA=world MAP_OUT=public/world node tools/ride.mjs            # every way of the whole world, on the blocks the game reads
+```
+
+`plane.test.ts` finds land that would be lost, steps along the line and roads without room; `world.test.ts` that everything hangs together. Then ride over the line both ways and compare the picture just before and just after from a few metres up: that shows patterns that stop at it.
 
 ### 3. Find what is missing
 
@@ -154,9 +161,10 @@ npm run lint && npm run typecheck && npm test
 - **Put the same views side by side** before and after every change of light, trees or ground, and measure the mean colour of the same patch in both: a gain close by has hidden a loss far away.
 - **Every start:** take a picture and ask whether its text is true. A start by a house or a sharp bend gets a `walk`, or the film behind the menu turns too sharply.
 - **Every main road at 23 h**, and shaded asphalt at every start at 9, 13.6 and 17 h: it should read 65-90 of 255.
-- **Menu, map, loading picture and one sight card** at 1280x720, 1512x860, 2560x1440 and 700x800. No straight coast may show where the map is cut on land: add the area's rim to `ui.test.ts`.
+- **Menu, map and one sight card** at 1280x720, 1512x860, 2560x1440 and 700x800. No straight coast may show where the world is cut on land, and no word may tell that it was made in parts.
+- **Jump there from far away** and watch: the rough place at once, then the ground, and no loading screen. Then try the published layout: a build served from a subfolder.
 - **Walk and ride through it** in the game, by day and by night, and once on Low, which must stay light.
-- **Weigh it.** Before the first picture Lauttasaari downloads 6 MB and the islands 2 MB, with up to 3 MB of tiles round the start; the other tiles (19 and 4 MB in all) come during the ride. Compare the time to load and the memory of the page at its peak and at rest with Lauttasaari's (`slim.test.ts`). There are no goals for the frame rate: realism comes first, and Low and Medium keep the counts of triangles held by `grown.test.ts`.
+- **Weigh it.** Only the blocks within about 1 km are downloaded, the rough world for all. Compare the size of the new blocks with the others, and the memory of the page at its peak and at rest (`slim.test.ts`). There are no goals for the frame rate: realism comes first, and Low and Medium keep the counts of triangles held by the tests.
 
 ### 7. Write down and publish
 
@@ -262,14 +270,15 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Sky or sea seen through the ground at a kerb | Crumbs without area counted as road. Skip them when asking what is road | In the game: `kerbFaces` in `ground.ts` |
 | A dark slot along a white line | Paint takes the level of what it lies on, not always that of the road | In the game: `offRoad()` |
 | Kerb ends curled up beside a pavement | Scraps of carriageway without a street lie a kerb lower. Turn them into level asphalt or what lies beneath, and never even out the mouths of drives | In the build: `no_scraps()`; not used for Lauttasaari |
-| A kerb went up and down | The 1 m survey takes in the bank behind it. Smooth heights along the kerb | In the build: `even_kerbs()`; not used for Lauttasaari |
+| A kerb went up and down | The 1 m survey takes in the bank behind it, and a slanting kerb crosses its squares ever differently. Take the kerb's height from the street's side, and let the bank rise only behind a level shoulder of 1.5 m. Smoothing along the kerb alone hides nothing: count how often the height turns | In the build: `even_kerbs()`; `wavy()` prints the metres left |
+| A house beyond the edge of the world flickered between brick and sheet metal | Two sheets had it in different outlines. Compare the ground houses stand on, not their middles | `standsOn` in `tools/facts.ts` |
+| Land beyond the edge looked like a gravel desert between houses | Its squares know only "among houses". Lawns and paving take turns there, and a slope is always green | `aYard` in `farShore.ts` |
 | Faults that only show when riding | Ride every street by script along the usual line, and list steps, water, cars, trees and gates in the way | Do this after every build that moves roads |
 | Cars vanished in the middle of a bridge between two areas | Each area had traffic of its own. Both maps need the same lanes at the seam: then whoever comes there goes on on the other side | In the game: `Life.join()`; `border.test.ts` for each road bridge |
 | Something jumped at the moment of crossing: rider, waves, houses on the horizon | Freeze the game on the line, take a picture in every direction before and after, and subtract them. Whatever two maps say differently is joined or faded, never swapped | In the game: `Rider.carryOn()`, `nearer()`, `farPart()` |
 | Stains in the asphalt and shades of grass stopped along a straight line between two areas on land | Patterns must count from the middle of the world, not of the area | In the game: `uMiddle`, `pW` in `surfaces.ts` |
 | Trees on the border would have been cut in two, each half from another map | What stands alone belongs whole to the area its middle is in | In the game: `vSeam` in `seams.ts` |
-| The next area was not ready when the player came to the crossing | Fog fills the wait. It gathers wherever one comes near the line, on any street. It needs 6 m of map behind the line; one is set back at most 70 m along the way one came | In the game: `fogBank.ts`; `fogBank.test.ts` checks each crossing |
-| The ride jerked while the next area was built | One piece of its work took too long. Pause every few milliseconds, and hand out shaders and textures a few at a time | In the game: `parts.ts`, `unveil()` |
+| The ride jerked while the next piece of the world was built | One piece of its work took too long. Pause every few milliseconds, and hand out shaders and textures a few at a time | In the game: `parts.ts`, `Town.compiled()` |
 | A route ran out over the border by itself | A road with a path on each side is a loop across the line. Everything that crosses the line counts as cut there; whether to go over is decided separately | In the game: `RoadGraph.over()`, `beyond` |
 | Tram streets had no tracks, and trees and parked cars stood on them | Lay every mapped tram way as one line per track, keep its room free, and hang the wire from house walls or posts | In the build: `rails.py`; drawn by `rails.ts`, run by `trams.ts`. Give the lines and their termini in the area's `trams` |
 | Trams did not stop anywhere | Stops are mapped in three ways: as `tram_stop` on the track or its platform, or only as a `station` between platforms. Read them all, and compare their names with the line's | In the build: `rails.py`; the log gives the number of stops |
@@ -417,6 +426,7 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Houses modelled from measurements had no way in, or one door guessed on the longest wall | The map knows most doors: as points on the outline, and as paths that end at a wall. Put a door at each where the ground before it is free, and guess only for a house without any | `entries.py`, `entrances()` in `entrances.ts`; `entrances.test.ts` wants one for every measured house |
 | A mapped door was refused though one could stand before it | The measured wall lies up to 2 m inside the mapped outline. Look for the first free ground in front, not at a fixed distance | `ahead()` in `entrances.ts` |
 | Every door of a campus was the same | Colour and frame belong to the house, one kind for all doors of one house. A drive that ends at a wall is a shutter, not a door | `FRAMES`, `shutter` |
+| A tower of glass offices glowed pure white on one side and was black on the other, at every hour | Numbers with two meanings: the one that means metal on a wall came to mean restaurant behind glass, so 14 storeys were lit as one. Whoever gives a number a second meaning looks for every place that already sends it; look at one ordinary building of each material (`m`) and use after such a change | `texture` in `addBuilding`, `entrances.test.ts` |
 | A quarter felt eerie: dark glass everywhere and nobody behind it | Large panes show rooms, drawn in the shader without geometry: desks, shelves, tables, people. Restaurants, shops and gyms stand on the map with name and storey, so put the right room and its name at the right place | `world.venues`, `stretches()`, `venue` in the shader of `buildings.ts` |
 | A gym was on the wrong storey | `level` in the map counts from different floors. Compare with a photo or somebody who has been there | `VENUES` in the area's module |
 | A notch in a roof showed the sky | The city's model lacks a piece. List walls whose upper edge touches no roof, and holes between roofs, and compare each with the photo | `holes()` prints them; add the piece to `MISSING` in the area's `*_roofs.py` |
@@ -520,7 +530,6 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 
 | Seen | Rule | Where |
 |---|---|---|
-| The loading picture filled sea and land the wrong way round | The eye must have the whole map in front of it | `picture` in `src/areas/` |
 | Pictures from a frozen copy showed old code | Its server keeps what it has loaded: restart it after each refresh | Every picture round |
 | Stones missing in pictures though they are in the game | The picture tool must update everything the camera culls | Done in `tools/look.mjs` |
 | Trees hid the building to be judged | Take pictures of models without trees first, from the spot of a photo, then with them | `BARE=1` with `tools/look.mjs` |
@@ -555,7 +564,39 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Paths in the map squeezed between two walls 80 cm apart, or followed the outline of a yard along the top of a wall | Look at the spot from above. A way that nobody could ride goes into `SHUT`, one that is only drawn too far into `ENDED`, with a reason | `tools/map/sights.py`, `munkkiniemi.py` |
 | Signs named the street the rider was on already | When a street goes round a corner its name says nothing: add the direction. Judge by the street before the turn as well as by the one ridden now | `names()` in `roads.ts`; `node tools/turns.mjs` counts them |
 | Ponds were pale on Low and had a hard-edged patch on Medium | Where water has no view of its own, dim the sky low over the banks, and dim the finished reflection: general code before it keeps a floor of light. If a change shows nothing, set the term to a plain colour to see whether it counts at all | `bank` in `skyView.ts` |
-| A check listed faults that belonged to the map next door | Tools that ride a map skip whatever lies beyond a seam (`crossed()`) | `riding.ts`, `turns.ts` |
+| A check listed faults that belonged to the map next door | Tools that ride a map skip whatever lies beyond a seam (`beyond`) | `riding.ts`, `turns.ts` |
+| A bay inside the land was filled in when maps were merged | An outline within another is water, not land: put outlines together by what they enclose, the largest first, never as a plain union | `land_within()` in `merge.py`; "has the sea bed and the shore" in `blocks.test.ts` |
+| Junctions fell in two when maps were merged: ways met on paper, but nobody could turn there | A way's line may stop centimetres short of its junction. Know junctions by their number, never by where lines end; make new ones only where a line is cut | `network()` in `merge.py`; "has as many ways at every junction" in `blocks.test.ts` |
+| Which paths count as lying by the shore changed with the middle of the map | Rules that count in squares must give the same wherever one counts from: use squares of which the middle of every map is a whole number | `CELL` in `roads.ts` |
+| Doors opened into a wall | Doors come from one register, walls from another. No door behind a wall or hedge: one that was guessed goes, one that is mapped opens the wall | `reachable()` in `entries.py`; `entrances.test.ts` |
+| Everything worked at home, and nothing came on the published page | A worker looks for files from its own folder, which differs in the published build. Try the build from a subfolder after changing workers or downloads | `base.ts` |
+| Lamps lost their light when the next block came | A shared material was changed again by its second user. Do all that belongs to it where it is made | `pooled()` in `pool.ts` |
+| Cars waited for ever at the end of the world | A list worked out ahead was made without the step that prunes dead ends. Test the finished file, not only the code that makes it | `world.test.ts`, `leaving.test.ts` |
+| Tools broke unseen when a module went away | The type check did not cover them. Every file in the project is type-checked, tools included | `tsconfig.json` |
+| Places excused in one check were listed again in another | The lists were written in a sheet's metres and asked in the world's. Turn them at one place | `realAt()` in `tools/junctions.ts` |
+| A long check lost everything when one part of it broke off at the end | Share the work evenly among the processes, and let a broken part cost only its own results, told at the end | `tools/ride.mjs` |
+| Railings, door frames and gutters were missing everywhere but on one sheet, and no test noticed | What is made when the viewer comes near was given its place in the world before it hung in its block, and blocks never work places out again. Hang it first, then `updateWorldMatrix(true, true)`; try whatever is hung in a block with a block that is not at zero | `Nearby.update()` in `smallParts.ts`, `smallParts.test.ts` |
+| Whole hillsides of asphalt beside a motorway | The street register counts the banks between lanes as carriageway. Ground steeper than 30 % away from every way is taken out of it, and the photo tells grass from crushed stone | `steep_banks()` in `build.py` |
+| Crash barriers looked like garden railings | `guard_rail` is a kind of its own: a folded steel beam that faces the traffic and runs into the ground at its ends | `m: 'beam'` in `build.py`, `BEAM` in `props.ts` |
+| A crash barrier along the top of a retaining wall dropped to its foot and climbed back | The survey of rails and that of the ground differ by half a metre. A rail that runs along a step stands on its upper side, a fence where most of it is, and one that goes across the step ends there; a scrap of crash barrier left alone goes | `on_top()` in `guards.py`, `rails.test.ts` |
+| A post at the corner of a wall stood at its foot | At an outer corner the ground on both sides of either piece is low: a post there looks across the corner | `standsAt()` in `props.ts` |
+| A kerb lay across the whole street where a bridge began | A deck that widens into a junction, or is cut off at a slant, reaches further than its street's line. The lanes go on to the very edge of the deck | `over_ends()` in `build.py` |
+| The street before a bridge dipped by 0.8 m although the survey has it smooth | The last metres of its line lie on the deck already, and the ground read there was that of the road below. Whoever evens out a way reads the deck's height there. To find such places compare the finished ground with the survey along every way; to find the cause print one point after each stage of the build | `up_on_deck()` in `build.py` |
+| A hole of a few centimetres beside a kerb | Pieces of ground too small to be drawn go to a neighbour instead of being left out | `no_crumbs()` in `build.py`, `cracks.test.ts` |
+| Lit offices were blank cream sheets after dark | Every bay had a small living room of its own, so one saw its side walls only. Rooms behind office glass are several bays wide, with lamps on the ceiling, and light up as a whole | `office()` in `buildings.ts` |
+| A wall kilometres long stood over the sea, seen from far off only | Places in the rough world were kept in 16 bits at 10 cm, which reach 6.5 km; the world had grown longer, and what lay beyond came back at the other end. Lists of short numbers check that every number fits | `short()` in `sketch.ts`, `roughWorld.test.ts` |
+| Woods far away were pale and houses all beige until one came near | The rough world had colours of its own. It takes them from the real houses, drawn by the tool, and its trees are set beside real ones from the same spot | `coloursOf()` in `tools/sketch.ts`, `leafy` in `sketchDraw.ts` |
+| Ponds and ditches lay black | They had lost their mirror: it was asked for the level of the water before it existed, and near the bank it took the sea's level for the pond's. Look at every pond from its bank at noon: it must show sky | `levelAt()` in `waterMirror.ts`, `mirrorAll()` in `Game.ts` |
+| The shore of a pond had teeth, with bare grey points | Heights are known every metre only, and they jumped from bank to bed: the level of the water then cuts them along the grid. Wherever water meets ground, let the ground fall evenly through the water's level by the distance from the outline | `ponds.shape()`, `ponds.test.ts` |
+| Streets beyond the edge floated over a hollow | Where several sheets reach over a place, the first in the list was asked, and it only guessed there. Ask the nearest: it has measured what lies round it | `nearest()` in `tools/facts.ts`, `tools/sketch.ts` |
+| Streets beyond the edge began as a slab above the ground, or dipped under it | The land takes over the world's own heights along the edge, the streets on it still used the rough ones, level across their width. Whatever stands beyond the edge asks `FarGround.top()`; streets lean with the ground, each side by itself | `farShore.ts`, `beyond.test.ts` |
+| A straight line showed where the world ends | Its last metres were grass and the land beyond paved, or the other way round. The kind of ground is carried across the edge and gives out raggedly | `kind` in `Edge`, `vKin` in `farShore.ts` |
+| A beige blur among houses beyond the edge | All low ground was painted as shore rock, even far from the water. Shore rock only where nobody has laid out yards or streets; grain goes on last, or other layers cover it | `rock` in `farShore.ts` |
+| A whole wood vanished in the distance on Low | Real trees were drawn less far than real blocks are loaded, and the rough trees had already gone. Whatever replaces the rough world is drawn as far as its block stands | `Plants.update()` |
+| Asphalt lay over a padel court, and a bridge ran on into it | What floats (rafts, pontoons) is land in the survey and in the register. Make it sea again and let the model float on it; leave out the mapped gangway if the model has its own | `STRAITS`, `SHUT` in the area's module, `raft()` in `keilaniemi/places.ts` |
+| Different fences on the two sides of one ramp | Fences look alike within 80 m, but for those round gardens | `ALIKE` in `props.ts` |
+| A wall drawn in the middle of a pavement stayed there since it holds up ground | It is moved aside like the others, by 2.5 m at most | `clear()` in `kerbside.py` |
+| The check for kerbs in the way listed every underpass | It measured the street above. Ask on the rider's own floor | `strayKerbs()`, `riding.ts` |
 
 ### What makes it look real
 

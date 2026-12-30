@@ -116,15 +116,19 @@ const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const NONE: Stairs[] = [];
 
-export class Terrain {
+class Plot {
+  /** Half the width of the sheet, whose middle is (0, 0). */
   readonly half: number;
+  /** What part of the sheet this is: north-west corner and width, all of it if the data do not say. Square metres and nodes are numbered over the whole sheet all the same. */
+  readonly x0: number; readonly z0: number; readonly wide: number;
   /** What the map knows of the insides of houses; nothing on the ground depends on it, so the worker that makes the ground does not get it. */
   readonly doors: NonNullable<MapData['world']['doors']>; readonly venues: NonNullable<MapData['world']['venues']>;
   private boxes: { b: Bridge; x0: number; z0: number; x1: number; z1: number }[];
 
-  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'platforms' | 'doors' | 'venues' | 'ponds' | 'area' | 'edges' | 'rails' | 'upper' | 'stairs' | 'floors' | 'steps' | 'under' | 'flush' | 'buildings' | 'yards' | 'turf'>> }) {
+  constructor(private data: Pick<MapData, 'heights' | 'size' | 'surface' | 'fine' | 'rough' | 'cuts' | 'window'> & { world: Pick<MapData['world'], 'half' | 'grid' | 'bridges'> & Partial<Pick<MapData['world'], 'platforms' | 'doors' | 'venues' | 'ponds' | 'area' | 'edges' | 'rails' | 'upper' | 'stairs' | 'floors' | 'steps' | 'under' | 'flush' | 'buildings' | 'yards' | 'turf'>> }) {
     this.half = data.world.half; this.doors = data.world.doors ?? []; this.venues = data.world.venues ?? [];
-    this.room = rockRoom(data.surface, 2 * this.half, ROCK, areaOf(data.world));
+    this.x0 = data.window?.x ?? -this.half; this.z0 = data.window?.z ?? -this.half; this.wide = data.window?.wide ?? 2 * this.half;
+    this.room = rockRoom(data.surface, this.wide, ROCK, areaOf(data.world), this.x0, this.z0);
     this.boxes = data.world.bridges.map((b) => {
       const xs = b.o.map((p) => p[0]), zs = b.o.map((p) => p[1]);
       return { b, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) };
@@ -136,7 +140,7 @@ export class Terrain {
     this.laid = []; for (const s of stairs) this.keep(s);
     this.floors = (data.world.floors ?? []).map((f) => { const xs = f.o.map((p) => p[0]), zs = f.o.map((p) => p[1]); return { f, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
     this.bores = (data.world.under ?? []).map((u) => new Bore(u));
-    const { cuts, size } = data, wide = (size - 1) * data.world.grid + 1;
+    const { cuts } = data, wide = 2 * this.half + 1;
     cuts?.cell.forEach((k, i) => {
       const x = (k % wide) - this.half, z = Math.floor(k / wide) - this.half, at = (v: number) => { const s = v / UNIT, e = Math.floor(s) % 4, f = s - Math.floor(s), [p, q] = CORNERS[e], [r, t] = CORNERS[(e + 1) % 4]; return [x + p + (r - p) * f, z + q + (t - q) * f]; };
       const [ax, az] = at(cuts.line[i * 2] & 32767), [bx, bz] = at(cuts.line[i * 2 + 1] & 32767), f = i * 4;
@@ -182,8 +186,8 @@ export class Terrain {
 
   /** How far bare rock stands above the survey here, or below it. Taken from points FACET apart, as fine as rock is drawn, so that wheels climb a broken edge instead of jumping it. */
   rise(x: number, z: number): number {
-    const n = 2 * this.half, k = Math.floor(z + this.half) * n + Math.floor(x + this.half);
-    if (!this.room[k]) return 0;
+    const n = this.wide, p = Math.floor(x - this.x0), q = Math.floor(z - this.z0);
+    if (p < 0 || q < 0 || p >= n || q >= n || !this.room[q * n + p]) return 0;
     const u = x / FACET, v = z / FACET, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
     return (this.facet(i, j) * (1 - a) + this.facet(i + 1, j) * a) * (1 - b) + (this.facet(i, j + 1) * (1 - a) + this.facet(i + 1, j + 1) * a) * b;
   }
@@ -197,7 +201,7 @@ export class Terrain {
   private knownAt = new Float64Array(KNOWN).fill(-1);
 
   private shape(x: number, z: number): number {
-    const n = 2 * this.half, u = x + this.half - 0.5, v = z + this.half - 0.5, i = Math.floor(u), j = Math.floor(v), r = this.room;
+    const n = this.wide, u = x - this.x0 - 0.5, v = z - this.z0 - 0.5, i = Math.floor(u), j = Math.floor(v), r = this.room;
     if (i < 0 || j < 0 || i > n - 2 || j > n - 2) return 0;
     const k = j * n + i, a = r[k], b = r[k + 1], c = r[k + n], d = r[k + n + 1];
     // Only well inside: every cell around must be rock, so that the edges stay where the neighbours are.
@@ -208,11 +212,11 @@ export class Terrain {
 
   /** Kerbs sink to nothing where paths and driveways meet the road, and at bridges. */
   private lowerKerbs() {
-    const { world: { edges = [], rails = [], bridges } } = this.data, n = (2 * this.half) / CELL, near = new Float32Array(n * n).fill(99);
+    const { world: { edges = [], rails = [], bridges } } = this.data, n = this.wide / CELL, near = new Float32Array(n * n).fill(99);
     const drop = (x: number, z: number, wide: number) => {
-      const i0 = Math.floor((x + this.half) / CELL), j0 = Math.floor((z + this.half) / CELL);
+      const i0 = Math.floor((x - this.x0) / CELL), j0 = Math.floor((z - this.z0) / CELL);
       for (let j = Math.max(0, j0 - 6); j <= Math.min(n - 1, j0 + 6); j++) for (let i = Math.max(0, i0 - 6); i <= Math.min(n - 1, i0 + 6); i++) {
-        const d = Math.hypot((i + 0.5) * CELL - this.half - x, (j + 0.5) * CELL - this.half - z) - wide;
+        const d = Math.hypot((i + 0.5) * CELL + this.x0 - x, (j + 0.5) * CELL + this.z0 - z) - wide;
         if (d < near[j * n + i]) near[j * n + i] = d;
       }
     };
@@ -232,15 +236,15 @@ export class Terrain {
     for (const b of bridges) walk([...b.o, b.o[0]], 2, (x, z) => drop(x, z, 2));
     // Where streets have no kerbs, asphalt and grass are level.
     for (const o of this.data.world.flush ?? []) {
-      const at = (v: number) => Math.max(0, Math.min(n - 1, Math.floor((v + this.half) / CELL))), xs = o.map((p) => p[0]), zs = o.map((p) => p[1]);
-      for (let j = at(Math.min(...zs)); j <= at(Math.max(...zs)); j++) for (let i = at(Math.min(...xs)); i <= at(Math.max(...xs)); i++) if (inRing((i + 0.5) * CELL - this.half, (j + 0.5) * CELL - this.half, o)) near[j * n + i] = 0;
+      const at = (v: number, from: number) => Math.max(0, Math.min(n - 1, Math.floor((v - from) / CELL))), xs = o.map((p) => p[0]), zs = o.map((p) => p[1]);
+      for (let j = at(Math.min(...zs), this.z0); j <= at(Math.max(...zs), this.z0); j++) for (let i = at(Math.min(...xs), this.x0); i <= at(Math.max(...xs), this.x0); i++) if (inRing((i + 0.5) * CELL + this.x0, (j + 0.5) * CELL + this.z0, o)) near[j * n + i] = 0;
     }
     return near.map((d) => { const t = Math.max(0, Math.min(1, (d - 0.5) / 6.5)); return KERB * t * t * (3 - 2 * t); });
   }
 
   /** How far a road at this point lies below the ground around it. */
   sunk(x: number, z: number): number {
-    const n = (2 * this.half) / CELL, u = Math.max(0, Math.min(n - 1.001, (x + this.half) / CELL - 0.5)), v = Math.max(0, Math.min(n - 1.001, (z + this.half) / CELL - 0.5));
+    const n = this.wide / CELL, u = Math.max(0, Math.min(n - 1.001, (x - this.x0) / CELL - 0.5)), v = Math.max(0, Math.min(n - 1.001, (z - this.z0) / CELL - 0.5));
     const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, k = this.kerbs;
     return (k[j * n + i] * (1 - a) + k[j * n + i + 1] * a) * (1 - b) + (k[(j + 1) * n + i] * (1 - a) + k[(j + 1) * n + i + 1] * a) * b;
   }
@@ -293,21 +297,23 @@ export class Terrain {
   /** The surveyed height. Uses the same triangles as the ground mesh, so wheels touch it exactly. */
   private survey(x: number, z: number, level: Level): number {
     const { heights, size: n, fine, rough, world: { grid } } = this.data;
-    const u = Math.max(0, Math.min(n - 1.001, (x + this.half) / grid));
-    const v = Math.max(0, Math.min(n - 1.001, (z + this.half) / grid));
+    const u = Math.max(0, Math.min(n - 1.001, (x - this.x0) / grid));
+    const v = Math.max(0, Math.min(n - 1.001, (z - this.z0) / grid));
     const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
-    const k = j * n + i, up = level ? this.raised : undefined, h = (q: number) => up?.get(q) ?? heights[q];
-    const a = h(k), b = h(k + 1), c = h(k + n), d = h(k + n + 1);
+    const k = j * n + i, up = level && this.raised.size ? this.raised : undefined, all = (2 * this.half) / grid + 1, of = (j + (this.z0 + this.half) / grid) * all + i + (this.x0 + this.half) / grid;
+    const a = up?.get(of) ?? heights[k], b = up?.get(of + 1) ?? heights[k + 1], c = up?.get(of + all) ?? heights[k + n], d = up?.get(of + all + 1) ?? heights[k + n + 1];
     const y = fu > fv ? a + fu * (b - a) + fv * (d - b) : a + fv * (c - a) + fu * (d - c);
     if (level === 1 || !fine || !rough?.[j * (n - 1) + i]) return y;
     // Triangles of one metre within those of four.
     const s = Math.min(3, Math.floor(fu * grid)), t = Math.min(3, Math.floor(fv * grid)), p = fu * grid - s, q = fv * grid - t, m = (n - 1) * grid + 1, o = (j * grid + t) * m + i * grid + s;
-    const add = level === 2 ? (r: number) => this.lid(r) ?? fine[r] / 100 : (r: number) => fine[r] / 100;
-    let e = add(o), f = add(o + 1), g = add(o + m), l = add(o + m + 1);
-    const cut = this.cuts.size ? this.cuts.get(o) : undefined;
+    // The same square metre in the numbers of the sheet.
+    const M = 2 * this.half + 1, O = (j * grid + t + this.z0 + this.half) * M + i * grid + s + this.x0 + this.half;
+    let e = fine[o] / 100, f = fine[o + 1] / 100, g = fine[o + m] / 100, l = fine[o + m + 1] / 100;
+    if (level === 2) { e = this.lid(O) ?? e; f = this.lid(O + 1) ?? f; g = this.lid(O + M) ?? g; l = this.lid(O + M + 1) ?? l; }
+    const cut = this.cuts.size ? this.cuts.get(O) : undefined;
     if (cut) {
       // Each side of a wall has its own ground, right up to the line.
-      const x0 = i * grid + s - this.half, z0 = j * grid + t - this.half, here = besides(cut, x, z) > 0, over = (a: number, b: number) => besides(cut, x0 + a, z0 + b) > 0 !== here;
+      const x0 = i * grid + s + this.x0, z0 = j * grid + t + this.z0, here = besides(cut, x, z) > 0, over = (a: number, b: number) => besides(cut, x0 + a, z0 + b) > 0 !== here;
       if (over(0, 0)) e = cut.far[0] / 100; if (over(1, 0)) f = cut.far[1] / 100; if (over(1, 1)) l = cut.far[2] / 100; if (over(0, 1)) g = cut.far[3] / 100;
     }
     return y + (p > q ? e + p * (f - e) + q * (l - f) : e + q * (g - e) + p * (l - g));
@@ -316,7 +322,7 @@ export class Terrain {
   /** How far the cover of an underpass lies above the coarse grid at a node of the fine one. */
   private lid(node: number): number | undefined {
     if (!this.lids) {
-      const m = (this.data.size - 1) * this.data.world.grid + 1;
+      const m = 2 * this.half + 1;
       this.lids = new Map();
       for (const b of this.bores) for (const [k, y] of b.u.h) this.lids.set(k, y - this.survey((k % m) - this.half, Math.floor(k / m) - this.half, 1));
     }
@@ -326,14 +332,14 @@ export class Terrain {
 
   /** The piece of wall in the square metre at this point, if any. */
   cut(x: number, z: number): Cut | undefined {
-    const m = (this.data.size - 1) * this.data.world.grid + 1;
+    const m = 2 * this.half + 1;
     return this.cuts.get(Math.floor(z + this.half) * m + Math.floor(x + this.half));
   }
 
   /** Is there a retaining wall between two points no more than two metres apart? */
   walled(ax: number, az: number, bx: number, bz: number): boolean {
     if (!this.cuts.size) return false;
-    const m = (this.data.size - 1) * this.data.world.grid + 1, i1 = Math.floor(Math.max(ax, bx) + this.half), j1 = Math.floor(Math.max(az, bz) + this.half);
+    const m = 2 * this.half + 1, i1 = Math.floor(Math.max(ax, bx) + this.half), j1 = Math.floor(Math.max(az, bz) + this.half);
     for (let j = Math.floor(Math.min(az, bz) + this.half); j <= j1; j++) for (let i = Math.floor(Math.min(ax, bx) + this.half); i <= i1; i++) {
       const c = this.cuts.get(j * m + i); if (!c || besides(c, ax, az) > 0 === besides(c, bx, bz) > 0) continue;
       const s = (x: number, z: number) => (bx - ax) * (z - az) - (bz - az) * (x - ax); if (s(c.ax, c.az) * s(c.bx, c.bz) <= 0) return true;
@@ -352,7 +358,7 @@ export class Terrain {
 
   /** Does the ground have a shape finer than the coarse grid in the cell around this point? */
   isRough(x: number, z: number): boolean {
-    const { rough, size: n, world: { grid } } = this.data, i = Math.floor((x + this.half) / grid), j = Math.floor((z + this.half) / grid);
+    const { rough, size: n, world: { grid } } = this.data, i = Math.floor((x - this.x0) / grid), j = Math.floor((z - this.z0) / grid);
     return !!rough && i >= 0 && j >= 0 && i < n - 1 && j < n - 1 && rough[j * (n - 1) + i] === 1;
   }
 
@@ -456,9 +462,10 @@ export class Terrain {
     return deck != null && Math.abs(deck - y) < 1.5 && deck - this.ground(x, z) > 0.5;
   }
 
+  /** Whether what stands here is drawn with this ground: all of a sheet, but only its own block in the world (`blocks.ts`). */
+  readonly holds: (x: number, z: number) => boolean = () => true;
   surface(x: number, z: number): number {
-    const n = 2 * this.half;
-    const i = Math.floor(x + this.half), j = Math.floor(z + this.half);
+    const n = this.wide, i = Math.floor(x - this.x0), j = Math.floor(z - this.z0);
     return i < 0 || j < 0 || i >= n || j >= n ? WATER : this.data.surface[j * n + i];
   }
 
@@ -470,3 +477,7 @@ export class Terrain {
     return deck == null || deck > y + 1.5;
   }
 }
+
+/** The ground as everyone asks for it: a sheet or a window onto one (`Plot`), or what `blocks.ts` puts together from many. */
+export type Terrain = Pick<Plot, keyof Plot>;
+export const Terrain = Plot;

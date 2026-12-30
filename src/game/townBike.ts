@@ -74,8 +74,6 @@ export class TownBike {
   }
 
   distance(d: number) { this.person.distance(d); }
-  /** Go on where another one is with its pedals and wheels. */
-  like(o: TownBike) { this.angle = o.angle; this.clock = o.clock; this.down = o.down; this.steer = o.steer; this.wheels.forEach((w, i) => w.rotation.copy(o.wheels[i].rotation)); }
 
   /** As BikeModel's, so that traffic need not know who rides what. */
   update(dt: number, s: Parameters<BikeModel['update']>[1]) {

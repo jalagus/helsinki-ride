@@ -12,6 +12,8 @@ SEA = 0.45      # metres: water whose level is no higher than this belongs to th
 LEAST = 25      # square metres
 FLAT = 0.5      # metres between the quarters of what the survey has inside: more than this is no water, or water that came after the survey
 DEEP, STEEP, POOL = 0.9, 0.35, 1.2  # metres in the middle, how fast a natural bed falls, and the depth of a swimming pool
+BANK, GENTLE, LET = 1.6, 0.25, 3.6  # metres of even slope on either side of the waterline, that slope, and where the bank is the survey's again
+LOW = 0.6       # metres above the water: paving higher than this ends at a wall or a quay, not at a bank
 REEDY = 0.0     # how much redder than blue reeds are in the photo, which is taken in spring
 RIM = 1.3       # metres of paving round a pool: the ground falls from bank to bed within a square metre, and this hides it
 
@@ -85,19 +87,30 @@ def clear(ponds, ways):
 
 
 def shape(H, ponds, half, hard):
-    """Cut the beds into the heights of the 1 m grid. Just outside, the ground is nowhere lower than the water; `hard` is paving, which keeps its height."""
+    """Cut the beds into the heights of the 1 m grid. Just outside, the ground is nowhere lower than the water; `hard` is paving, which keeps its height.
+
+    The surface of the water cuts the bank, and heights are known every metre only: where they jump from bank to bed the waterline follows that grid like the
+    teeth of a saw. So the ground falls evenly through the level of the water, by the distance from the outline, on the last BANK metres of either side."""
     for g, level, kind, _ in ponds:
         water, g = g, g.buffer(0.7) if kind == "pool" else g
-        cut, on = inside(g, half, True)
+        cut, on = inside(g.buffer(LET), half, True)
         x, z = (v - half for v in np.meshgrid(np.arange(cut[1].start, cut[1].stop), np.arange(cut[0].start, cut[0].stop)))
-        d = shapely.distance(water.boundary, shapely.points(x, z))
-        deep = level - (POOL if kind == "pool" else np.minimum(DEEP, 0.12 + STEEP * d))
-        part = H[cut]
-        part[on] = np.minimum(part, deep)[on]
-        rim, of = inside(g.buffer(2.2).difference(g), half, True)
-        # The way down to the water is short: the survey has its edge a metre off here and there.
-        part = H[rim]
-        part[of & ~hard[rim]] = np.maximum(part, level + 0.07)[of & ~hard[rim]]
+        spots = shapely.points(x, z)
+        d, within = shapely.distance(water.boundary, spots), shapely.contains_xy(g, x, z)
+        part, stays = H[cut], hard[cut]
+        if kind == "pool":
+            part[within] = np.minimum(part, level - POOL)[within]
+            of = on & ~within & ~stays & (d < 2.9)
+            part[of] = np.maximum(part, level + 0.07)[of]
+            continue
+        deep = np.minimum(DEEP, np.where(d < BANK, GENTLE * d, GENTLE * BANK + STEEP * (d - BANK)))
+        part[within] = np.where(d < BANK, level - deep, np.minimum(part, level - deep))[within]
+        # Up the bank no steeper than down into the water, and back to the survey's own ground from there on. Flat ground gets the lowest of rims.
+        low, most, free = level + np.minimum(0.16 * d, 0.2), level + STEEP * d, np.clip((d - BANK) / (LET - BANK), 0, 1)
+        # Paving keeps its height, but for its last metre where it lies low by the water: that leans down with the bank, or the waterline follows the grid round it.
+        stays = stays & ((d > BANK) | (part > level + LOW))
+        of = on & ~within & ~stays
+        part[of] = np.maximum(np.where(part > most, most + (part - most) * free, part), np.where(d < BANK, low, level + 0.07 + (low - level - 0.07) * (1 - free)))[of]
 
 
 def mask(ponds, half):

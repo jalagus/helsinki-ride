@@ -1,6 +1,7 @@
 // Traffic lights. The map says where there are any (tools/map/signals.py); the stop lines, the masts and the turns each junction takes are worked out here.
 // Everyone in the life of the town asks `hold()`; the player rides as they like.
 import * as THREE from 'three';
+import { pooled } from './pool';
 import type { World } from './data';
 import { fences, hang } from './hung';
 import { dress, join, painted, soft, type Stuff, turned } from './propKit';
@@ -41,6 +42,7 @@ const apart = (a: number, b: number) => { const d = Math.abs(a - b) % Math.PI; r
 
 const DONE = new WeakMap<object, Junction[]>();
 /** Every junction with lights on this map. The result is kept, for signs and posts have to know of it too. */
+export const junctionsAs = (world: World, list: Junction[]) => void DONE.set(world, list);
 export function junctions(world: World, t: Terrain): Junction[] {
   const known = DONE.get(world); if (known) return known;
   const points = world.signals ?? [], own = points.map((_, i) => i), root = (i: number): number => (own[i] === i ? i : (own[i] = root(own[i])));
@@ -214,16 +216,16 @@ export class Signals {
   /** The turn each junction is at, and since how many seconds. */
   private at: { turn: number; t: number; asked: boolean; drawn: string }[];
   private lamps: { from: number; count: number; /** A round lens, brighter in its middle: the first corner of each triangle. */ disc: boolean; hue: Hue; on: (s: Show) => boolean; turn: number }[][] = []; private colours: THREE.BufferAttribute[] = [];
-  private glow = { value: 1 };
+  private glow = pooled('signals', () => ({ value: 1 }));
 
   constructor(world: World, t: Terrain, stuff?: THREE.Material) {
     this.list = junctions(world, t); this.solid = this.list.flatMap((j) => j.posts.map((p) => [p.x, p.z, p.arm ? 0.1 : 0.06]));
     // Neighbours do not change in step.
     this.at = this.list.map((j) => { const turn = Math.abs(Math.round(j.x + j.z * 3)) % j.turns.length; return { turn: j.turns[turn].asked ? (turn + 1) % j.turns.length : turn, t: Math.abs(j.x * 1.7) % 9, asked: false, drawn: '' }; });
     if (!stuff) return;
-    const shine = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    const shine = pooled('signal lamps', () => { const shine = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
     shine.onBeforeCompile = (s) => { s.uniforms.uGlow = this.glow; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGlow;').replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 0.4; reflectedLight.directSpecular *= 0.08; // a lens swallows the light of the helmet lamp, or red and green would both turn white').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * uGlow * smoothstep(0.2, 0.5, max(vColor.r, vColor.g));'); };
-    shine.customProgramCacheKey = () => 'traffic light';
+    shine.customProgramCacheKey = () => 'traffic light'; return shine; });
     this.list.forEach((j) => {
       const pos: number[] = [], nor: number[] = [], own: Signals['lamps'][number] = [];
       for (const p of j.posts) for (const h of p.heads) { const s = Math.sin(h.a), c = Math.cos(h.a); for (const [up, shape, hue, on] of LAMPS[h.look]) { own.push({ from: pos.length / 3, count: shape.length, disc: h.look === 'car', hue, on, turn: h.turn }); for (const [u, v] of shape) { pos.push(h.x - j.x + c * u + s * 0.074, h.y + up + v, h.z - j.z - s * u + c * 0.074); nor.push(s, 0, c); } } }

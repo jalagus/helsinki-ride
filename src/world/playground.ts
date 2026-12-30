@@ -65,6 +65,7 @@ export function playthings(t: Terrain, patches: [number, number][] = []): { geom
   const out = KINDS.map((k) => ({ geometry: k.make(), spots: [] as number[][], solid: [] as number[][] })), on = (x: number, z: number) => t.surface(x, z) === RUBBER_GROUND;
   const taken: number[][] = [];
   for (const [cx, cz] of patches) {
+    if (!t.holds(cx, cz)) continue;
     // Not the same things everywhere: each place has a set of its own, the largest first.
     SETS[patches.findIndex(([x, z]) => x === cx && z === cz) % SETS.length].forEach((i) => {
       const k = KINDS[i];

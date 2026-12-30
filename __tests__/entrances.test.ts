@@ -1,14 +1,39 @@
 // Doors and rooms behind windows, by rule from the map (tools/map/entries.py, src/world/entrances.ts), on every map that has them.
 import { describe, expect, it } from 'vitest';
-import { Mesher } from '../src/world/buildings';
+import { addBuilding, Mesher } from '../src/world/buildings';
+import { byHand } from '../src/world/landmarks';
+import { STYLE } from '../src/world/styles';
 import { entrances, frontsOf, stretches } from '../src/world/entrances';
 import { MEASURED as KEILA } from '../src/world/keilaniemi/measured';
 import { MEASURED as OTA } from '../src/world/otaniemi/measured';
 import { readable, side } from '../src/world/shapes';
-import { Terrain } from '../src/world/terrain';
+import type { World } from '../src/world/data';
+import { inRing, Terrain } from '../src/world/terrain';
 import { BUILT, mapOf } from './maps';
 
+/** Does a wall or hedge stand right across the way out of a door? Told from the nearest side of a house. */
+const blocked = ({ buildings, barriers = [] }: World, [x, z]: readonly number[]) => {
+  let best = 3.2, q = [0, 0], n = [0, 0]; for (const b of buildings) if ((b.lo ?? 0) < 2) b.p.forEach(([ax, az], i) => {
+    const [bx, bz] = b.p[(i + 1) % b.p.length], dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz); if (l < 0.6) return; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l / l)), u = ax + dx * t, v = az + dz * t, d = Math.hypot(u - x, v - z);
+    if (d < best) { best = d; q = [u, v]; n = inRing(u - (dz / l) * 0.2, v + (dx / l) * 0.2, b.p) ? [dz / l, -dx / l] : [-dz / l, dx / l]; }
+  });
+  return n[0] || n[1] ? barriers.some((b) => (b.k === 'wall' || b.k === 'hedge') && b.p.slice(1).some(([cx, cz], i) => { const [ax, az] = b.p[i], a = (ax - q[0]) * n[0] + (az - q[1]) * n[1], c = (cx - q[0]) * n[0] + (cz - q[1]) * n[1], s = (ax - q[0]) * n[1] - (az - q[1]) * n[0], e = (cx - q[0]) * n[1] - (cz - q[1]) * n[0]; if (s * e > 0) return false; const at = a + ((c - a) * s) / (s - e || 1); return at > 0.15 && at < 1.5; })) : false;
+};
+
+describe('ordinary offices of glass', () => {
+  for (const { id } of BUILT) it(`${id}: are not one restaurant from the street to the roof`, () => {
+    const data = mapOf(id), { world } = data, terrain = new Terrain(data), wrong: string[] = [];
+    for (const b of world.buildings) if (b.m === 'glass' && b.u === 'work' && !byHand(b)) {
+      const m = new Mesher(); addBuilding(m, b, terrain); const s = m.style; let panes = 0;
+      for (let i = 0; i < s.length; i += 3) if (s[i] === STYLE.glazed) { panes++; if (s[i + 1] % 16) { wrong.push(`${b.p[0]} room ${s[i + 1] % 16}`); break; } }
+      if (!panes) wrong.push(`${b.p[0]} has no glass`);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
 describe('the map', () => {
+  for (const { id } of BUILT) it(`${id}: has no door right behind a wall`, () => { const { world } = mapOf(id); expect(world.doors!.filter((d) => blocked(world, d))).toEqual([]); });
   for (const { id } of BUILT) it(`${id}: knows doors and places, inside the map and each once`, () => {
     const { doors = [], venues = [], half } = mapOf(id).world; expect(doors.length).toBeGreaterThan(50); expect(venues.length).toBeGreaterThan(5);
     for (const [x, z] of [...doors, ...venues]) expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(half);

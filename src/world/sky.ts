@@ -208,9 +208,9 @@ export class Sky {
   private domeUniforms;
   private env?: THREE.WebGLRenderTarget;
 
-  /** The dome alone: it is drawn first, behind all areas. */
+  /** The dome alone: it is drawn first, behind everything. */
   readonly backdrop = new THREE.Scene();
-  /** The player is in another area: the sun shines there now. */
+  /** Hang the sun in the scene of the world, which takes its light from this sky. */
   live(scene: THREE.Scene) { scene.environment = this.scene.environment; scene.environmentIntensity = this.scene.environmentIntensity; this.scene = scene; scene.add(this.group); }
 
   constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer) {

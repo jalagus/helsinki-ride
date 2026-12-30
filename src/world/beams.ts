@@ -1,7 +1,6 @@
 // The light that cars throw on the road ahead of them at night. No real lights: a patch laid over the ground in front of each car
 // adds what two dipped headlamps would, and follows slopes, kerbs and bridges.
 import * as THREE from 'three';
-import { SEAM_CUT, SEAM_PARS, seamUniforms } from './seams';
 import type { Terrain } from './terrain';
 
 const WIDE = 5, LONG = 8, NEAR = 1.6, FAR = 27; // points across and along; metres from the middle of the car
@@ -26,21 +25,21 @@ export class Beams {
     }
     this.at = new THREE.BufferAttribute(new Float32Array(most * POINTS * 3), 3).setUsage(THREE.DynamicDrawUsage); this.power = new THREE.BufferAttribute(new Float32Array(most * POINTS), 1).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('position', this.at); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('aPower', this.power); g.setIndex(index);
-    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { ...seamUniforms }, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
       vertexShader: 'attribute float aPower; varying vec3 vP; void main() { vP = vec3(uv, aPower); gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
       // Two lobes that widen with distance, brightest a few metres ahead, with the soft edge of a dipped beam.
-      fragmentShader: `varying vec3 vP; ${SEAM_PARS} void main() { ${SEAM_CUT}
+      fragmentShader: `varying vec3 vP; void main() { 
         float d = ${NEAR.toFixed(1)} + vP.y * ${(FAR - NEAR).toFixed(1)} - 2.1, x = vP.x * (1.3 + 3.4 * vP.y), w = 0.55 + 0.13 * d;
         float l = (x - 0.62) / w, r = (x + 0.62) / w, lobes = exp(-l * l) + exp(-r * r), along = smoothstep(0.0, 1.6, d) / (1.0 + pow(d / 7.5, 2.0)) * (1.0 - smoothstep(0.55, 1.0, vP.y)), side = 1.0 - smoothstep(0.6, 1.0, abs(vP.x));
         gl_FragColor = vec4(vec3(1.0, 0.93, 0.80) * 0.085 * lobes * along * side * vP.z, 0.0); }` }));
     this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = -1;
     const h = new THREE.InstancedBufferGeometry(); h.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); h.setIndex([0, 1, 2, 0, 2, 3]);
     this.spots = new THREE.InstancedBufferAttribute(new Float32Array(most * 16), 4).setUsage(THREE.DynamicDrawUsage); this.tints = new THREE.InstancedBufferAttribute(new Float32Array(most * 12), 3).setUsage(THREE.DynamicDrawUsage); h.setAttribute('aSpot', this.spots); h.setAttribute('aTint', this.tints);
-    this.halos = new THREE.Mesh(h, new THREE.ShaderMaterial({ uniforms: { ...seamUniforms }, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    this.halos = new THREE.Mesh(h, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
       // Drawn a little nearer than the lamp, so that the car's own nose does not cut it.
       vertexShader: 'attribute vec4 aSpot; attribute vec3 aTint; varying vec2 vP; varying vec3 vTint; void main() { vP = position.xy; vTint = aTint; vec4 m = viewMatrix * vec4(aSpot.xyz, 1.0); m.xyz -= normalize(m.xyz) * min(0.6, -0.3 * m.z); m.xy += position.xy * aSpot.w; gl_Position = projectionMatrix * m; }',
-      fragmentShader: `varying vec2 vP; varying vec3 vTint; ${SEAM_PARS} void main() { ${SEAM_CUT} float r = length(vP), f = max(1.0 - r, 0.0); gl_FragColor = vec4(vTint * f * f * (0.10 + 0.9 * exp(-22.0 * r * r)), 0.0); }` }));
+      fragmentShader: `varying vec2 vP; varying vec3 vTint; void main() { float r = length(vP), f = max(1.0 - r, 0.0); gl_FragColor = vec4(vTint * f * f * (0.10 + 0.9 * exp(-22.0 * r * r)), 0.0); }` }));
     this.halos.frustumCulled = false; this.halos.visible = false;
   }
   begin() { this.n = this.count = 0; }

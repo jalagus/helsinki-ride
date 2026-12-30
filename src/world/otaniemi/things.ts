@@ -2,7 +2,7 @@
 // Käpy is drawn after photographs of Dipoli's court and the tower's outline from the aerial picture; plates and boards are only a likeness.
 import * as THREE from 'three';
 import type { Thing } from '../kasinonranta';
-import { stone } from '../boulders';
+import { loose, stone } from '../boulders';
 import { dress, join, rod, soft, type Stuff, turned, wood } from '../propKit';
 import { chance } from '../shapes';
 import { PILLARS, POSTS } from './agrid';
@@ -38,7 +38,7 @@ export function cairn() {
 /** Single boulders on the lawn before Täffä, from the owner's photo: x, z, turn, by radius. */
 const LYING: [number, number[][]][] = [[0.62, [[308.5, -498.4, 0], [309.4, -484.3, 2]]], [0.5, [[324.9, -500.9, 1], [315.2, -491.9, 2.6], [333.1, -493.7, 4]]], [0.55, [[327.7, -498.2, 0.7], [315.9, -491.2, 3.4], [318.1, -491, 5]]]];
 function boulder(k: number, r: number) {
-  const g = stone(6 + (k % 6), 5).toNonIndexed(); g.deleteAttribute('aClass'); g.computeVertexNormals(); return dress(g.scale(r, r * 0.95, r).rotateY(k * 1.9), [['#6f6a64', '#7a756e', '#66625e'][k % 3], 0.95, 0, 0]);
+  const g = loose(stone(6 + (k % 6), 5)); g.deleteAttribute('aClass'); g.computeVertexNormals(); return dress(g.scale(r, r * 0.95, r).rotateY(k * 1.9), [['#6f6a64', '#7a756e', '#66625e'][k % 3], 0.95, 0, 0]);
 }
 /** The bird tower at Maari: two long shelters of grey boards on posts, end to end with an open landing between them where the stair comes up. */
 export function birdTower() {

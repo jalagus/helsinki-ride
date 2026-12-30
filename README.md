@@ -58,9 +58,10 @@ Sound, traffic and people can be turned down or off in Settings, and northern li
 ```bash
 uv run tools/map/fetch.py   # download the open data into tools/map/cache
 uv run tools/map/build.py   # write public/map (about 5 min)
+node tools/join.mjs         # make the one world of the game from it, public/world (about 2 min)
 ```
 
-`tools/map/area.py` sets the area. How to make a new one look right is in
+`tools/map/area.py` says which part of the city is built. How to make a new one look right is in
 [docs/modelling-an-area.md](docs/modelling-an-area.md). Sources: City of Helsinki open data
 (building, tree, street and habitat registers, 2021 elevation model; CC BY 4.0),
 [HSY](https://www.hsy.fi/) (Helsinki region canopy cover dataset 2024; CC BY 4.0),

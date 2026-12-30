@@ -1,6 +1,6 @@
 // Tram tracks and the wire above them. Where they lie comes from tools/map/rails.py (OpenStreetMap); what holds the wire is not surveyed: house walls or posts, picked as for hung lamps.
 import * as THREE from 'three';
-import type { World } from './data';
+import type { Rail, World } from './data';
 import { type Hung, spans } from './hung';
 import { dress, join, painted, type Stuff, turned, wire } from './propKit';
 import type { P2 } from './shapes';
@@ -34,10 +34,11 @@ export function graded(raw: number[]): Float32Array {
 /** One track as a line that can be asked for any point along it. */
 export class Track {
   readonly length: number; private at: number[]; private ys: Float32Array; private leans: Float32Array; private wet: Uint8Array;
-  constructor(readonly p: P2[], readonly stops: [number, string][], terrain: Terrain) {
+  constructor(readonly p: P2[], readonly stops: [number, string][], terrain: Terrain, known?: Rail) {
     let s = 0; this.at = p.map(([x, z], i) => (s += i ? Math.hypot(x - p[i - 1][0], z - p[i - 1][1]) : 0)); this.length = s;
     // Each rail follows the ground on its own side; across water without a deck the line runs straight from shore to shore.
     const n = Math.ceil(s) + 2, raws: number[][] = [[], []]; this.wet = new Uint8Array(n);
+    if (known?.y && known.r) { this.ys = Float32Array.from(known.y, (v) => v / 1000); this.leans = Float32Array.from(known.r, (v) => v / 1e5); for (const k of known.w ?? []) this.wet[k] = 1; return; }
     for (let k = 0; k < n; k++) { const [x, z, dx, dz] = this.flat(k); this.wet[k] = terrain.deck(x, z) == null && terrain.surface(x, z) === WATER ? 1 : 0; [-GAUGE / 2, GAUGE / 2].forEach((o, i) => raws[i].push(floor(terrain, x - dz * o, z + dx * o))); }
     for (const raw of raws) for (let k = 0; k < n; k++) if (this.wet[k]) { let a = k, b = k; while (a >= 0 && this.wet[a]) a--; while (b < n && this.wet[b]) b++; const y0 = a < 0 ? raw[b] : raw[a], y1 = b >= n ? raw[a] : raw[b]; for (let j = Math.max(0, a + 1); j < Math.min(n, b); j++) raw[j] = y0 == null ? 0 : y0 + (((y1 ?? y0) - y0) * (j - a)) / (b - a); k = b; }
     // Paving whose edge runs along a rail is a stair in the map's squares: a single metre that stands up is none of the ground's.
@@ -56,6 +57,8 @@ export class Track {
     return best;
   }
   nearest = 0;
+  /** What the map keeps of it. */
+  kept(): Pick<Rail, 'y' | 'r' | 'w'> { return { y: Array.from(this.ys, (v) => Math.round(v * 1000)), r: Array.from(this.leans, (v) => Math.round(v * 1e5)), w: [...this.wet.keys()].filter((k) => this.wet[k]) }; }
   pose(s: number, out: Pose = { x: 0, y: 0, z: 0, dx: 0, dz: 0 }): Pose {
     const [x, z, dx, dz] = this.flat(s), d = Math.max(0, Math.min(this.length, s)), k = Math.floor(d); out.x = x; out.z = z; out.dx = dx; out.dz = dz; out.y = this.ys[k] + (this.ys[k + 1] - this.ys[k]) * (d - k); out.lean = this.leans[k] + (this.leans[k + 1] - this.leans[k]) * (d - k); return out;
   }
@@ -64,10 +67,11 @@ export class Track {
 const floor = (t: Terrain, x: number, z: number) => t.deck(x, z) ?? t.street(x, z);
 const TRACKS = new WeakMap<object, Track[]>(), SPANS = new WeakMap<object, Hung[]>();
 export function tracksOf(world: World, terrain: Terrain): Track[] {
-  let l = TRACKS.get(world); if (!l) TRACKS.set(world, (l = (world.rails ?? []).map((r) => new Track(r.p, r.s, terrain)))); return l;
+  let l = TRACKS.get(world); if (!l) TRACKS.set(world, (l = (world.rails ?? []).map((r) => new Track(r.p, r.s, terrain, r)))); return l;
 }
 
 /** The wires that carry the contact wire: one across all tracks every 30 m or so. */
+export const overheadAs = (world: World, list: Hung[]) => void SPANS.set(world, list);
 export function overhead(world: World, terrain: Terrain): Hung[] {
   const known = SPANS.get(world); if (known) return known;
   const spots: [number, number, number][] = [], q = tracksOf(world, terrain), lines = q.map((t) => Array.from({ length: Math.ceil(t.length) + 1 }, (_, s) => t.pose(s)));
@@ -100,13 +104,14 @@ function band(at: Pose[], a: number, b: number, up: (p: Pose) => number, to: (p:
 }
 export interface Piece { x: number; z: number; geometry: THREE.BufferGeometry; range: number; /** To be drawn with `thinMeshes`. */ thin: boolean }
 /** Rails, wires and posts, in squares that can be left out when far. */
+export const heldAt = (t: Track, held: readonly Hung[]) => held.flatMap((h) => { let best = 9, at = 0; for (let s = 0; s <= t.length; s += 1) { const p = t.pose(s), d = Math.hypot(p.x - h.x, p.z - h.z); if (d < best) { best = d; at = s; } } return best < 5 ? [at] : []; }).sort((p, q) => p - q);
 export function railPieces(world: World, terrain: Terrain): Piece[] {
   const squares = new Map<string, { x: number; z: number; low: THREE.BufferGeometry[]; high: THREE.BufferGeometry[]; wires: THREE.BufferGeometry[] }>();
   const square = (x: number, z: number) => { const i = Math.floor(x / SIZE), j = Math.floor(z / SIZE), k = `${i},${j}`; let l = squares.get(k); if (!l) squares.set(k, (l = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, low: [], high: [], wires: [] })); return l; };
   const held = overhead(world, terrain);
-  for (const t of tracksOf(world, terrain)) {
+  for (const [nth, t] of tracksOf(world, terrain).entries()) {
     for (let a = 0; a < t.length - 0.5; a += 20) {
-      const b = Math.min(t.length, a + 20), n = Math.max(2, Math.ceil(b - a)), m = t.pose((a + b) / 2), l = square(m.x, m.z); if (!t.dry(a, b)) continue;
+      const b = Math.min(t.length, a + 20), n = Math.max(2, Math.ceil(b - a)), m = t.pose((a + b) / 2), l = square(m.x, m.z); if (!t.dry(a, b) || !terrain.holds(m.x, m.z)) continue;
       const at = Array.from({ length: n + 1 }, (_, k) => t.pose(a + ((b - a) * k) / n)), strip = (o: number, w: number, up: number) => band(at, o - w / 2, o + w / 2, () => up, () => up);
       for (const side of [-1, 1]) {
         l.low.push(drawn(strip(side * (GAUGE / 2 + 0.028), 0.056, 0.013), STEEL), drawn(strip(side * (GAUGE / 2 - 0.022), 0.044, 0.011), GROOVE));
@@ -116,10 +121,10 @@ export function railPieces(world: World, terrain: Terrain): Piece[] {
       }
     }
     // The wire runs a little from side to side, so that it wears the trams' collectors evenly.
-    const fixed = held.flatMap((h) => { let best = 9, at = 0; for (let s = 0; s <= t.length; s += 1) { const p = t.pose(s), d = Math.hypot(p.x - h.x, p.z - h.z); if (d < best) { best = d; at = s; } } return best < 5 ? [at] : []; }).sort((p, q) => p - q);
+    const fixed = world.rails![nth].h ?? heldAt(t, held);
     const ends = [0, ...fixed, t.length];
     for (let i = 1; i < ends.length; i++) {
-      const a = ends[i - 1], b = ends[i], n = Math.max(1, Math.round((b - a) / 4)); if (b - a < 0.5 || !t.dry(a, b)) continue;
+      const a = ends[i - 1], b = ends[i], n = Math.max(1, Math.round((b - a) / 4)); if (b - a < 0.5 || !t.dry(a, b)) continue; { const m = t.pose((a + b) / 2); if (!terrain.holds(m.x, m.z)) continue; }
       // Between two holds it runs straight, as a tight wire does.
       const p0 = t.pose(a), p1 = t.pose(b), zig = 0.18 * (i % 2 ? 1 : -1), from = [p0.x - p0.dz * zig, p0.z + p0.dx * zig], to = [p1.x + p1.dz * zig, p1.z - p1.dx * zig];
       const pts = Array.from({ length: n + 1 }, (_, k) => { const f = k / n, p = t.pose(a + (b - a) * f), o = Math.max(-ASIDE, Math.min(ASIDE, (from[0] + (to[0] - from[0]) * f - p.x) * -p.dz + (from[1] + (to[1] - from[1]) * f - p.z) * p.dx)); return [p.x - p.dz * o, p.y + WIRE - Math.min(0.12, (b - a) * 0.004) * 4 * f * (1 - f), p.z + p.dx * o]; }), m = t.pose((a + b) / 2);

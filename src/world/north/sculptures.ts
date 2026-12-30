@@ -7,7 +7,7 @@ import { dress, join, rod, soft, type Stuff, turned } from '../propKit';
 const BRONZE: Stuff = ['#4a3d2c', 0.42, 0.72, 0], GREEN: Stuff = ['#5c6552', 0.62, 0.45, 0], BLACK: Stuff = ['#4a4234', 0.4, 0.6, 0], STEEL: Stuff = ['#b9bdbe', 0.2, 0.95, 0], SLAB: Stuff = ['#918e86', 0.95, 0, 0], DARK: Stuff = ['#2f2e2c', 0.7, 0.05, 0], RED: Stuff = ['#6e4a42', 0.6, 0, 0];
 const slab = (w: number, d: number, h = 0.1) => soft(w, h + 0.3, d, 0, h / 2 - 0.15, 0, SLAB, 0.01);
 /** Every face with its own normal. */
-const flat = (g: THREE.BufferGeometry) => { const q = g.toNonIndexed(); q.computeVertexNormals(); return q; };
+const flat = (g: THREE.BufferGeometry) => { const q = g.index ? g.toNonIndexed() : g.clone(); q.computeVertexNormals(); return q; };
 const made = (f: Field, lo: Vec, hi: Vec, cell: number, s: Stuff, y = 0) => dress(sculpt(f, lo, hi, cell).translate(0, y, 0), s);
 
 /** Henry Moore's working model of Atom Piece: a smooth helmet on a hollowed body, on a round dark plinth. */

@@ -1,11 +1,11 @@
 // Terrain mesh, shoreline walls and bridges.
-import { finish, type Parts } from './parts';
+import type { Parts } from './parts';
 import * as THREE from 'three';
 import type { Bridge, Level, MapData, TilePart } from './data';
 import type { Outline } from './tileFile';
 import { REACH, spanOf } from './north/spans';
 import { joined, Pile } from './pile';
-import { cutCoarse, cutFine, noise2, refine } from './rock';
+import { cutFine, noise2, refine } from './rock';
 import { QUAY, SeaBed, WALL } from './seabed';
 import { SOLID, WATER } from './surfaces';
 import { thinMeshes } from './thin';
@@ -17,13 +17,12 @@ const ROAD = 1, PATH = 2, YARD_ASPHALT = 13, ROCK = 9, PAVER = 4, GRAVEL = 5, SA
 /** Numbers of points in half the room, where they fit: the ground has tens of millions of them. */
 const slender = (idx: ArrayLike<number>, points: number) => (points < 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx));
 
-/** The ground of one tile, so that tiles out of view can be skipped. `rough`: as it is drawn from afar, on the 4 m grid alone, without kerbs, broken rock and retaining walls.
- *  `exact` has the outlines for a fine one, where they come in a file of their own. */
-export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid' | 'stamp'> }, terrain: Terrain, material: THREE.Material, index: number, rough = false, exact?: Outline): THREE.Mesh[] {
+/** The ground of one tile, so that tiles out of view can be skipped.  `exact` has the outlines for a fine one, where they come in a file of their own. */
+export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid' | 'stamp'> }, terrain: Terrain, material: THREE.Material, index: number, exact?: Outline): THREE.Mesh[] {
   const group: THREE.Mesh[] = [], n = { x: 0, y: 0, z: 0 }, { tile } = data.world, [x0, z0, own] = data.world.tiles[index], parts = exact?.parts ?? own;
-  if (exact) data = { mesh: exact.mesh, world: data.world }; else if (!rough && data.world.stamp) throw new Error('the exact outlines of this tile are in its own file');
-  if (!rough) for (const r of rocks(data, x0, z0, parts, terrain, material)) group.push(r);
-  const pieces = parts.filter((p) => rough || p[0] !== ROCK).map((p) => ({ c: p[0], level: p[5], ...finer(data, x0, z0, p, terrain, rough) })); // rock: see rocks()
+  if (exact) data = { mesh: exact.mesh, world: data.world }; else if (data.world.stamp) throw new Error('the exact outlines of this tile are in its own file');
+  for (const r of rocks(data, x0, z0, parts, terrain, material)) group.push(r);
+  const pieces = parts.filter((p) => p[0] !== ROCK).map((p) => ({ c: p[0], level: p[5], ...finer(data, x0, z0, p, terrain) })); // rock: see rocks()
   // Points of walls and bare faces are their own, as they look different from the ground they are part of.
   const faces = pieces.map(({ c, level, xz, idx: src }) => {
     const own: { t: number; c: number; x: number; z: number }[] = [];
@@ -45,7 +44,7 @@ export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['
     for (let i = 0; i < xz.length; i += 2, v++) {
       const x = at[i], z = at[i + 1];
       terrain.normal(x, z, n, level);
-      pos.set([xz[i], terrain.below(x, z, terrain.side(x, z, level) - (!rough && (c === ROAD || (c === PAINT && !dry![i / 2])) ? terrain.sunk(x, z) : 0)), xz[i + 1]], v * 3); ask[v * 2] = x; ask[v * 2 + 1] = z;
+      pos.set([xz[i], terrain.below(x, z, terrain.side(x, z, level) - (c === ROAD || (c === PAINT && !dry![i / 2]) ? terrain.sunk(x, z) : 0)), xz[i + 1]], v * 3); ask[v * 2] = x; ask[v * 2 + 1] = z;
       nor.set([n.x * 127, n.y * 127, n.z * 127], v * 3);
       cls[v] = made[v] = c; side[v] = level; if (dry) raised[v] = dry[i / 2];
     }
@@ -56,8 +55,7 @@ export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['
       ask[w * 2] = ask[o * 2]; ask[w * 2 + 1] = ask[o * 2 + 1]; cls[w] = f.c; made[w] = c; raised[w] = raised[o]; side[w] = level; idx[from + f.t + e] = w;
     }
   });
-  const edge = rough ? null : kerbFaces(pos, ask, made, cls, side, raised, idx, terrain, x0, z0, tile), walls = rough ? null : wallFaces(terrain, x0, z0, tile);
-  if (rough) { const b = skirts(pos, cls, idx, x0, z0, tile); if (!b.empty) { const m = b.mesh(material); m.receiveShadow = true; group.push(m); } }
+  const edge = kerbFaces(pos, ask, made, cls, side, raised, idx, terrain, x0, z0, tile), walls = wallFaces(terrain, x0, z0, tile);
   if (walls) { const m = walls.mesh(material); m.castShadow = m.receiveShadow = true; group.push(m); }
   for (const e of edge ? [edge.kerbs, edge.hems] : []) if (!e.empty) { const m = e.mesh(material); m.receiveShadow = true; group.push(m); }
   const g = new THREE.BufferGeometry();
@@ -69,17 +67,6 @@ export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['
   mesh.receiveShadow = true;
   group.push(mesh);
   return group;
-}
-
-/** A hem round a rough tile: its neighbour may be a fine one, whose edge lies a little higher or lower. */
-function skirts(pos: Float32Array, cls: Uint8Array, idx: Uint32Array, x0: number, z0: number, tile: number): Builder {
-  const out = new Builder(), E = 0.02, DEEP = 1.5, on = (i: number) => (Math.abs(pos[i * 3] - x0) < E ? 1 : 0) | (Math.abs(pos[i * 3] - x0 - tile) < E ? 2 : 0) | (Math.abs(pos[i * 3 + 2] - z0) < E ? 4 : 0) | (Math.abs(pos[i * 3 + 2] - z0 - tile) < E ? 8 : 0);
-  for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
-    const a = idx[t + e], b = idx[t + (e + 1) % 3]; if (!(on(a) & on(b))) continue;
-    const p = [pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]], q = [pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], r = [q[0], q[1] - DEEP, q[2]], s = [p[0], p[1] - DEEP, p[2]];
-    out.quad(p, q, r, s, [0, 1, 0], cls[a]); // once: the material shows both sides
-  }
-  return out;
 }
 
 /** Which points of painted lines lie on a pavement and not on the carriageway: these stay up with the pavement. Each line is judged as a whole, by what it borders. */
@@ -210,6 +197,7 @@ export function buildGround(data: MapData, terrain: Terrain, material: THREE.Mat
 function bores(terrain: Terrain, material: THREE.Material): THREE.Mesh {
   const b = new Builder(), HARD = 2, APRON = 0.9;
   for (const bore of terrain.bores) {
+    if (!terrain.holds(...bore.at(bore.len / 2, 0))) continue;
     const { w, s: strips, a, b: end } = bore.u, h = w / 2, cuts = [...new Set([-h, h, ...strips.flatMap(([, lo, hi]) => [lo, hi])])].sort((p, q) => p - q);
     for (let i = 1; i < cuts.length; i++) {
       const mid = (cuts[i - 1] + cuts[i]) / 2, c = strips.find(([, lo, hi]) => mid > lo && mid < hi)?.[0] ?? HARD, n = Math.ceil(bore.len / 2);
@@ -228,13 +216,12 @@ function bores(terrain: Terrain, material: THREE.Material): THREE.Mesh {
 }
 
 /** Points and triangles of one surface in a tile, cut along the fine grid where that matters. */
-function finer(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid' | 'stamp'> }, x0: number, z0: number, [, nv, ni, at, big]: TilePart, terrain: Terrain, rough = false) {
+function finer(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid' | 'stamp'> }, x0: number, z0: number, [, nv, ni, at, big]: TilePart, terrain: Terrain) {
   const { tile, half, grid } = data.world;
   // Corners on the grid come back exactly on it.
   const snap = (v: number) => (Math.abs(v - Math.round(v)) < 0.003 ? Math.round(v) : v);
   const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => snap((i % 2 ? z0 : x0) + (v / 65535) * tile));
   const idx = Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni));
-  if (rough) return data.world.stamp ? cutCoarse(xz, idx, half, grid) : { xz, idx, at: xz };
   return cutFine(xz, idx, (x, z) => terrain.isRough(x, z), half, grid, (x, z) => terrain.cut(x, z));
 }
 
@@ -466,13 +453,13 @@ function coping(b: Builder, p: number[], q: number[], nx: number, nz: number) {
 }
 
 /** The land's edge down below the water: a sloping bed where the shore is natural, a wall where it is built. */
-export const buildShore = (...all: Parameters<typeof raiseShore>) => finish(raiseShore(...all));
 export function* raiseShore(data: MapData, terrain: Terrain, material: THREE.Material): Parts<THREE.Mesh> {
   yield* SeaBed.make(terrain, data.world); const bed = SeaBed.of(terrain)!, b = new Builder(), shares = new Pile(), level = () => { const l = shares.open(); for (let n = b.count * 3 - shares.length; n > 0; n--) l.push(0); return l; }, ROWS = [-0.6, 0, 0.45, 0.9, 1.5, 2.4, 3.6, 5.5], hard = (x: number, z: number) => { const c = terrain.surface(x, z); return c !== WATER && isHard(c & 127); };
   // A main road that ends at the water goes on over a bridge outside the map: that edge is no quay.
   const met = new Map<string, number>(), id = (p: number[]) => `${p[0]},${p[1]}`, ends = data.world.edges.map((e) => ({ e, at: [e.p[0], e.p[e.p.length - 1]] })); for (const { at } of ends) for (const p of at) met.set(id(p), (met.get(id(p)) ?? 0) + 1);
   const cut = ends.filter(({ e }) => ['primary', 'secondary', 'tertiary'].includes(e.k)).flatMap(({ at }) => at).filter((p) => met.get(id(p)) === 1 && [0, 1, 2, 3, 4, 5, 6, 7].some((k) => terrain.surface(p[0] + 2.5 * Math.cos(k * 0.785), p[1] + 2.5 * Math.sin(k * 0.785)) === WATER));
   for (const ring of data.world.shore) {
+    const [first, end] = [ring[0], ring[ring.length - 1]], open = first[0] !== end[0] || first[1] !== end[1]; // cut off some way beyond the block
     // The outline in short steps, with a direction out to sea at every point.
     const line: { x: number; z: number; y: number; nx: number; nz: number }[] = [];
     for (let i = 1; i < ring.length; i++) {
@@ -495,13 +482,14 @@ export function* raiseShore(data: MapData, terrain: Terrain, material: THREE.Mat
         // The last row dives under the grid, which starts there.
         return [x, d <= 0 ? low + (d < 0 ? -0.05 : bed.at(x, z)?.k === SAND ? -0.006 : -0.03) : (bed.at(x, z)?.y ?? -3) + (p.y <= WALL ? shoal(x, z, d) * (bed.at(x, z)?.k === SAND ? 0.2 : 1) : 0) - (d > 5 && most > 5 ? 0.15 : 0), z];
       });
-    }, rows: ReturnType<typeof rowsAt>[] = []; for (const [i, p] of line.entries()) { if (!(i & 63)) yield; rows.push(rowsAt(p, i)); }
+    }, rows: ReturnType<typeof rowsAt>[] = []; const mine = line.map((p, i) => { const q = line[(i + 1) % n]; return !(open && i === n - 1) && terrain.holds((p.x + q.x) / 2, (p.z + q.z) / 2); });
+    for (const [i, p] of line.entries()) { if (!(i & 63)) yield; rows.push(mine[i] || mine[(i + n - 1) % n] ? rowsAt(p, i) : []); }
     // Paving behind the edge. A gap of a few steps, as in the corner of a basin, is bridged.
     const under = (v: { x: number; z: number; y: number }) => { const d = terrain.deck(v.x, v.z); return d != null && d - v.y < 1; }; // a coping would come up through a deck that lies on the shore
     const laid = line.map((v) => !under(v) && !cut.some(([x, z]) => Math.hypot(v.x - x, v.z - z) < 11) && (hard(v.x - v.nx * 0.7, v.z - v.nz * 0.7) || hard(v.x - v.nx * 0.3, v.z - v.nz * 0.3))), near = (i: number, way: number) => { for (let k = i, c = 0; c < 9; c++, k = (k + way + n) % n) { if (Math.hypot(line[k].x - line[i].x, line[k].z - line[i].z) > 4) return false; if (laid[k]) return true; } return false; };
     const paved = line.map((v, i) => v.y > WALL - 0.1 && v.y < 5 && near(i, 1) && near(i, -1));
     for (let i = 0; i < n; i++) {
-      if (!(i & 31)) yield;
+      if (!(i & 31)) yield; if (!mine[i]) continue;
       const p = line[i], j = (i + 1) % n, q = line[j], up: [number, number, number] = [p.nx, 0.2, p.nz];
       const high = Math.max(p.y, q.y);
       const k = bed.at(p.x, p.z)?.k ?? GRAVEL, inland = paved[i] && paved[j];
@@ -617,7 +605,7 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
   while (thin.length < rails.length) thin.push(0);
   g.setAttribute('aThin', new THREE.Float32BufferAttribute(thin, 3));
   g.computeVertexNormals();
-  const rail = thinMeshes(() => metal.clone())(g);
+  const rail = thinMeshes(() => metal.clone(), 'rails of bridges')(g);
   rail.castShadow = true;
   group.add(deck, rail);
   return group;

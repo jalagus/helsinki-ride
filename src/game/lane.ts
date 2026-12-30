@@ -17,14 +17,19 @@ const SETTS = 3;
 /** Asphalt and paint: laid a kerb lower than what is beside them. */
 const isRoad = (s: number) => s === 1 || s === 16;
 
+/** The same as numbers to keep: which streets are laid with setts, and for each leg centimetres to the right, each told from the one before. */
+export interface KnownLanes { setts: number[]; keys: number[]; lines: number[][] }
+
 export class Lanes {
   private lines = new Map<number, Float32Array>();
   /** Streets laid with setts all along. Elsewhere setts lie on islands and strips, a kerb higher than the road. */
   private setts = new Set<number>();
-  constructor(private graph: RoadGraph, private terrain: Pick<Terrain, 'surface' | 'deck'>) {
+  constructor(private graph: RoadGraph, private terrain: Pick<Terrain, 'surface' | 'deck'>, known?: KnownLanes) {
+    if (known) { for (const s of known.setts) this.setts.add(s); known.keys.forEach((k, i) => { let v = 0; this.lines.set(k, Float32Array.from(known.lines[i], (d) => (v += d) / 100)); }); return; }
     const parked = this.parked(), tracks = this.tracks();
     for (const chain of this.chains()) this.measure(chain, parked, tracks);
   }
+  get known(): KnownLanes { const keys = [...this.lines.keys()].sort((a, b) => a - b); return { setts: [...this.setts], keys, lines: keys.map((k) => { let was = 0; return [...this.lines.get(k)!].map((v) => { const cm = Math.round(v * 100), d = cm - was; was = cm; return d; }); }) }; }
   private key(l: Leg) { return 2 * l.edge + (l.dir > 0 ? 0 : 1); }
 
   /** Metres to the right of the middle of the way, `s` metres into a leg; null where the way is no street. */
@@ -113,4 +118,6 @@ export class Lanes {
 }
 
 const KNOWN = new WeakMap<RoadGraph, Lanes>();
+/** Measured before, with the whole world at hand. */
+export const lanesAs = (graph: RoadGraph, terrain: Terrain, known: KnownLanes) => void KNOWN.set(graph, new Lanes(graph, terrain, known));
 export function lanesOf(graph: RoadGraph, terrain: Terrain): Lanes { let l = KNOWN.get(graph); if (!l) KNOWN.set(graph, (l = new Lanes(graph, terrain))); return l; }

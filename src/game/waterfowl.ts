@@ -165,7 +165,7 @@ const reach = (t: Pick<Terrain, 'surface'>, x: number, z: number) => { let s = 0
 const besideLoop = (loops: Loop[], x: number, z: number) => Math.min(...loops.flatMap(({ p }) => p.map(([ax, az], i) => { const [bx, bz] = p[(i + 1) % p.length], dx = bx - ax, dz = bz - az, q = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * q - x, az + dz * q - z); })));
 
 /** What an area says about them: bays where mute swans live and how many, and the ways of its boats. */
-export interface Bays { swans?: [number, number, number][]; loops?: Loop[] }
+export interface Bays { swans?: [number, number, number][]; loops?: Loop[]; /** All of them, if they have been looked for already. */ homes?: Home[] }
 type Ground = Pick<Terrain, 'surface' | 'deck'> & Partial<Pick<Terrain, 'parks'>>;
 /** Grass for geese: not the slabs of courts and skate places, which the map may have as lawn. */
 const grass = (t: Ground, x: number, z: number) => t.surface(x, z) === LAWN && !t.parks?.some((p) => p.covers(x, z));
@@ -206,11 +206,11 @@ const FINE = 24;
 const MOST: Record<Look, [number, number]> = { drake: [16, 40], duck: [16, 40], swan: [8, 12], goose: [14, 28], goldeneye: [4, 8] };
 const PACE: Record<Fowl, number> = { mallard: 0.34, swan: 0.36, goose: 0.4, goldeneye: 0.42 };
 
-/** Every area has the same birds: sculpted once. */
+/** The same birds everywhere: sculpted once. */
 const cast = new WeakMap<Build, THREE.BufferGeometry[]>();
 const bodiesOf = (b: Build) => { let g = cast.get(b); if (!g) cast.set(b, g = b.cell.map((c) => sculpt(b.f, b.lo, b.hi, c))); return g; };
 
-/** The shapes of the birds, by kind and fineness: the same in every area. */
+/** The shapes of the birds, by kind and fineness: the same everywhere. */
 const flock = new Map<Look, THREE.BufferGeometry[]>();
 function birdsOf(b: Build, looks: Look[]) { if (looks.some((l) => !flock.has(l))) { const bodies = bodiesOf(b); for (const l of looks) flock.set(l, bodies.map((g, k) => share(model(l, b, g, !k)))); } return flock; }
 
@@ -229,7 +229,7 @@ export class Waterfowl {
 
   constructor(world: World, private t: Terrain, private walls: Pick<Obstacles, 'push'>, bays?: Bays, later?: Later) { begin(this.raise(world, t, bays), later); }
   private *raise(world: World, t: Terrain, bays?: Bays): Parts {
-    this.homes = homes(world, t, bays); this.piers = world.piers.map((p) => ({ p, x0: Math.min(...p.map((q) => q[0])), x1: Math.max(...p.map((q) => q[0])), z0: Math.min(...p.map((q) => q[1])), z1: Math.max(...p.map((q) => q[1])) }));
+    this.homes = bays?.homes ?? homes(world, t, bays); this.piers = world.piers.map((p) => ({ p, x0: Math.min(...p.map((q) => q[0])), x1: Math.max(...p.map((q) => q[0])), z0: Math.min(...p.map((q) => q[1])), z1: Math.max(...p.map((q) => q[1])) }));
     yield; const add = function* (this: void, own: Waterfowl, b: Build, looks: Look[]): Parts { const shapes = birdsOf(b, looks); yield; for (const look of looks) {
       const mat = material(b, look), set = { meshes: [] as THREE.InstancedMesh[], pose: [] as THREE.InstancedBufferAttribute[], move: [] as THREE.InstancedBufferAttribute[], n: [0, 0] };
       shapes.get(look)!.forEach((g, k) => {

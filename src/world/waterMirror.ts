@@ -1,8 +1,9 @@
 // What still and rippled water mirrors: the scene drawn once more from below its surface, at half size, with trees as pictures only.
 // `trace()` in post.ts, which finds only what is on the screen and in full view, stands in for it on Medium and where the water lies at another level.
+import { WATER } from './surfaces';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import type { Company } from './company';
+import type { Stage } from './stage';
 
 /** What is on this layer is drawn in the mirror. */
 export const MIRRORED = 2;
@@ -51,6 +52,10 @@ const RESOLVE = (sky: string) => `varying vec2 vUv; uniform sampler2D uImage, uD
     gl_FragColor = vec4(c, 1.0);
   }`;
 
+/** The level of the water at a place, null on land. The map of waves is coarse and calls the banks of a pond water too: taken for the sea there, the pond itself lost its mirror and lay black. */
+export const levelAt = (ground: { surface: (x: number, z: number) => number; pond: (x: number, z: number) => number | null }, wet: (x: number, z: number) => boolean) => (x: number, z: number): number | null =>
+  (wet(x, z) && ground.surface(x, z) === WATER ? ground.pond(x, z) ?? 0.02 : null);
+
 /** The level of the nearest water that can be in view, or null. `at` tells the level of the water at a place, null on land. */
 export function waterInView(eye: THREE.Vector3, look: THREE.Vector3, half: number, at: (x: number, z: number) => number | null): number | null {
   const way = Math.atan2(look.x, look.z);
@@ -81,7 +86,7 @@ export class WaterMirror {
   }
 
   /** Draw it for this view. `level` is the height of the water, or null where none can be seen. */
-  render(r: THREE.WebGLRenderer, company: Pick<Company, 'draw'>, view: THREE.PerspectiveCamera, level: number | null, haze: number, time: number, size: THREE.Vector2) {
+  render(r: THREE.WebGLRenderer, stage: Pick<Stage, 'draw'>, view: THREE.PerspectiveCamera, level: number | null, haze: number, time: number, size: THREE.Vector2) {
     const dt = Math.min(0.2, Math.abs(time - this.last)); this.last = time; inMirror.uStillAt.value.w = 0;
     if (!r.capabilities.reversedDepthBuffer) return;
     // It comes and goes softly, except where the water itself changes.
@@ -100,7 +105,7 @@ export class WaterMirror {
 
     const shade = r.shadowMap.autoUpdate, auto = r.autoClear;
     r.shadowMap.autoUpdate = false; this.around(true);
-    r.setRenderTarget(this.raw); company.draw(r, c, true);
+    r.setRenderTarget(this.raw); stage.draw(r, c, true);
     this.around(false); r.shadowMap.autoUpdate = shade;
     this.u.uToWorld.value.setFromMatrix4(m); this.u.uHow.value.set(high - LOWER, s); this.u.uHaze.value = haze;
     r.setRenderTarget(this.seen); this.quad.render(r); r.autoClear = auto;

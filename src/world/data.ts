@@ -1,8 +1,7 @@
 // Loads the map files made by tools/map/build.py.
 import { finish, type Parts } from './parts';
-import { type AreaId, bridged } from './crossings';
+import { bridged } from './crossings';
 import type { Far } from './farShore';
-import { type TileSource, unpacked } from './tileFile';
 
 export type RoofLine = [number, number, number, number, number, number];
 /** A straight way through a house: its ends at the outer walls, width, and the clear height above the higher end. */
@@ -54,10 +53,13 @@ export interface Floor { o: [number, number][]; y: number; holes: [number, numbe
 export interface Underpass { a: [number, number, number]; b: [number, number, number]; w: number; c: number; s: [number, number, number][]; h: [number, number][] }
 /** One surface of one tile: class, points, corners, where its numbers begin, whether they need 32 bits, and level. */
 export type TilePart = [number, number, number, number, 0 | 1, Level];
+/** One track. `y` to `h` are worked out over the whole line when the map is made: a height in mm and a lean in 1/100000 for every metre, the metres over open water, and where along it the wire is held. */
+export interface Rail { p: [number, number][]; s: [number, string][]; y?: number[]; r?: number[]; w?: number[]; h?: number[] }
+
 export interface World {
   /** Goes up by one when the build gets rules that tests or the game must know of; none in older maps. */
   rules?: number;
-  /** Which area this is; none means Lauttasaari. */
+  /** Which sheet this is; none means Lauttasaari. */
   area?: string;
   half: number; grid: number; tile: number;
   /** Corner of each tile and what is drawn of it from afar. */
@@ -80,7 +82,7 @@ export interface World {
   piers: [number, number][][]; /** x, z, heading, and 1 for a tall mast with several heads on a square, 2 for a bollard. */ lamps: [number, number, number, (1 | 2)?][]; /** Lamps on wires over the street. */ hung?: [number, number][]; benches: [number, number, number][];
   bins: [number, number][]; shelters: [number, number, number][];
   /** `m` is what a wall or the posts of a gate are made of, none for concrete; `o` the side on which an open gate's leaves stand (1 or -1, seen along `p`), 0 when shut, ±2 or ±3 when it is slid aside past its second or first post, ±4 when half to each; `y` the year of the house a gate belongs to. */
-  barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail' | 'gate'; p: [number, number][]; h?: number; m?: 'stone' | 'render' | 'brick'; o?: number; y?: number }[];
+  barriers: { k: 'fence' | 'hedge' | 'wall' | 'rail' | 'gate'; p: [number, number][]; h?: number; m?: 'stone' | 'render' | 'brick' | 'beam'; o?: number; y?: number }[];
   /** Outlines within which streets have no kerbs. */
   flush?: [number, number][][];
   /** Playgrounds, courts and gyms: kind, middle, turn that points +z along the longer side, both sides in metres, and the outline. */
@@ -92,6 +94,8 @@ export interface World {
   /** Parked cars: place, heading, and a number from 0 to 999 that decides make and colour. */
   cars?: [number, number, number, number][];
   shore: [number, number][][];
+  /** The square in which the sea bed is wanted, where that is not the whole map. */
+  sea?: { x: number; z: number; wide: number };
   /** Stretches of shore strewn with stones. */
   stony?: [number, number][][];
   /** Banks of blasted stone: outlines within which stone lies upon stone. */
@@ -108,7 +112,7 @@ export interface World {
   /** Outlines of artificial turf, and the white lines of tracks and football fields (see `mats.ts`). */
   turf?: [number, number][][]; lines?: [number, number][][];
   /** Tram tracks, each a line in the direction it is run, with its stops as metres along it and their names (see `rails.ts`). */
-  rails?: { p: [number, number][]; s: [number, string][] }[];
+  rails?: Rail[];
   /** Traffic lights as mapped: x, z, kind (0 before a junction, 1 a crossing, 2 where the roads meet), where the road leads, and 1 or -1 if only for one way along it (see `signals.ts`). */
   signals?: [number, number, number, number, number, number][];
   /** Boarded terraces: outline, height, and round openings for trunks as [x, z, radius]. */
@@ -116,7 +120,7 @@ export interface World {
   under?: Underpass[];
   /** Low walls and drops that stop people, as lines. */
   block?: [number, number][][];
-  /** The land across the water, outside the mapped area. */
+  /** The land across the water, beyond where one can ride. */
   far?: Far;
   /** Tops of retaining walls (see `Cuts`), as lines: they stop people, but not a look. */
   drops?: [number, number][][];
@@ -133,6 +137,8 @@ export interface Cuts { cell: Uint32Array; line: Uint16Array; far: Int16Array }
 export const UNIT = 8000;
 export interface MapData {
   world: World;
+  /** These are the numbers of a part of the map only: its north-west corner and width in metres. */
+  window?: { x: number; z: number; wide: number };
   /** Terrain heights in metres on the grid, row by row from north-west. */
   heights: Float32Array; size: number;
   /** What to add to those, in centimetres, on a grid of one metre. 0 wherever the coarse grid will do. */
@@ -144,56 +150,7 @@ export interface MapData {
   surface: Uint8Array;
   /** Mesh data that `world.tiles` points into. */
   mesh: ArrayBuffer;
-  /** Where to fetch the exact outlines of a tile. */
-  source?: TileSource;
 }
-
-async function load(url: string, onSize: (n: number) => void, onBytes: (n: number) => void): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok || !res.body) throw new Error(`Could not load ${url} (${res.status})`);
-  onSize(Number(res.headers.get('content-length')));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    onBytes(value.length);
-  }
-  return unpacked(new Blob(chunks));
-}
-
-const TOTAL_BYTES = 5_000_000; // where the server does not tell; only for the progress bar
-
-/** Files on their way or already here, by address. Only the ones asked for last are kept, until they are used. */
-let ahead: { path: string; got: number; sizes: number[]; heard: () => void; files: Promise<[ArrayBuffer, ArrayBuffer]>; world: Promise<ArrayBuffer> } | null = null;
-/** Start fetching a map before it is needed. `path` is its folder under `map/`. */
-export function fetchAhead(path: string) {
-  if (ahead?.path === path) return ahead;
-  const base = `${import.meta.env.BASE_URL}map/${path}`, a: NonNullable<typeof ahead> = { path, got: 0, sizes: [], heard: () => {}, files: null!, world: null! }, size = (n: number) => { a.sizes.push(n); }, bytes = (n: number) => { a.got += n; a.heard(); };
-  a.world = load(`${base}world.json.gz`, size, bytes); a.files = Promise.all([a.world, load(`${base}ground.bin.gz`, size, bytes)]);
-  a.files.catch(() => { if (ahead === a) ahead = null; }); // so that the next one to ask tries again
-  return (ahead = a);
-}
-
-/** The same for someone who only might go there: after a failure it waits before asking again. */
-export function askAhead(path: string) {
-  if (ahead?.path === path || performance.now() < rest) return;
-  fetchAhead(path).files.catch(() => { rest = performance.now() + REST_MS; });
-}
-const REST_MS = 20_000; let rest = 0;
-/** They turned back: a map takes some 30 MB once unpacked, and the browser still has the files if they come again. */
-export function dropAhead() { ahead = null; }
-
-/** `onWorld` gets the drawing of the place first; the ground is a much longer download. */
-export async function loadMap({ id, path }: { id: AreaId; path: string }, onProgress: (fraction: number) => void, onWorld: (w: World) => void = () => {}): Promise<MapData> {
-  const a = fetchAhead(path), tell = () => { if (a.sizes.length < 2) return; onProgress(Math.min(1, a.got / (a.sizes.every((n) => n > 0) ? a.sizes.reduce((n, m) => n + m) : TOTAL_BYTES))); }; a.heard = tell; tell();
-  const world = JSON.parse(new TextDecoder().decode(await a.world)) as World; world.area = id; onWorld(world);
-  const [, bin] = await a.files; a.heard = () => {}; if (ahead === a) ahead = null;
-  const work = parseGround(world, bin); for (;;) { const r = work.next(); if (r.done) return world.stamp ? { ...r.value, source: { folder: new URL(`${import.meta.env.BASE_URL}map/${path}tiles/`, location.href).href, stamp: world.stamp } } : r.value; await breath(); }
-}
-/** Let the page draw a picture. */
-const breath = () => new Promise((r) => setTimeout(r, 0));
 
 export function parseMap(json: ArrayBuffer, bin: ArrayBuffer): MapData {
   return finish(parseGround(JSON.parse(new TextDecoder().decode(json)) as World, bin));

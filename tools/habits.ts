@@ -3,8 +3,7 @@
 import type { Area } from '../src/areas';
 import { Rider } from '../src/game/rider';
 import { ROADS } from '../src/game/roads';
-import { crossed } from '../src/world/plane';
-import type { game } from './riding';
+import { beyond, type game } from './riding';
 
 /** Metres ridden in a way that nobody should, by kind, and where the most of each was. `braking` and `sideways` are the worst seen, in m/s2 and m/s. */
 export interface Habits { /** Rode out into the next area. */ left?: boolean; metres: number; 'against one-way': number; 'on a rail': number; 'on an island': number; 'left of middle': number; braking: number; sideways: number; at: Record<string, string> }
@@ -21,7 +20,7 @@ export function habitsOf({ id, terrain: t, world, graph }: Pick<ReturnType<typeo
     const r = rider as any, dt = 1 / 30, speeds = [r.speed], out: Habits = { metres: 0, 'against one-way': 0, 'on a rail': 0, 'on an island': 0, 'left of middle': 0, braking: 0, sideways: 0, at: {} };
     const add = (k: 'against one-way' | 'on a rail' | 'on an island' | 'left of middle', by: number) => { out[k] += by; out.at[k] ??= `${r.x.toFixed(1)}, ${r.z.toFixed(1)}`; }, worst = (k: 'braking' | 'sideways', v: number) => { if (v > out[k]) { out[k] = v; out.at[k] = `${r.x.toFixed(1)}, ${r.z.toFixed(1)}`; } };
     for (let i = 0; i < seconds / dt; i++) {
-      const q = ask?.(); if (q) r.route.ask(q); const { x, z } = r; r.update(dt, { powerW: 200, steer: 0, brake: 0 }); if (crossed(id, r.x, r.z)) { out.left = true; break; } const s = Math.hypot(r.x - x, r.z - z); out.metres += s;
+      const q = ask?.(); if (q) r.route.ask(q); const { x, z } = r; r.update(dt, { powerW: 200, steer: 0, brake: 0 }); if (beyond(id, r.x, r.z)) { out.left = true; break; } const s = Math.hypot(r.x - x, r.z - z); out.metres += s;
       speeds.push(r.speed); if (speeds.length > 7) worst('braking', (speeds.shift() - r.speed) / (6 * dt));
       const e = r.route.edge, { leg, s: at } = r.route.at(0); if (r.turning || i < 20) continue;
       worst('sideways', Math.abs((r.x - x) * Math.cos(r.heading) - (r.z - z) * Math.sin(r.heading)) / dt);

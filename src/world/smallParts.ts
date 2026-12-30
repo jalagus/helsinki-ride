@@ -8,7 +8,7 @@ import { send } from './slim';
 const SPELL = 5;
 /** Makes what stands in a square, pausing now and then. */
 type Make<T> = () => Parts<T | null>;
-interface Square { x: number; z: number; into: THREE.Object3D; make: Make<THREE.Object3D>; shape?: THREE.Object3D | null }
+interface Square { x: number; z: number; into: THREE.Object3D; make: Make<THREE.Object3D>; shape?: THREE.Object3D | null; of: string }
 
 /** Squares that are made within `made` metres of their middle, are seen within `seen` and go beyond `gone`. */
 export class Nearby {
@@ -19,9 +19,11 @@ export class Nearby {
   onAdd: (o: THREE.Object3D) => void = () => {};
 
   /** (x, z) is the middle; what is made is hung into `into`, which stands still. */
-  square(x: number, z: number, into: THREE.Object3D, make: Make<THREE.Object3D>) { this.squares.push({ x, z, into, make }); }
+  square(x: number, z: number, into: THREE.Object3D, make: Make<THREE.Object3D>, of = '') { this.squares.push({ x, z, into, make, of }); }
+  /** All squares of one name go. */
+  forget(of: string) { if (this.going?.q.of === of) this.going = null; this.squares = this.squares.filter((q) => { if (q.of !== of) return true; if (q.shape) { q.into.remove(q.shape); this.drop(q.shape); } return false; }); }
   private far(q: Square, x: number, z: number) { return Math.hypot(q.x - x, q.z - z); }
-  /** Work on the nearest missing square and let go of those left behind. False if none was missing. */
+  /** Work on the nearest missing square and let go of those left behind. False if none was missing. Its place in the world is worked out once it hangs in its block: nobody does so later. */
   update(x: number, z: number, renderer?: THREE.WebGLRenderer): boolean {
     let next: Square | null = null, least = this.made; if (this.going && this.far(this.going.q, x, z) > this.gone) this.going = null;
     for (const q of this.squares) {
@@ -31,7 +33,7 @@ export class Nearby {
     }
     if (!this.going) { if (!next) return false; const q: Square = next; this.going = { q, work: q.make() }; }
     const { q, work } = this.going, until = performance.now() + SPELL;
-    do { const s = work.next(); if (s.done) { this.going = null; q.shape = s.value; if (q.shape) { q.shape.updateMatrixWorld(true); q.into.add(q.shape); this.onAdd(q.shape); if (renderer) send(renderer, q.shape); } break; } } while (performance.now() < until);
+    do { const s = work.next(); if (s.done) { this.going = null; q.shape = s.value; if (q.shape) { q.into.add(q.shape); q.shape.updateWorldMatrix(true, true); this.onAdd(q.shape); if (renderer) send(renderer, q.shape); } break; } } while (performance.now() < until);
     return true;
   }
   /** Is all there that can be seen from here? */

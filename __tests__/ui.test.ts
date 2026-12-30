@@ -3,10 +3,8 @@ import { readFileSync } from 'node:fs';
 import { AREAS } from '../src/areas';
 import { explainBluetooth, lostText } from '../src/bike/problems';
 import { CREDITS, LICENCES } from '../src/ui/credits';
-import { alongRim, rimOf, within } from '../src/ui/edges';
 import { onWay } from '../src/ui/Hud';
 import { isDownload } from '../src/ui/Loading';
-import { BUILT, mapOf } from './maps';
 
 describe('every area', () => {
   it.each(AREAS)('$name has names that fit the menu', (a) => {
@@ -15,19 +13,6 @@ describe('every area', () => {
     for (const s of a.starts) { expect(s.name.length, s.name).toBeLessThanOrEqual(24); expect(s.about.length, s.about).toBeLessThanOrEqual(30); }
     for (const s of a.sights) { expect(s.name.length, s.name).toBeLessThanOrEqual(30); expect(s.fact.length, s.name).toBeLessThanOrEqual(160); }
   });
-
-  it.each(BUILT)('$name knows where its map is cut off and where there is coast', ({ id }) => {
-    const { world } = mapOf(id), rim = rimOf(world);
-    expect(rim).toEqual({ x0: id === 'otaniemi' ? -700 : -world.half, x1: id === 'otaniemi' ? 900 : world.half, z0: -world.half, z1: world.half });
-    let coast = 0; for (const r of world.shore) r.forEach((p, i) => { const q = r[(i + 1) % r.length]; if (!alongRim(rim, p, q)) coast += Math.hypot(p[0] - q[0], p[1] - q[1]); });
-    expect(coast).toBeGreaterThan(3000);
-  });
-});
-
-it('leaves out names on the sea that is drawn beyond the map', () => {
-  const { world } = mapOf('otaniemi'), rim = rimOf(world), shown = (n: string) => world.places.filter((p) => p.n === n).some((p) => within(rim, p.x, p.z, 70));
-  for (const n of ['Maari', 'Otsonvalkama']) expect(shown(n), n).toBe(false);
-  expect(shown('Otaranta')).toBe(true);
 });
 
 it('has as many sights as the README says', () => {

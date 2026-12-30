@@ -2,8 +2,9 @@
 export interface Spot {
   /** Also the name of its files: the time it was reported. */
   id: string;
+  /** 'world', or for older reports the sheet in whose metres they are. */
   area: string; street: string | null; walking: boolean;
-  /** Where the player is and faces, in the area's metres (x east, z south, y up). */
+  /** Where the player is and faces, in metres (x east, z south, y up). */
   x: number; y: number; z: number; heading: number;
   /** The camera: `turn` as headings are, `tilt` upwards, both in radians; `fov` in degrees from top to bottom. */
   camera: { x: number; y: number; z: number; turn: number; tilt: number; fov: number };
@@ -38,7 +39,7 @@ export function viewOf(at: V, to: V, fov: number, hour: number, ground: (x: numb
 
 /** A new issue on GitHub with everything but the picture, which no link can carry. */
 export function issueOf(s: Spot): string {
-  const title = `Spot: ${s.street ?? 'off the road'}, ${s.area} (${Math.round(s.x)}, ${Math.round(s.z)})`;
+  const title = `Spot: ${s.street ?? 'off the road'}${s.area === 'world' ? '' : `, ${s.area}`} (${Math.round(s.x)}, ${Math.round(s.z)})`;
   const body = `${s.note || 'What is wrong here?'}\n\n(Drop the picture ${s.id}.jpg here.)\n\n\`\`\`json\n${JSON.stringify(s, null, 1)}\n\`\`\`\n`;
   return `https://github.com/jalagus/helsinki-ride/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
 }

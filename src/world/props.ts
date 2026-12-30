@@ -2,6 +2,7 @@
 import { Nearby } from './smallParts';
 import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
+import { pooled } from './pool';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { areaOf } from './crossings';
 import type { World } from './data';
@@ -13,7 +14,7 @@ import { plant } from './obstacles';
 import { Pile } from './pile';
 import type { Thing } from './kasinonranta';
 import { playthings } from './playground';
-import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, propMaterial, rod, RUBBER, soft, type Stuff, turned, wire, wood, ZINC } from './propKit';
+import { BOLT, CHROME, DARK, disc, dress, join, painted, plastic, freshProp, propMaterial, rod, RUBBER, soft, type Stuff, turned, wire, wood, ZINC } from './propKit';
 import { Signals } from './signals';
 import { plates, poles, lanesNear, railsNear, TRAM_ROOM } from './signs';
 import { SOLID, WATER } from './surfaces';
@@ -185,24 +186,40 @@ interface Chunk { x: number; z: number; range: number; from: number; mesh: THREE
 
 /** Side of a square of fences, and how far they are drawn. */
 const FENCED = 100, SEEN_FENCE = 420;
+/** Side of a square in which fences look alike. */
+const ALIKE = 80;
+/** The folded steel beam of a crash barrier, from its lower edge up: how far it stands out towards the traffic, and metres from its middle. */
+const BEAM = [[0.012, -0.155], [0.083, -0.115], [0.083, -0.062], [0, -0.022], [0, 0.022], [0.083, 0.062], [0.083, 0.115], [0.012, 0.155]], BEAM_AT = 0.6, SINKS = 8;
+
+/** Along a retaining wall a fence stands on top of it, whichever side of the cut its line happens to fall on; on a slope its foot is halfway between the two sides. (nx, nz) points across the fence. */
+export function footOf(terrain: Terrain, x: number, z: number, nx: number, nz: number) {
+  const a = terrain.ground(x + nx * 0.6, z + nz * 0.6), b = terrain.ground(x - nx * 0.6, z - nz * 0.6), y = terrain.ground(x, z);
+  return Math.abs(a - b) > 0.5 && Math.abs(y - (a + b) / 2) > 0.35 * Math.abs(a - b) ? Math.max(a, b) : y;
+}
+/** Where a fence stands: its height at share t of its piece i. A post at a corner looks across the corner, since at the outer corner of a wall both sides of either piece are off it already. */
+export function standsAt(terrain: Terrain, p: readonly (readonly number[])[]) {
+  const across = p.slice(1).map(([x, z], k) => { const [u, v] = p[k], l = Math.hypot(x - u, z - v) || 1; return [(z - v) / l, (u - x) / l]; });
+  const at = across.map((n, k) => { const o = across[k - 1] ?? n, x = n[0] + o[0], z = n[1] + o[1], l = Math.hypot(x, z); return l < 0.2 ? n : [x / l, z / l]; }).concat(across.slice(-1));
+  return (i: number, t: number) => { const [ax, az] = p[i - 1], [bx, bz] = p[i], [nx, nz] = t <= 0 ? at[i - 1] : t >= 1 ? at[i] : across[i - 1]; return footOf(terrain, ax + (bx - ax) * t, az + (bz - az) * t, nx, nz); };
+}
 
 export class Props {
   readonly group = new THREE.Group();
   /** Fences, made where the viewer is. */
   readonly fences = new Nearby(SEEN_FENCE, SEEN_FENCE + 80, SEEN_FENCE + 180);
-  readonly time = { value: 0 };
+  readonly time = pooled('time of props', () => ({ value: 0 }));
   signals!: Signals; private plates?: { value: number };
   private chunks: Chunk[] = [];
   /** How far hedges have leaves, m; set by the game. */
   leaves = 240;
 
-  private bulbs = new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 });
+  private bulbs = pooled('bulbs', () => new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 }));
 
   /** `own` is what the area has by hand, and its patches of rubber ground. */
   constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material, own: { things?: () => Iterable<Thing>; patches?: [number, number][] } = {}, later?: Later) { begin(this.raise(world, terrain, noise, own), later); }
   private *raise(world: World, terrain: Terrain, noise: THREE.Texture, own: { things?: () => Iterable<Thing>; patches?: [number, number][] }): Parts {
     settle(world, terrain);
-    const mat = propMaterial(), glass = new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+    const mat = propMaterial(), glass = pooled('shelter glass', () => new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
     const kindOf = (k: number) => (world.lamps as number[][]).filter((l) => (l[3] ?? 0) === k), lamps = kindOf(0), tall = kindOf(1), low = kindOf(2);
     yield; scattered(this.group, lamp(), lamps, mat, y, 75, this.chunks, 0, 50);
@@ -212,7 +229,7 @@ export class Props {
     yield; const hung = hang(world, terrain), head = new Map(hung.map((h) => [`${h.x},${h.z}`, h.y])), at = (x: number, z: number) => head.get(`${x},${z}`)!, spots = hung.map((h) => [h.x, h.z, h.a]);
     yield; scattered(this.group, hanging(), spots, mat, at, 260, this.chunks, 0, 100); scattered(this.group, bowl(), spots, this.bulbs, at, 700, this.chunks); scattered(this.group, mast(), hung.flatMap((h) => h.poles.map((p) => [...p, h.a])), mat, y, 500, this.chunks, 0, 100);
     // The wires sag towards the lamp; each is one thin mesh for a square of the map.
-    yield; const strung = thinMeshes(() => propMaterial(true)), wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(wire([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'))); }
+    yield; const strung = thinMeshes(() => freshProp(true), 'props'), wires = new Map<string, THREE.BufferGeometry[]>(); for (const h of hung) { const k = `${Math.floor(h.x / 100)},${Math.floor(h.z / 100)}`, l = wires.get(k) ?? []; wires.set(k, l); for (const [ex, ey, ez] of h.ends) l.push(wire([0, 0.25, 0.5, 0.75, 1].map((s) => [h.x + (ex - h.x) * s, h.y + (ey - h.y) * s - 0.12 * Math.sin(s * Math.PI), h.z + (ez - h.z) * s]), 0.010, painted('#33383a'))); }
     yield; for (const [k, l] of wires) { const [i, j] = k.split(',').map(Number), mesh = strung(join(l)); mesh.castShadow = false; this.group.add(mesh); this.chunks.push({ x: (i + 0.5) * 100, z: (j + 0.5) * 100, range: 420, from: 0, mesh }); }
     yield; scattered(this.group, panes(), world.shelters, glass, y, 300, this.chunks);
     yield; scattered(this.group, marks(), world.shelters, mat, y, 60, this.chunks, 0, 60);
@@ -228,7 +245,7 @@ export class Props {
     yield; const solid = [...(world.rails?.length ? overhead(world, terrain).flatMap((h) => h.poles.map((p) => [...p, 0.14])) : []), ...signs.map((p) => [p.x, p.z, 0.05]), ...this.signals.solid, ...hung.flatMap((h) => h.poles.map((p) => [...p, 0.1]))];
     yield; if (world.roofs?.length) { const stuff = propMaterial(true), { pieces, solid: posts } = openRoofs(world, terrain); solid.push(...posts); for (const q of pieces) { const mesh = new THREE.Mesh(q.geometry, stuff); mesh.position.set(q.x, 0, q.z); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.chunks.push({ x: q.x, z: q.z, range: 900, from: 0, mesh }); } }
     yield; const patches = playthings(terrain, own.patches); for (const k of patches) { scattered(this.group, k.geometry, k.spots, mat, y, 260, this.chunks, 0, 100); solid.push(...k.solid); }
-    yield; const made: Thing[] = []; for (const k of own.things?.() ?? []) { made.push(k); yield; }
+    yield; const made: Thing[] = []; for (const k of own.things?.() ?? []) { const spots = k.spots.filter(([x, z]) => terrain.holds(x, z)); if (spots.length) made.push(spots.length === k.spots.length ? k : { ...k, spots }); yield; }
     const beach = [...made, ...furnish(world, terrain, patches.flatMap((k) => k.spots))]; for (const k of beach) { scattered(this.group, k.geometry, k.spots, mat, y, k.range, this.chunks, 0, 100); solid.push(...k.solid); }
     // Bins, benches and shelters stop people too.
     const line = ([x, z, a]: number[], u0: number, v0: number, u1: number, v1: number) => { const s = Math.sin(a), c = Math.cos(a); return [x + c * u0 + s * v0, z - s * u0 + c * v0, x + c * u1 + s * v1, z - s * u1 + c * v1]; };
@@ -247,33 +264,42 @@ export class Props {
   }
 
   private *barriers(world: World, terrain: Terrain, noise: THREE.Texture): Parts {
-    const solid = { wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, steel = propMaterial(true), woven = wireMaterial(), leafy = speckled('#3a4c22', noise, 1.3), slight = thinMeshes(() => propMaterial(true));
+    const solid = { wall: [] as number[], render: [] as number[], brick: [] as number[], cope: [] as number[] }, steel = propMaterial(true), woven = wireMaterial(), leafy = pooled('hedge from afar', () => speckled('#3a4c22', noise, 1.3)), slight = thinMeshes(() => freshProp(true), 'props');
     // Every square keeps its own middle as origin, so that the finest wear has numbers fine enough.
     interface Square { x: number; z: number; stuff: Map<Stuff, Pile>; /** Fences of thin bars, and how far each corner is from the middle of its bar. */ bars: Map<Stuff, { p: Pile; thin: Pile }>; mesh: number[]; along: number[]; /** What a hedge is where its leaves are no longer drawn. */ hedge: number[] }
     const empty = (i: number, j: number): Square => ({ x: (i + 0.5) * FENCED, z: (j + 0.5) * FENCED, stuff: new Map(), bars: new Map(), mesh: [], along: [], hedge: [] });
     /** Pieces of fence by square; each square is made when the viewer comes near. Hedges are seen from far off and are made at once. */
     const pieces = new Map<string, ((q: Square) => void)[]>(), hedges = new Map<string, Square>();
     const of = (q: Square, m: Stuff) => { let l = q.stuff.get(m); if (!l) q.stuff.set(m, (l = new Pile())); return l.open(); };
-    /** Along a retaining wall a fence stands on top of it, whichever side of the cut its line happens to fall on; on a slope its foot is halfway between the two sides. (nx, nz) points across the fence. */
-    const foot = (x: number, z: number, nx: number, nz: number) => { const a = terrain.ground(x + nx * 0.6, z + nz * 0.6), b = terrain.ground(x - nx * 0.6, z - nz * 0.6); const y = terrain.ground(x, z); return Math.abs(a - b) > 0.5 && Math.abs(y - (a + b) / 2) > 0.35 * Math.abs(a - b) ? Math.max(a, b) : y; };
     const GREY = painted('#4a5054', 0.5), BLACK = painted('#1d2123', 0.45), GREEN = painted('#2c4436', 0.5), BOARD = ['#d9d5c8', '#7b5b41', '#8f8a80', areaOf(world) === 'lauttasaari' ? '#a2372b' : '#4a3a30'].map((c) => wood(c, 2)), homes = world.buildings.filter((b) => b.u === 'house').map((b) => b.p[0]);
-    const first = areaOf(world) === 'lauttasaari';
     for (const [nth, b] of world.barriers.entries()) {
       if (!(nth & 15)) yield;
       if (b.k === 'gate') continue; // see gates.ts
-      // What a fence looks like hangs on where it stands, so that one more wall elsewhere does not repaint them all. Lauttasaari keeps its old order.
-      const index = first ? nth : Math.abs(Math.round(b.p[0][0] * 7) * 31 + Math.round(b.p[0][1] * 7) * 17);
-      if (b.k === 'wall') { if (b.m !== 'stone') masonry(solid[b.m ?? 'wall'], b.p, Math.min(2.5, b.h ?? 0.7), terrain, 0.16, b.m ? solid.cope : undefined); continue; } // those of stone: see north/stonework.ts
-      const home = b.k === 'fence' && (b.h ?? 1.2) < 1.8 && homes.some(([x, z]) => b.p.some(([u, v]) => Math.hypot(u - x, v - z) < 22)), kind = b.k === 'fence' ? ((b.h ?? 1.2) >= 1.8 ? 'mesh' : home ? (index % 5 < 3 ? 'boards' : 'bars') : index % 4 === 0 ? 'mesh' : 'bars') : b.k, coat = [GREY, BLACK, GREEN, ZINC][index % 4], board = BOARD[Math.floor(index / 5) % 4]; let gone = 0;
+      // What a fence looks like hangs on where it stands, so that one more wall elsewhere does not repaint them all. Round a garden each has a look of its own; others share it with those nearby, as on both sides of a ramp.
+      const garden = b.k === 'fence' && (b.h ?? 1.2) < 1.8 && homes.some(([x, z]) => b.p.some(([u, v]) => Math.hypot(u - x, v - z) < 22));
+      const index = garden ? Math.abs(Math.round(b.p[0][0] * 7) * 31 + Math.round(b.p[0][1] * 7) * 17) : (Math.imul(Math.floor(b.p[0][0] / ALIKE), 73856093) ^ Math.imul(Math.floor(b.p[0][1] / ALIKE), 19349663)) >>> 7;
+      if (b.k === 'wall') { if (b.m !== 'stone') masonry(solid[b.m === 'render' || b.m === 'brick' ? b.m : 'wall'], b.p, Math.min(2.5, b.h ?? 0.7), terrain, 0.16, b.m ? solid.cope : undefined); continue; } // those of stone: see north/stonework.ts
+      const kind = b.k === 'fence' ? ((b.h ?? 1.2) >= 1.8 ? 'mesh' : garden ? (index % 5 < 3 ? 'boards' : 'bars') : index % 4 === 0 ? 'mesh' : 'bars') : b.k, coat = [GREY, BLACK, GREEN, ZINC][index % 4], board = BOARD[Math.floor(index / 5) % 4]; let gone = 0;
+      const whole = b.p.reduce((s, p, k) => (k ? s + Math.hypot(p[0] - b.p[k - 1][0], p[1] - b.p[k - 1][1]) : 0), 0);
+      const sinks = b.m === 'beam' && whole > 3 * SINKS ? [b.p[0], b.p[b.p.length - 1]].map((e) => terrain.deck(e[0], e[1]) == null && !world.barriers.some((o) => o !== b && o.k !== 'hedge' && [o.p[0], o.p[o.p.length - 1]].some((f) => Math.hypot(f[0] - e[0], f[1] - e[1]) < 3))) : [false, false];
+      // Towards the side with the nearer traffic.
+      let near = 0; if (b.m === 'beam') b.p.forEach(([bx, bz], k) => { if (!k) return; const [ax, az] = b.p[k - 1], l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l; for (const e of [0.6, 1.2, 2, 3, 4.5]) for (const side of [1, -1]) if ([1, 16].includes(terrain.surface((ax + bx) / 2 + nx * e * side, (az + bz) / 2 + nz * e * side))) near += side * l / e; });
+      const faces = near < 0 ? -1 : 1;
+      const foot = standsAt(terrain, b.p);
       for (let i = 1; i < b.p.length; i++) {
         const [ax, az] = b.p[i - 1], [bx, bz] = b.p[i], len = Math.hypot(bx - ax, bz - az), step = kind === 'hedge' ? 3 : 2.4, n = Math.max(1, Math.round(len / step));
         for (let s = 0; s < n; s++) {
           const a0 = gone, a1 = gone + len / n; gone = a1;
           const I = Math.floor((ax + ((bx - ax) * s) / n) / FENCED), J = Math.floor((az + ((bz - az) * s) / n) / FENCED), key = `${I},${J}`, piece = (mid: Square) => {
-          const at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; const y = foot(x, z, (bz - az) / (len || 1), (ax - bx) / (len || 1)); return [x - mid.x, y, z - mid.z]; };
+          const at = (t: number) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t; const y = foot(i, t); return [x - mid.x, y, z - mid.z]; };
           const p = at(s / n), q = at((s + 1) / n), far = Math.hypot(q[0] - p[0], q[2] - p[2]), u = [(q[0] - p[0]) / (far || 1), (q[2] - p[2]) / (far || 1)], between = (t: number) => p.map((v, d) => v + (q[d] - v) * t), last = i === b.p.length - 1 && s === n - 1;
           const stand = (o: Stuff, h: number, r: number) => { for (const e of last ? [p, q] : [p]) { post(of(mid, o), [e[0], e[1] - 0.2, e[2]], h + 0.2, r); block(of(mid, o), [e[0], e[1] + h, e[2]], u, r * 1.25, r * 1.25, 0, 0.012); } };
-          if (kind === 'hedge') slab(mid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.9, 0.3);
+          if (b.m === 'beam') {
+            // Its ends run down into the ground, unless another one or a bridge goes on there.
+            const low = (g: number) => Math.min(1, (sinks[0] ? g : SINKS) / SINKS, (sinks[1] ? whole - g : SINKS) / SINKS), rise = (e: number[], g: number) => e[1] - 0.12 * (1 - low(g)) + BEAM_AT * low(g), o = of(mid, ZINC), ya = rise(p, a0), yb = rise(q, a1), out = [-u[1] * faces, u[0] * faces];
+            for (const [e, g] of last ? [[p, a0], [q, a1]] as const : [[p, a0]] as const) if (low(g) > 0.3) block(o, [e[0] - out[0] * 0.05, e[1] - 0.2, e[2] - out[1] * 0.05], u, 0.035, 0.05, 0, 0.2 + rise(e, g) - e[1] + 0.13);
+            for (let k = 1; k < BEAM.length; k++) { const [d, h] = BEAM[k - 1], [f, j] = BEAM[k], v = (e: number[], y: number, w: number, up: number) => [e[0] + out[0] * w, y + up, e[2] + out[1] * w], A = v(p, ya, d, h), B = v(q, yb, d, h), C = v(q, yb, f, j), D = v(p, ya, f, j); o.push(...A, ...B, ...C, ...A, ...C, ...D); }
+          } else if (kind === 'hedge') slab(mid.hedge, p, q, Math.min(2, b.h ?? 1.1) * 0.9, 0.3);
           else if (kind === 'rail') { stand(ZINC, 1, 0.03); bar(of(mid, ZINC), p, q, 0.98, 0.024); bar(of(mid, ZINC), p, q, 0.5, 0.016); }
           else if (kind === 'bars') {
             const h = Math.min(2, b.h ?? 1.2), many = Math.max(2, Math.round(far / 0.13)); let m = mid.bars.get(coat); if (!m) mid.bars.set(coat, (m = { p: new Pile(), thin: new Pile() }));
@@ -390,7 +416,11 @@ export function besideTram(world: Pick<World, 'rails'>, x: number, z: number): n
 /** Where a shelter may slide to, metres towards the kerb and along it, the nearest first. */
 const SLIDES = Array.from({ length: 41 * 41 }, (_, k): [number, number] => [(k % 41 - 20) * 0.25, (Math.floor(k / 41) - 20) * 0.25]).filter(([a, b]) => a || b).sort((p, q) => Math.hypot(p[0], p[1] * 1.5) - (p[0] > 0 ? 0.3 : 0) - Math.hypot(q[0], q[1] * 1.5) + (q[0] > 0 ? 0.3 : 0));
 /** Puts right what the map has in impossible places: lamps and bins in the roadway, in houses or in the sea, and shelters with their back to the street. */
+const SETTLED = new WeakSet<object>();
+/** Its lamps, bins and benches stand where they should already. */
+export const settledAs = (world: World) => void SETTLED.add(world);
 export function settle(world: World, t: Terrain) {
+  if (SETTLED.has(world)) return;
   const raised = (x: number, z: number) => t.parks.some((p) => p.park.own && p.covers(x, z)), bad = (x: number, z: number) => { const c = t.surface(x, z); return !raised(x, z) && t.deck(x, z) == null && (c >= SOLID || c === 1 || c === 16); };
   const ways = world.edges.filter((e) => e.d == null && !e.t).map((e) => ({ p: e.p, k: e.k, soft: ['cycleway', 'path', 'footway', 'pedestrian', 'track'].includes(e.k), w: e.w, x0: Math.min(...e.p.map((q) => q[0])) - 5, x1: Math.max(...e.p.map((q) => q[0])) + 5, z0: Math.min(...e.p.map((q) => q[1])) - 5, z1: Math.max(...e.p.map((q) => q[1])) + 5 }));
   const rail = railsNear(world), lane = lanesNear(world), cycled = lanesNear(world, true);

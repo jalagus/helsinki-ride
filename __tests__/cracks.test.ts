@@ -10,7 +10,7 @@ type P = [number, number, number];
  * Corners need not match, and bare rock, which has a mesh of its own, counts as ground. `alien` are kerbstones between two surfaces that are drawn alike and are no road.
  */
 function open(id: 'munkkiniemi' | 'otaniemi', places: [number, number][], R = 9) {
-  const map = mapOf(id), terrain = new Terrain(map), plain = new THREE.MeshBasicMaterial(), { tile, tiles } = map.world, holes: string[] = [], alien: string[] = [];
+  const map = mapOf(id), terrain = new Terrain(map), plain = new THREE.MeshBasicMaterial(), { tile, tiles } = map.world, holes: string[] = [], strays: { x: number; z: number; long: number; where: string }[] = [];
   for (const [px, pz] of places) {
     const index = tiles.findIndex(([x, z]) => px >= x && pz >= z && px < x + tile && pz < z + tile), [x0, z0] = tiles[index], floor: { v: P[]; c: number }[] = [], upright: { v: P[]; c: number }[] = [];
     const meshes = tileMeshes(map, terrain, plain, index);
@@ -52,15 +52,17 @@ function open(id: 'munkkiniemi' | 'otaniemi', places: [number, number][], R = 9)
         const lo = Math.min(y, next.y), hi = Math.max(y, next.y); if (hi - lo < 0.03) continue;
         const up = stands(x, z).sort((p, q) => p.lo - q.lo); let to = lo + 0.01; for (const u of up) if (u.lo <= to + 0.005) to = Math.max(to, u.hi);
         if (to < hi - 0.02 - next.give) holes.push(`${where} ${(hi - to).toFixed(3)} of ${(hi - lo).toFixed(3)}`);
-        else if (c === next.c && heights(x - nx * 0.05, z - nz * 0.05).some((h) => h.c === c) && c !== 1 && c !== 12 && up.some((u) => u.c === 12 && u.hi > lo + 0.02) && !walled(x, z)) alien.push(where);
+        else if (c === next.c && heights(x - nx * 0.05, z - nz * 0.05).some((h) => h.c === c) && c !== 1 && c !== 12 && up.some((u) => u.c === 12 && u.hi > lo + 0.02) && !walled(x, z)) strays.push({ x, z, long: len / 3, where });
       }
     }
   }
+  // A road's tip ends in a few centimetres of kerb: what counts is how much of it lies together, more than 20 cm.
+  const alien = strays.filter((s) => strays.reduce((sum, o) => sum + (Math.hypot(o.x - s.x, o.z - s.z) < 0.3 ? o.long : 0), 0) > 0.2).map((s) => s.where);
+  if (process.env.SEE) console.log('kerb within a surface', strays.map((s) => `${s.where} ${s.long.toFixed(3)}`).join('\n'));
   return { holes, alien };
 }
 
 const PLACES = { munkkiniemi: [[1088, 642], [-493, -475], [183, -455]], otaniemi: [[196, 63], [-266, 50], [239, 287], [-236, 38], [-557, 364]] } as Record<'munkkiniemi' | 'otaniemi', [number, number][]>;
-// One kerb within a surface is let through: a short piece in Otaniemi, at [-268.3, 45.7].
 describe.each((['munkkiniemi', 'otaniemi'] as const).filter(isBuilt))('steep ground in %s', (id) => {
-  it('has no open cracks, and no kerbs within one surface', () => { const { holes, alien } = open(id, PLACES[id]); if (process.env.SEE) console.log(id, holes.length, alien.length, '\n' + holes.join('\n'), '\nALIEN\n' + alien.join('\n')); expect(holes).toEqual([]); expect(new Set(alien).size).toBeLessThanOrEqual(1); }, 120_000);
+  it('has no open cracks, and no kerbs within one surface', () => { const { holes, alien } = open(id, PLACES[id]); if (process.env.SEE) console.log(id, holes.length, alien.length, '\n' + holes.join('\n'), '\nALIEN\n' + alien.join('\n')); expect(holes).toEqual([]); expect(alien).toEqual([]); }, 120_000);
 });

@@ -10,13 +10,15 @@ import { RoadGraph } from '../src/game/roads';
 import { Walker } from '../src/game/walker';
 import { scatterBoulders } from '../src/world/boulders';
 import { carLines } from '../src/world/cars';
-import { crossed } from '../src/world/plane';
-import { parseMap } from '../src/world/data';
+import { fromWorld, ownerAt, toWorld } from '../src/world/plane';
+import { Blocks, type Everywhere, type Place, readBlock } from '../src/world/blocks';
+import { parseMap, type Stairs, type World } from '../src/world/data';
+import { obstaclesOf } from '../src/world/standing';
 import { platformLines, platformPosts } from '../src/world/platforms';
 import { rackLines } from '../src/world/racks';
-import { Obstacles } from '../src/world/obstacles';
+import { Obstacles, Walls } from '../src/world/obstacles';
 import { Props } from '../src/world/props';
-import { isHook, strayKerbs, turnings } from './junctions';
+import { isHook, type Square, strayKerbs, turnings } from './junctions';
 import { railLines } from '../src/world/steps';
 import { Terrain } from '../src/world/terrain';
 
@@ -24,8 +26,27 @@ import { Terrain } from '../src/world/terrain';
 const ctx: any = new Proxy({}, { get: (t: any, k) => k in t ? t[k] : k === 'measureText' ? () => ({ width: 200 }) : k === 'createImageData' || k === 'getImageData' ? (a: number, b: number, c?: number, d?: number) => ({ data: new Uint8ClampedArray(4 * (c ?? a) * (d ?? b)) }) : /Gradient/.test(String(k)) ? () => ({ addColorStop() {} }) : () => {}, set: (t, k, v) => { t[k] = v; return true; } });
 (globalThis as any).document ??= { createElement: () => ({ width: 1, height: 1, style: {}, getContext: () => ctx }), createElementNS: () => ({ style: {} }) };
 
-/** The world as `Game.build` sets it up. */
-export function game(id: AreaId, maps: string) {
+/** The one world, with all its blocks here at once. */
+export function whole(folder: string) {
+  const read = (f: string) => { const b = gunzipSync(readFileSync(`${folder}/${f}`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
+  const head = JSON.parse(new TextDecoder().decode(read('world.json.gz'))) as Everywhere, blocks = new Blocks(head), walls = new Walls(), all = [...blocks.all()];
+  for (const p of all) blocks.add(p, readBlock(read(`blocks/${p.sheet.head.area}_${p.key}.bin.gz`)));
+  for (const p of all) blocks.plot(p);
+  for (const p of all) walls.add(`${p.sheet.head.area}_${p.key}`, obstaclesOf(blocks.worldOf(p), p.sheet.blocks.get(p.key)!.things, blocks.of(p), areaBy(p.sheet.head.area).hand), ...p.sheet.head.at);
+  const at = (p: Place, [x, z]: readonly number[]): [number, number] => [x + p.sheet.head.at[0], z + p.sheet.head.at[1]], bridges = head.sheets.flatMap((s) => s.bridges),
+    trees = all.flatMap((p) => (p.sheet.blocks.get(p.key)!.things.trees ?? []).map((t) => [...at(p, t as unknown as number[]), ...t.slice(2)] as unknown as World['trees'][number])),
+    roofs = all.flatMap((p) => (p.sheet.blocks.get(p.key)!.things.roofs ?? []).map((r) => ({ ...r, p: r.p.map((q) => at(p, q)), s: r.s.map((q) => at(p, q)) }))), piers = all.flatMap((p) => (p.sheet.blocks.get(p.key)!.things.piers ?? []).map((o) => o.map(([x, z]): [number, number] => [x + p.sheet.head.at[0], z + p.sheet.head.at[1]])));
+  // All flights of steps, each from the block it stands on.
+  const steps = (pick: (t: Terrain) => readonly Stairs[]) => all.flatMap((p) => { const t = blocks.of(p), [dx, dz] = p.sheet.head.at; return pick(t).filter(({ a, b }) => t.holds((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)).map((f) => ({ ...f, a: [f.a[0] + dx, f.a[1] + dz, f.a[2]], b: [f.b[0] + dx, f.b[1] + dz, f.b[2]] }) as Stairs); });
+  const terrain = Object.assign(Object.create(blocks.ground) as Terrain, { laid: steps((t) => t.laid), flights: steps((t) => t.flights) });
+  return { id: 'world' as const, terrain, obstacles: walls as Obstacles, graph: new RoadGraph(head), world: { ...head, half: Infinity, bridges, piers, trees, roofs } as unknown as World };
+}
+/** Whether the world takes this place from another sheet than the one that is ridden. */
+export const beyond = (id: AreaId | 'world', x: number, z: number) => id !== 'world' && ownerAt(...toWorld(id, x, z)) !== id;
+
+/** The world as `Game.build` sets it up: one sheet of it, or with `world` all of it from the folder of its blocks. */
+export function game(id: AreaId | 'world', maps: string) {
+  if (id === 'world') return whole(maps);
   const area = areaBy(id), hand = area.hand, read = (f: string) => { const b = gunzipSync(readFileSync(`${maps}/${area.path}${f}`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
   const data = parseMap(read('world.json.gz'), read('ground.bin.gz')); data.world.area = id;
   const terrain = new Terrain(data), stones = scatterBoulders(data.world, terrain);
@@ -34,11 +55,11 @@ export function game(id: AreaId, maps: string) {
   return { id, terrain, obstacles, graph, world: data.world };
 }
 
-export function rideAll(id: AreaId, maps: string, shard = 0, of = 1) {
+export function rideAll(id: AreaId | 'world', maps: string, shard = 0, of = 1) {
 const { terrain: t, obstacles: o, graph, world } = game(id, maps), G = graph as any;
 interface Hit { k: string; x: number; z: number; v: number; e: number; dir: number; n: string; far: number }
 const best = new Map<string, Hit & { times: number }>();
-let bendy = 0; const hit = (k: string, x: number, z: number, v: number, e: number, dir: number) => { if (crossed(id, x, z)) return; if (bendy > 140) k += ' (hairpin)';
+let bendy = 0; const hit = (k: string, x: number, z: number, v: number, e: number, dir: number) => { if (beyond(id, x, z)) return; if (bendy > 140) k += ' (hairpin)';
   const key = `${k}|${Math.round(x / 6)},${Math.round(z / 6)}`, was = best.get(key), E = graph.edges[e];
   if (!was || Math.abs(v) > Math.abs(was.v)) best.set(key, { k, x: +x.toFixed(1), z: +z.toFixed(1), v: +v.toFixed(2), e, dir, n: `${E.k}:${E.n ?? ''}${E.d != null ? ' deck' + E.d : ''}${E.t ? ' tunnel' : ''}`, far: 0, times: (was?.times ?? 0) + 1 }); else was.times++;
 };
@@ -62,10 +83,10 @@ function ride(legs: { edge: number; dir: 1 | -1 }[], s0: number, upto: number) {
       const turned = Math.abs(Math.atan2(Math.sin(r.heading - h0), Math.cos(r.heading - h0))) / DT; if (!turning && turned > 2.8) hit('whip', x, z, turned, e, dir);
       if (t.walled(px, pz, x, z)) hit('retaining wall', x, z, dy, e, dir);
     }
-    if (i > 4 && !aloft && Math.abs(t.street(x, z) - t.street(px, pz)) > 0.05 + d * 0.3) hit('kerb ridden over', x, z, t.street(x, z) - t.street(px, pz), e, dir);
+    if (i > 4 && !aloft && !t.bore(x, z, r.y) && !t.bore(px, pz, r.y) && Math.abs(t.street(x, z) - t.street(px, pz)) > 0.05 + d * 0.3) hit('kerb ridden over', x, z, t.street(x, z) - t.street(px, pz), e, dir);
     if (Math.abs(r.y - y) > 0.35) hit('float', x, z, r.y - y, e, dir);
     if (o.push(x, z, 0.22, out, r.y, aloft)) hit(o.indoors(x, z) ? 'in house' : 'through', x, z, Math.hypot(out.x, out.z), e, dir);
-    if (t.wet(x, z, r.y)) { if (!crossed(id, x, z)) hit('wet', x, z, 1, e, dir); }
+    if (t.wet(x, z, r.y)) { if (!beyond(id, x, z)) hit('wet', x, z, 1, e, dir); }
     const deck = t.deck(x, z); if (deck != null && deck > r.y + 1 && deck - r.y < 2.35) hit('low bridge', x, z, deck - r.y, e, dir);
     if (!turning) { const at = (q: number) => { const p = r.route.sample(q, () => (r as any).offNow, 14); return t.ride(p.x + (r as any).pull.x, p.z + (r as any).pull.z, r.y); }; const raw = ((at(3.5) - at(-3.5)) / 7) * 100; slopes.push(Math.abs(raw)); const road = !['path','track','footway','service'].includes(graph.edges[e].k); if (Math.abs(raw) > (road ? 9 : 18) && i > 14) hit(road ? 'steep street' : 'steep path', x, z, raw, e, dir); if (i > 14 && Math.abs(raw - lastRaw) > 7) hit(road ? 'grade jump street' : 'grade jump path', x, z, raw - lastRaw, e, dir); lastRaw = raw; }
     // What the trainer gets, twice a second.
@@ -101,11 +122,12 @@ let flights = 0; [...t.laid, ...t.flights].forEach((f, i) => { if (i % of !== sh
     return near;
   })); if (left > 0.6) { const key = `steps|${i}`; if (!best.has(key)) best.set(key, { k: 'steps blocked', x: +((a[0] + b[0]) / 2).toFixed(1), z: +((a[1] + b[1]) / 2).toFixed(1), v: +left.toFixed(1), e: -1, dir: up ? 1 : -1, n: `${up ? 'up' : 'down'}, metres left of ${l.toFixed(1)}`, far: 0, times: 1 }); }
 } });
+const squares: Square[] = id === 'world' ? (world as unknown as Everywhere).sheets.map((s) => ({ x: s.at[0], z: s.at[1], half: s.half, mine: (x, z) => ownerAt(x, z) === s.area })) : [{ x: 0, z: 0, half: t.half }];
 // From the lines alone: turns that swing the wrong way first, and kerbs in the way.
-if (!shard) {
-  const turns = turnings(graph, world, lanesOf(graph, t)), plain = (e: number) => `${graph.edges[e].k}:${graph.edges[e].n ?? ''}`;
-  turns.filter((q) => isHook(q, id)).forEach((t, i) => best.set(`hook|${i}`, { k: 'hook', x: t.x, z: t.z, v: +Math.max(t.sway, t.about / 2).toFixed(0), e: t.to, dir: 1, n: `${plain(t.from)} into ${plain(t.to)}`, far: 0, times: 1 }));
-  strayKerbs(graph, t, turns, (x, z) => !!crossed(id, x, z)).forEach((q, i) => best.set(`kerb|${i}`, { k: `kerb ${q.kind}`, x: q.x, z: q.z, v: q.h, e: q.e, dir: 1, n: plain(q.e), far: 0, times: 1 }));
+{
+  const turns = turnings(graph, world, lanesOf(graph, t), of, shard), plain = (e: number) => `${graph.edges[e].k}:${graph.edges[e].n ?? ''}`;
+  turns.filter((q) => { const own = id === 'world' ? ownerAt(q.x, q.z) ?? 'lauttasaari' : id, at = id === 'world' ? fromWorld(own, q.at[0], q.at[1]) : q.at; return isHook({ ...q, at }, own); }).forEach((t, i) => best.set(`hook|${i}`, { k: 'hook', x: t.x, z: t.z, v: +Math.max(t.sway, t.about / 2).toFixed(0), e: t.to, dir: 1, n: `${plain(t.from)} into ${plain(t.to)}`, far: 0, times: 1 }));
+  strayKerbs(graph, t, turns, (x, z) => !!beyond(id, x, z), of, shard, squares.filter((_, i) => i % of === shard)).forEach((q, i) => best.set(`kerb|${i}`, { k: `kerb ${q.kind}`, x: q.x, z: q.z, v: q.h, e: q.e, dir: 1, n: plain(q.e), far: 0, times: 1 }));
 }
 slopes.sort((a, b) => a - b);
 return { hits: [...best.values()], km, steps, flights, slopes: [0.5, 0.9, 0.99, 1].map((q) => slopes[Math.min(slopes.length - 1, Math.floor(q * slopes.length))] ?? 0) };

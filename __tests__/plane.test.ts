@@ -1,9 +1,8 @@
 import { AREA_IDS, type AreaId } from '../src/world/crossings';
-import { covers, fromWorld, HALF, Lands, ownerAt, PAST, SEAMS, sideOf, toWorld } from '../src/world/plane';
+import { covers, fromWorld, HALF, ownerAt, SEAMS, sideOf, toWorld } from '../src/world/plane';
 import { WATER } from '../src/world/surfaces';
 import { Terrain } from '../src/world/terrain';
 import { BUILT, mapOf } from './maps';
-import { waysOut } from './ways';
 
 describe('one world', () => {
   it('knows left from right along a line', () => {
@@ -20,7 +19,7 @@ describe('one world', () => {
 
 const all = BUILT.length === AREA_IDS.length;
 describe.runIf(all)('the seams between the maps', () => {
-  const maps = new Map(BUILT.map(({ id }) => { const data = mapOf(id); return [id, { data, terrain: new Terrain(data) }] as const; })), lands = new Lands(); for (const [id, m] of maps) lands.add(id, m.terrain);
+  const maps = new Map(BUILT.map(({ id }) => { const data = mapOf(id); return [id, { data, terrain: new Terrain(data) }] as const; }));
   const seen = (id: AreaId, x: number, z: number) => { const [u, v] = fromWorld(id, x, z), t = maps.get(id)!.terrain; return { wet: t.surface(u, v) === WATER, y: t.ground(u, v) }; };
   it('knows how large the maps are', () => { for (const [id, m] of maps) expect(m.data.world.half).toBe(HALF[id]); });
   it('loses no land to a neighbour that has only sea there', () => {
@@ -35,11 +34,5 @@ describe.runIf(all)('the seams between the maps', () => {
       if (p.wet !== q.wet || Math.abs(p.y - q.y) > 0.15) steps.push(`${left}/${right} ${x.toFixed(0)},${z.toFixed(0)}: ${p.wet ? 'sea' : p.y.toFixed(2)} ${q.wet ? 'sea' : q.y.toFixed(2)}`);
     } }
     expect(steps.length, steps.join('; ')).toBeLessThan(40);
-  });
-  it('is where every road goes over, so that nothing happens in the middle of a map', () => {
-    for (const id of AREA_IDS) for (const c of waysOut(id, maps.get(id)!.data.world)) { const s = SEAMS.find((q) => (q.left === id && q.right === c.to) || (q.right === id && q.left === c.to))!; expect(Math.abs(sideOf(s.line, ...toWorld(id, ...c.at))), `${id} to ${c.to} at ${c.at}`).toBeLessThan(PAST + 1); expect(covers(c.to, ...toWorld(id, ...c.at), 12) && covers(id, ...toWorld(id, ...c.at), 12), `${c.at} has room on both maps`).toBe(true); }
-  });
-  it('carries whoever crosses a bridge on at the same height', () => {
-    for (const id of AREA_IDS) for (const c of waysOut(id, maps.get(id)!.data.world)) { const [x, z] = toWorld(id, ...c.at), here = maps.get(id)!.terrain, there = maps.get(c.to)!.terrain, y0 = here.ride(...c.at, 20), y1 = there.ride(...fromWorld(c.to, x, z), 20); expect(Math.abs(y0 - y1)).toBeLessThan(0.15); expect(lands.ride(x, z, 20)).not.toBeNull(); }
   });
 });

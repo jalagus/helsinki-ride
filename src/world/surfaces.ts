@@ -112,7 +112,7 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         flat varying int vClass; flat varying float vLoose; varying vec3 vW, vWn, vBed;
-        // Patterns count from the middle of the world, so that they run on where two areas meet on land.
+        // Patterns count from the middle of the world, so that they run on from block to block.
         uniform highp vec2 uMiddle;
         #define pW (vW + vec3(uMiddle.x, 0.0, uMiddle.y))
         uniform sampler2D uNoise; ${GREEN_GLSL} ${SURFACE_GLSL} ${LUMP_GLSL} ${EDGE_GLSL} ${TRACKS_GLSL}
@@ -237,7 +237,8 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
           }
           else if (k > 18) { vec4 run = texture2D(uNoise, vec2(p.x * 0.13, p.y * 0.025) + 0.4); c *= uColours[k] * (k == 19 ? 1.75 : 1.9) * (0.86 + 0.24 * mid.r) * (1.0 - 0.20 * smoothstep(0.45, 0.78, run.g * 0.6 + run.b * 0.4)); }
           else if (k == 3) { c *= (1.18 + 0.44 * mid.r + 0.2 * (big.r - 0.5)); rough -= 0.10 * smoothstep(0.4, 0.8, s.height); }
-          else if (k == 5) { c *= vec3(1.38, 1.32, 1.23) * (0.72 + 0.44 * mid.r + 0.25 * (big.r - 0.5));
+          else if (k == 5) { float slid = smoothstep(0.986, 0.955, N.y), lum = dot(c, vec3(0.3, 0.6, 0.1)); // a bank is crushed grey stone, not stone dust
+            c *= vec3(1.38, 1.32, 1.23) * (0.72 + 0.44 * mid.r + 0.25 * (big.r - 0.5)); c = mix(c, lum * vec3(1.02, 1.0, 0.97) * (0.62 + 0.40 * mid.r + 0.5 * grain.g), slid);
             // On the shore the waves have washed the sand out and left pebbles as large as fists.
             float washed = smoothstep(1.3, 0.7, vW.y + 0.5 * (mid.g - 0.5));
             if (washed > 0.0) {
@@ -343,7 +344,7 @@ export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map:
                 }
               }
               // Feet and wheels press the middle of a gravel way hard and pale, and push the loose stones to its sides.
-              if (vClass == 5) { float trod = smoothstep(0.25, 1.3, m.z + 0.9 * (q.g - 0.5)); s.colour = mix(s.colour, vec3(0.275, 0.245, 0.200) * (0.72 + 0.35 * s.height + 0.30 * q.b), 0.55 * trod); s.normal = normalize(vec3(s.normal.xy * (1.0 - 0.45 * trod), s.normal.z)); }
+              if (vClass == 5) { float trod = smoothstep(0.25, 1.3, m.z + 0.9 * (q.g - 0.5)) * smoothstep(0.93, 0.975, N.y); s.colour = mix(s.colour, vec3(0.275, 0.245, 0.200) * (0.72 + 0.35 * s.height + 0.30 * q.b), 0.55 * trod); s.normal = normalize(vec3(s.normal.xy * (1.0 - 0.45 * trod), s.normal.z)); }
               if (g0 && !g1 && other != 12) s.colour = mix(s.colour, vec3(0.135, 0.108, 0.070) * (0.5 + s.height), 0.70 * exp(-m.z / 0.26) * smoothstep(0.30, 0.58, q.g));
             }
           }

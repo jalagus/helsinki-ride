@@ -214,7 +214,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   else if (kind === 'plaster' || kind === 'render') colour.setHSL(hsl.h, hsl.s * 0.75, hsl.l);
   if (kind === 'glass') colour.lerp(new THREE.Color('#5c6468'), 0.65); // only its slender posts are painted
   const era = !b.y ? 1 : b.y < 1946 ? 0 : b.y < 1961 ? 1 : b.y < 1988 ? 2 : 3;
-  const texture = TEXTURE[kind] + 16 * era;
+  const texture = (kind === 'glass' && b.u === 'work' ? 0 : TEXTURE[kind]) + 16 * era; // behind glass the number says which room there is: see STYLE.glazed
   const style = b.u === 'work' ? (kind === 'glass' ? STYLE.glazed : STYLE.work) : b.u === 'shed' ? STYLE.plain : STYLE.home;
   const plinth = plinthOf(b);
   const seed = r(3);
@@ -663,8 +663,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           if (sun.z < 0.01) return 0.0;
           vec2 e = h - abs(g + sun.xy / sun.z * deep - mid), w = vec2(0.006 + deep * 0.06); e = smoothstep(-w, w, e); return e.x * e.y;
         }
-        /** What is seen through a pane at q (metres in the bay) along ray d: a simple furnished room. */
-        vec3 room(vec2 q, vec3 d, vec2 size, float id) {
+        /** What is seen through a pane at q (metres in the bay) along ray d: a simple furnished room. In pool, how much of the lamp over the table reaches that point after dark. */
+        vec3 room(vec2 q, vec3 d, vec2 size, float id, out float pool) {
           float depth = 3.4 + 1.8 * fract(id * 5.3);
           vec3 inv = 1.0 / (abs(d) + 1e-4);
           float tx = (d.x > 0.0 ? size.x - q.x : q.x) * inv.x, ty = (d.y > 0.0 ? size.y - q.y : q.y) * inv.y, tz = depth * inv.z, t = min(tx, min(ty, tz));
@@ -678,6 +678,16 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             vec2 a = abs(h.xy - vec2(size.x * (0.3 + 0.4 * fract(id * 11.0)), 1.65)) - vec2(0.35, 0.25);
             if (max(a.x, a.y) < 0.0) c = vec3(0.30, 0.36, 0.42) * (0.5 + fract(id * 17.0));
             if (h.y < 0.75 && abs(h.x - size.x * 0.5) < 1.1) c = mix(vec3(0.16, 0.18, 0.2), vec3(0.4, 0.22, 0.14), fract(id * 23.0));
+            // In some homes a bookcase stands there instead.
+            if (fract(id * 43.0) > 0.55 && h.y < 2.05 && abs(h.x - size.x * 0.5) < 0.95) { vec2 b = vec2(h.x / 0.055, h.y / 0.34); float r = rnd(floor(b) + id); c = fract(b.y) < 0.08 || fract((h.x - size.x * 0.5) / 0.95 + 0.5) < 0.03 ? vec3(0.42, 0.31, 0.20) : fract(b.y) > 0.62 + 0.3 * r ? vec3(0.13, 0.10, 0.08) : mix(mix(vec3(0.40, 0.14, 0.10), vec3(0.14, 0.24, 0.32), step(0.4, r)), vec3(0.55, 0.50, 0.40), step(0.7, r)); }
+          }
+          // Halfway in, a table with a lamp on a cord above it.
+          vec3 bulb = vec3(size.x * (0.35 + 0.3 * fract(id * 61.0)), min(1.62, size.y - 0.7), depth * 0.45); pool = 0.30 + 1.25 / (1.0 + 0.9 * dot(h - bulb, h - bulb));
+          float reach = bulb.z * inv.z; if (reach < t && d.z > 0.05) {
+            vec2 g = q + d.xy * reach - bulb.xy; float w = 0.07 + 0.55 * (0.10 - g.y);
+            if (g.y < 0.10 && g.y > -0.12 && abs(g.x) < w) { c = mix(vec3(0.95, 0.90, 0.80), mix(vec3(0.70, 0.28, 0.16), vec3(0.30, 0.38, 0.34), step(0.5, fract(id * 73.0))), step(0.45, fract(id * 87.0)) * 0.75); pool = g.y < -0.085 ? 3.2 : 1.9; h.z = 0.0; }
+            else if (abs(g.x) < 0.007 && g.y > 0.0) { c = vec3(0.05); h.z = 0.0; }
+            else { float y = q.y + d.y * reach; if (abs(y - 0.73) < 0.022 && abs(g.x) < 0.62) { c = vec3(0.46, 0.33, 0.20); pool = 1.35; h.z = bulb.z; } else if ((y < 0.73 && abs(abs(g.x) - 0.55) < 0.022) || (y > 0.42 && y < 0.92 && abs(abs(g.x) - 0.80) < 0.018)) { c = vec3(0.20, 0.14, 0.09); pool = 0.7; h.z = bulb.z; } }
           }
           return c * (0.25 + 0.75 * exp(-h.z * 0.55));
         }
@@ -731,6 +741,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           float y = g.y + 0.44 * sits, x = g.x; vec3 top = mix(vec3(0.10, 0.12, 0.17), mix(vec3(0.42, 0.40, 0.37), vec3(0.34, 0.12, 0.10), step(0.6, fract(id * 7.7))), step(0.45, fract(id * 3.3)));
           if (length(vec2(x, (y - 1.60) * 0.82)) < 0.098) return vec4(y > 1.63 + 0.03 * sin(id * 40.0) ? mix(vec3(0.05, 0.035, 0.025), vec3(0.30, 0.20, 0.10), step(0.6, fract(id * 5.1))) : vec3(0.46, 0.31, 0.24), 1.0);
           if (y > 0.88 && y < 1.45 && abs(x) < 0.225 - 0.10 * smoothstep(1.32, 1.45, y) - 0.03 * smoothstep(1.2, 0.95, y)) return vec4(top, 1.0);
+          if (y > 1.42 && y < 1.54 && abs(x) < 0.045) return vec4(0.40, 0.27, 0.21, 1.0);
+          if (sits < 0.5 && y > 0.80 && y < 1.36 && abs(abs(x) - 0.225 - 0.05 * (1.36 - y)) < 0.042) return vec4(y < 0.87 ? vec3(0.44, 0.30, 0.23) : top * 0.82, 1.0);
           if (sits < 0.5 && y < 0.88 && abs(abs(x) - 0.085) < 0.07) return vec4(0.06, 0.07, 0.10, 1.0);
           return vec4(0.0);
         }
@@ -802,7 +814,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
                 float k = abs(fract(g.x / 0.34) - 0.5) * 0.34; if (abs(y - 0.42) < 0.02 || abs(y - 0.82) < 0.02) o = vec3(0.30); else if ((abs(y - 0.51) < 0.07 || abs(y - 0.91) < 0.07) && k > 0.05 && k < 0.13) o = vec3(0.035); else if (r > 0.7 && length(vec2(x, y - 1.24)) < 0.29) o = mix(tint, vec3(0.2, 0.3, 0.5), r2);
               }
             } else if (lobby) {
-              if (i == 0) { float s = abs(x); if (r > 0.45) { if (y < 0.50 && s < 0.23) o = vec3(0.30, 0.295, 0.285); else if (y < 1.95 && length(vec2(x * 1.35, y - 1.20)) < 0.58 + 0.16 * sin(atan(x, y - 0.6) * 13.0 + r * 9.0)) o = vec3(0.055, 0.105, 0.045) * (0.7 + 0.8 * rnd(floor(g * 14.0))); } }
+              if (i == 0) { float s = abs(x); if (r > 0.45) { if (y < 0.50 && s < 0.23) o = vec3(0.30, 0.295, 0.285); else if (y < 1.95 && y > 0.45) { float turn = atan(x, y - 0.6) * 13.0 + r * 9.0; if (length(vec2(x * 1.35, y - 1.20)) < 0.58 + 0.16 * sin(turn)) { float leaf = turn / 6.2832 + 0.25, rib = abs(fract(leaf) - 0.5); o = vec3(0.055, 0.105, 0.045) * (0.65 + 0.75 * rnd(vec2(floor(leaf), n + 2.0))) * (1.25 - 1.1 * rib) * (rib < 0.05 ? 1.35 : 1.0); } } } }
               else if (i == 1) { if (r > 0.3 && y < 0.78 && y > 0.10 && abs(x) < 1.0) o = mix(tint, vec3(0.16, 0.22, 0.26), step(0.5, r2)) * (y > 0.42 || abs(x) > 0.86 ? 0.85 : 1.15); else if (r > 0.6) { vec4 p = somebody(vec2(x - 0.3, y), r2, 1.0); if (p.w > 0.5) o = p.rgb; } }
               else if (r > 0.4) { vec4 p = somebody(vec2(x, y), r2, 0.0); if (p.w > 0.5) o = p.rgb; }
               if (o.x < 0.0 && i < 2 && H > 2.9) { if (length(vec2(x * 1.0, (y - H + 0.72) * 1.4)) < 0.21) { o = vec3(1.0, 0.90, 0.72); glow = 0.7; } else if (abs(x) < 0.006 && y > H - 0.7) o = vec3(0.03); }
@@ -817,6 +829,11 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             if (o.x >= 0.0) { c = o; h.z = z; lamp = glow; break; }
           }
           return vec4(c * (0.42 + 0.62 * exp(-h.z * 0.20)), lamp);
+        }
+        /** The office behind a pane of a glazed front, several bays wide, so that no wall ends behind every pane; q metres in the bay. In lit, how brightly its lamps burn after dark. */
+        vec4 office(vec2 cell, vec2 q, vec3 d, vec3 tint, float fw, out float lit) {
+          float n = max(1.0, floor(6.2 / vWall.z + 0.5)), k = floor(cell.x / n), way = rnd(vec2(k, cell.y) + vStyle.z * 57.0); lit = step(0.62, way) * (0.45 + 0.55 * fract(way * 23.0)) + 0.03;
+          vec4 r = venue(vec2(q.x + (cell.x - k * n) * vWall.z, q.y), d, vec2(n * vWall.z, vWall.w), way, 9, tint); r.w *= step(0.2, lit); return mix(r, vec4(vec3(0.27, 0.26, 0.24), 0.05 * step(0.2, lit)), smoothstep(0.05, 0.22, fw));
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
@@ -827,6 +844,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           float away = length(vW - cameraPosition);
           // Directions along and up the surface, from how the texture lies on it.
           vec3 e1 = dFdx(vW), e2 = dFdy(vW), r1 = cross(e2, N), r2 = cross(N, e1), T = normalize(r1 * px.x + r2 * py.x + vec3(1e-9)), B = normalize(r1 * px.y + r2 * py.y + vec3(1e-9));
+          // Worked out from neighbouring points they tremble, and rooms seen aslant get teeth. A wall that stands upright gives them exactly.
+          if (abs(N.y) < 0.01 && abs(B.y) > 0.98) { vec3 flat_ = normalize(vec3(-N.z, 0.0, N.x)); T = dot(flat_, T) < 0.0 ? -flat_ : flat_; B = vec3(0.0, sign(B.y), 0.0); }
           vec3 sun = vec3(dot(uSun, T), dot(uSun, B), dot(uSun, N)), e = vec3(dot(eye, T), dot(eye, B), max(-dot(eye, N), 0.02));
           gGlass = 0.0; gGlow = vec3(0.0); gTilt = vec2(0.0);
 
@@ -885,9 +904,9 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
             // Coated glass of an office tower, tinted by the colour of the wall: the edge of each floor behind a dark band, blinds let down here and there, rooms lit a few bays at a time.
             vec2 cell = floor(p / vWall.zw), q = p - cell * vWall.zw, a = min(q, vWall.zw - q); float id = rnd(cell + vStyle.z * 91.0), far = clamp(1.6 - fw * 9.0, 0.0, 1.0), post = (1.0 - smoothstep(0.026, 0.026 + fw, a.x)) * mix(0.35, 1.0, far), rail = 1.0 - smoothstep(0.03, 0.03 + fw, a.y), f = max(post, rail);
             float slab = 1.0 - smoothstep(0.21, 0.21 + fw / vWall.w, abs(q.y / vWall.w - 0.02)) + smoothstep(0.93 - fw / vWall.w, 0.93, q.y / vWall.w); slab = clamp(slab, 0.0, 1.0);
-            float drop = step(0.62, fract(id * 31.0)) * (0.25 + 0.75 * fract(id * 71.0)), blind = drop > 0.0 ? smoothstep(-fw, fw, q.y / vWall.w - (1.0 - 0.8 * drop)) : 0.0; vec3 tint = c, inside = room(q, e, vWall.zw, id * 0.4); inside = mix(inside, vec3(0.52, 0.52, 0.50), blind * 0.8);
-            float wing = rnd(vec2(floor((cell.x + 4.0 * rnd(vec2(cell.y, 5.0))) / 7.0), cell.y) + vStyle.z * 57.0), on = step(0.62, wing) * (0.40 + 0.60 * fract(wing * 23.0)) + 0.03, day = clamp(1.18 - emissive.r, 0.05, 1.0);
-            gGlow = (1.0 - f) * (mix(inside * vec3(0.10), vec3(0.030), slab) * (0.35 + 1.3 * tint) * day + (1.0 - slab) * inside * vec3(1.0, 0.80, 0.56) * emissive.r * on);
+            float drop = step(0.62, fract(id * 31.0)) * (0.25 + 0.75 * fract(id * 71.0)), blind = drop > 0.0 ? smoothstep(-fw, fw, q.y / vWall.w - (1.0 - 0.8 * drop)) : 0.0; float on; vec3 tint = c; vec4 inside = office(cell, q, e, tint, fw, on); inside = mix(inside, vec4(0.52, 0.52, 0.50, 0.0), blind * 0.8);
+            float day = clamp(1.18 - emissive.r, 0.05, 1.0);
+            gGlow = (1.0 - f) * (mix(inside.rgb * (0.10 + 0.55 * inside.w), vec3(0.030), slab) * (0.35 + 1.3 * tint) * day + (1.0 - slab) * inside.rgb * (vec3(1.0, 0.80, 0.56) * 0.46 * on + 0.9 * inside.w) * emissive.r);
             gTint = 0.05 + 0.40 * tint; c = mix(vec3(0.012), vec3(0.34) * (0.6 + 0.8 * tint), f); gGlass = 1.0 - f; gRough = 0.5; gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.012;
           }
           else if (kind == 8 && tex >= 4) {
@@ -907,9 +926,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
           else if (kind == 8) {
             // A wall of glass between slender posts. Room for one storey behind each row of panes.
             vec2 cell = floor(p / vWall.zw), q = p - cell * vWall.zw, a = min(q, vWall.zw - q); float id = rnd(cell + vStyle.z * 91.0), post = 1.0 - smoothstep(0.045, 0.045 + fw, a.x), rail = 1.0 - smoothstep(0.035, 0.035 + fw, a.y), f = max(post, rail);
-            vec3 inside = room(q, e, vWall.zw, id * 0.4); // Lamps are switched on for a few bays at a time; most offices are dark at night, with a little light from the corridor.
-            float wing = rnd(vec2(floor((cell.x + 3.0 * rnd(vec2(cell.y, 5.0))) / 5.0), cell.y) + vStyle.z * 57.0), on = step(0.66, wing) * (0.45 + 0.55 * fract(wing * 23.0)) + 0.035;
-            gGlow = (1.0 - f) * inside * (vec3(0.07, 0.085, 0.10) * clamp(1.18 - emissive.r, 0.05, 1.0) + vec3(1.0, 0.66, 0.36) * emissive.r * 1.1 * on);
+            float on; vec4 inside = office(cell, q, e, c, fw, on); // Lamps are switched on room by room; most offices are dark at night, with a little light from the corridor.
+            gGlow = (1.0 - f) * inside.rgb * (vec3(0.07, 0.085, 0.10) * (1.0 + 5.0 * inside.w) * clamp(1.18 - emissive.r, 0.05, 1.0) + (vec3(1.0, 0.72, 0.44) * 0.50 * on + 0.9 * inside.w) * emissive.r);
             c = mix(vec3(0.012), c * (0.8 + 0.4 * fine.r), f); gGlass = 1.0 - f; gRough = 0.6; gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.02;
             n.x += (q.x < 0.5 * vWall.z ? 1.0 : -1.0) * post * 0.5 * smoothstep(0.02, 0.04, a.x);
           } else if (kind == 5 || kind == 9) { c *= 0.82 + 0.36 * big.r; }
@@ -986,14 +1004,14 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               turned = normalize(wn + (along * lean.x + vec3(0.0, lean.y, 0.0)) * 0.8 * sharp);
               float rim = min(edge - bar, min(abs(off) - half_, abs(up) - 0.022));
               glass = 1.0 - frame; lit = sunIn(g, mid, h, sd, deep);
-              vec3 inside = room(g, d, vWall.zw, id);
+              vec3 inside; float tube = 0.0, pool = 1.0; if (kind == 2) { vec4 r = venue(g, d, vWall.zw, id, 9, diffuseColor.rgb); r = mix(r, vec4(0.27, 0.26, 0.24, 0.05), smoothstep(0.05, 0.22, fw)); inside = r.rgb; tube = r.w; } else inside = room(g, d, vWall.zw, id, pool);
               // Curtains and blinds hang just behind some panes, and the sun falls on them.
               float drawn = step(0.42, id) * step(abs(1.0 - abs(g.x - mid.x) / h.x), 0.16 + 0.42 * fract(id * 31.0)), blind = step(0.86, id) * step(mid.y + h.y * (1.0 - 2.0 * fract(id * 57.0)), g.y);
               vec3 cloth = mix(vec3(0.66, 0.64, 0.60), vec3(0.50, 0.42, 0.34), step(0.6, fract(id * 41.0))) * (0.62 + 0.38 * sin(g.x * 62.0 + 3.0 * sin(g.y * 1.5)));
               if (kind == 2) { drawn = 0.0; blind = shop ? 0.0 : step(0.50, id) * step(mid.y + h.y * (1.0 - 1.6 * fract(id * 57.0)), g.y); }
               // Thin nets hang in many homes: the room is only a shadow behind them.
               float net = kind == 1 && drawn < 0.5 && fract(id * 67.0) < 0.34 ? 0.62 : 0.0; vec3 thin = vec3(0.60, 0.60, 0.58) * (0.80 + 0.20 * sin(g.x * 88.0 + 2.0 * sin(g.y * 0.9 + id * 9.0)) * sharp);
-              float hung = max(max(drawn, 0.0), blind);
+              float hung = max(max(drawn, 0.0), blind); tube *= 1.0 - blind;
               inside = mix(inside, thin, net); hung = max(hung, net); inside = mix(inside, cloth, max(drawn, 0.0)); inside = mix(inside, vec3(0.62) * (0.70 + 0.30 * smoothstep(0.1, 0.5, fract(g.y * 22.0))), blind);
               // Pot plants on some sills.
               vec2 pot = g - vec2(mid.x + (fract(id * 77.0) - 0.5) * h.x, mid.y - h.y + 0.05); float leafy = step(0.55, fract(id * 91.0)) * float(kind == 1 && !out_);
@@ -1003,7 +1021,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               float leaves = leafy * step(sort > 0.75 ? blades : bushy, 0.0), clay = leafy * step(abs(pot.x), 0.065 + 0.15 * pot.y) * step(0.0, pot.y) * step(pot.y, 0.12);
               inside = mix(inside, mix(vec3(0.035, 0.060, 0.028), vec3(0.085, 0.115, 0.050), clamp(0.5 + ragged * 2.0, 0.0, 1.0)), leaves); inside = mix(inside, vec3(0.36, 0.18, 0.10), clay); hung = max(hung, max(leaves, clay));
               float lamp = step(0.55, fract(id * 13.7));
-              gGlow = glass * open * inside * ((vec3(0.105, 0.12, 0.135) + hung * vec3(0.075, 0.085, 0.095)) * clamp(1.18 - emissive.r, 0.05, 1.0) + hung * lit * max(sd.z, 0.0) * 0.55 * clamp(1.15 - emissive.r, 0.0, 1.0) + vec3(1.0, 0.62, 0.30) * lamp * emissive.r * 1.6);
+              gGlow = glass * open * inside * ((vec3(0.105, 0.12, 0.135) + hung * vec3(0.075, 0.085, 0.095)) * clamp(1.18 - emissive.r, 0.05, 1.0) + hung * lit * max(sd.z, 0.0) * 0.55 * clamp(1.15 - emissive.r, 0.0, 1.0) + (kind == 2 ? vec3(1.0, 0.76, 0.50) * 0.62 + tube : mix(vec3(1.0, 0.60, 0.29), vec3(1.0, 0.75, 0.48), fract(id * 19.0)) * mix(0.55, 1.45, fract(id * 29.0)) * mix(pool, 1.0, hung)) * lamp * emissive.r + (kind == 1 ? step(0.93, fract(id * 83.0)) * (1.0 - lamp) * emissive.r * vec3(0.055, 0.085, 0.145) : vec3(0.0)));
               gGlow *= (1.0 - 0.4 * smoothstep(0.32, 0.0, mid.y + h.y - g.y)) * (0.55 + 0.45 * smoothstep(0.0, 0.05, rim));
               gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.035 + (texture2D(uNoise, g * 0.12 + id).rg - 0.5) * 0.02;
               seen = mix(vec3(0.012), frameC, frame);
@@ -1062,11 +1080,11 @@ export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.
     twice(b.p[0], (m) => { if (isVilla(b)) villa(m, b, terrain, town); else addBuilding(m, b, terrain, true, town); });
   }
   for (const c of own.toilets ?? []) if (c.cabins) cabins(mesher(c.at), terrain, c);
-  drawSteps(terrain.laid, mesher);
+  drawSteps(terrain.laid, mesher, ({ a, b }) => terrain.holds((a[0] + b[0]) / 2, (a[1] + b[1]) / 2));
   for (const b of world.barriers) if (isGate(b)) twice(b.p[0], (m) => gates(m, [b], terrain));
   // Chimneys, tanks and towers.
   yield; const m = new Mesher();
-  for (const b of terrain.bores) underpass(m, b, terrain);
+  for (const b of terrain.bores) if (terrain.holds(...b.at(b.len / 2, 0))) underpass(m, b, terrain);
   for (const [x, z, r, h, kind] of world.stacks) {
     const y = terrain.ground(x, z), sides = 20, taper = kind === 'chimney' && h > 30 ? 0.7 : 1;
     const c = new THREE.Color(kind === 'chimney' ? own.chimneys?.find(([u, v]) => Math.hypot(u - x, v - z) < 20)?.[2] ?? '#b3a994' : '#c9ccca');

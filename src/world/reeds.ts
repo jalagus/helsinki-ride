@@ -1,5 +1,6 @@
 // Reeds that stand in the shallows off a reed bed on land. Those on the land itself are drawn by grass.ts; these carry the bed on over the water.
 import * as THREE from 'three';
+import { pooled } from './pool';
 import type { World } from './data';
 import { noise2 } from './rock';
 import { SeaBed } from './seabed';
@@ -47,7 +48,7 @@ export function pondReeds(world: Pick<World, 'ponds'>, terrain: Terrain): [numbe
 
 export class Reeds {
   readonly group = new THREE.Group();
-  readonly time = { value: 0 };
+  readonly time = pooled('time of reeds', () => ({ value: 0 }));
   /** How far away they are drawn; 0 where the grass on land is left out too. */
   reach = 260;
   private chunks: { x: number; z: number; mesh: THREE.InstancedMesh }[] = [];
@@ -55,7 +56,7 @@ export class Reeds {
   constructor(world: World, terrain: Terrain) {
     const cells = new Map<string, [number, number, number, number][]>();
     for (const t of [...reedTufts(world, terrain), ...pondReeds(world, terrain)]) { const k = `${Math.floor(t[0] / CHUNK)},${Math.floor(t[1] / CHUNK)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
-    const shape = tuft(), look = this.material(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const shape = tuft(), look = pooled('reeds', () => this.material()), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     for (const [k, list] of cells) {
       const mesh = new THREE.InstancedMesh(shape, look, list.length), [i, j] = k.split(',').map(Number);
       list.forEach(([x, z, y, h], n) => mesh.setMatrixAt(n, m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, (x * 7.7 + z * 3.1) % 6.283), new THREE.Vector3(1, h - y * 0.8, 1))));

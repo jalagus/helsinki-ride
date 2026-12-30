@@ -68,7 +68,6 @@ const SWANS: [number, number, number][] = [[-60, 470, 4], [-618, 138, 2], [330, 
 export const KUUSISAARI: Area = {
   id: 'kuusisaari', name: 'Kuusisaari and Lehtisaari', path: 'kuusisaari/',
   map: { x: 0, z: 0, across: 2400 },
-  picture: { eye: { x: -420, y: 760, z: 1560 }, aim: { x: 190, y: 0, z: -250 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
     things: function* () { yield* didrichsenThings(); yield* gyllenbergThings(); yield* sculptures(); yield* kenttaThings(); yield cairnSign(); yield neptune(); yield* squareThings(); },

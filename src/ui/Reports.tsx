@@ -1,6 +1,5 @@
 // Spots reported as wrong: their pictures, a note on each, and what came of them.
 import { useEffect, useRef, useState } from 'react';
-import { areaBy, type AreaId } from '../areas';
 import type { Game } from '../game/Game';
 import { issueOf, type Spot, timeOf } from '../report/spot';
 import { store } from '../report/store';
@@ -34,7 +33,7 @@ export function Reports({ fresh, failed = '', onBack }: { fresh: boolean; failed
         {spots?.map((s, i) => <li key={s.id} className={gone.has(s.id) ? 'gone' : undefined}>
           <Picture id={s.id} />
           <div>
-            <strong>{s.street ?? 'Off the road'}, {areaBy(s.area as AreaId)?.name ?? s.area}</strong>
+            <strong>{s.street ?? 'Off the road'}</strong>
             <small>{timeOf(s.id).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}{s.outcome && ` · ${s.outcome === 'fixed' ? 'Fixed' : 'Nothing wrong found'}`}</small>
             {s.answer && <p>{s.answer}</p>}
             {gone.has(s.id) ? <p>Deleted. <button className="quiet" onClick={() => mark(s.id, false)}>Undo</button></p> : <>

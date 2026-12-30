@@ -39,7 +39,10 @@ export function lanesNear(world: World, bikes = false) {
 }
 
 /** `taken` are masts that stand already: x, z. */
+const DONE = new WeakMap<object, Pole[]>();
+export const polesAs = (world: World, list: Pole[]) => void DONE.set(world, list);
 export function poles(world: World, t: Terrain, taken: number[][] = []): Pole[] {
+  const known = DONE.get(world); if (known) return known;
   const out: Pole[] = [], cell = (x: number, z: number) => `${Math.floor(x / 20)},${Math.floor(z / 20)}`, things = new Map<string, number[][]>();
   const put = (m: Map<string, number[][]>, k: string, v: number[]) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
   const around = (m: Map<string, number[][]>, x: number, z: number) => [-20, 0, 20].flatMap((i) => [-20, 0, 20].flatMap((j) => m.get(cell(x + i, z + j)) ?? []));

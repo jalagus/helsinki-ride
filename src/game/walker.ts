@@ -24,6 +24,7 @@ export class Walker {
   vx = 0; vz = 0;
   private piers: { ring: [number, number][]; x0: number; z0: number; x1: number; z1: number }[];
 
+  /** The numbers of piers are world-wide: they are there before the piers are. */
   constructor(private terrain: Pick<Terrain, 'onDeck' | 'wet' | 'ride'> & Partial<Pick<Terrain, 'stand'>>, private obstacles: Pick<Obstacles, 'push'>, piers: [number, number][][] = []) {
     this.piers = piers.map((ring) => { const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]); return { ring, x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) }; });
   }

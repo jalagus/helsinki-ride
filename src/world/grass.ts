@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { THROUGH } from './plants';
 import type { MapData } from './data';
-import { BORES, BORE_PARS, boreUniforms } from './lamplight';
+import { aimBores, BORES, type Bore4, BORE_PARS, boreUniforms } from './lamplight';
 import { inRing, type Terrain } from './terrain';
 import { EDGE_GLSL, type GroundMap } from './groundMap';
 import { GREEN_GLSL, SURFACE_COLOURS } from './surfaces';
@@ -53,14 +53,22 @@ export class Grass {
 
   private squares: { mesh: THREE.Mesh; x: number; z: number; r: number; step: number }[] = [];
 
-  constructor(data: MapData, private terrain: Terrain, map: GroundMap['uniforms'], noise: THREE.Texture) {
+  constructor(data: MapData, terrain: Terrain, map: GroundMap['uniforms'], noise: THREE.Texture, private at: Pick<Terrain, 'ground'> = terrain) {
     const heights = new THREE.DataTexture(data.heights, data.size, data.size, THREE.RedFormat, THREE.FloatType);
     heights.needsUpdate = true;
     const wall = walls(data, terrain);
     this.uniforms = {
       uTime: this.time, uEye: { value: new THREE.Vector3() }, ...map, uHeights: { value: heights }, uNoise: { value: noise },
-      ...boreUniforms(terrain), uFine: { value: finer(data, terrain) }, uCutAt: { value: wall.at }, uCuts: { value: wall.cuts }, uHalf: { value: data.world.half }, uGrid: { value: data.world.grid }, uSize: { value: data.size }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) },
+      ...boreUniforms(terrain), uFine: { value: finer(data, terrain) }, uCutAt: { value: wall.at }, uCuts: { value: wall.cuts }, uHalf: { value: data.world.half }, uMid: { value: new THREE.Vector2() }, uGrid: { value: data.world.grid }, uSize: { value: data.size }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) },
     };
+  }
+
+  bores(list: readonly Bore4[]) { aimBores(this.uniforms, list); }
+  /** The ground of another square. In `data` places count from its middle, `mid`. */
+  renew(data: MapData, terrain: Terrain, mid: readonly [number, number]) {
+    const u = this.uniforms, heights = new THREE.DataTexture(data.heights, data.size, data.size, THREE.RedFormat, THREE.FloatType), wall = walls(data, terrain); heights.needsUpdate = true;
+    for (const q of [u.uHeights, u.uFine, u.uCutAt, u.uCuts]) q.value.dispose();
+    u.uHeights.value = heights; u.uFine.value = finer(data, terrain); u.uCutAt.value = wall.at; u.uCuts.value = wall.cuts; u.uHalf.value = data.world.half; u.uSize.value = data.size; u.uMid.value.set(...mid);
   }
 
   /** Rings of blades: spacing in metres and reach. Closer rings are denser. */
@@ -97,13 +105,13 @@ export class Grass {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.uniforms, { uStep: { value: ring.step }, uFrom: { value: ring.from }, uTo: { value: ring.to }, uFirst: { value: ring.first } });
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-          uniform sampler2D uHeights, uNoise; uniform highp vec2 uMiddle; uniform vec3 uEye; uniform float uTime, uHalf, uGrid, uSize, uStep, uFrom, uTo, uFirst;
+          uniform sampler2D uHeights, uNoise; uniform highp vec2 uMiddle, uMid; uniform vec3 uEye; uniform float uTime, uHalf, uGrid, uSize, uStep, uFrom, uTo, uFirst;
           attribute vec2 aSquare; varying vec3 vTint; varying float vUp; varying vec4 vHead; varying vec3 vBlade; varying float vAcross;
           ${GREEN_GLSL} ${EDGE_GLSL}
           float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
           uniform highp isampler2D uFine, uCuts; uniform highp usampler2D uCutAt; ${BORE_PARS}
           float fineAt(vec2 p) {
-            vec2 u = p + uHalf, f = fract(u); ivec2 i = ivec2(u);
+            vec2 u = p - uMid + uHalf, f = fract(u); ivec2 i = ivec2(u);
             float a = float(texelFetch(uFine, i, 0).r), b = float(texelFetch(uFine, i + ivec2(1, 0), 0).r), c = float(texelFetch(uFine, i + ivec2(0, 1), 0).r), d = float(texelFetch(uFine, i + ivec2(1, 1), 0).r);
             ivec2 g = ivec2(uGrid), big = i / g; int block = int(texelFetch(uCutAt, clamp(big, ivec2(0), ivec2(int(uSize) - 2)), 0).r);
             if (block > 0) {
@@ -126,7 +134,7 @@ export class Grass {
             return false;
           }
           float groundAt(vec2 p) {
-            vec2 u = clamp((p + uHalf) / uGrid, 0.0, uSize - 1.001), f = fract(u); ivec2 i = ivec2(u);
+            vec2 u = clamp((p - uMid + uHalf) / uGrid, 0.0, uSize - 1.001), f = fract(u); ivec2 i = ivec2(u);
             float a = texelFetch(uHeights, i, 0).r, b = texelFetch(uHeights, i + ivec2(1, 0), 0).r, c = texelFetch(uHeights, i + ivec2(0, 1), 0).r, d = texelFetch(uHeights, i + ivec2(1, 1), 0).r;
             return fineAt(p) + (f.x > f.y ? a + f.x * (b - a) + f.y * (d - b) : a + f.y * (c - a) + f.x * (d - c));
           }`)
@@ -237,7 +245,7 @@ export class Grass {
   update(eye: THREE.Vector3) {
     this.uniforms.uEye.value.copy(eye);
     for (const q of this.squares) {
-      const x = q.x + Math.floor(eye.x / q.step) * q.step, z = q.z + Math.floor(eye.z / q.step) * q.step, y = this.terrain.ground(x, z), s = q.mesh.geometry.boundingSphere!;
+      const x = q.x + Math.floor(eye.x / q.step) * q.step, z = q.z + Math.floor(eye.z / q.step) * q.step, y = this.at.ground(x, z), s = q.mesh.geometry.boundingSphere!;
       s.center.set(x, y, z); s.radius = q.r + 0.35 * q.r; // slopes
     }
   }

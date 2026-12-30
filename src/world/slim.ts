@@ -2,7 +2,6 @@
 // in Lauttasaari that is over a gigabyte. After a lost graphics context the page is loaded again, so nothing has to be sent twice.
 import type { Parts } from './parts';
 import * as THREE from 'three';
-import { resized } from './pile';
 
 const EMPTY = new Uint8Array(0);
 /** Small shapes are not worth it. */
@@ -28,18 +27,6 @@ export function slim(...roots: THREE.Object3D[]) {
     }
     if (g.index && g.index.array.byteLength >= WORTH) g.index.onUpload(drop);
   });
-}
-
-/** Sends shapes that nothing else has a hand on, a few at a time, and gives their memory back at once instead of whenever the browser next tidies up. Call `end` after the last. */
-export class Sender {
-  private waiting: THREE.Object3D[] = []; private bytes = 0;
-  constructor(private renderer: THREE.WebGLRenderer) {}
-  add = (o: THREE.Object3D) => { o.traverse((m) => { if (m instanceof THREE.Mesh) for (const a of Object.values((m.geometry as THREE.BufferGeometry).attributes)) this.bytes += a.array.byteLength; }); this.waiting.push(o); if (this.bytes > PART) this.end(); };
-  end() {
-    const held = this.waiting.flatMap((o) => { const l: [THREE.BufferGeometry, string, THREE.TypedArray][] = []; o.traverse((m) => { if (m instanceof THREE.Mesh) for (const [k, a] of Object.entries((m.geometry as THREE.BufferGeometry).attributes)) l.push([m.geometry, k, a.array]); }); return l; });
-    if (this.waiting.length) send(this.renderer, ...this.waiting); this.waiting = []; this.bytes = 0;
-    for (const [g, k, was] of held) if (g.attributes[k].array !== was && was.byteLength === was.buffer.byteLength) resized(was.buffer as ArrayBuffer, 0);
-  }
 }
 
 /** Send shapes to the graphics card now, not with the first picture: a step of the start can then let go of its shapes before the next makes more. */

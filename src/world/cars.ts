@@ -121,7 +121,7 @@ export function partsMaterial(key: string) {
 const REACH = [13, 45, 1e9], ROOM = [20, 60, 240], FAR = 330;
 interface Pose { y: number; lean: [number, number] }
 /** Draws cars of every kind wherever it is told to. */
-/** The shapes of all cars, the same for every set in every area. */
+/** The shapes of all cars, the same for every set. */
 let shapes: { paint: THREE.BufferGeometry; rest: THREE.BufferGeometry; glass: THREE.BufferGeometry; under: THREE.BufferGeometry }[] | null = null;
 const carShapes = () => (shapes ??= carStock().models.map((g, i) => { const f = STYLES[KINDS[Math.floor(i / 3)]].form; return { paint: share(geometry(g.paint)), rest: share(geometry(g.rest)), glass: share(geometry(g.glass)), under: share(sheet(f.wide / 2, f.long / 2, 0.62)) }; }));
 
@@ -197,9 +197,12 @@ export class ParkedCars {
   reach = FAR;
   private cars: ReturnType<typeof standing>;
   private poses: (Pose | undefined)[] = [];
-  constructor(world: World, t: Terrain) { this.set = new CarSet(t); this.set.still = true; this.cars = standing(world); }
+  /** `there` says whether the ground at a place is known by now: without it no car stands there. */
+  constructor(world: Pick<World, 'cars'>, t: Terrain, private there: (x: number, z: number) => boolean = () => true) { this.set = new CarSet(t); this.set.still = true; this.cars = standing(world); }
+  /** Ground has come or gone. */
+  stale = false;
   update(x: number, z: number) {
-    if (Math.hypot(x - this.was.x, z - this.was.z) < 2) return; this.was = { x, z };
-    this.set.begin(); this.cars.forEach(([cx, cz, a, n], i) => { const d = Math.hypot(cx - x, cz - z); if (d >= this.reach) return; const p = (this.poses[i] ??= this.set.pose(cx, cz, a)); this.set.put(cx, cz, a, n, (d * FAR) / this.reach, p.y, p.lean); }); this.set.end();
+    if (!this.stale && Math.hypot(x - this.was.x, z - this.was.z) < 2) return; this.was = { x, z }; this.stale = false;
+    this.set.begin(); this.cars.forEach(([cx, cz, a, n], i) => { const d = Math.hypot(cx - x, cz - z); if (d >= this.reach || !this.there(cx, cz)) return; const p = (this.poses[i] ??= this.set.pose(cx, cz, a)); this.set.put(cx, cz, a, n, (d * FAR) / this.reach, p.y, p.lean); }); this.set.end();
   }
 }

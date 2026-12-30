@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { cutAt, waterInView } from '../src/world/waterMirror';
+import { cutAt, levelAt, waterInView } from '../src/world/waterMirror';
 
 describe('the view that water mirrors', () => {
   it('leaves out what lies under water, keeps the rest, and tells its distance', () => {
@@ -20,4 +20,10 @@ describe('the view that water mirrors', () => {
     expect(waterInView(eye, back, 0.7, both)).toBeNull();
     expect(waterInView(eye, ahead, 0.7, both)).toBe(3);
   });
+});
+
+it('does not take the bank of a pond for the sea', () => {
+  // Water class from 10 to 26 m, a pond at 0.67 m; the coarse map calls everything here wet.
+  const at = levelAt({ surface: (x) => (x > 10 && x < 26 ? 255 : 6), pond: (x) => (x > 10 && x < 26 ? 0.67 : null) }, () => true);
+  expect([at(5, 0), at(15, 0), at(28, 0)]).toEqual([null, 0.67, null]); expect(levelAt({ surface: () => 255, pond: () => null }, () => true)(0, 0)).toBe(0.02);
 });

@@ -180,26 +180,29 @@ export class Monuments {
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vLook.x + (worn - 0.5) * 0.3, 0.08, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vLook.y;');
     };
     metal.customProgramCacheKey = () => 'monument';
-    const add = ([x, z]: P2, parts: THREE.BufferGeometry[], turn = 0, y = t.ground(x, z), far = 700, scale = 1) => { const mesh = new THREE.Mesh(mergeGeometries(parts)!, metal); mesh.position.set(x, y, z); mesh.rotation.y = turn; mesh.scale.setScalar(scale); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far, o: mesh }); };
+    /** Nothing is made that stands far from the ground at hand: a block of the map asks for its own things only. */
+    const here = ([x, z]: readonly number[]) => [[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30]].some(([u, v]) => t.holds(x + u, z + v));
+    const add = ([x, z]: P2, make: () => THREE.BufferGeometry[], turn = 0, y = t.ground(x, z), far = 700, scale = 1) => { if (!here([x, z])) return; const parts = make(); const mesh = new THREE.Mesh(mergeGeometries(parts)!, metal); mesh.position.set(x, y, z); mesh.rotation.y = turn; mesh.scale.setScalar(scale); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far, o: mesh }); };
 
-    add(PLACES.gun76, gun(76, 3.9, 0.98, '#3f4a38'), 0.72); add(PLACES.gun88, gun(88, 4.9, 0.7, '#48503f'), 2.6);
-    add(PLACES.bear, [paint(bear(), '#6f6156', 0.95)], 1.5, t.ground(...PLACES.bear) + 0.98, 260);
-    add(PLACES.love, [weathered(paint(sleepers(), '#9a9185', 0.95))], -0.12, t.ground(...PLACES.love) + 0.1, 260);
-    add(PLACES.rumba, rumba(), 0.5, t.ground(...PLACES.rumba) - 0.26, 2000); add(PLACES.vooki, vooki(), 0.3, undefined, 2000);
-    [[0, -3.2, 1.35], [-0.6, 1.5, 1.45], [0.8, 3.1, 1.3]].forEach(([u, v, s], k) => add(graves(u, v), [paint(cutTree(k + 1), '#3d3a31', 0.4, 0.75)], k * 1.7, this.top(), 420, s));
+    add(PLACES.gun76, () => gun(76, 3.9, 0.98, '#3f4a38'), 0.72); add(PLACES.gun88, () => gun(88, 4.9, 0.7, '#48503f'), 2.6);
+    add(PLACES.bear, () => [paint(bear(), '#6f6156', 0.95)], 1.5, t.ground(...PLACES.bear) + 0.98, 260);
+    add(PLACES.love, () => [weathered(paint(sleepers(), '#9a9185', 0.95))], -0.12, t.ground(...PLACES.love) + 0.1, 260);
+    add(PLACES.rumba, rumba, 0.5, t.ground(...PLACES.rumba) - 0.26, 2000); add(PLACES.vooki, vooki, 0.3, undefined, 2000);
+    [[0, -3.2, 1.35], [-0.6, 1.5, 1.45], [0.8, 3.1, 1.3]].forEach(([u, v, s], k) => add(graves(u, v), () => [paint(cutTree(k + 1), '#3d3a31', 0.4, 0.75)], k * 1.7, this.top(), 420, s));
 
     // Boulders on boulders, each head on a short iron neck and with a chain of red iron.
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c), up = v(0, 1, 0);
     GUESTS.forEach(([x, z, turn, s], k) => {
+      if (!here([x, z])) return;
       const y = t.ground(x, z), body = new THREE.InstancedMesh(stone(6 + (k % 5), 4), boulders, 1), head = new THREE.InstancedMesh(stone(6 + ((k + 2) % 5), 4), boulders, 1), tint = new THREE.Color();
       body.setMatrixAt(0, m4.compose(v(x, y + 0.72 * s, z), q.setFromAxisAngle(up, turn), v(0.95 * s, 1.75 * s, 1.25 * s))); head.setMatrixAt(0, m4.compose(v(x, y + 2.42 * s, z), q.setFromAxisAngle(up, turn + 0.8), v(0.72 * s, 0.95 * s, 0.92 * s)));
       body.setColorAt(0, tint.setRGB(0.8, 0.72, 0.64)); head.setColorAt(0, tint.setRGB(0.62, 0.62, 0.62));
       for (const o of [body, head]) { o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); this.group.add(o); this.parts.push({ x, z, far: 900, o }); }
-      add([x, z], [paint(tube([0, 1.5 * s, 0], [0, 2.1 * s, 0], 0.2 * s), '#2a211d', 0.8, 0.3), ...Array.from({ length: 7 }, (_, i) => paint(new THREE.TorusGeometry(0.085, 0.022, 8, 14).scale(1, 1.4, 1).rotateY(i % 2 ? 1.57 : 0).translate(0.62 * s, 2.75 * s - i * 0.17, 0.5 * s), '#8a231c', 0.55, 0.3))], turn, undefined, 500);
+      add([x, z], () => [paint(tube([0, 1.5 * s, 0], [0, 2.1 * s, 0], 0.2 * s), '#2a211d', 0.8, 0.3), ...Array.from({ length: 7 }, (_, i) => paint(new THREE.TorusGeometry(0.085, 0.022, 8, 14).scale(1, 1.4, 1).rotateY(i % 2 ? 1.57 : 0).translate(0.62 * s, 2.75 * s - i * 0.17, 0.5 * s), '#8a231c', 0.55, 0.3))], turn, undefined, 500);
     });
 
     // Loose stones one by one, a mesh for each wall.
-    for (const w of HEAPED) { const near = new Mesher(), [x, z] = w.line[1]; this.heap(near, w); const mesh = new THREE.Mesh(near.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far: 420, o: mesh }); }
+    for (const w of HEAPED) { if (!w.line.some(here)) continue; const near = new Mesher(), [x, z] = w.line[1]; this.heap(near, w); const mesh = new THREE.Mesh(near.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far: 420, o: mesh }); }
 
     const m = new Mesher(); this.masonry(m);
     signalMast(m, 700, 655, t); coalPier(m, t);

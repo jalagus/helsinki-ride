@@ -16,7 +16,7 @@ if (what === 'open' || what === 'all') {
   const all = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json') && ID.test(f.slice(0, -5))).sort().map((f) => read(f.slice(0, -5))) : [], l = what === 'all' ? all : all.filter((s) => !s.outcome);
   if (!l.length) console.log(what === 'all' ? 'No reports.' : 'No open reports.');
   for (const s of l) {
-    console.log(`${s.id}  ${s.area}, ${s.street ?? 'off the road'}, ${s.walking ? 'on foot' : 'riding'} at [${s.x}, ${s.z}]${s.outcome ? `  (${s.outcome}: ${s.answer})` : ''}`);
+    console.log(`${s.id}  ${s.area === 'world' ? '' : `${s.area}'s own metres, `}${s.street ?? 'off the road'}, ${s.walking ? 'on foot' : 'riding'} at [${s.x}, ${s.z}]${s.outcome ? `  (${s.outcome}: ${s.answer})` : ''}`);
     console.log(`  says: ${JSON.stringify(s.note ?? '')}`);
     console.log(`  looks from [${s.camera.x}, ${s.camera.y}, ${s.camera.z}]${s.ground ? ` at the ground at [${s.ground}]` : ', not at the ground'}; ${s.hour.toFixed(1)} h, ${s.quality}, version ${s.version}`);
     console.log(`  picture: ${relative(process.cwd(), join(dir, `${s.id}.jpg`))}`);

@@ -48,7 +48,6 @@ const SWANS: [number, number, number][] = [[255, 880, 2], [-300, 540, 2]];
 export const MUNKKINIEMI: Area = {
   id: 'munkkiniemi', name: 'Munkkiniemi', path: 'munkkiniemi/',
   map: { x: 0, z: 0, across: 2400 },
-  picture: { eye: { x: -420, y: 760, z: 1560 }, aim: { x: 100, y: 0, z: -250 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
     toilets: [{ at: [597.6, 1069.4], to: [596.6, 1072.8], wall: { m: 'metal', c: '#3d5a45', r: 'flat', k: ['sheet', '#8f9694'] } }],

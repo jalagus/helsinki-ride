@@ -4,7 +4,9 @@ import type { Lanes } from '../src/game/lane';
 import { beside, CUT, LATE, placeOn, steer } from '../src/game/rider';
 import { ROADS, type RoadGraph, Route } from '../src/game/roads';
 import { about, bearings, swing } from '../src/game/swing';
+import type { AreaId } from '../src/areas';
 import type { World } from '../src/world/data';
+import { toWorld } from '../src/world/plane';
 import type { Terrain } from '../src/world/terrain';
 
 /** Laid a kerb lower than what is beside it: asphalt and the setts of streets. */
@@ -34,7 +36,7 @@ function shape(l: Point[]) {
 }
 
 /** Every turn a player can take, by pedalling or by asking, at every junction or at one in `every`. Make a `Rider` on the graph first: it tells where there is room to widen a corner, and without it the lines are smoother than those ridden. */
-export function turnings(graph: RoadGraph, world: Pick<World, 'nodes' | 'half'>, lanes?: Lanes, every = 1): Turning[] {
+export function turnings(graph: RoadGraph, world: Pick<World, 'nodes' | 'half'>, lanes?: Lanes, every = 1, first = 0): Turning[] {
   const near = (graph as any).near as Leg[][], out: Turning[] = [], rim = world.half - 60, len = graph.length;
   const before = (f: Leg) => { const legs = [f]; let d = len[f.edge]; while (d < SPAN + 2 && legs.length < 9) {
     const l = legs[0], n = l.dir === 1 ? graph.edges[l.edge].a : graph.edges[l.edge].b;
@@ -45,7 +47,7 @@ export function turnings(graph: RoadGraph, world: Pick<World, 'nodes' | 'half'>,
   /** Does anybody ride this way, by pedalling or by asking? Links of a few metres between two streets may be on nobody's way in one direction. */
   const into = (l: Leg) => near[l.dir === 1 ? graph.edges[l.edge].a : graph.edges[l.edge].b].filter((q) => q.edge !== l.edge).map((q): Leg => ({ edge: q.edge, dir: q.dir === 1 ? -1 : 1 }));
   const taken = (f: Leg, past: Leg[]) => past.length > 1 || len[f.edge] > 15 || !into(f).length || [...into(f), ...into(f).flatMap(into)].some((q) => !graph.against(q) && ([null, 'left', 'right'] as const).some((ask) => graph.choose(q, ask).way.some((l) => l.edge === f.edge && l.dir === f.dir)));
-  near.forEach((there, n) => { if (n % every) return; const [x, z] = world.nodes[n]; if (Math.max(Math.abs(x), Math.abs(z)) > rim) return; for (const i of there) {
+  near.forEach((there, n) => { if (n % every !== first) return; const [x, z] = world.nodes[n]; if (Math.max(Math.abs(x), Math.abs(z)) > rim) return; for (const i of there) {
     const f: Leg = { edge: i.edge, dir: i.dir === 1 ? -1 : 1 }, past = before(f), seen = new Set<string>(); if (graph.against(f) || !taken(f, past)) continue; // nobody comes that way
     for (const ask of [null, 'left', 'right'] as const) {
       const { leg, way } = graph.choose(f, ask, undefined, past.slice(0, -1)), key = way.map((l) => l.edge).join(); if (leg.edge === f.edge || seen.has(key)) continue; seen.add(key);
@@ -86,26 +88,30 @@ export const REAL: Partial<Record<string, [number, number, number, string][]>> =
     [187, 420, 10, 'drive with an S-bend'], [380, -223, 12, 'drive with an S-bend'], [-71, 459, 12, 'drives with an S-bend'], [310, 286, 12, 'cycle path beside a street, reached over a drive'],
   ],
 };
+/** Those of one sheet in its own metres, or of all in the world's. */
+export const realAt = (id: string) => (id === 'world' ? Object.entries(REAL).flatMap(([k, l]) => l!.map(([x, z, r, why]) => [...toWorld(k as AreaId, x, z), r, why] as [number, number, number, string])) : REAL[id] ?? []);
 /** Does the bike swing far one way and then back, go round in a loop, or turn on the spot? Nothing is left out because the map draws it so: it is the way through the junction that must make sense. */
-export const isHook = (t: Turning, area = '') => (t.sway >= 70 || t.about > 200 || t.spot > 100) && !(REAL[area] ?? []).some(([x, z, r]) => Math.hypot(x - t.at[0], z - t.at[1]) < r);
+export const isHook = (t: Turning, area = '') => (t.sway >= 70 || t.about > 200 || t.spot > 100) && !realAt(area).some(([x, z, r]) => Math.hypot(x - t.at[0], z - t.at[1]) < r);
 
 export interface Stray { x: number; z: number; h: number; kind: 'across' | 'strip' | 'crumb'; e: number }
 /** Kerbs in the way: across the line that is ridden, standing along the middle of a street, or round a crumb of ground lying in the asphalt (then `h` is its area). */
-export function strayKerbs(graph: RoadGraph, terrain: Terrain, turns: Turning[], over: (x: number, z: number) => boolean): Stray[] {
+export function strayKerbs(graph: RoadGraph, terrain: Terrain, turns: Turning[], over: (x: number, z: number) => boolean, /** Only every so many streets, from this one on. */ every = 1, first = 0, /** Where to look for crumbs. */ squares: Square[] = [{ x: 0, z: 0, half: terrain.half }]): Stray[] {
   const best = new Map<string, Stray>(), RISE = 0.045;
   const hit = (kind: Stray['kind'], x: number, z: number, h: number, e: number) => { const key = `${kind}|${Math.round(x / 5)},${Math.round(z / 5)}`, was = best.get(key); if (!was || h > was.h) best.set(key, { kind, x: +x.toFixed(1), z: +z.toFixed(1), h: +h.toFixed(3), e }); };
-  const at = (x: number, z: number) => (terrain.deck(x, z) != null || over(x, z) ? null : terrain.street(x, z));
-  const walk = (ax: number, az: number, bx: number, bz: number, kind: Stray['kind'], e: number) => { const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.1); let was: number | null = null; for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n, y = at(x, z); if (y != null && was != null && Math.abs(y - was) > RISE) hit(kind, x, z, Math.abs(y - was), e); was = y; } };
+  const at = (x: number, z: number) => (terrain.deck(x, z) != null || terrain.bores.some((b) => b.covers(x, z)) /* the street above is another floor */ || over(x, z) ? null : terrain.street(x, z));
+  const walk = (ax: number, az: number, bx: number, bz: number, kind: Stray['kind'], e: number) => { const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.1); let was: number | null = null; for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n, y = at(x, z); if (y != null && was != null && Math.abs(y - was) > RISE && Math.abs(y - was) < 0.6 /* more is the side of another floor */) hit(kind, x, z, Math.abs(y - was), e); was = y; } };
   for (const t of turns) for (let k = 2; k < t.line.length; k += 2) walk(...t.line[k - 2], ...t.line[k], 'across', t.to);
-  graph.edges.forEach((e, i) => { if (!ROADS.has(e.k) || e.x || e.t || e.w < 4) return; for (let s = 1; s < graph.length[i] - 1; s += 1) { const p = graph.pose({ edge: i, dir: 1 }, s), o = e.w / 4; walk(p.x + p.dz * o, p.z - p.dx * o, p.x - p.dz * o, p.z + p.dx * o, 'strip', i); } });
-  for (const c of crumbs(terrain)) hit('crumb', c.x, c.z, c.area, graph.nearest(c.x, c.z).edge);
+  graph.edges.forEach((e, i) => { if (i % every !== first || !ROADS.has(e.k) || e.x || e.t || e.w < 4) return; for (let s = 1; s < graph.length[i] - 1; s += 1) { const p = graph.pose({ edge: i, dir: 1 }, s), o = e.w / 4; walk(p.x + p.dz * o, p.z - p.dx * o, p.x - p.dz * o, p.z + p.dx * o, 'strip', i); } });
+  for (const s of squares) for (const c of crumbs(terrain, s)) hit('crumb', c.x, c.z, c.area, graph.nearest(c.x, c.z).edge);
   return [...best.values()].sort((a, b) => b.h - a.h);
 }
 
+/** A square to look at, by its middle; `mine` leaves out what belongs to another. */
+export interface Square { x: number; z: number; half: number; mine?: (x: number, z: number) => boolean }
 /** Raised pieces of up to 6 m2 with asphalt all round. Setts, slabs and kerbstones are laid there on purpose, and a small bed may be. */
-export function crumbs(terrain: Terrain): { x: number; z: number; area: number }[] {
-  const n = terrain.half * 4, of = (i: number) => (i + 0.5) / 2 - terrain.half, cls = new Uint8Array(n * n), seen = new Uint8Array(n * n), out: { x: number; z: number; area: number }[] = [];
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) cls[j * n + i] = terrain.surface(of(i), of(j));
+export function crumbs(terrain: Terrain, { x: mx, z: mz, half, mine }: Square = { x: 0, z: 0, half: terrain.half }): { x: number; z: number; area: number }[] {
+  const n = half * 4, X = (i: number) => (i + 0.5) / 2 - half + mx, Z = (j: number) => (j + 0.5) / 2 - half + mz, cls = new Uint8Array(n * n), seen = new Uint8Array(n * n), out: { x: number; z: number; area: number }[] = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) cls[j * n + i] = mine && !mine(X(i), Z(j)) ? 255 : terrain.surface(X(i), Z(j));
   for (let s = 0; s < n * n; s++) {
     if (seen[s] || isRoad(cls[s]) || cls[s] === 255) continue;
     const q = [s]; seen[s] = 1; let open = false, laid = 0, green = 0;
@@ -113,7 +119,7 @@ export function crumbs(terrain: Terrain): { x: number; z: number; area: number }
       const v = q[k], i = v % n, c = cls[v]; if (i === 0 || i === n - 1 || v < n || v >= n * (n - 1) || c >= 128) open = true; if (c === 3 || c === 4 || c === 12) laid++; else if (c >= 6 && c <= 8 || c === 11) green++;
       for (const o of [1, -1, n, -n, n + 1, n - 1, -n - 1, 1 - n]) { const u = v + o; if (u < 0 || u >= n * n || seen[u] || isRoad(cls[u])) continue; if (cls[u] === 255) { open = true; continue; } seen[u] = 1; q.push(u); }
     }
-    if (!open && q.length <= 24 && laid < 4 && green < 8) out.push({ x: of(q[0] % n), z: of(Math.floor(q[0] / n)), area: q.length / 4 });
+    if (!open && q.length <= 24 && laid < 4 && green < 8) out.push({ x: X(q[0] % n), z: Z(Math.floor(q[0] / n)), area: q.length / 4 });
   }
   return out;
 }

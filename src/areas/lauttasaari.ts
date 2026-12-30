@@ -90,7 +90,6 @@ const PATCHES: [number, number][] = [[-260, -53], [-163, -351], [-176, -251], [-
 export const LAUTTASAARI: Area = {
   id: 'lauttasaari', name: 'Lauttasaari', path: '',
   map: { x: 30, z: -60, across: 3200 },
-  picture: { eye: { x: -560, y: 1010, z: 2060 }, aim: { x: 250, y: 0, z: -330 } },
   starts: STARTS, sights: SIGHTS,
   hand: {
     things: function* () { yield* beachThings(); yield* cafeThings(); yield* pyrkkaThings(); }, glow: (t) => [...cafeGlow(t), ...pyrkkaGlow(t)], rails: stairLines, floods: FLOODS, bells: [-544, -170.5], lines: [...LINES, ...panelLines('lauttasaari')], solid: SOLID, loops: LOOPS, swans: SWAN_HOMES, patches: PATCHES,

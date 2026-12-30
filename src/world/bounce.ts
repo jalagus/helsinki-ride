@@ -25,10 +25,10 @@ const STORE = `uniform highp sampler3D uFlowR, uFlowG, uFlowB; uniform vec2 uFlo
     return vec3((p.xz - uFlowAt) / ${(WIDE * STEP).toFixed(1)} + 0.5, (l + 0.5) / ${LEVELS.length.toFixed(1)}); }`;
 
 const TRACE = `${OUT} in vec2 vUv; flat in vec3 vAbove;
-  uniform sampler2D uTop, uWood, uLand, uGround, uWalls, uLampMap; uniform float uHalf, uSize, uLevel, uPower, uWindows, uLampOn, uFar; uniform vec2 uAt; uniform vec3 uSun, uSunColour; uniform highp sampler2DArray uSkyView; uniform int uLayer;
+  uniform sampler2D uTop, uWood, uLand, uGround, uWalls, uLampMap; uniform float uHalf, uSize, uLevel, uPower, uWindows, uLampOn, uFar; uniform vec2 uAt; uniform highp vec2 uSkyMid; uniform vec3 uSun, uSunColour; uniform highp sampler2DArray uSkyView; uniform int uLayer;
   ${STORE} ${CLOUD_SHADE}
-  vec2 mapUv(vec2 p) { return p / (2.0 * uHalf) + 0.5; }
-  float land(vec2 p) { return textureLod(uLand, ((p + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r; }
+  vec2 mapUv(vec2 p) { return (p - uSkyMid) / (2.0 * uHalf) + 0.5; }
+  float land(vec2 p) { return textureLod(uLand, ((p - uSkyMid + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r; }
   ${SHUT}
   vec2 house(vec2 p) { return textureLod(uTop, mapUv(p), 0.0).rg; }
   float top(vec2 p) { return house(p).r; }
@@ -59,7 +59,7 @@ const TRACE = `${OUT} in vec2 vUv; flat in vec3 vAbove;
   void main() {
     vec2 here = uAt + (vUv - 0.5) * ${(WIDE * STEP).toFixed(1)}; vec3 at = vec3(here.x, land(here) + uLevel, here.y); oR = oG = oB = vec4(0.0);
     // Nothing to see inside a house; marked so, and filled from the neighbours.
-    if (shut(at.y + 0.3, house(here)) || max(abs(here.x), abs(here.y)) > uHalf - 4.0) { oR.x = -1.0; return; }
+    if (shut(at.y + 0.3, house(here)) || max(abs(here.x - uSkyMid.x), abs(here.y - uSkyMid.y)) > uHalf - 4.0) { oR.x = -1.0; return; }
     float turn = hash(here * 0.37 + uLevel * 7.0);
     for (int i = 0; i < 40; i++) {
       // Even all round.
@@ -134,20 +134,25 @@ export class Bounce {
   on = true;
 
   constructor(private renderer: THREE.WebGLRenderer, data: MapData, private sky: Sky, view: SkyView) {
-    // The colour of the ground from above, as light: a pixel per 2 m.
-    const half = data.world.half, wide = 2 * half, n = half, paint = SURFACE_COLOURS.map((c) => { const q = new THREE.Color(c); return [q.r * 0.8, q.g * 0.8, q.b * 0.8].map((v) => Math.sqrt(v) * 255); }), px = new Uint8Array(n * n * 4);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = paint[data.surface[j * 2 * wide + i * 2]] ?? [36, 46, 44], o = (j * n + i) * 4; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255; }
-    for (let o = 0; o < px.length; o++) if (o % 4 !== 3) px[o] = (px[o] / 255) ** 2 * 255;
-    const ground = new THREE.DataTexture(px, n, n, THREE.RGBAFormat); ground.minFilter = THREE.LinearMipmapLinearFilter; ground.magFilter = THREE.LinearFilter; ground.generateMipmaps = true; ground.needsUpdate = true;
     const u = this.uniforms = view.uniforms;
     this.t = {
-      ...view.maps, uGround: { value: ground }, uLampMap: { value: null }, uSkyView: u.uSkyView, uPlaceAt: { value: new THREE.Vector2(...toWorld(areaOf(data.world), 0, 0)) }, uHalf: { value: half }, uLevel: { value: 0 }, uLayer: { value: 0 }, uAt: { value: this.newAt }, uFar: { value: 0 },
+      ...view.maps, uGround: { value: null }, uLampMap: { value: null }, uSkyView: u.uSkyView, uPlaceAt: { value: new THREE.Vector2(...toWorld(areaOf(data.world), 0, 0)) }, uHalf: { value: 1 }, uSkyMid: u.uSkyMid, uLevel: { value: 0 }, uLayer: { value: 0 }, uAt: { value: this.newAt }, uFar: { value: 0 },
       uFlowR: u.uFlowR, uFlowG: u.uFlowG, uFlowB: u.uFlowB, uFlowAt: { value: this.at }, uSky: { value: sky.panorama.texture }, uMuch: { value: sky.even }, uAmbient: { value: 1 },
       uSun: { value: sky.dir }, uSunColour: { value: sky.sun.color }, uPower: { value: 0 }, uWindows: { value: 0 }, uLampOn: { value: 0 },
     };
     this.b = { uNewR: { value: this.raw.textures[0] }, uNewG: { value: this.raw.textures[1] }, uNewB: { value: this.raw.textures[2] }, uOldR: { value: null }, uOldG: { value: null }, uOldB: { value: null }, uShift: { value: new THREE.Vector2() }, uLayer: { value: 0 }, uShare: { value: 1 } };
     const make = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => new FullScreenQuad(new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false }));
-    this.trace = make(TRACE_VERTEX, TRACE, this.t); this.blend = make(QUAD.replace('varying', 'out'), BLEND, this.b);
+    this.renew(data); this.trace = make(TRACE_VERTEX, TRACE, this.t); this.blend = make(QUAD.replace('varying', 'out'), BLEND, this.b);
+  }
+
+  /** The square that is known has become another one, or more of it is known: `SkyView.renew` goes with it. */
+  renew(data: Pick<MapData, 'surface'> & { world: Pick<MapData['world'], 'half'> }) {
+    // The colour of the ground from above, as light: a pixel per 2 m.
+    const half = data.world.half, wide = 2 * half, n = half, paint = SURFACE_COLOURS.map((c) => { const q = new THREE.Color(c); return [q.r * 0.8, q.g * 0.8, q.b * 0.8].map((v) => Math.sqrt(v) * 255); }), px = new Uint8Array(n * n * 4);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = paint[data.surface[j * 2 * wide + i * 2]] ?? [36, 46, 44], o = (j * n + i) * 4; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255; }
+    for (let o = 0; o < px.length; o++) if (o % 4 !== 3) px[o] = (px[o] / 255) ** 2 * 255;
+    const ground = new THREE.DataTexture(px, n, n, THREE.RGBAFormat); ground.minFilter = THREE.LinearMipmapLinearFilter; ground.magFilter = THREE.LinearFilter; ground.generateMipmaps = true; ground.needsUpdate = true;
+    (this.t.uGround.value as THREE.Texture | null)?.dispose(); this.t.uGround.value = ground; this.t.uHalf.value = half; this.again = 2;
   }
 
   set lamps(map: THREE.Texture) { this.t.uLampMap.value = map; }

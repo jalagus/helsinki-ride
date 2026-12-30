@@ -1,31 +1,28 @@
-// Loads the map, then switches between the menus and the ride.
+// Starts the world, then switches between the menus and the ride.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBike } from './bike/BikeContext';
 import type { PadButton } from './ble/zwiftController';
-import { areaBy, AREAS } from './areas';
-import { type Carry, Game, type Snapshot } from './game/Game';
+import { type Files, Game, type Snapshot } from './game/Game';
 import type { Settings } from './game/settings';
 import { Hud } from './ui/Hud';
 import { MapScreen } from './ui/MapScreen';
 import { BikeScreen, ControlsScreen, CreditsScreen, MainMenu, Panel, PauseMenu, SettingsScreen, Summary } from './ui/Menus';
-import { explain, isDownload, Loading, type Stage } from './ui/Loading';
+import { explain, isDownload, Loading } from './ui/Loading';
 import { reportNow, Reports, type Said } from './ui/Reports';
-import { type AreaId, carried } from './world/crossings';
-import { loadMap, type World } from './world/data';
+import { loadFacts } from './world/facts';
+import { loadSketch } from './world/sketch';
+import { loadWorld } from './world/worldFiles';
 
-const FETCH = 0.2; // share of the loading bar for the download
-/** What to do once an area is loaded: ride from a start, or go on with a ride from the other side of a bridge. Without either there is the menu. */
-type Then = { start: string; hour: number } | { carry: Carry };
+/** What belongs to all of the world. The blocks come later, one by one. */
+const loadFiles = async (): Promise<Files> => { const facts = loadWorld().then(async (head) => ({ head, facts: await loadFacts(head.stamp) })), [w, sketch] = await Promise.all([facts, loadSketch()]); return { ...w, sketch }; };
 type Screen = 'main' | 'ride' | 'pause' | 'settings' | 'bike' | 'controls' | 'map' | 'credits' | 'summary' | 'reports';
 
 export function App({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  // The map that is loaded or on its way. Each load has a canvas and a game of its own.
-  const [place, setPlace] = useState<{ n: number; area: AreaId; then?: Then }>(() => ({ n: 0, area: settings.area }));
-  const [game, setGame] = useState<Game | null>(null);
-  const [load, setLoad] = useState<{ stage: Stage; done: number }>({ stage: 'fetch', done: 0 }), [world, setWorld] = useState<World | null>(null), [covered, setCovered] = useState(true);
+  // Each try has a canvas and a game of its own.
+  const [round, setTry] = useState(0);
+  const [game, setGame] = useState<Game | null>(null), [covered, setCovered] = useState(true);
   const [error, setError] = useState<{ text: string; download?: boolean } | null>(null);
-  const [shown, setShown] = useState<AreaId | null>(null); // the area whose starts the menu lists, if not the loaded one
   const [screen, setScreen] = useState<Screen>('main');
   const [parent, setParent] = useState<'main' | 'pause' | 'ride'>('main');
   const [ended, setEnded] = useState<Snapshot | null>(null);
@@ -35,29 +32,22 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const bike = useBike();
   const latest = useRef(settings);
   useEffect(() => { latest.current = settings; }, [settings]);
-  const go = useCallback((area: AreaId, then?: Then) => { setError(null); setShown(null); setGame(null); setWorld(null); setCovered(true); setLoad({ stage: 'fetch', done: 0 }); setPlace((p) => ({ n: p.n + 1, area, then })); }, []);
+  const again = useCallback(() => { setError(null); setGame(null); setCovered(true); setTry((n) => n + 1); }, []);
 
   useEffect(() => {
-    let live = true, made: Game | null = null; const { area, then } = place;
-    loadMap(areaBy(area), (p) => { if (live) setLoad({ stage: 'fetch', done: p * FETCH }); }, (w) => { if (live) setWorld(w); }).then(async (data) => {
+    let live = true, made: Game | null = null;
+    loadFiles().then(async (files) => {
       if (!live || !canvas.current) return;
-      made = await Game.create(canvas.current, data, { ...latest.current, ...(then && 'start' in then && { start: then.start }) }, (stage, done) => { if (live) setLoad({ stage, done: FETCH + done * (1 - FETCH) }); }, () => live);
-      if (!made) return;
-      if (then) {
-        if ('carry' in then) { const c = then.carry, at = (x: number, z: number) => { const [u, v] = carried(c.from, c.to, x, z); return { x: u, z: v }; }; made.arrive({ ...c, ...at(c.x, c.z), bike: { ...c.bike, ...at(c.bike.x, c.bike.z) } }); setWalking(c.walking); }
-        else { made.start(then.start); made.setHour(then.hour); setWalking(false); }
-        made.wake(); setLast(null); setParent('pause'); setScreen(document.hidden ? 'pause' : 'ride');
-      }
-      update({ area }); made.onCross = (c) => go(c.to, { carry: c }); made.onArea = (id) => update({ area: id });
+      made = await Game.create(canvas.current, files, latest.current, () => live); if (!made) return;
       setGame(made); made.onLost = () => { if (live) setError({ text: 'The graphics card stopped answering. Load the game again to go on.' }); };
       if (import.meta.env.DEV) Object.assign(window, { game: made }); // for poking at from the console
     }).catch((e) => { console.error(e); if (live) setError({ text: explain(e), download: isDownload(e) }); });
     return () => { live = false; made?.dispose(); };
-  }, [place, go, update]);
+  }, [round]);
 
   useEffect(() => { game?.apply(settings); }, [game, settings]);
   // The loading screen fades away over the first moments of the finished picture.
-  useEffect(() => { if (!game) return; const id = setTimeout(() => setCovered(false), 1100); return () => clearTimeout(id); }, [game]);
+  useEffect(() => { if (!game) return; const id = setTimeout(() => setCovered(false), 900); return () => clearTimeout(id); }, [game]);
   useEffect(() => { game?.setMode(at === 'ride' ? 'ride' : screen === 'main' || (parent === 'main' && screen !== 'pause' && screen !== 'summary') ? 'menu' : 'paused'); }, [game, at, screen, parent]);
 
   // Browsers let a page make sound only once someone has pressed something.
@@ -205,15 +195,15 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
 
   return (
     <>
-      <canvas key={`scene ${place.n}`} ref={canvas} className="scene" />
-      {(covered || !game || error) && <Loading key={`loading ${place.n}`} area={areaBy(place.area)} world={world} stage={load.stage} done={load.done} error={error?.text ?? null} leaving={!!game && !error} onRetry={error?.download ? () => go(place.area, place.then) : undefined} />}
-      {game && at === 'main' && <MainMenu game={game} last={last} shown={shown ?? game.area.id} onShow={setShown} settings={settings} update={update} onRide={(id) => { update({ start: id }); const area = AREAS.find((a) => a.starts.some((q) => q.id === id))!; if (area !== game.area) { go(area.id, { start: id, hour: game.hour }); return; } game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
+      <canvas key={`scene ${round}`} ref={canvas} className="scene" />
+      {(covered || !game || error) && <Loading key={`loading ${round}`} error={error?.text ?? null} leaving={!!game && !error} onRetry={error?.download ? again : undefined} />}
+      {game && at === 'main' && <MainMenu game={game} last={last} settings={settings} update={update} onRide={(id) => { update({ start: id }); game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
       {game && at === 'ride' && <Hud game={game} said={said} />}
       {game && at === 'pause' && (
         <PauseMenu game={game} last={last} onResume={resume} onOpen={(s) => open('pause', s)} onReport={() => void report().then(() => open('pause', 'reports'))} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
       )}
       {game && at === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setLast(null); setWalking(false); setParent('main'); setScreen('main'); }} />}
-      {game && at === 'map' && <Panel title={`Map of ${game.area.name}`} full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.start(game.area.starts[0].id); setWalking(false); } game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
+      {game && at === 'map' && <Panel title="Map" full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.startAt(x, z); setWalking(false); } else game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
       {at === 'settings' && <SettingsScreen settings={settings} update={update} onBack={back} />}
       {at === 'bike' && <BikeScreen onBack={back} />}
       {at === 'reports' && <Reports fresh={fresh} failed={said && !said.ok ? said.text : ''} onBack={() => { setFresh(false); back(); }} />}

@@ -1,5 +1,6 @@
 // Things thinner than a point of the picture: wires, the bars of fences and railings, woven wire.
 import * as THREE from 'three';
+import { pooled } from './pool';
 
 /** What is seen on this layer is laid over the picture once sea, sky and haze are in it, so it can be truly transparent. See `Post.veils`. */
 export const THIN = 1;
@@ -44,15 +45,17 @@ function widened(m: THREE.Material, veil: boolean) {
  * As long as a bar is wider than a point it is drawn like everything else. Further away it is drawn one point wide and as transparent as it is too wide,
  * so that it neither breaks into dots nor flickers. Faces must look outwards.
  */
-export function thinMeshes(make: () => THREE.Material): (g: THREE.BufferGeometry) => THREE.Mesh {
-  const near = widened(make(), false), far = widened(make(), true);
+/* `key`: those with the same one get the same materials. */
+export function thinMeshes(make: () => THREE.Material, key?: string): (g: THREE.BufferGeometry) => THREE.Mesh {
+  const all = () => [widened(make(), false), widened(make(), true)] as const, [near, far] = key ? pooled(`thin ${key}`, all) : all();
   return (g) => { const m = new THREE.Mesh(g, near), veil = new THREE.Mesh(g, far); veil.layers.set(THIN); veil.receiveShadow = true; m.add(veil); return m; };
 }
 
 /** Welded wire on plain sheets, with metres along and up as `uv`: upright wires close together, level ones further apart. It covers its share of each point at any distance. */
 export const WIRE = { apart: [0.05, 0.20], thick: [0.0028, 0.0034] } as const;
-export function wireMaterial({ apart, thick }: { readonly apart: readonly number[]; readonly thick: readonly number[] } = WIRE): THREE.Material {
-  const m = new THREE.MeshStandardMaterial({ color: '#4c5a52', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }), v = (p: readonly number[]) => `vec2(${p.map((n) => n.toFixed(4)).join(', ')})`;
+export const wireMaterial = (w: { readonly apart: readonly number[]; readonly thick: readonly number[] } = WIRE, colour = '#4c5a52'): THREE.Material => pooled(`wire ${w.apart} ${w.thick} ${colour}`, () => woven(w, colour));
+function woven({ apart, thick }: { readonly apart: readonly number[]; readonly thick: readonly number[] }, color: string): THREE.Material {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }), v = (p: readonly number[]) => `vec2(${p.map((n) => n.toFixed(4)).join(', ')})`;
   m.defines = { USE_UV: '' }; laid(m);
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, over);

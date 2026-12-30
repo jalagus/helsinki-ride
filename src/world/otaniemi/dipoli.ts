@@ -1,7 +1,7 @@
 // Dipoli after photographs: bands of nearly black copper hang out over the walls, under them stand tall windows in frames of pine with uneven bays, and heaps of split red granite lean against the foot.
 // The roofs and their heights are those the city measured (`measured.ts`); the walls follow the building's outline on the map, for the measured ones cut straight across the court where Käpy stands.
 import * as THREE from 'three';
-import { stone } from '../boulders';
+import { loose, stone } from '../boulders';
 import type { Mesher } from '../buildings';
 import type { Building } from '../data';
 import type { Part } from '../keilaniemi/measured';
@@ -118,7 +118,7 @@ export function rubble(b: Building, t: Terrain): Block[] {
 }
 /** The shared stones that were split from rock, corner by corner: every face has one normal, so the edges are sharp. */
 let shapes: { p: number[]; n: number[] }[][] | null = null;
-const blocks = () => (shapes ??= Array.from({ length: 6 }, (_, k) => { const g = stone(6 + k, 4).toNonIndexed(); g.computeVertexNormals(); const { position: a, normal: b } = g.attributes; return Array.from({ length: a.count }, (_, i) => ({ p: [a.getX(i), a.getY(i), a.getZ(i)], n: [b.getX(i), b.getY(i), b.getZ(i)] })); }));
+const blocks = () => (shapes ??= Array.from({ length: 6 }, (_, k) => { const g = loose(stone(6 + k, 4)); g.computeVertexNormals(); const { position: a, normal: b } = g.attributes; return Array.from({ length: a.count }, (_, i) => ({ p: [a.getX(i), a.getY(i), a.getZ(i)], n: [b.getX(i), b.getY(i), b.getZ(i)] })); }));
 /** A block split from the rock, leaning on its neighbours. */
 function split(m: Mesher, { x, z, y, r, seed }: Block, t: Terrain) {
   const c = C(['#66544d', '#6a5e57', '#625c55', '#5d4a44'][Math.floor(chance(seed, 7) * 4)]).multiplyScalar(0.8 + 0.35 * chance(seed, 8)), GRANITE = [STYLE.plain, TEXTURE.concrete, 0.4], size = r * 1.35;

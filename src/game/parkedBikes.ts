@@ -1,10 +1,11 @@
 // Racks with bicycles in them (`src/world/racks.ts`). Close by each is the upright bike of `townBike.ts`, or one of its relatives; further off it is made of a few thin bars that never break into dots (`thin.ts`), a square of the map in one piece.
 import * as THREE from 'three';
+import { pooled } from '../world/pool';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Scene } from '../areas/area';
 import type { World } from '../world/data';
 import { Pile } from '../world/pile';
-import { propMaterial, type Stuff } from '../world/propKit';
+import { freshProp, type Stuff } from '../world/propKit';
 import { atRack, type Bike, bikesOf, footing, holders, HOOP, MODELS, type Rack } from '../world/racks';
 import { likewise, share } from '../world/shared';
 import type { Nearby } from '../world/smallParts';
@@ -123,13 +124,13 @@ export function parkedBikes(world: World, t: Terrain, near: Nearby): Scene | nul
   const group = new THREE.Group(), y = (x: number, z: number) => t.deck(x, z) ?? t.street(x, z), eye = { value: new THREE.Vector3(1e7, 1e7, 0) }, squares = new Map<string, { x: number; z: number; racks: Rack[]; bikes: (Bike & { y: number })[] }>();
   for (const r of racks) { const i = Math.floor(r.x / SIZE), j = Math.floor(r.z / SIZE), k = `${i},${j}`; let q = squares.get(k); if (!q) squares.set(k, (q = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, racks: [], bikes: [] })); q.racks.push(r); const up = r.g ? 0.022 : 0; for (const b of bikesOf(r)) q.bikes.push({ ...b, y: y(b.x, b.z) + up }); }
   // The bars of a bicycle vanish where its fine model stands.
-  const bars = thinMeshes(() => { const m = propMaterial(true), make = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { make.call(m, s, r); s.uniforms.uEye = eye; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aHome; uniform vec3 uEye;').replace('#include <project_vertex>', 'if (distance(aHome, uEye.xy) < uEye.z) transformed = vec3(0.0, -1000.0, 0.0);\n#include <project_vertex>'); }; m.customProgramCacheKey = () => 'parked bars'; return m; });
+  const bars = thinMeshes(() => { const m = freshProp(true), make = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { make.call(m, s, r); s.uniforms.uEye = eye; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aHome; uniform vec3 uEye;').replace('#include <project_vertex>', 'if (distance(aHome, uEye.xy) < uEye.z) transformed = vec3(0.0, -1000.0, 0.0);\n#include <project_vertex>'); }; m.customProgramCacheKey = () => 'parked bars'; return m; });
   const empty = bars(new THREE.BufferGeometry()); empty.visible = false; group.add(empty); // so that the lamps find the material before the first square is made
   for (const q of squares.values()) near.square(q.x, q.z, group, function* () {
     const out = new Bars(); for (const r of q.racks) stand(r, y, q.x, q.z, out); yield; for (const [k, b] of q.bikes.entries()) { outline(b, b.y, q.x, q.z, out); if (k % 12 === 11) yield; }
     const g = out.shape(); if (!g) return null; const mesh = bars(g); mesh.position.set(q.x, 0, q.z); mesh.castShadow = mesh.receiveShadow = true; mesh.userData.small = true; return mesh;
   });
-  const MOST = 90, stuff = bikeMaterial(), fine = models().map((g) => {
+  const MOST = 90, stuff = pooled('parked bikes', bikeMaterial), fine = models().map((g) => {
     const own = likewise(g);
     for (const k of ['aPaint', 'aSeat']) own.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(MOST * 3), 3).setUsage(THREE.DynamicDrawUsage));
     const m = new THREE.InstancedMesh(own, stuff, MOST); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.small = true; group.add(m); return m;

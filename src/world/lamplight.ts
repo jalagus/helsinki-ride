@@ -6,20 +6,20 @@ import { areaOf } from './crossings';
 import type { World } from './data';
 import { toWorld } from './plane';
 import type { Terrain } from './terrain';
-import { lastFrame, type SkyView } from './skyView';
+import { type SkyView } from './skyView';
 import { hang } from './hung';
 import { LAMPS } from './underpass';
 
 const STEP = 2, REACH = 26, HEIGHT = 5.6; // metres
 /** How many underpasses the shaders look through. */
 export const BORES = 16;
-const PARS = `uniform sampler2D uLampMap; uniform float uLampOn, uLampHalf; uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
+const PARS = `uniform sampler2D uLampMap; uniform float uLampOn, uLampHalf; uniform highp vec2 uLampMid; uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
 const LIGHT = `
   float inBore = 1.0;
   if (uLampOn > 0.001) {
     // Out of view space: a vector times a rotation is the same as its inverse times the vector.
     vec3 lampW = cameraPosition - vViewPosition * mat3(viewMatrix), lampN = normalize(normal * mat3(viewMatrix));
-    vec4 lampM = texture2D(uLampMap, lampW.xz / (2.0 * uLampHalf) + 0.5);
+    vec4 lampM = texture2D(uLampMap, (lampW.xz - uLampMid) / (2.0 * uLampHalf) + 0.5);
     vec3 lampL = vec3((lampM.r - 0.5) * ${(2 * REACH).toFixed(1)}, max(lampM.a * 64.0 - lampW.y, -3.0), (lampM.g - 0.5) * ${(2 * REACH).toFixed(1)});
     float lampE = lampM.b * lampM.b * (0.12 + 0.88 * max(dot(lampN, normalize(lampL + vec3(0.0, 0.01, 0.0))), 0.0)) * smoothstep(-2.5, 0.5, lampL.y);
     vec3 lampC = material.diffuseColor * vec3(1.0, 0.66, 0.36) * lampE * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC;
@@ -50,56 +50,68 @@ export const boreUniforms = (terrain: Terrain) => {
     uBoreSize: { value: list.map((b) => (b ? new THREE.Vector4(b.len, b.u.w / 2, b.u.c, Math.min(b.u.a[2], b.u.b[2])) : new THREE.Vector4())) },
   };
 };
+/** An underpass as the shaders have it: the two numbers of `boreUniforms`. */
+export type Bore4 = readonly [at: THREE.Vector4, size: THREE.Vector4];
+/** Other underpasses, the nearest first. */
+export function aimBores(u: ReturnType<typeof boreUniforms>, list: readonly Bore4[]) { for (let i = 0; i < BORES; i++) { const b = list[i]; if (b) { u.uBoreAt.value[i].copy(b[0]); u.uBoreSize.value[i].copy(b[1]); } else { u.uBoreAt.value[i].set(0, 0, 0, 0); u.uBoreSize.value[i].set(0, 0, 0, 0); } } }
 export const BORE_PARS = `uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
+
+/** A lamp: x, z, height above the sea and above the ground, share of a street lamp's light. */
+export type Spot = [x: number, z: number, y: number, up: number, share?: number];
+/** All lamps of a map or a block that light what is around them. */
+export function spotsOf(world: World, terrain: Terrain, own: readonly Spot[] = []): Spot[] {
+  const spots: Spot[] = world.lamps.map(([lx, lz, a, kind]) => { const out = kind ? 0 : 0.9, up = kind === 1 ? 8.6 : kind === 2 ? 0.85 : HEIGHT, x = lx + Math.sin(a) * out, z = lz + Math.cos(a) * out; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + up, kind === 2 ? 1.5 : up, kind === 1 ? 1.5 : kind === 2 ? 0.3 : 1]; });
+  for (const h of hang(world, terrain)) spots.push([h.x, h.z, h.y - 0.4, h.y - 0.4 - terrain.street(h.x, h.z)]);
+  spots.push(...own);
+  return spots;
+}
+/** The light of lamps as a picture from above: which way the lamps lie, how bright and how high. */
+function lampMap(spots: readonly Spot[], half: number, mid: readonly [number, number] = [0, 0]) {
+  const n = (2 * half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
+  for (const [x, z, y, up, share = 1] of spots) {
+    const ci = Math.floor((x - mid[0] + half) / STEP), cj = Math.floor((z - mid[1] + half) / STEP);
+    for (let j = Math.max(0, cj - r); j <= Math.min(n - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(n - 1, ci + r); i++) {
+      const dx = x - mid[0] - ((i + 0.5) * STEP - half), dz = z - mid[1] - ((j + 0.5) * STEP - half), d = Math.hypot(dx, dz);
+      if (d > REACH) continue;
+      const w = (share * (1 - (d / REACH) ** 2) ** 2) / (1 + (d / up) ** 2), k = (j * n + i) * 4;
+      sum[k] += dx * w; sum[k + 1] += dz * w; sum[k + 2] += w; sum[k + 3] += y * w;
+    }
+  }
+  for (let k = 0; k < sum.length; k += 4) {
+    const w = sum[k + 2] || 1;
+    out[k] = 255 * (0.5 + sum[k] / w / (2 * REACH)); out[k + 1] = 255 * (0.5 + sum[k + 1] / w / (2 * REACH));
+    out[k + 2] = 255 * Math.sqrt(Math.min(1, sum[k + 2])); out[k + 3] = Math.min(255, (255 * sum[k + 3]) / w / 64);
+  }
+  const map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
 
 export class Lamplight {
   readonly uniforms;
 
   /** `own` are lamps an area has besides those of the streets, as in `spots` below. */
   constructor(world: World, terrain: Terrain, private sky: SkyView, own: [number, number, number, number, number][] = []) {
-    const n = (2 * world.half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
-    const spots: [number, number, number, number, number?][] = world.lamps.map(([lx, lz, a, kind]) => { const out = kind ? 0 : 0.9, up = kind === 1 ? 8.6 : kind === 2 ? 0.85 : HEIGHT, x = lx + Math.sin(a) * out, z = lz + Math.cos(a) * out; return [x, z, (terrain.deck(x, z) ?? terrain.ground(x, z)) + up, kind === 2 ? 1.5 : up, kind === 1 ? 1.5 : kind === 2 ? 0.3 : 1]; });
-    for (const h of hang(world, terrain)) spots.push([h.x, h.z, h.y - 0.4, h.y - 0.4 - terrain.street(h.x, h.z)]);
-    spots.push(...own);
-    for (const [x, z, y, up, share = 1] of spots) {
-      const ci = Math.floor((x + world.half) / STEP), cj = Math.floor((z + world.half) / STEP);
-      for (let j = Math.max(0, cj - r); j <= Math.min(n - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(n - 1, ci + r); i++) {
-        const dx = x - ((i + 0.5) * STEP - world.half), dz = z - ((j + 0.5) * STEP - world.half), d = Math.hypot(dx, dz);
-        if (d > REACH) continue;
-        const w = (share * (1 - (d / REACH) ** 2) ** 2) / (1 + (d / up) ** 2), k = (j * n + i) * 4;
-        sum[k] += dx * w; sum[k + 1] += dz * w; sum[k + 2] += w; sum[k + 3] += y * w;
-      }
-    }
-    for (let k = 0; k < sum.length; k += 4) {
-      const w = sum[k + 2] || 1;
-      out[k] = 255 * (0.5 + sum[k] / w / (2 * REACH)); out[k + 1] = 255 * (0.5 + sum[k + 1] / w / (2 * REACH));
-      out[k + 2] = 255 * Math.sqrt(Math.min(1, sum[k + 2])); out[k + 3] = Math.min(255, (255 * sum[k + 3]) / w / 64);
-    }
-    const map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
-    map.minFilter = map.magFilter = THREE.LinearFilter;
-    map.needsUpdate = true;
-    this.uniforms = { ...sky.uniforms, uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half }, uPlaceAt: { value: new THREE.Vector2(...toWorld(areaOf(world), 0, 0)) },
+    const spots = spotsOf(world, terrain, own);
+    const map = lampMap(spots, world.half);
+    this.uniforms = { ...sky.uniforms, uLampMap: { value: map }, uLampOn: { value: 0 }, uLampHalf: { value: world.half }, uLampMid: { value: new THREE.Vector2() }, uPlaceAt: { value: new THREE.Vector2(...toWorld(areaOf(world), 0, 0)) },
       ...boreUniforms(terrain) };
   }
 
+  /** Another square, or more lamps in it. */
+  renew(spots: readonly Spot[], half: number, mid: readonly [number, number]) { const u = this.uniforms; u.uLampMap.value.dispose(); u.uLampMap.value = lampMap(spots, half, mid); u.uLampHalf.value = half; u.uLampMid.value.set(...mid); }
   get map() { return this.uniforms.uLampMap.value; }
   get power() { return this.uniforms.uLampOn.value; }
   set power(on: number) { this.uniforms.uLampOn.value = on; }
 
+  /** The underpasses near the player. */
+  bores(list: readonly Bore4[]) { aimBores(this.uniforms, list); }
   /** Let every material below `root` be lit. Safe to call again when new things have been added. */
   reach(root: THREE.Object3D) { light(root, this.uniforms, this.sky); }
 }
 
-/** For what goes along with the player from area to area: lit by whichever they are in. */
-export class Borrowed {
-  private uniforms: Record<string, THREE.IUniform>;
-  constructor(from: Lamplight, private sky: Pick<SkyView, 'pars' | 'light'>) { this.uniforms = Object.fromEntries(Object.entries(from.uniforms).map(([k, u]) => [k, k in lastFrame ? u as THREE.IUniform : { value: (u as THREE.IUniform).value as unknown }])); }
-  /** Before every picture: some of it changes all the time. */
-  follow(from: Lamplight) { for (const [k, u] of Object.entries(from.uniforms)) this.uniforms[k].value = (u as THREE.IUniform).value; }
-  reach(...roots: THREE.Object3D[]) { for (const r of roots) light(r, this.uniforms, this.sky); }
-}
-
-/** Materials that are lit already. Each belongs to one area for good, or to the player. */
+/** Materials that are lit already. */
 const lit = new WeakSet<THREE.Material>();
 function light(root: THREE.Object3D, uniforms: Record<string, THREE.IUniform>, sky: Pick<SkyView, 'pars' | 'light'>) {
   root.traverse((o) => {

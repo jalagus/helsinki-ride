@@ -163,8 +163,6 @@ export class Pedestrian {
   shift(dx: number, dz: number) { for (const p of this.planted) if (p) { p.x += dx; p.z += dz; } }
   private planted: ({ x: number; z: number; heading: number } | null)[] = [null, null];
   private moving = false;
-  /** Go on in the middle of another's step, `dx`, `dz` from there. */
-  like(o: Pedestrian, dx: number, dz: number) { Object.assign(this.gait, structuredClone(o.gait)); this.down = [...o.down]; this.planted = structuredClone(o.planted); this.putting = structuredClone(o.putting); this.level = o.level; this.moving = o.moving; this.shift(dx, dz); if (this.putting) { this.putting.x += dx; this.putting.z += dz; } }
   /** Standing, the one step being taken to bring a foot under the body: which foot, how far along, and from where. */
   private putting: { i: number; k: number; x: number; z: number; heading: number } | null = null;
   /** Called when a foot takes the ground: place, direction of the shoe, which foot, and how fast they go. */

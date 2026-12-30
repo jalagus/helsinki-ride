@@ -58,7 +58,9 @@ BORES = [         # ways through banks: (their numbers in OpenStreetMap, clear w
 TOWER, TOWER_NAME, FEET = Polygon(), None, Polygon()
 
 # These may be left out altogether; what they hold is described where they are read (search the tools for the name).
-SHUT = {132848898, 196902750}  # corridors of glass between the parts of Nokia House, mapped as footbridges
+SHUT = {132848898, 196902750, 1066671646}  # corridors of glass between the parts of Nokia House, mapped as footbridges, and the gangway to the raft
+# The raft with the padel court is no land, though survey and register have it so (`raft` in src/world/keilaniemi/places.ts).
+STRAITS = [([(549.4, 321.7), (584, 318.9)], 8.8)]
 FACTS = [         # what small houses are clad in: (x, z, {field: value})
     (203, 561, {"m": "metal", "c": "#3b4246"}), (192, 584, {"m": "metal", "c": "#34383a"}), (126, 806, {"m": "metal", "c": "#8b9193"}), (107, 803, {"m": "metal", "r": "flat", "c": "#33383a"}), (121, 624, {"m": "metal", "c": "#33383a"}),
     (403, 1547, {"m": "wood", "c": "#d3c39c"}), (453, 1561, {"m": "plaster", "c": "#8a8378"}), (195, 1558, {"m": "metal", "c": "#2f3335"}), (433, 1594, {"m": "wood", "c": "#7a3a2c"}), (169, 1521, {"m": "wood", "c": "#b9ab86"}),

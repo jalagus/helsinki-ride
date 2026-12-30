@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const KIND = 0.08, ALL = 0.04, URL_ = process.env.GAME ?? 'http://localhost:5173', wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function open(quality = 'ultra', area = 'lauttasaari', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
+async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'alike-'));
   const b = spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', `--window-size=${w},${h}`, 'about:blank'], { stdio: 'ignore' });
  process.on('exit', () => b.kill()); // never leave a browser behind, whatever goes wrong
@@ -19,7 +19,7 @@ async function open(quality = 'ultra', area = 'lauttasaari', { w = 1000, h = 570
   const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))); ws.send(JSON.stringify({ id, method, params })); });
   const run = async (f, ...a) => { const r = await send('Runtime.evaluate', { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
   await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable'); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile: false });
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `if(!sessionStorage.x){sessionStorage.x=1;localStorage.setItem('settings.v3', ${JSON.stringify(JSON.stringify({ mode: 'road', quality, area, ...extra }))})}` });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `if(!sessionStorage.x){sessionStorage.x=1;localStorage.setItem('settings.v3', ${JSON.stringify(JSON.stringify({ mode: 'road', quality, ...extra }))})}` });
   const t0 = Date.now(); await send('Page.navigate', { url: URL_ });
   const started = async (max = 600000) => { const a = Date.now(); while (Date.now() - a < max) { if (await run(() => !!document.querySelector('.places button') && !!window.game?.sky && !!window.game.frame).catch(() => false)) return Date.now() - t0; await wait(150); } throw new Error('no start: ' + JSON.stringify(log)); };
   const took = await started();
@@ -29,32 +29,34 @@ async function open(quality = 'ultra', area = 'lauttasaari', { w = 1000, h = 570
   return { run, send, shot, close, log, took, started, play };
 }
 
-const [, , out, ...only] = process.argv, p = await open('ultra', 'otaniemi', { w: 1000, h: 570, dpr: 1.5 });
+const [, , out, ...only] = process.argv, p = await open('ultra', { w: 1000, h: 570, dpr: 1.5 });
 let failed = 0;
 try { await p.play(); await wait(1500);
-  await p.run(() => { const g = window.game, step = g.step.bind(g), h = (x, z) => g.terrain.ground(x, z); window.cancelAnimationFrame(g.frame); g.border = () => {}; g.daylight = 'x'; g.measure = () => {}; g.pixels = 1.5; g.resize(); g.life.amount = 0; g.life.group.visible = false; window.plain = step; window.h = h; g.land.plants.group.visible = false;
-    g.step = (dt) => { step(dt); g.land.plants.group.visible = false; const v = window.view; if (!v) return; const c = g.camera; c.position.set(v[0], h(v[0], v[1]) + v[2], v[1]); c.up.set(0, 1, 0); c.fov = v[6]; c.updateProjectionMatrix(); c.lookAt(v[3], h(v[3], v[4]) + v[5], v[4]); c.updateMatrixWorld(); g.sky.update(c.position); g.land.around.update(c.position, g.renderer); g.bike.group.visible = false; g.land.plants.eye.value.copy(c.position); }; });
+  // People, plants and traffic come bit by bit after the start.
+  for (let i = 0; i < 300 && !(await p.run(() => { const g = window.game, P = g?.town?.plants; return !!(g?.life && P?.near?.length && P.flora?.models?.length && g.town.settled(g.rider.x, g.rider.z)); })); i++) await wait(500);
+  await p.run(() => { const g = window.game, step = g.step.bind(g), h = (x, z) => g.terrain.ground(x, z); window.cancelAnimationFrame(g.frame); g.daylight = 'x'; g.measure = () => {}; g.pixels = 1.5; g.resize(); g.life.amount = 0; g.life.group.visible = false; window.plain = step; window.h = h; g.town.plants.group.visible = false;
+    g.step = (dt) => { step(dt); g.town.plants.group.visible = false; const v = window.view; if (!v) return; const c = g.camera; c.position.set(v[0], h(v[0], v[1]) + v[2], v[1]); c.up.set(0, 1, 0); c.fov = v[6]; c.updateProjectionMatrix(); c.lookAt(v[3], h(v[3], v[4]) + v[5], v[4]); c.updateMatrixWorld(); g.sky.update(c.position); g.town.follow(c.position, g.clock, dt, 0); g.bike.group.visible = false; g.town.plants.eye.value.copy(c.position); }; });
   const res = await p.run(async (only) => {
-    const g = window.game, P = g.land.plants, T = await import('/src/world/treeModels.ts');
+    const g = window.game, P = g.town.plants, T = await import('/src/world/treeModels.ts');
     const { InstancedMesh, Matrix4 } = { InstancedMesh: P.near[0].mesh.mesh.constructor, Matrix4: g.camera.matrix.constructor }, MODELS = T.VARIANTS.flatMap(([k, n]) => Array.from({ length: n }, (_, v) => [k, v]));
     const up = (x, z) => window.h(x, z) - 0.05, tint = [0.78, 0.74, 0.62], sunOf = () => { const d = g.sky.dir; return [d.x, d.z]; };
     const frames = async (n) => { for (let i = 0; i < n; i++) { g.step(0.033); g.draw(); if (i % 5 === 0) await new Promise((ok) => setTimeout(ok, 4)); } };
     const grab = () => { const c = document.createElement('canvas'), s = g.renderer.domElement; c.width = s.width; c.height = s.height; const x = c.getContext('2d', { willReadFrequently: true }); g.step(0.033); g.draw(); x.drawImage(s, 0, 0); return x.getImageData(0, 0, c.width, c.height); };
     const cut = (d, box) => { const c = document.createElement('canvas'); c.width = box[2] - box[0]; c.height = box[3] - box[1]; const f = document.createElement('canvas'); f.width = d.width; f.height = d.height; f.getContext('2d').putImageData(d, 0, 0); c.getContext('2d').drawImage(f, -box[0], -box[1]); return c.toDataURL('image/jpeg', 0.92); };
-    // Models stand only round the viewer; their shapes are kept for all areas together.
-    const F = g.doors.kit.flora, by = P.near.find((t) => t.half), as = (geometry, like, per = 1) => geometry && { mesh: { geometry, material: like.mesh.material, customDepthMaterial: like.mesh.customDepthMaterial, instanceColor: like.mesh.instanceColor, instanceMatrix: { meshPerAttribute: per } } };
+    // Models stand only round the viewer; their shapes are kept in one stock.
+    const F = P.flora, by = P.near.find((t) => t.half), as = (geometry, like, per = 1) => geometry && { mesh: { geometry, material: like.mesh.material, customDepthMaterial: like.mesh.customDepthMaterial, instanceColor: like.mesh.instanceColor, instanceMatrix: { meshPerAttribute: per } } };
     const find = (i) => ({ mesh: as(F.models[i], by.mesh), close: as(F.fine[i], by.close), half: F.halves[i] && as(F.halves[i], by.half, F.grown[i].table.length / 16) }), rows = [];
     /** Trees at the given places, as one of three looks. */
     const put = (i, at, look) => { const t = find(i); if (!t) return null; const [kind] = MODELS[i], H = 12, wide = H, made = [], m = new Matrix4();
-      const fill = (mesh) => { at.forEach(([x, z], n) => { const a = n * 1.7 + 0.4, c = Math.cos(a) * wide, s = Math.sin(a) * wide; m.set(c, 0, s, x, 0, H, 0, up(x, z), -s, 0, c, z, 0, 0, 0, 1); mesh.setMatrixAt(n, m); mesh.instanceColor.array.set(tint, n * 3); }); mesh.count = at.length; mesh.frustumCulled = false; mesh.receiveShadow = true; g.land.scene.add(mesh); made.push(mesh); return mesh; };
+      const fill = (mesh) => { at.forEach(([x, z], n) => { const a = n * 1.7 + 0.4, c = Math.cos(a) * wide, s = Math.sin(a) * wide; m.set(c, 0, s, x, 0, H, 0, up(x, z), -s, 0, c, z, 0, 0, 0, 1); mesh.setMatrixAt(n, m); mesh.instanceColor.array.set(tint, n * 3); }); mesh.count = at.length; mesh.frustumCulled = false; mesh.receiveShadow = true; g.town.scene.add(mesh); made.push(mesh); return mesh; };
       const make = (geometry, material, shadow, per = 1) => { const mesh = new InstancedMesh(geometry, material, at.length); mesh.instanceColor = new t.mesh.mesh.instanceColor.constructor(new Float32Array(at.length * 3), 3); if (per > 1) mesh.instanceMatrix.meshPerAttribute = mesh.instanceColor.meshPerAttribute = per; fill(mesh); mesh.count = at.length * per; if (shadow) { mesh.castShadow = true; mesh.customDepthMaterial = shadow; } return mesh; };
       if (look === 'picture') { const list = at.map(([x, z]) => [x, z, kind, H, up(x, z)]), mesh = P.beyond(list), k = mesh.geometry.attributes.aModel; k.array.fill(i); k.needsUpdate = true; mesh.renderOrder = 1; fill(mesh); mesh.castShadow = true; mesh.customDepthMaterial = P.far[0].mesh.customDepthMaterial; P.swap.value = 0.01; P.shade.value = 0.01; P.close.value = 0; }
       else { P.swap.value = 1e4; P.shade.value = 1e4; P.close.value = look === 'leaves' ? 1e4 : 0; make(t.mesh.mesh.geometry, t.mesh.mesh.material, t.mesh.mesh.customDepthMaterial);
         if (look === 'leaves') { make(t.close.mesh.geometry, t.close.mesh.material); if (t.half) { const n = t.half.mesh.instanceMatrix.meshPerAttribute; make(t.half.mesh.geometry, t.half.mesh.material, null, n); } } }
-      return () => { for (const q of made) { g.land.scene.remove(q); q.dispose(); } }; };
+      return () => { for (const q of made) { g.town.scene.remove(q); q.dispose(); } }; };
     const keep = [P.swap.value, P.shade.value, P.close.value];
     // The second place lies under a cloud.
-    for (const [X, Z, light, hours] of [[115, -335, 'sun', [13.6, 18.8]], [96, -415, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0); for (let k = 0; k < 10; k++) window.plain(0.05); const [sx, sz] = sunOf(), l = Math.hypot(sx, sz);
+    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8]], [-2804, -3115, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0); for (let k = 0; k < 10; k++) window.plain(0.05); const [sx, sz] = sunOf(), l = Math.hypot(sx, sz);
       for (const [name, turn] of [['front', 0], ['side', Math.PI / 2], ['back', Math.PI]]) { if ((hour > 14 || light === 'cloud') && name === 'side') continue; const a = Math.atan2(sx / l, sz / l) + turn, D = 60, cx = X + Math.sin(a) * D, cz = Z + Math.cos(a) * D; window.view = [cx, cz, 1.7, X, Z, 6, 40];
         const fx = Math.cos(a), fz = -Math.sin(a), bx = -Math.sin(a), bz = -Math.cos(a), grove = []; for (let r = 0; r < 3; r++) for (let q = -2; q <= 2; q++) grove.push([X + fx * (q * 5.2 + (r % 2) * 2.6) + bx * r * 5, Z + fz * (q * 5.2 + (r % 2) * 2.6) + bz * r * 5]);
         await frames(50); const empty = grab();

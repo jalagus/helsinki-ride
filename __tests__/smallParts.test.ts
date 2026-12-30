@@ -5,7 +5,7 @@ import { areaBy } from '../src/areas';
 import { addBuilding, Mesher, raiseBuildings, Town } from '../src/world/buildings';
 import { finish } from '../src/world/parts';
 import { Props, settle } from '../src/world/props';
-import { GONE, MADE, SEEN } from '../src/world/smallParts';
+import { GONE, MADE, Nearby, SEEN } from '../src/world/smallParts';
 import { Terrain } from '../src/world/terrain';
 import { BUILT, mapOf } from './maps';
 
@@ -37,3 +37,9 @@ it.each(BUILT)('makes fences near the viewer and lets go of them: $id', ({ id })
   expect(props.fences.settled(x, z)).toBe(false); go(x, z); const some = count(); expect(some).toBeGreaterThan(none + 100); expect(props.fences.settled(x, z)).toBe(true);
   go(9000, 9000); expect(count()).toBe(none); go(x, z); expect(count()).toBe(some);
 }, 60000);
+
+it('puts what is made later where its block is, though blocks never work out their places again', () => {
+  const block = new THREE.Group(), holder = new THREE.Group(), near = new Nearby(100, 120, 150), piece = new THREE.Group(), post = new THREE.Mesh(new THREE.BoxGeometry(), plain); piece.add(post); post.position.set(7, 0, 3); block.position.set(-2900, 0, -2700); block.add(holder);
+  block.updateMatrixWorld(true); block.updateMatrixWorld = () => {}; near.square(50, 50, holder, function* () { yield; return piece; }); while (near.update(50, 50));
+  expect(new THREE.Vector3().setFromMatrixPosition(post.matrixWorld).toArray()).toEqual([-2893, 0, -2697]);
+});

@@ -36,9 +36,6 @@ export function stock(shapes: [string, Shape][]) { for (const [k, s] of shapes) 
 
 /** Start again from the first of each: every game makes the same people in the same order. */
 export function restock() { used.clear(); }
-/** How far into the stock this game is, and going back to such a point: every area makes the same people. */
-export const bookmark = () => new Map(used);
-export function turnTo(mark: ReadonlyMap<string, number>) { used.clear(); for (const [k, n] of mark) used.set(k, n); }
 
 /** A shape from stock, or else made now. The stock keeps its own, for the game after this one. */
 export function ready(key: string, make: () => Shape): Shape {

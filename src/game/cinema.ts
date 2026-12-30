@@ -42,7 +42,7 @@ const FOOT_ORDER = ['crane', 'front', 'prints', 'beside', 'above', 'roadside'] a
 /** Someone else about: where, how fast, and how wide. */
 export interface Passer { x: number; z: number; heading: number; v: number; r: number }
 /** The crown of a tree: middle, radius, and where the leaves begin and end. */
-type Crown = [x: number, z: number, r: number, low: number, high: number];
+export type Crown = [x: number, z: number, r: number, low: number, high: number];
 /** The crowns that might hang between the camera and the rider. */
 export function crowns(world: Pick<World, 'trees'>, terrain: Pick<Terrain, 'ground'>): Crown[] {
   return world.trees.map(([x, z, kind, tall, wide]) => { const y = terrain.ground(x, z), bush = kind === 'bush'; return [x, z, Math.max(0.6, (wide ?? tall * 0.2) * 0.9), y + (bush ? 0 : kind === 'spruce' ? tall * 0.08 : tall * 0.3), y + tall]; });
@@ -54,7 +54,10 @@ export class Cinema {
 
   private others: Passer[] = [];
   private leaves = new Map<string, Crown[]>();
-  constructor(private terrain: Pick<Terrain, 'ground' | 'ride' | 'wet'>, private walls: Pick<Obstacles, 'sight' | 'push' | 'indoors'>, trees: Crown[] = []) {
+  /** `trees` tells the crowns round a place, whenever a shot begins there. */
+  constructor(private terrain: Pick<Terrain, 'ground' | 'ride' | 'wet'>, private walls: Pick<Obstacles, 'sight' | 'push' | 'indoors'>, private trees?: (x: number, z: number) => Crown[]) {}
+  private gather(x: number, z: number) {
+    const trees = this.trees?.(x, z); if (!trees) return; this.leaves.clear();
     for (const c of trees) for (let i = Math.floor((c[0] - c[2]) / 8); i <= Math.floor((c[0] + c[2]) / 8); i++) for (let j = Math.floor((c[1] - c[2]) / 8); j <= Math.floor((c[1] + c[2]) / 8); j++) { const k = `${i},${j}`, l = this.leaves.get(k); if (l) l.push(c); else this.leaves.set(k, [c]); }
   }
   /** Metres of leaves between two places: crowns are taken as egg-shaped. */
@@ -66,7 +69,7 @@ export class Cinema {
 
   /** Begin the next shot, or the first one again. The rider must be in place already. */
   cut(r: Star, sun: { x: number; z: number }, first = false, foot = false, others: Passer[] = []) {
-    this.others = others;
+    this.others = others; this.gather(r.x, r.z);
     this.takes = foot ? ON_FOOT : TAKES; const order: readonly string[] = foot ? FOOT_ORDER : ORDER;
     this.t = 0; this.end = LASTS; this.n = first ? 0 : this.n + 1; this.start = { x: r.x, y: r.y, z: r.z, h: r.heading };
     // The next take in turn that sees the rider all the way, from whichever side is clearer.

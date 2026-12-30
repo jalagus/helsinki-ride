@@ -30,7 +30,7 @@ it('rides across junctions without a jerk', () => {
 });
 
 it.each(BUILT.map((a) => [a.id, a] as const))('rides calmly behind the menu, and in sight: %s', (id, area) => {
-  const data = mapOf(id), terrain = new Terrain(data), walls = new Obstacles(data.world, [], terrain.bores, terrain.perch), rider = new Rider(terrain, new RoadGraph(data.world), walls), film = new Cinema(terrain, walls, crowns(data.world, terrain)), wild: string[] = [], out = { x: 0, z: 0 }; rider.setFollow(true);
+  const data = mapOf(id), terrain = new Terrain(data), walls = new Obstacles(data.world, [], terrain.bores, terrain.perch), rider = new Rider(terrain, new RoadGraph(data.world), walls), heads = crowns(data.world, terrain), film = new Cinema(terrain, walls, () => heads), wild: string[] = [], out = { x: 0, z: 0 }; rider.setFollow(true);
   for (const s of area.starts) {
     if (s.walk) continue; let turn = 0, lean = 0, hidden = 0, inside = 0, n = 0;
     for (let shot = 0; shot < 5; shot++) {

@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useBike } from '../bike/BikeContext';
 import { lostText } from '../bike/problems';
 import type { Game, Snapshot } from '../game/Game';
-import { MAP_SCALE } from '../game/mapImage';
+import { drawMap, mapImage, SEA } from '../game/mapImage';
 import type { Offer } from '../game/roads';
-import type { Sight } from '../areas';
+import { type Sight, SIGHTS } from '../areas';
 import type { Said } from './Reports';
 import type { Edge } from '../world/data';
 
@@ -36,7 +36,7 @@ export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) |
   }, [game]);
   const real = bike.trainer.status === 'connected', lost = lostText(bike.trainer, bike.controllers);
   const cx = Math.round(s.x / 3), cz = Math.round(s.z / 3), bare = !s.street && !s.walking && !s.follow;
-  const path = bare && onWay(game.data.world.edges, cx * 3, cz * 3);
+  const path = bare && onWay(game.world.edges, cx * 3, cz * 3);
 
   return (
     <div className="hud">
@@ -50,7 +50,7 @@ export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) |
         <Cell value={clock(s.seconds)} unit="time" />
       </div>}
 
-      {s.walking ? null : s.turn ? (
+      {s.walking || s.arriving ? null : s.turn ? (
         <div className="turn" role="status">
           <span className="turn-arrow">{ARROW[s.turn]}</span>
           <span>{s.turnTo && <strong>{s.turnTo.to}</strong>}
@@ -69,15 +69,17 @@ export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) |
         <div className="street">{s.street ?? (s.walking ? 'On foot' : s.follow || path ? 'Unnamed path' : 'Off the road')} <span className="clock">{s.hour}</span></div>
       </div>
 
-      {lost && <p className="lost" role="status">{lost}</p>}
+      {s.stuck && <p className="lost" role="status">The map is slow to download. Check the connection.</p>}
+      {lost && !s.stuck && <p className="lost" role="status">{lost}</p>}
       {said && <p className="said" key={said.n} role="status">{said.text}{said.ok && <> · <kbd>N</kbd> add a note</>}</p>}
-      <SightCard sight={s.sight} all={game.area.sights} />
-      {!s.walking && <p className="mode" key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
+      <SightCard sight={s.sight} all={SIGHTS} />
+      {/* It says so once, not again after every jump. */}
+      {!s.walking && <p className={s.arriving ? 'mode off' : 'mode'} key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
 
       {s.walking && (
         <p className="hint">{s.speedKmh < 0.5 && <><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk · mouse or arrows look · <kbd>Shift</kbd> run · </>}{s.dark && <><kbd>L</kbd> lamp · </>}<kbd>E</kbd> {s.bike.near ? 'get on the bike' : 'bring the bike here'}</p>
       )}
-      {!s.walking && !real && s.speedKmh < 0.5 && s.powerW < 5 && (
+      {!s.walking && !s.arriving && !real && s.speedKmh < 0.5 && s.powerW < 5 && (
         <p className="hint"><kbd>W</kbd> pedal · <kbd>A</kbd> <kbd>D</kbd> {s.follow ? 'choose the next turn' : 'steer'} · <kbd>Q</kbd> keep pedalling · {s.dark && <><kbd>L</kbd> lamp · </>}<kbd>E</kbd> get off · <kbd>Esc</kbd> menu</p>
       )}
     </div>
@@ -121,20 +123,18 @@ function Cell({ value, unit, big }: { value: string; unit: string; big?: boolean
 
 /** Map turned so that the way ahead is up. */
 function drawMini(c: HTMLCanvasElement, game: Game, s: Snapshot) {
-  const g = c.getContext('2d')!, n = c.width, zoom = 1.25 * MAP_SCALE; // canvas pixels per map pixel
-  const half = game.data.world.half;
+  const g = c.getContext('2d')!, n = c.width, zoom = 1.25; // canvas pixels per metre
   g.save();
-  g.fillStyle = '#4d7ea3';
+  g.fillStyle = SEA;
   g.fillRect(0, 0, n, n);
   g.translate(n / 2, n * 0.62);
   g.rotate(s.heading - Math.PI);
   g.scale(zoom, zoom);
-  g.translate(-(s.x + half) / MAP_SCALE, -(s.z + half) / MAP_SCALE);
-  for (const m of game.maps) g.drawImage(m.map, (m.x - m.half + half) / MAP_SCALE, (m.z - m.half + half) / MAP_SCALE);
-  g.drawImage(game.map, 0, 0);
+  g.translate(-s.x, -s.z);
+  drawMap(g, mapImage(game.sketch));
   if (s.walking) {
     // The parked bike.
-    g.beginPath(); g.arc((s.bike.x + half) / MAP_SCALE, (s.bike.z + half) / MAP_SCALE, 9 / zoom, 0, 7);
+    g.beginPath(); g.arc(s.bike.x, s.bike.z, 9 / zoom, 0, 7);
     g.fillStyle = '#1f6feb'; g.strokeStyle = '#fff'; g.lineWidth = 3 / zoom; g.fill(); g.stroke();
   }
   g.restore();

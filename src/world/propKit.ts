@@ -1,5 +1,6 @@
 // What street furniture is made of: shapes that carry colour, shine and kind of stuff, and one material that ages them.
 import * as THREE from 'three';
+import { pooled } from './pool';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -17,7 +18,10 @@ export function dress(g: THREE.BufferGeometry, [colour, rough, metal, kind]: Stu
 }
 export const join = (parts: THREE.BufferGeometry[]) => mergeGeometries(parts)!;
 /** A box with softened edges, given by its middle. */
-export const soft = (w: number, h: number, d: number, x: number, y: number, z: number, s: Stuff, r = 0.012) => dress(new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w * 0.45, h * 0.45, d * 0.45)).translate(x, y, z), s);
+export const soft = (w: number, h: number, d: number, x: number, y: number, z: number, s: Stuff, r = 0.012) => dress(rounded(w, h, d, Math.min(r, w * 0.45, h * 0.45, d * 0.45)).translate(x, y, z), s);
+/** The same few sizes are asked for again and again, and a copy costs a tenth of a new one. */
+const boxes = new Map<string, THREE.BufferGeometry>();
+function rounded(w: number, h: number, d: number, r: number) { const k = `${w} ${h} ${d} ${r}`; let g = boxes.get(k); if (!g) { if (boxes.size > 3000) boxes.clear(); g = new THREE.BufferGeometry().copy(new RoundedBoxGeometry(w, h, d, 1, r)); g.deleteAttribute('uv'); boxes.set(k, g); } return g.clone(); }
 export const rod = (points: number[][], r: number, s: Stuff, sides = 8, tight = 0.2) =>
   dress(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'catmullrom', tight), points.length === 2 ? 1 : points.length * 5, r, sides), s);
 /** A wire: a thin rod that notes how far it is from its own middle, for `thinMeshes`. */
@@ -31,8 +35,11 @@ export const NOISE_GLSL = `
   float cloud(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(mix(grit(i), grit(i + vec3(1, 0, 0)), f.x), mix(grit(i + vec3(0, 1, 0)), grit(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(grit(i + vec3(0, 0, 1)), grit(i + vec3(1, 0, 1)), f.x), mix(grit(i + vec3(0, 1, 1)), grit(i + vec3(1, 1, 1)), f.x), f.y), f.z); }`;
 
+/** The one below, the same for all who ask. */
+export const propMaterial = (world = false, afloat?: { value: number }) => pooled(`prop ${world} ${!!afloat}`, () => freshProp(world, afloat));
+
 /** Ages what it covers: grain and grey in wood, bloom on zinc, chipped paint and rust, grime from the ground up. Heights are the model's own unless `world`. */
-export function propMaterial(world = false, afloat?: { value: number }) {
+export function freshProp(world = false, afloat?: { value: number }) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
     if (afloat) s.uniforms.uAfloat = afloat;

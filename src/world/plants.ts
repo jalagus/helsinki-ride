@@ -115,7 +115,7 @@ class Batch {
 }
 
 /** See `Plants.flora`. */
-export type Flora = ReturnType<typeof Plants.flora> extends Generator<undefined, infer T, void> ? T : never;
+export type Flora = ReturnType<typeof Plants.flora> extends Generator<undefined | true, infer T, void> ? T : never;
 
 export class Plants {
   readonly group = new THREE.Group();
@@ -130,18 +130,19 @@ export class Plants {
   /** Where the twigs of the trees grown in crowns.ts sit. */
   private table = { value: null as THREE.Texture | null };
   private near: Near[] = [];
-  /** Models and leaves, square by square, only round the viewer: further off a tree is a picture. The shapes belong to all areas, so only the lists of places go. */
+  /** Models and leaves, square by square, only round the viewer: further off a tree is a picture. The shapes stay, so only the lists of places go. */
   readonly woods = new Nearby(130, 200, 270, (o) => { const gone = new Set(o.children); this.near = this.near.filter((t) => !gone.has(t.mesh.mesh)); for (const m of o.children) (m as THREE.InstancedMesh).dispose(); });
   /** Where the eye was when the plants within reach were last chosen. */
   private chosen = new THREE.Vector3(1e9, 0, 0);
-  private far: { x: number; z: number; mesh: THREE.InstancedMesh; small: boolean }[] = [];
+  private far: { x: number; z: number; mesh: THREE.InstancedMesh; small: boolean; of: string }[] = [];
+  /** Bushes are drawn within a fifth of this. Trees are drawn wherever their block stands: the rough ones have gone from there, and a wood would be bare ground. */
   farDistance = 1500;
   /** Woods are dense, so pictures take over before this distance: at that size they look the same. */
   /** Looks into the depth of a pictured crown towards the sun: fewer on Medium and Low. */
   private readonly steps = { value: 6 };
   set nearDistance(d: number) { this.steps.value = d < 50 ? 3 : d < 70 ? 4 : 6; this.swap.value = d * 0.5; this.shade.value = Math.min(d * 0.5, 40); const lush = d > 100; this.close.value = d < 70 ? 0 : d * (lush ? 0.22 : 0.17); this.half.value.fromArray(lush ? HALF.ultra : HALF.high); this.chosen.x = 1e9; for (const { leaves } of this.near) if (leaves) { const g = leaves.mesh.geometry; g.setDrawRange(0, lush ? Infinity : (g.userData.lean as number)); } for (const t of this.near) if (t.parts) t.mesh.mesh.geometry.setDrawRange(...t.parts[d < 40 ? 'low' : d < 70 ? 'medium' : 'full']); }
 
-  /** Models, leaves and pictures of all kinds of trees. They are the same everywhere, so all areas share what the first one made. */
+  /** Models, leaves and pictures of all kinds of trees. They are the same everywhere and made once. */
   static *flora(renderer: THREE.WebGLRenderer, ahead?: TreesAhead) {
     const { colour: texture, facing } = foliageTexture(); yield;
     const grown = MODELS.map((m) => (twigOf(m.kind, m.variant) ? (ahead?.take(m.kind, m.variant) ?? grow(m.kind, m.variant)) : null)), models = MODELS.map((m, i) => grown[i]?.mid ?? treeModel(m.kind as 'log' | 'snag')), fine = MODELS.map((m, i) => grown[i]?.wood ?? treeModel(m.kind as 'log' | 'snag', true));
@@ -151,12 +152,18 @@ export class Plants {
     return { texture, facing, grown, models, fine, leaves, halves, table: table.texture, pictures: Plants.photograph(renderer, models, texture) };
   }
 
-  constructor(world: World, terrain: Terrain, surfaces: SurfaceUniforms, flora: Flora, later?: Later) { begin(this.raise(world, terrain, surfaces, flora), later); }
-  private *raise(world: World, terrain: Terrain, surfaces: SurfaceUniforms, { texture, facing, grown, models, fine, leaves, halves, table, pictures }: Flora): Slices {
-    this.table.value = table;
-    const near = this.nearMaterials(texture, facing, surfaces), far = this.farMaterials(pictures, surfaces.uSun);
-    this.looks = [near.look, near.close, near.leaves, far.look];
-    for (const m of this.looks) m.defines = { ...m.defines, GRAIN: '' };
+  /** Without a world it begins empty, and `add` brings the trees of one block after another. */
+  constructor(world: World | null, terrain: Terrain, surfaces: SurfaceUniforms, private flora: Flora, later?: Later) {
+    this.table.value = flora.table; this.mats = { near: this.nearMaterials(flora.texture, flora.facing, surfaces), far: this.farMaterials(flora.pictures, surfaces.uSun) };
+    const { near, far } = this.mats; this.looks = [near.look, near.close, near.leaves, far.look]; for (const m of this.looks) m.defines = { ...m.defines, GRAIN: '' };
+    if (world) begin(this.add('', world, terrain), later);
+  }
+  private mats: { near: ReturnType<Plants['nearMaterials']>; far: ReturnType<Plants['farMaterials']> };
+  /** The trees and hedges of a block go again. */
+  remove(name: string) { this.woods.forget(name); this.far = this.far.filter((t) => { if (t.of !== name) return true; t.mesh.removeFromParent(); t.mesh.geometry.dispose(); t.mesh.dispose(); return false; }); }
+  /** Trees and hedges in the world's metres; `terrain` too. */
+  *add(name: string, world: Pick<World, 'trees' | 'barriers'>, terrain: Pick<Terrain, 'ground'>): Slices {
+    const { grown, models, fine, leaves, halves } = this.flora, { near, far } = this.mats;
 
     const size = 80, cells = new Map<string, Plant[]>(), first = Object.fromEntries(VARIANTS.map(([kind]) => [kind, MODELS.findIndex((m) => m.kind === kind)]));
     const add = (p: Plant) => { const key = `${Math.floor(p.x / size)},${Math.floor(p.z / size)}`, list = cells.get(key); if (list) list.push(p); else cells.set(key, [p]); };
@@ -206,13 +213,13 @@ export class Plants {
           made.push({ x, z, mesh: from, close: new Batch(close, list, 1, from), leaves: whole, half, parts: grown[k]?.parts });
         }
         done(made); return wood;
-      });
+      }, name);
       for (const small of [false, true]) {
         const list = all.filter((p) => LOW.includes(MODELS[p.model].kind) === small); if (!list.length) continue;
         const g = new THREE.BufferGeometry(); g.setIndex(quad.index); for (const n of ['position', 'normal', 'uv']) g.setAttribute(n, quad.attributes[n]);
         g.setAttribute('aModel', new THREE.InstancedBufferAttribute(Float32Array.from(list, (p) => p.model), 1));
         const mesh = plant(g, far.look, list, this.group); mesh.castShadow = true; mesh.customDepthMaterial = far.shadow;
-        this.far.push({ x, z, mesh, small });
+        this.far.push({ x, z, mesh, small, of: name });
       }
     }
   }
@@ -447,7 +454,7 @@ export class Plants {
     return out;
   }
 
-  /** Pictures of trees outside the mapped area, as in the map but with the height of the ground at the end. */
+  /** Pictures of trees beyond where one can ride, as in the map but with the height of the ground at the end. */
   beyond(list: [number, number, World['trees'][number][2], number, number][]) {
     const quad = new THREE.PlaneGeometry(FRAME, FRAME).translate(0, FRAME / 2 - 0.04, 0), m = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), tint = new THREE.Color(), kinds: number[] = [];
     const mesh = new THREE.InstancedMesh(quad, this.looks[3], list.length);
@@ -476,6 +483,6 @@ export class Plants {
       // Drawn after everything solid and from near to far, so that leaves behind other leaves cost little.
       for (const t of this.far) t.mesh.renderOrder = 1.01 + Math.hypot(t.x - eye.x, t.z - eye.z) / 1e4;
     }
-    for (const t of this.far) { const d = Math.hypot(t.x - eye.x, t.z - eye.z); t.mesh.visible = d > Math.min(swap * 0.82, shade * 0.82) * 0.85 - 57 && d < this.farDistance * (t.small ? 0.2 : 1); }
+    for (const t of this.far) { const d = Math.hypot(t.x - eye.x, t.z - eye.z); t.mesh.visible = d > Math.min(swap * 0.82, shade * 0.82) * 0.85 - 57 && (!t.small || d < this.farDistance * 0.2); }
   }
 }

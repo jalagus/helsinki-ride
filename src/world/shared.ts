@@ -1,4 +1,4 @@
-// What several areas use at once on the graphics card: `letGo.ts` leaves it alone when one of them goes.
+// What several blocks use at once on the graphics card: it stays when one of them goes (`BlockScene.dispose`).
 import * as THREE from 'three';
 
 export const shared = new WeakSet<object>();

@@ -12,9 +12,11 @@ if (process.send) {
   await new Promise((ok) => process.send(done, ok)); await vite.close(); process.exit(0);
 }
 // What must never happen, and then what is for the eye.
-const FAULTS = ['in house', 'through', 'retaining wall', 'wet', 'low bridge', 'never done', 'stops', 'set down', 'steps blocked', 'trainer', 'ledge', 'hook'], n = Number(process.env.SHARDS) || Math.max(1, Math.min(6, Math.floor(cpus().length / 2)));
-const parts = await Promise.all(Array.from({ length: n }, (_, k) => new Promise((ok, no) => {
-  const child = fork(process.argv[1], { env: { ...process.env, SHARD: String(k), SHARDS: String(n) }, execArgv: ['--max-old-space-size=6000'] }); let got; child.on('message', (m) => { got = m; }); child.on('exit', (c) => (got ? ok(got) : no(new Error(`a rider stopped with ${c}`))));
+const FAULTS = ['in house', 'through', 'retaining wall', 'wet', 'low bridge', 'never done', 'stops', 'set down', 'steps blocked', 'trainer', 'ledge', 'hook'], n = Number(process.env.SHARDS) || Math.max(1, Math.min(8, cpus().length - 3));
+// One that breaks off costs its own part only, and is told at the end.
+let broken = 0; const lost = (k, c) => { broken++; console.log(`BROKEN rider ${k} of ${n} stopped with ${c}: its ways are not checked`); return { hits: [], km: 0, flights: 0, slopes: [0, 0, 0, 0] }; };
+const parts = await Promise.all(Array.from({ length: n }, (_, k) => new Promise((ok) => {
+  const child = fork(process.argv[1], { env: { ...process.env, SHARD: String(k), SHARDS: String(n) }, execArgv: ['--max-old-space-size=6000'] }); let got; child.on('message', (m) => { got = m; }); child.on('exit', (c) => (got ? ok(got) : ok(lost(k, c))));
 })));
 // Less than a hand's breadth is brushing past, and so is a kerb.
 const all = new Map(); for (const h of parts.flatMap((p) => p.hits)) { if ((h.k.startsWith('through') && h.v < 0.1) || (h.k.startsWith('ledge') && Math.abs(h.v) < 0.25)) continue; const key = `${h.k}|${Math.round(h.x / 6)},${Math.round(h.z / 6)}`, was = all.get(key); if (!was || Math.abs(h.v) > Math.abs(was.v)) all.set(key, h); }
@@ -24,4 +26,4 @@ for (const k of Object.keys(kinds).sort((a, b) => bad(b) - bad(a) || a.localeCom
   if (bad(k)) faults += kinds[k].length; console.log(`${bad(k) ? 'FAULT' : 'LOOK'} ${k}: ${kinds[k].length}`);
   for (const h of kinds[k].sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, most)) console.log(`    ${String(h.v).padStart(7)}  ${h.n}  at ${h.x}, ${h.z}`);
 }
-console.log(`${faults} faults`); process.exit(faults ? 1 : 0);
+console.log(`${faults} faults${broken ? `, ${broken} of ${n} parts not checked` : ''}`); process.exit(faults || broken ? 1 : 0);

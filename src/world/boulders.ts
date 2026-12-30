@@ -120,6 +120,8 @@ function lowest(terrain: Terrain, b: Pick<Boulder, 'x' | 'z' | 'r'>): { y: numbe
 }
 
 /** A ball cut by planes and roughened: split faces with worn edges. One metre in radius. Fineness 11, 5, 3, 2 and 1 share their corners, so a coarse one can wear the normals of the finest. */
+/** Each triangle with corners of its own. */
+export const loose = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g.clone());
 export function stone(variant: number, detail = variant >= ROUND ? 11 : 6): THREE.BufferGeometry {
   let seed = 991 * (variant + 1);
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
@@ -166,56 +168,65 @@ const GONE = 1000;
 const casts = (r: number, d: number) => d < 40 || (d < 130 ? r > 0.3 : r > 0.6);
 
 /** One shape at one fineness: a list that is filled again as the viewer moves. */
-interface Pile { mesh: THREE.InstancedMesh; list: number[]; far: number[]; cast: number }
+interface Pile { mesh: THREE.InstancedMesh; list: { h: Heap; i: number }[]; far: number[]; cast: number }
+/** The stones of one block: where they lie and what they look like, by squares. */
+interface Heap { stones: readonly Boulder[]; places: Float32Array; tints: Float32Array; cells: Map<string, number[]>; dx: number; dz: number }
+/** All stones round the viewer. Blocks add theirs and take them away again; the shapes are the same for all and made once. */
 export class Boulders {
   readonly group = new THREE.Group();
   /** How far away they are drawn. */
   reach = 260;
-  private cells = new Map<string, number[]>();
+  private heaps = new Map<string, Heap>();
   private piles: Pile[][] = []; // by shape, then by fineness
-  private places!: Float32Array; private tints!: Float32Array;
   private last = { x: 1e9, z: 0, reach: 0 };
 
-  constructor(private stones: Boulder[], terrain: Terrain, material: THREE.Material, later?: Later) { begin(this.raise(stones, terrain, material), later); }
-  private *raise(stones: Boulder[], terrain: Terrain, material: THREE.Material): Parts {
-    const n = stones.length, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), many = new Map<number, number>();
-    this.places = new Float32Array(n * 16); this.tints = new Float32Array(n * 3);
+  constructor(stones: readonly Boulder[], terrain: Terrain, private material: THREE.Material, later?: Later) { begin(this.add('all', stones, terrain), later); }
+  /** `dx`, `dz` lead from the metres of the stones to those in which they are drawn. */
+  *add(name: string, stones: readonly Boulder[], terrain: Terrain, dx = 0, dz = 0): Parts {
+    const n = stones.length, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), heap: Heap = { stones, places: new Float32Array(n * 16), tints: new Float32Array(n * 3), cells: new Map(), dx, dz }, kinds = new Set<number>();
     for (const [i, b] of stones.entries()) {
       if (!(i & 255)) yield;
-      const k = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`, l = this.cells.get(k), s = this.shape(b); if (l) l.push(i); else this.cells.set(k, [i]); many.set(s, (many.get(s) ?? 0) + 1);
+      const k = `${Math.floor((b.x + dx) / CELL)},${Math.floor((b.z + dz) / CELL)}`, l = heap.cells.get(k); if (l) l.push(i); else heap.cells.set(k, [i]); kinds.add(this.shape(b));
       const low = terrain.surface(b.x, b.z) === WATER ? Math.max(-0.6, SeaBed.of(terrain)?.at(b.x, b.z)?.y ?? -0.15) : lowest(terrain, b).y, wide = 0.85 + 0.3 * Math.abs(Math.sin(b.x * 3.1)), grey = 0.80 + 0.3 * Math.abs(Math.sin(b.z * 5.3));
-      m.compose(new THREE.Vector3(b.x, low + b.r * 0.22, b.z), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)).toArray(this.places, i * 16);
-      this.tints.set([grey, grey * 0.97, grey * 0.94], i * 3);
+      m.compose(new THREE.Vector3(b.x + dx, low + b.r * 0.22, b.z + dz), q.setFromEuler(e.set(Math.sin(b.x * 9) * (b.shape < ROUND ? 0.25 : 0.65), b.turn, Math.cos(b.z * 9) * (b.shape < ROUND ? 0.25 : 0.5))), new THREE.Vector3(b.r * wide, b.r, b.r / wide)).toArray(heap.places, i * 16);
+      heap.tints.set([grey, grey * 0.97, grey * 0.94], i * 3);
     }
-    const pileAt = (s: number, count: number, level: (typeof LEVELS)[number]) => {
-      const variant = s % SHAPES, detail = s >= SHAPES ? level.pebble : variant >= ROUND ? level.block : level.round, mesh = new THREE.InstancedMesh(level === LEVELS[0] ? stone(variant, detail) : plainer(variant, detail), material, count);
-      const pile: Pile = { mesh, list: [], far: [], cast: 0 }; let seen = 0;
-      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.count = 0; mesh.visible = false;
-      mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; // they stand all round the viewer
-      // Those that cast come first, by distance: a ring of shadows asks only for those it can reach.
-      mesh.onBeforeShadow = (_r, _o, _c, light) => { const c = light as THREE.OrthographicCamera, wide = c.right - c.left + 10; seen = mesh.count; let k = pile.cast; while (k && pile.far[k - 1] > wide) k--; mesh.count = k; };
-      mesh.onAfterShadow = () => { mesh.count = seen; };
-      this.group.add(mesh);
-      return pile;
-    };
-    for (const [s, count] of many) { const piles: Pile[] = []; for (const level of LEVELS) { yield; piles.push(pileAt(s, count, level)); } this.piles[s] = piles; }
+    for (const s of kinds) if (!this.piles[s]) { const piles: Pile[] = []; for (const level of LEVELS) { yield; piles.push(this.pile(s, level)); } this.piles[s] ??= piles; }
+    this.heaps.set(name, heap); this.last.x = 1e9;
+  }
+  remove(name: string) { if (this.heaps.delete(name)) this.last.x = 1e9; }
+
+  private pile(s: number, level: (typeof LEVELS)[number]): Pile {
+    const variant = s % SHAPES, detail = s >= SHAPES ? level.pebble : variant >= ROUND ? level.block : level.round, mesh = new THREE.InstancedMesh(level === LEVELS[0] ? stone(variant, detail) : plainer(variant, detail), this.material, 0);
+    const pile: Pile = { mesh, list: [], far: [], cast: 0 }; let seen = 0;
+    this.room(mesh, 64); mesh.visible = false;
+    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; // they stand all round the viewer
+    // Those that cast come first, by distance: a ring of shadows asks only for those it can reach.
+    mesh.onBeforeShadow = (_r, _o, _c, light) => { const c = light as THREE.OrthographicCamera, wide = c.right - c.left + 10; seen = mesh.count; let k = pile.cast; while (k && pile.far[k - 1] > wide) k--; mesh.count = k; };
+    mesh.onAfterShadow = () => { mesh.count = seen; };
+    this.group.add(mesh);
+    return pile;
+  }
+  /** Room for so many of a shape; what was on the graphics card for fewer goes. */
+  private room(mesh: THREE.InstancedMesh, most: number) {
+    mesh.dispose(); mesh.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(most * 16), 16).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute; mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(most * 3), 3).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
   }
 
   private shape(b: Boulder) { return b.r < PEBBLE && b.shape < ROUND ? SHAPES + b.shape : b.shape; }
 
   update(x: number, z: number) {
-    const { last, reach, stones } = this; if (Math.hypot(x - last.x, z - last.z) < MOVED && reach === last.reach) return;
+    const { last, reach } = this; if (Math.hypot(x - last.x, z - last.z) < MOVED && reach === last.reach) return;
     this.last = { x, z, reach };
-    const here: { i: number; d: number; casts: boolean }[] = [];
-    for (let j = Math.floor((z - reach) / CELL); j <= (z + reach) / CELL; j++) for (let i = Math.floor((x - reach) / CELL); i <= (x + reach) / CELL; i++) for (const s of this.cells.get(`${i},${j}`) ?? []) {
-      const b = stones[s], d = Math.hypot(b.x - x, b.z - z); if (d < Math.min(reach, b.r * GONE)) here.push({ i: s, d, casts: casts(b.r, d) });
+    const here: { h: Heap; i: number; d: number; casts: boolean }[] = [];
+    for (const h of this.heaps.values()) for (let j = Math.floor((z - reach) / CELL); j <= (z + reach) / CELL; j++) for (let i = Math.floor((x - reach) / CELL); i <= (x + reach) / CELL; i++) for (const s of h.cells.get(`${i},${j}`) ?? []) {
+      const b = h.stones[s], d = Math.hypot(b.x + h.dx - x, b.z + h.dz - z); if (d < Math.min(reach, b.r * GONE)) here.push({ h, i: s, d, casts: casts(b.r, d) });
     }
     here.sort((a, b) => (a.casts === b.casts ? a.d - b.d : a.casts ? -1 : 1));
     for (const shape of this.piles) for (const p of shape ?? []) { p.list.length = p.far.length = p.cast = 0; }
-    for (const { i, d, casts: c } of here) { const b = stones[i], p = this.piles[this.shape(b)][LEVELS.findIndex((l) => d < l.to * b.r)]; p.list.push(i); p.far.push(d); if (c) p.cast++; }
+    for (const { h, i, d, casts: c } of here) { const b = h.stones[i], p = this.piles[this.shape(b)][LEVELS.findIndex((l) => d < l.to * b.r)]; p.list.push({ h, i }); p.far.push(d); if (c) p.cast++; }
     for (const shape of this.piles) for (const { mesh, list } of shape ?? []) {
-      mesh.count = list.length; mesh.visible = list.length > 0; if (!list.length) continue;
-      list.forEach((from, to) => { mesh.instanceMatrix.array.set(this.places.subarray(from * 16, from * 16 + 16), to * 16); mesh.instanceColor!.array.set(this.tints.subarray(from * 3, from * 3 + 3), to * 3); });
+      mesh.count = list.length; mesh.visible = list.length > 0; if (!list.length) continue; if (list.length > mesh.instanceMatrix.count) this.room(mesh, Math.ceil(list.length * 1.5));
+      list.forEach(({ h, i }, to) => { mesh.instanceMatrix.array.set(h.places.subarray(i * 16, i * 16 + 16), to * 16); mesh.instanceColor!.array.set(h.tints.subarray(i * 3, i * 3 + 3), to * 3); });
       for (const [a, n] of [[mesh.instanceMatrix, 16], [mesh.instanceColor!, 3]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, list.length * n); a.needsUpdate = true; }
     }
   }

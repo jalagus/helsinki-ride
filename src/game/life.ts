@@ -6,7 +6,9 @@ import { CarSet, partsMaterial } from '../world/cars';
 import type { Edge, World } from '../world/data';
 import { WATER } from '../world/surfaces';
 import type { Obstacles } from '../world/obstacles';
-import { type Far, FarGround } from '../world/farShore';
+import type { Far } from '../world/farShore';
+import { FarGround, knownEdge } from '../world/farShore';
+import type { Facts } from '../world/facts';
 import type { Signals } from '../world/signals';
 import type { Tracks } from '../world/tracks';
 import type { Terrain } from '../world/terrain';
@@ -22,17 +24,9 @@ import { Beams } from '../world/beams';
 import { type At, Drive, footSide, type Kind, RIM, Trip, Ways } from './ways';
 import type { Heavy } from '../world/trams';
 
-
-interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; /** Which way their lane goes, how fast they gain speed, and how fast they move to the right of their lane: the nose points where all of it leads. */ course: number; push: number; slip: number; /** Seconds the player and they have been in each other's way; metres still to back off, and seconds to wait after it. */ jam: number; back: number; rest: number; /** Whether they moved backwards in the last frame. */ backing?: boolean; /** For whom, and how far right of their lane that takes them. */ foe: { x: number; z: number; heading: number } | null; off: number; /** The way over the land beyond the map, for a car that has left it in plain view. */ beyond: { x: number; z: number }[] | null; /** Which way a wall pushes someone on foot, and for how long they mind it. */ press?: { x: number; z: number; t: number }; /** How far the nose is turned right of the lane, radians. */ yaw: number; /** Seconds spent letting others go first. */ gave: number; /** Who stands in their way now, if anyone. */ by: unknown; bike?: BikeModel | TownBike; walker?: Pedestrian; lean: number; /** Points every metre of the line ahead, as far as asked for in this frame. */ line: At[] ; /** At a seam: whose twin this is, who their own twin is, and for someone of another area, who they are there. */ twin?: Next; heir?: Mover & { life?: Life }; from?: Next }
-/** `dx`, `dz` lead from there to here for a twin, and from here to there for a guest. */
-interface Next { life: Life; m: Mover; dx: number; dz: number}
-export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean; /** Where the picture is taken from and which way it looks, if not from just behind. */ eye?: { x: number; y: number; z: number }; look?: number; /** The bike that the player has left standing. */ bike?: { x: number; z: number; heading: number } | null; /** Where a rider will be, every STEP seconds from now. */ path?: { x: number; z: number }[]; /** Number of the picture, the same for all areas. */ frame?: number }
+interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; /** Which way their lane goes, how fast they gain speed, and how fast they move to the right of their lane: the nose points where all of it leads. */ course: number; push: number; slip: number; /** Seconds the player and they have been in each other's way; metres still to back off, and seconds to wait after it. */ jam: number; back: number; rest: number; /** Whether they moved backwards in the last frame. */ backing?: boolean; /** For whom, and how far right of their lane that takes them. */ foe: { x: number; z: number; heading: number } | null; off: number; /** The way over the land beyond the map, for a car that has left it in plain view. */ beyond: { x: number; z: number }[] | null; /** Which way a wall pushes someone on foot, and for how long they mind it. */ press?: { x: number; z: number; t: number }; /** How far the nose is turned right of the lane, radians. */ yaw: number; /** Seconds spent letting others go first. */ gave: number; /** Who stands in their way now, if anyone. */ by: unknown; bike?: BikeModel | TownBike; walker?: Pedestrian; lean: number; /** Points every metre of the line ahead, as far as asked for in this frame. */ line: At[] }
+export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean; /** Where the picture is taken from and which way it looks, if not from just behind. */ eye?: { x: number; y: number; z: number }; look?: number; /** The bike that the player has left standing. */ bike?: { x: number; z: number; heading: number } | null; /** Where a rider will be, every STEP seconds from now. */ path?: { x: number; z: number }[]; }
 export const STEP = 0.4;
-
-/** The life of another area that is loaded: what to add to a place here to have it there. */
-export interface Neighbour { life: Life; dx: number; dz: number }
-/** How areas that lie side by side share one town: does a place of this area belong to it, and who has the rest? */
-export interface Border { mine: (x: number, z: number) => boolean; others: Neighbour[] }
 
 const COUNT = { car: 16, bike: 5, foot: 9 } as const;
 /**
@@ -88,6 +82,20 @@ const nosed = (p: At, yaw: number): At => { const s = Math.sin(yaw), c = Math.co
 const CARRIAGEWAY = new Set([1, 3, 13, 16]);
 const turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
+/** Some paths on the map run through houses and fences; nobody is sent there. */
+export function blocked(walls: Pick<Obstacles, 'push'>, terrain: Pick<Terrain, 'ground'>) {
+  const out = { x: 0, z: 0 };
+  return (e: Edge) => { if (e.d != null) return false; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8); for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n; if (walls.push(x, z, 0.3, out, terrain.ground(x, z))) return true; } } return false; };
+}
+/** What was worked out about the whole world; without `car` the ways that lead cars nowhere are looked for. */
+export interface Known { shut: Partial<Facts['shut']> & Pick<Facts['shut'], 'bike' | 'foot'>; far: Far; rim?: Facts['rim'] }
+const AROUND = Array.from({ length: 12 }, (_, k) => [Math.sin((k * Math.PI) / 6), Math.cos((k * Math.PI) / 6)]);
+/** What cars need to know of the land beyond the world, on which they drive away. */
+export function edgeOf(data: Far, known?: Facts['rim']) {
+  const ground = new FarGround(data, known && knownEdge(known)), rim = (x: number, z: number) => { for (let r = 0; r <= RIM + 15; r += 5) if (AROUND.some(([a, b]) => !ground.within(x + a * r, z + b * r))) return r; return Infinity; };
+  return { data, ground, rim };
+}
+
 export class Life {
   /** Trams: nobody passes them on their own side, and they are solid. */
   heavy: Heavy[] = [];
@@ -115,64 +123,15 @@ export class Life {
   /** Seconds that the player has not moved. */
   private stood = 0;
 
-  private far?: { data: Far; ground: FarGround; half: number };
+  private far?: { data: Far; ground: FarGround; /** Metres to the edge of the world, up to RIM and a bit. */ rim(x: number, z: number): number };
 
-  /**
-   * All areas that are loaded have one cast between them: the same car, cyclist or walker, by kind and number, is on its way in one of them only.
-   * Whoever comes to the seam goes on as their twin on the other side, which does the same as they do until all of them is over; each area draws what is on its side.
-   */
-  private border: Border = { mine: () => true, others: [] };
-  /** Other areas have come or gone. Whoever had a twin there goes on alone. */
-  join(b: Border) {
-    this.border = b; this.guests.length = 0; const there = new Set(b.others.map((o) => o.life));
-    for (const m of this.movers) { if (m.twin && !there.has(m.twin.life)) m.twin = undefined; if (m.heir && !there.has(m.heir.life!)) m.heir = undefined; }
-  }
-  /** Those of the other areas who are near, as if they were here. */
-  private guests: Mover[] = [];
-  private get all() { return this.guests.length ? [...this.movers, ...this.guests] : this.movers; }
-  private frames = 0;
-  private invite(v: Viewer) {
-    this.guests.length = 0; const reach = this.far?.half ?? Infinity;
-    for (const { life, dx, dz } of this.border.others) for (const m of life.movers) {
-      const x = m.x - dx, z = m.z - dz; if (!m.trip || m.twin || Math.abs(x - v.x) > 250 || Math.abs(z - v.z) > 250 || Math.max(Math.abs(x), Math.abs(z)) > reach + 40) continue;
-      if (m.heir?.life === this) continue; // their twin is one of ours already
-      this.guests.push({ ...m, x, z, line: [], from: { life, m, dx, dz } });
-    }
-  }
-  /** Someone comes over the seam: let their twin go with them. False if there is no way here that they could go on by. */
-  private welcome(o: Mover, from: Life, k: number, dx: number, dz: number): boolean {
-    const t = this.movers[k], x = o.x + dx, z = o.z + dz, w = this.ways[o.kind]; if (t.trip || t.kind !== o.kind) return false;
-    const at = w.nearest(x, z, Math.sin(o.course), Math.cos(o.course), o.kind === 'foot' ? 6 : 5); if (!at) return false;
-    t.trip = o.kind === 'foot' ? new Trip(w, at.leg, at.s) : new Drive(w, at.leg, at.s);
-    Object.assign(t, { v: o.v, want: o.want, aside: 0, still: 0, stuck: 0, jam: 0, back: 0, rest: 0, gave: 0, foe: null, by: null, beyond: null, press: undefined, line: [], y: o.y, twin: { life: from, m: o, dx, dz } });
-    if (o.walker && t.walker) t.walker.like(o.walker, dx, dz); if (o.bike && t.bike) (t.bike as TownBike).like(o.bike as TownBike);
-    this.mimic(t, 0); return true;
-  }
-  /** Do as the one does whose twin this is. If they have not taken this frame's step yet, think it in advance. */
-  private mimic(t: Mover, dt: number) {
-    const { life, m, dx, dz } = t.twin!, ahead = life.frames < this.frames ? m.v * dt : 0, was = t.course; Object.assign(t, { x: m.x + dx + Math.sin(m.course) * ahead, z: m.z + dz + Math.cos(m.course) * ahead, heading: m.heading, course: m.course, v: m.v, push: m.push, slip: m.slip, yaw: m.yaw, lean: m.lean });
-    // Their own way keeps up, and what is between it and where they are is left over for them to steer back by.
-    const trip = t.trip!; for (let k = 0; k < 2; k++) { const p = trip instanceof Drive ? trip.at(0, 0) : trip.at(0, footSide, 1.6), x = t.x - p.x, z = t.z - p.z, on = x * p.dx + z * p.dz; if (on > 0) trip.go(on); t.aside = z * p.dx - x * p.dz; }
-    t.y += (this.terrain.ride(t.x, t.z, t.y) - t.y) * Math.min(1, dt * 14); if (dt > 0) this.moves(t, dt, t.v, was);
-  }
-  /** At the seam: over to the twin, and gone once nothing of them is left on this side. */
-  private cross(m: Mover, k: number): boolean {
-    const { mine, others } = this.border; if (!others.length || m.twin) return true;
-    const s = Math.sin(m.heading), c = Math.cos(m.heading), half = BODY[m.kind][0] + 0.6, front = mine(m.x + s * half, m.z + c * half), rear = mine(m.x - s * half, m.z - c * half);
-    if (m.heir) { if (rear || front) return true; m.heir.twin = undefined; m.heir = undefined; return false; }
-    if (front) return true; if (!rear) return false;
-    for (const { life, dx, dz } of others) if (life.border.mine(m.x + s * half + dx, m.z + c * half + dz) && life.amount && life.welcome(m, this, k, dx, dz)) { m.heir = Object.assign(life.movers[k], { life }); return true; }
-    return true;
-  }
-  /** Gulls are seen from afar and fly anywhere, so there are only those of the area the player is in, and no seam cuts them. */
+  /** Gulls are seen from afar and fly anywhere. */
   get gulls() { return this.birds.group; }
-  takeBirds(from: Life, dx: number, dz: number) { this.birds.like(from.birds, dx, dz); }
-  constructor(world: World, private terrain: Terrain, private walls: Pick<Obstacles, 'push'> & Partial<Pick<Obstacles, 'hides' | 'indoors'>>, bays?: Bays, later?: Later) { begin(this.raise(world, terrain, walls, bays), later); }
-  private *raise(world: World, terrain: Terrain, walls: Life['walls'], bays?: Bays): Parts {
-    if (world.far) this.far = { data: world.far, ground: new FarGround(world.far), half: world.half };
-    // Some paths on the map run through houses and fences; nobody is sent there.
-    const shut = (e: Edge) => { if (e.d != null) return false; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8); for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n; if (walls.push(x, z, 0.3, this.out, terrain.ground(x, z))) return true; } } return false; };
-    this.ways = { car: new Ways([...world.edges, ...(world.drives ?? [])], 'car'), bike: new Ways(world.edges, 'bike', shut), foot: new Ways(world.edges, 'foot', shut) };
+  constructor(world: World, private terrain: Terrain, private walls: Pick<Obstacles, 'push'> & Partial<Pick<Obstacles, 'hides' | 'indoors'>>, bays?: Bays, later?: Later, known?: Known) { begin(this.raise(world, terrain, walls, bays, known), later); }
+  private *raise(world: World, terrain: Terrain, walls: Life['walls'], bays?: Bays, known?: Known): Parts {
+    if (known?.far) this.far = edgeOf(known.far, known.rim);
+    const barred = known ? { bike: new Set(known.shut.bike.map((i) => world.edges[i])), foot: new Set(known.shut.foot.map((i) => world.edges[i])) } : null, shut = blocked(walls, terrain);
+    this.ways = { car: new Ways([...world.edges, ...(world.drives ?? [])], 'car', undefined, { rim: this.far?.rim, closed: known?.shut.car }), bike: new Ways(world.edges, 'bike', barred ? (e) => barred.bike.has(e) : shut), foot: new Ways(world.edges, 'foot', barred ? (e) => barred.foot.has(e) : shut) }; this.checked = !!known?.shut.car;
     this.cars = new CarSet(terrain, COUNT.car, COUNT.car); this.birds = new Birds(terrain); yield; { const later: Later = {}; this.fowl = new Waterfowl(world, terrain, walls, bays, later); yield* later.rest!; }
     this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), COUNT.car * 4); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color());
     this.group.add(this.cars.group, this.drivers.mesh, this.birds.group, this.fowl.group, this.lamps, this.beams.mesh, this.beams.halos);
@@ -195,16 +154,14 @@ export class Life {
   }
 
   /** Put someone on a way at a suitable distance; false if none was found this time. */
-  private spawn(m: Mover, v: Viewer, close: boolean, nth: number): boolean {
-    if (this.border.others.some((o) => o.life.movers[nth].trip)) return false;
+  private spawn(m: Mover, v: Viewer, close: boolean): boolean {
     const w = this.ways[m.kind], [lo, , hi] = RING[m.kind];
     for (let k = 0; k < 60; k++) {
       // Near ones first, as long as there is somewhere out of sight; more of them ahead than behind.
       const to = k < 36 ? RING[m.kind][3] : hi, a = (Math.random() + Math.random() - 1) * Math.PI * (v.walking ? 1.5 : 1) + v.heading, r = Math.sqrt(Math.random()) * to, at = w.some(v.x + Math.sin(a) * r, v.z + Math.cos(a) * r); if (!at) continue;
       const { e } = at, dir = Math.random() < 0.5 === w.may({ e, dir: 1 }) ? 1 : -1, s = dir > 0 ? at.s : w.length[e] - at.s, p = w.pose({ e, dir }, s), d = Math.hypot(p.x - v.x, p.z - v.z);
-      if (!this.border.mine(p.x, p.z)) continue;
       if (d > hi || d < (close ? 22 : lo) || w.length[e] < 6 || !w.may({ e, dir })) continue;
-      if (this.all.some((o) => o !== m && o.trip && Math.hypot(o.x - p.x, o.z - p.z) < (m.kind === 'car' || o.kind === 'car' ? Math.max(22, o.v * 3.5) : 7))) continue;
+      if (this.movers.some((o) => o !== m && o.trip && Math.hypot(o.x - p.x, o.z - p.z) < (m.kind === 'car' || o.kind === 'car' ? Math.max(22, o.v * 3.5) : 7))) continue;
       if (this.heavy.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.half[0] + (m.kind === 'foot' ? 4 : 24))) continue;
       const trip = m.kind === 'foot' ? new Trip(w, { e, dir }, s) : new Drive(w, { e, dir }, s), q = trip instanceof Drive ? trip.at(0) : trip.at(0, footSide, 2), y = this.terrain.ride(q.x, q.z, w.edges[e].d != null ? 60 : this.terrain.ground(q.x, q.z));
       if ((m.kind !== 'car' && w.edges[e].d == null && this.walls.push(q.x, q.z, 0.35, this.out, this.terrain.ground(q.x, q.z))) || (!close && this.seen(v, q.x, q.z, y, m.kind))) continue;
@@ -218,7 +175,7 @@ export class Life {
 
   /** Does a circle touch a car on the move? If so, `out` is the shortest way clear of it. */
   bump(x: number, z: number, r: number, out: { x: number; z: number }): boolean {
-    const cars = this.all.filter((m) => m.kind === 'car' && m.trip).map((m) => ({ x: m.x, z: m.z, heading: m.heading, half: BODY.car }));
+    const cars = this.movers.filter((m) => m.kind === 'car' && m.trip).map((m) => ({ x: m.x, z: m.z, heading: m.heading, half: BODY.car }));
     for (const m of [...cars, ...this.heavy]) if (Math.abs(m.x - x) < m.half[0] + 1.6 && Math.abs(m.z - z) < m.half[0] + 1.6) {
       const s = Math.sin(m.heading), c = Math.cos(m.heading), on = (x - m.x) * s + (z - m.z) * c, side = (x - m.x) * c - (z - m.z) * s, a = m.half[0] + r - Math.abs(on), b = m.half[1] + r - Math.abs(side);
       if (a <= 0 || b <= 0) continue;
@@ -232,7 +189,7 @@ export class Life {
     // While time stands still nobody new appears; a jump made then is noticed when it goes on.
     const jumped = dt > 0 && Math.hypot(v.x - this.last.x, v.z - this.last.z) > 60; if (dt > 0) this.last = { x: v.x, z: v.z };
     this.cars.begin(); this.drivers.begin(); this.beams.begin(); let lamps = 0; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), size = new THREE.Vector3(0.09, 0.05, 0.06), broad = new THREE.Vector3(), c0 = new THREE.Color();
-    for (const m of this.movers) m.line.length = 0; this.frames = v.frame ?? this.frames + 1; this.invite(v);
+    for (const m of this.movers) m.line.length = 0;
     this.stood = v.speed > 0.3 || jumped ? 0 : this.stood + dt;
     // Who has the player stuck in front of them for a while backs off.
     for (const m of this.movers) m.jam = this.wall === m && v.speed < 0.6 && !v.walking ? m.jam + dt : Math.max(0, m.jam - dt);
@@ -240,11 +197,11 @@ export class Life {
       const [, , , near, far] = RING[m.kind], own = m.bike?.group ?? m.walker?.group, wanted = (m.number - 13) / 97 < COUNT[m.kind] * this.amount;
       if (m.trip && (Math.hypot(m.x - v.x, m.z - v.z) > far || jumped || !wanted)) this.quit(m);
       // Those left behind make room for others ahead, once nobody can see it.
-      if (m.trip && dt > 0 && Math.random() < 0.02 && Math.hypot(m.x - v.x, m.z - v.z) > near && (m.x - v.x) * Math.sin(v.heading) + (m.z - v.z) * Math.cos(v.heading) < 0 && !m.twin && !m.heir && !this.seen(v, m.x, m.z, m.y, m.kind)) m.trip = null;
+      if (m.trip && dt > 0 && Math.random() < 0.02 && Math.hypot(m.x - v.x, m.z - v.z) > near && (m.x - v.x) * Math.sin(v.heading) + (m.z - v.z) * Math.cos(v.heading) < 0 && !this.seen(v, m.x, m.z, m.y, m.kind)) m.trip = null;
       // Not all at once: each looks for a place now and then.
-      if (!m.trip && wanted && dt > 0 && (jumped || Math.random() < 0.04 + (i % 3) * 0.01)) this.spawn(m, v, jumped, i);
+      if (!m.trip && wanted && dt > 0 && (jumped || Math.random() < 0.04 + (i % 3) * 0.01)) this.spawn(m, v, jumped);
       if (own) own.visible = !!m.trip; if (!m.trip) continue;
-      if (dt > 0 && m.twin) { if (m.twin.m.heir === m) this.mimic(m, Math.min(dt, 0.1)); else m.twin = undefined; } else if (dt > 0 && (!this.move(m, Math.min(dt, 0.1), v) || !this.cross(m, i))) { this.quit(m); if (own) own.visible = false; continue; }
+      if (dt > 0 && !this.move(m, Math.min(dt, 0.1), v)) { this.quit(m); if (own) own.visible = false; continue; }
       const d = Math.hypot(m.x - v.x, m.z - v.z); m.walker?.distance(d); if (m.bike instanceof TownBike) m.bike.distance(d);
       if (m.kind === 'car') {
         const s = Math.sin(m.heading), c = Math.cos(m.heading); let f = this.terrain.ride(m.x + s * 1.35, m.z + c * 1.35, m.y), b = this.terrain.ride(m.x - s * 1.35, m.z - c * 1.35, m.y); if (m.beyond) f = b = m.y;
@@ -266,17 +223,17 @@ export class Life {
   }
 
   /** Everyone about, for the film behind the menu. */
-  about() { return [...this.all.filter((m) => m.trip).map((m) => ({ x: m.x, z: m.z, heading: m.heading, v: m.v, r: m.kind === 'car' ? 2.2 : m.kind === 'bike' ? 0.9 : 0.4 })), ...this.heavy.map((m) => ({ x: m.x, z: m.z, heading: m.heading, v: m.v, r: m.half[0] }))]; }
+  about() { return [...this.movers.filter((m) => m.trip).map((m) => ({ x: m.x, z: m.z, heading: m.heading, v: m.v, r: m.kind === 'car' ? 2.2 : m.kind === 'bike' ? 0.9 : 0.4 })), ...this.heavy.map((m) => ({ x: m.x, z: m.z, heading: m.heading, v: m.v, r: m.half[0] }))]; }
 
   /** The cars nearest to a place that can be heard there, closest first, and the nearest part of a tram. */
   heard(x: number, z: number): NonNullable<Heard['cars']> {
     const near = this.heavy.map((m, k) => ({ m, k, d: Math.hypot(m.x - x, m.z - z) })).filter((q) => q.d < EARSHOT * 1.3).sort((a, b) => a.d - b.d)[0], tram = near ? [{ id: -10 - Math.floor(near.k / 3), x: near.m.x, z: near.m.z, v: near.m.v, heading: near.m.heading, tram: this.heavy[near.k - (near.k % 3)].rings }] : [];
     if (!this.amount) return tram;
-    return [...tram, ...this.all.filter((m) => m.kind === 'car' && m.trip && Math.hypot(m.x - x, m.z - z) < EARSHOT).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)).slice(0, 3).map((m) => ({ id: m.number, x: m.x, z: m.z, v: m.v, heading: m.heading }))];
+    return [...tram, ...this.movers.filter((m) => m.kind === 'car' && m.trip && Math.hypot(m.x - x, m.z - z) < EARSHOT).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)).slice(0, 3).map((m) => ({ id: m.number, x: m.x, z: m.z, v: m.v, heading: m.heading }))];
   }
 
   /** Where everyone is, for those who cannot swerve. */
-  bodies(): { x: number; z: number; r: number; heading: number; half: readonly [number, number] }[] { return this.all.filter((m) => m.trip).map((m) => ({ x: m.x, z: m.z, r: BODY[m.kind][0], heading: m.heading, half: BODY[m.kind] })); }
+  bodies(): { x: number; z: number; r: number; heading: number; half: readonly [number, number] }[] { return this.movers.filter((m) => m.trip).map((m) => ({ x: m.x, z: m.z, r: BODY[m.kind][0], heading: m.heading, half: BODY[m.kind] })); }
 
   /** How strong a lamp looks: headlamps throw most of their light straight ahead, so they dazzle when a car comes towards you. */
   private glare(m: Mover, v: Viewer, d: number, red: number): number {
@@ -292,7 +249,7 @@ export class Life {
       const dx = m.x - v.x, dz = m.z - v.z, ahead = dx * s + dz * c, left = dx * c - dz * s, long = m.half[0] + 1.2, wide = m.half[1] + 0.8;
       if (ahead > -long && ahead < long + 6 + (v.speed - m.v) * 3 && v.speed > m.v && Math.abs(left) < wide + 1 && left + swung < wide * 0.9) out = Math.max(out, wide + left + swung);
     }
-    for (const m of this.all) {
+    for (const m of this.movers) {
       if (!m.trip || (m.kind !== 'foot' && Math.cos(m.heading - v.heading) < 0.6)) continue;
       const dx = m.x - v.x, dz = m.z - v.z, ahead = dx * s + dz * c, left = dx * c - dz * s, long = m.kind === 'car' ? 3.4 : 1.8, wide = m.kind === 'car' ? 2.1 : m.kind === 'bike' ? 1.35 : 0.95;
       if (ahead > -long && ahead < long + 5 + (v.speed - m.v) * 3 && (v.speed > m.v || Math.abs(ahead) < long) && Math.abs(left) < wide + 1 && left + swung < wide * 0.9) out = Math.max(out, wide + left + swung);
@@ -307,7 +264,7 @@ export class Life {
     // From a standstill they squeeze past closer than they would ride by.
     const slow = v.speed < 0.6, line = [...path]; let far = 0; for (let k = 1; k < path.length; k++) far += Math.hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z);
     if (far < 3) { const e = line[line.length - 1], b = line.length > 1 && far > 0.5 ? line[0] : null, l = b ? Math.hypot(e.x - b.x, e.z - b.z) || 1 : 1, dx = b ? (e.x - b.x) / l : Math.sin(v.heading), dz = b ? (e.z - b.z) / l : Math.cos(v.heading); line.length = 0; line.push({ x: v.x, z: v.z }, ...(b ? [{ x: e.x, z: e.z }] : []), { x: (b ? e.x : v.x) + dx * 3, z: (b ? e.z : v.z) + dz * 3 }); }
-    for (const [who, o] of [...this.heavy.map((m) => [m, m] as const), ...this.all.filter((m) => m.trip).map((m) => [m, { x: m.x, z: m.z, heading: m.heading, v: m.v, half: BODY[m.kind] }] as const)]) {
+    for (const [who, o] of [...this.heavy.map((m) => [m, m] as const), ...this.movers.filter((m) => m.trip).map((m) => [m, { x: m.x, z: m.z, heading: m.heading, v: m.v, half: BODY[m.kind] }] as const)]) {
       if (Math.abs(o.x - v.x) > 40 || Math.abs(o.z - v.z) > 40) continue; const q = place(o), goes = Math.max(0, o.v * Math.cos(o.heading - v.heading) - 0.3), foot = (who as Mover).kind === 'foot' && o.v > 0.3;
       for (let k = 0, gone = 0; k + 1 < line.length; k++) {
         const a = line[k], b = line[k + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 0.02) continue; const n = Math.ceil(l / 0.8), dx = (b.x - a.x) / l, dz = (b.z - a.z) / l; let met = false;
@@ -326,7 +283,7 @@ export class Life {
   private wall: unknown = null;
 
   /** The line of someone `d` metres on, worked out once a frame for each metre. */
-  private way(m: Mover, d: number): At { if (m.from) { const { life, m: o, dx, dz } = m.from, p = life.way(o, d); return { ...p, x: p.x - dx, z: p.z - dz }; } const k = Math.min(110, Math.round(d)), t = m.trip!; return (m.line[k] ??= t instanceof Drive ? t.at(k, m.aside) : t.at(k, (e) => footSide(e) + m.aside, 1.6)); }
+  private way(m: Mover, d: number): At { const k = Math.min(110, Math.round(d)), t = m.trip!; return (m.line[k] ??= t instanceof Drive ? t.at(k, m.aside) : t.at(k, (e) => footSide(e) + m.aside, 1.6)); }
 
   /** The way someone on foot will really go: from where they stand straight to the point of their line that they walk to, then along it. At corners they are up to two metres off the line itself, and stepped into the road on red. */
   private onFoot(m: Mover, d: number): At {
@@ -336,6 +293,8 @@ export class Life {
   }
 
   private checked = false;
+  /** Ways and directions that lead cars nowhere. Asked with the whole world at hand (tools/facts.ts). */
+  get closedToCars() { this.check(); return this.ways.car.closed; }
   /** Cars stay out of streets that end where there is no way off the map. Asked late, since posts and shelters find their places after the start. */
   private check() {
     if (this.checked || !this.far) return; this.checked = true; const w = this.ways.car;
@@ -347,13 +306,13 @@ export class Life {
    * Null in the middle of the map, or where they are shut in: then they wait until nobody sees them.
    */
   private onward(m: Pick<Mover, 'x' | 'y' | 'z' | 'course'>): { x: number; z: number }[] | null {
-    const s = Math.sin(m.course), c = Math.cos(m.course), half = this.far!.half, rim = half - Math.max(Math.abs(m.x), Math.abs(m.z)); if (rim > RIM + 10) return null;
+    const s = Math.sin(m.course), c = Math.cos(m.course), { ground } = this.far!, rim = this.far!.rim(m.x, m.z); if (rim > RIM + 10) return null;
     // Room for the car all the way to the edge of the map, along the line that it will really drive.
     const clear = (way: { x: number; z: number }[]) => {
       let u = m.x, w = m.z, a = m.course, k = 0;
       for (let d = 0; d < 160; d++) {
         while (k < way.length - 1 && Math.hypot(way[k].x - u, way[k].z - w) < 5) k++; const by = turn(Math.atan2(way[k].x - u, way[k].z - w) - a); a += Math.max(-BEND, Math.min(BEND, by)); u += Math.sin(a); w += Math.cos(a);
-        if (Math.max(Math.abs(u), Math.abs(w)) > half) return true; if (this.shut(u, w, m.y)) return false;
+        if (!ground.within(u, w)) return true; if (this.shut(u, w, m.y)) return false;
       }
       return false;
     };
@@ -368,7 +327,7 @@ export class Life {
     let tries = 400; const feel = (x: number, z: number, a: number): { x: number; z: number }[] | null => {
       for (const by of [0, 0.15, -0.15, 0.35, -0.35, 0.6, -0.6]) {
         const b = a + by; if (Math.abs(turn(b - m.course)) > 1.2 || --tries < 0) continue; let free = true;
-        for (let d = 1; d <= 12 && free; d++) { const u = x + Math.sin(b) * d, w = z + Math.cos(b) * d; if (Math.max(Math.abs(u), Math.abs(w)) > half) return [{ x: x + Math.sin(b) * 400, z: z + Math.cos(b) * 400 }]; free = !this.shut(u, w, m.y); }
+        for (let d = 1; d <= 12 && free; d++) { const u = x + Math.sin(b) * d, w = z + Math.cos(b) * d; if (!ground.within(u, w)) return [{ x: x + Math.sin(b) * 400, z: z + Math.cos(b) * 400 }]; free = !this.shut(u, w, m.y); }
         const to = { x: x + Math.sin(b) * 12, z: z + Math.cos(b) * 12 }, on = free && feel(to.x, to.z, b); if (on) return [to, ...on];
       }
       return null;
@@ -386,7 +345,7 @@ export class Life {
     m.v = Math.max(0, m.v + Math.max(shut ? -7 : -2.5, Math.min(1, (shut ? 0 : Math.min(next ? next.v - 0.5 : 11, 11 - 12 * Math.min(0.5, Math.abs(bend)))) - m.v)) * dt);
     m.course += Math.max(-BEND * m.v * dt, Math.min(BEND * m.v * dt, bend)); m.heading = m.course; m.x += Math.sin(m.course) * m.v * dt; m.z += Math.cos(m.course) * m.v * dt;
     // The far land takes over the height at the edge of the map, over one square of its net.
-    const e = this.far!.half - 1, u = Math.max(-e, Math.min(e, m.x)), w = Math.max(-e, Math.min(e, m.z)), out = Math.min(1, Math.hypot(u - m.x, w - m.z) / this.far!.data.step), near = out < 1 ? this.terrain.ride(u, w, m.y) : 0, far = Math.max(0.6, this.far!.ground.drawn(m.x, m.z) || 0.6) + 0.12;
+    const { ground, data } = this.far!; let back = 0; while (back < data.step && !ground.within(m.x - s * back, m.z - c * back)) back++; const u = m.x - s * (back + 1), w = m.z - c * (back + 1), out = back / data.step, near = out < 1 ? this.terrain.ride(u, w, m.y) : 0, far = Math.max(0.6, ground.top(m.x, m.z) || 0.6) + 0.12;
     m.y += (near + (far - near) * out - m.y) * Math.min(1, dt * 14); return true;
   }
 
@@ -400,8 +359,8 @@ export class Life {
     const drive = m.trip as Drive, size = BODY[m.kind], here = place(m); let first: { next: Mover[]; shut: boolean; by: number } | null = null;
     for (const by of [0, m.aside > 0 ? -0.4 : 0.4, m.aside > 0 ? 0.4 : -0.4]) {
       const p = drive.at(-1.2, m.aside + by), near = (q: At, half: readonly [number, number]) => { const then = apart(p, size, q, half); return then < 0.25 && then < apart(here, size, q, half); };
-      const next = this.all.filter((o) => o !== m && o.trip && Math.abs(o.x - m.x) < 9 && Math.abs(o.z - m.z) < 9 && Math.abs(o.y - m.y) < 2.5 && near(place(o), BODY[o.kind]));
-      const shut = drive.room < 1 || next.some((o) => !(o.trip instanceof Drive) || !!o.beyond || !!o.from || !!o.twin) || this.heavy.some((o) => Math.abs(o.x - m.x) < 16 && Math.abs(o.z - m.z) < 16 && near(place(o), o.half)) || near(place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35]) || (!!v.bike && near(place(v.bike), [0.9, 0.35])) || (drive.edge.d == null && this.walls.push(p.x - Math.sin(m.course) * size[0] * 0.6, p.z - Math.cos(m.course) * size[0] * 0.6, size[1], this.out, m.y));
+      const next = this.movers.filter((o) => o !== m && o.trip && Math.abs(o.x - m.x) < 9 && Math.abs(o.z - m.z) < 9 && Math.abs(o.y - m.y) < 2.5 && near(place(o), BODY[o.kind]));
+      const shut = drive.room < 1 || next.some((o) => !(o.trip instanceof Drive) || !!o.beyond) || this.heavy.some((o) => Math.abs(o.x - m.x) < 16 && Math.abs(o.z - m.z) < 16 && near(place(o), o.half)) || near(place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35]) || (!!v.bike && near(place(v.bike), [0.9, 0.35])) || (drive.edge.d == null && this.walls.push(p.x - Math.sin(m.course) * size[0] * 0.6, p.z - Math.cos(m.course) * size[0] * 0.6, size[1], this.out, m.y));
       if (!shut) return { next, shut, by }; first ??= { next, shut, by };
     }
     return first!;
@@ -445,7 +404,7 @@ export class Life {
       // Once beside a cyclist, finish passing whatever comes: swerving back would hit them.
       if (m.kind === 'car' && rider && same && ahead < 7 && left < -1.3 && left > -4) { aside = Math.max(-3.4, Math.min(-2.4, m.aside - 2.8 - left)); return; }
       if (m.kind === 'car' && rider && same && (ahead < 0 || (left > 0.9 && ahead < 14))) { aside = Math.max(aside, 0.4); if (ahead > 0) top = Math.min(top, speed + (ahead - TAIL) * 0.3); return; } // being passed
-      if (m.kind === 'car' && rider && same && Math.abs(left) < 3 && !this.all.some((o) => o !== m && o.trip && o.kind === 'car' && Math.abs((o.x - m.x) * s + (o.z - m.z) * c - 25) < 35 && Math.cos(o.heading - m.heading) < -0.3)) { if (ahead < 24) aside = [-2.4, -2.1].find((a) => this.keeps(m, drive!, a)) ?? 0; if (ahead > 0 && ahead < 18 && Math.abs(left) < 2.4) top = Math.min(top, speed + (ahead - TAIL) * 0.5); return; }
+      if (m.kind === 'car' && rider && same && Math.abs(left) < 3 && !this.movers.some((o) => o !== m && o.trip && o.kind === 'car' && Math.abs((o.x - m.x) * s + (o.z - m.z) * c - 25) < 35 && Math.cos(o.heading - m.heading) < -0.3)) { if (ahead < 24) aside = [-2.4, -2.1].find((a) => this.keeps(m, drive!, a)) ?? 0; if (ahead > 0 && ahead < 18 && Math.abs(left) < 2.4) top = Math.min(top, speed + (ahead - TAIL) * 0.5); return; }
       // Meeting a cyclist on a narrow street: move over to the right and slow down.
       if (m.kind === 'car' && rider && !same && Math.cos(heading - m.heading) < -0.3 && ahead < 26 && left > -0.6 && left - m.aside < 2.5) { aside = Math.max(aside, Math.min(1.2, 2.5 - (left - m.aside))); if (ahead > 0) top = Math.min(top, 5); if (left > 1.2) return; }
       if (m.kind === 'bike' && rider && same && ahead < 2.5 && left < -0.5 && left > -3) { aside = -1.6; return; }
@@ -474,7 +433,7 @@ export class Life {
       const mine = goes < 0.5 ? on : m.v < 0.5 ? 0 : on * m.v / (m.v + goes), p = this.way(m, Math.max(0, mine)), q = at(Math.max(0, on - mine)), left = (q.x - p.x) * p.dz - (q.z - p.z) * p.dx, lacks = size[1] + half + 0.3 - left;
       if (left < -1.5 || lacks <= 0) return; over = Math.max(over, Math.min(m.kind === 'bike' ? 1 : 2, m.aside + lacks * share)); if (on < 32) top = Math.min(top, lacks > 0.4 ? 2.5 + Math.max(0, on - 8) * 0.25 : 5.5);
     };
-    for (const o of this.all) if (o !== m && o.trip && Math.abs(o.x - m.x) < 46 && Math.abs(o.z - m.z) < 46) {
+    for (const o of this.movers) if (o !== m && o.trip && Math.abs(o.x - m.x) < 46 && Math.abs(o.z - m.z) < 46) {
       const same = Math.cos(o.heading - m.heading), dx = o.x - m.x, dz = o.z - m.z, on = dx * s + dz * c, left = dx * c - dz * s, q = place(o);
       if (m.kind === 'foot' || same > 0.8 || (same < -0.8 && o.kind !== 'car')) mind(o, o.x, o.z, o.v, o.heading, false, o.kind === 'car');
       if (m.kind === 'foot') { if (o.kind !== 'foot') behind(o, q, BODY[o.kind], 0, 0.25, 1); continue; }
@@ -509,7 +468,7 @@ export class Life {
       if (!clear(0)) {
         const tries = stands.flatMap((q) => { const on = Math.max(0, Math.min(30, (q.at.x - m.x) * s + (q.at.z - m.z) * c)), p = drive.at(on, 0), lat = -(q.at.x - p.x) * p.dz + (q.at.z - p.z) * p.dx, cross = Math.abs(p.dx * q.at.dz - p.dz * q.at.dx), wide = size[1] + q.half[0] * cross + q.half[1] * Math.sqrt(Math.max(0, 1 - cross * cross)); return [0.5, 0.9].flatMap((by) => [lat - wide - by, lat + wide + by]); }).filter((a) => a > -5 && a < 2.4).sort((a, b) => Math.abs(a) - Math.abs(b));
         const road = (a: number) => { const w = line(a); for (let d = 1; d <= 22; d += 1.5) { const p = w(d); if (this.walls.push(p.x, p.z, size[1] + 0.1, this.out, m.y)) return false; if (trip.edge.d == null) for (const e of [-1, 1]) { const f = this.terrain.surface(p.x - p.dz * e * size[1] * 0.9, p.z + p.dx * e * size[1] * 0.9); if (m.kind === 'car' ? !CARRIAGEWAY.has(f) : f === 12 || f === WATER) return false; } } return true; };
-        const meets_ = (a: number) => a < -0.6 && [...this.all.filter((o) => o !== m && o.trip && o.kind !== 'foot'), ...this.heavy].some((o) => { const on = (o.x - m.x) * s + (o.z - m.z) * c, w = drive.at(Math.max(0, Math.min(40, on)), a), h = 'half' in o ? o.half : BODY[o.kind]; return on > 1 && on < 16 + o.v * 3.5 && Math.cos(o.heading - m.course) < 0.3 && Math.abs((o.x - w.x) * w.dz - (o.z - w.z) * w.dx) < size[1] + h[1] + 0.5; });
+        const meets_ = (a: number) => a < -0.6 && [...this.movers.filter((o) => o !== m && o.trip && o.kind !== 'foot'), ...this.heavy].some((o) => { const on = (o.x - m.x) * s + (o.z - m.z) * c, w = drive.at(Math.max(0, Math.min(40, on)), a), h = 'half' in o ? o.half : BODY[o.kind]; return on > 1 && on < 16 + o.v * 3.5 && Math.cos(o.heading - m.course) < 0.3 && Math.abs((o.x - w.x) * w.dz - (o.z - w.z) * w.dx) < size[1] + h[1] + 0.5; });
         round = tries.find((a) => clear(a) && road(a) && !meets_(a)) ?? null;
       }
       for (const q of stands) behind(v, q.at, q.half, 0, 0.3, round == null ? (m.kind === 'car' ? 6 : 3.5) : 1.5, round == null ? undefined : line(round));
@@ -564,7 +523,7 @@ export class Life {
       const most = Math.min(1.5, 0.28 * m.v), want = Math.max(-most, Math.min(most, (aside - m.aside) * 1.2)); m.slip = Math.max(-most, Math.min(most, m.slip + Math.max(-3 * dt, Math.min(3 * dt, want - m.slip))));
       if (Math.abs(m.slip) > 1e-4) {
         const p = nosed(drive.at(0, m.aside + m.slip * dt + 0.3 * Math.sign(m.slip)), m.yaw), near = (q: At, half: readonly [number, number]) => { const then = apart(p, size, q, half); return then < 0.15 && then < apart(here, size, q, half); };
-        if (this.all.some((o) => o !== m && o.trip && Math.abs(o.x - m.x) < 8 && Math.abs(o.z - m.z) < 8 && near(place(o), BODY[o.kind])) || this.heavy.some((o) => Math.abs(o.x - m.x) < 14 && Math.abs(o.z - m.z) < 14 && near(place(o), o.half)) || (Math.abs(v.x - m.x) < 8 && Math.abs(v.z - m.z) < 8 && near(place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35])) || (v.bike && Math.abs(v.bike.x - m.x) < 8 && Math.abs(v.bike.z - m.z) < 8 && near(place(v.bike), [0.9, 0.35]))) m.slip = 0;
+        if (this.movers.some((o) => o !== m && o.trip && Math.abs(o.x - m.x) < 8 && Math.abs(o.z - m.z) < 8 && near(place(o), BODY[o.kind])) || this.heavy.some((o) => Math.abs(o.x - m.x) < 14 && Math.abs(o.z - m.z) < 14 && near(place(o), o.half)) || (Math.abs(v.x - m.x) < 8 && Math.abs(v.z - m.z) < 8 && near(place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35])) || (v.bike && Math.abs(v.bike.x - m.x) < 8 && Math.abs(v.bike.z - m.z) < 8 && near(place(v.bike), [0.9, 0.35]))) m.slip = 0;
       }
       m.aside += m.slip * dt; m.yaw += (Math.atan(m.slip / Math.max(0.6, m.v)) - m.yaw) * Math.min(1, m.v * dt * 1.6);
     } else m.aside += (aside - m.aside) * Math.min(1, dt * 1.3);
@@ -579,7 +538,7 @@ export class Life {
       // Nor does anyone walk into somebody: they stop short, turning on the spot until the way they face is free.
       if (v_ > 0) {
         const mine = place(m), next = { ...mine, x: m.x + mine.dx * (v_ * dt + 0.05), z: m.z + mine.dz * (v_ * dt + 0.05) }, hits = (o: { x: number; z: number; heading: number }, half: readonly [number, number]) => { if (Math.abs(o.x - m.x) > 9 || Math.abs(o.z - m.z) > 9) return false; const q = place(o), then = apart(next, size, q, half); return then < 0.06 && then < apart(mine, size, q, half); };
-        if (hits(v, v.walking ? [0.3, 0.3] : [0.9, 0.35]) || (v.bike && hits(v.bike, [0.9, 0.35])) || this.all.some((o) => o !== m && o.trip && Math.abs(o.y - m.y) < 2.5 && hits(o, BODY[o.kind])) || this.heavy.some((o) => hits(o, o.half))) { v_ = m.v = m.push = 0; shut = true; }
+        if (hits(v, v.walking ? [0.3, 0.3] : [0.9, 0.35]) || (v.bike && hits(v.bike, [0.9, 0.35])) || this.movers.some((o) => o !== m && o.trip && Math.abs(o.y - m.y) < 2.5 && hits(o, BODY[o.kind])) || this.heavy.some((o) => hits(o, o.half))) { v_ = m.v = m.push = 0; shut = true; }
       }
       const vx = Math.sin(m.heading) * v_, vz = Math.cos(m.heading) * v_; m.x += vx * dt; m.z += vz * dt;
       if (trip.edge.d == null) for (let k = 0; k < 3 && this.walls.push(m.x, m.z, 0.24, this.out, m.y); k++) { m.x += this.out.x; m.z += this.out.z; const l = Math.hypot(this.out.x, this.out.z); if (l > 1e-4) m.press = { x: this.out.x / l, z: this.out.z / l, t: 0.5 }; }
@@ -593,7 +552,7 @@ export class Life {
     }
     // Whatever they misjudged, nobody takes a step into someone else: they brake as hard as they can just before, and stop at the very last.
     if (drive && dt > 0 && m.v > 0) {
-      const soon = nosed(drive.at(0.25 + m.v * 0.12, m.aside), m.yaw), next = nosed(drive.at(m.v * dt + 0.02, m.aside), m.yaw), others = [...this.all.filter((o) => o !== m && o.trip).map((o) => [o, BODY[o.kind]] as const), ...this.heavy.map((o) => [o, o.half] as const), ...(v.walking ? [] : [[v, [0.9, 0.35]] as const]), ...(v.bike ? [[v.bike, [0.9, 0.35]] as const] : [])];
+      const soon = nosed(drive.at(0.25 + m.v * 0.12, m.aside), m.yaw), next = nosed(drive.at(m.v * dt + 0.02, m.aside), m.yaw), others = [...this.movers.filter((o) => o !== m && o.trip).map((o) => [o, BODY[o.kind]] as const), ...this.heavy.map((o) => [o, o.half] as const), ...(v.walking ? [] : [[v, [0.9, 0.35]] as const]), ...(v.bike ? [[v.bike, [0.9, 0.35]] as const] : [])];
       for (const [o, half] of others) if (Math.abs(o.x - m.x) < 13 && Math.abs(o.z - m.z) < 13 && !('y' in o && Math.abs((o as Mover).y - m.y) > 2.5)) { const q = place(o), now = apart(here, size, q, half); if (now > 2.5) continue; const then = apart(next, size, q, half); if (then < 0.01 && then < now) m.v = m.push = 0; else { const later = apart(soon, size, q, half); if (later < 0.04 && later < now) m.v = Math.max(0, m.v - 9 * dt); } }
     }
     if (!trip.go(m.v * dt)) { if (m.kind !== 'car' || !this.far || !this.seen(v, m.x, m.z, m.y, m.kind)) return false; m.beyond = this.onward(m); if (!m.beyond) { drive.reverse(m.v * dt); m.v = 0; } return true; }
@@ -613,7 +572,7 @@ export class Life {
     }
   }
   /** They are gone, and with them whoever does as they do. */
-  private quit(m: Mover) { m.trip = null; if (m.heir) { m.heir.twin = undefined; m.heir = undefined; } if (m.twin) { m.twin.m.heir = undefined; m.twin = undefined; } }
+  private quit(m: Mover) { m.trip = null; }
 }
 
 const BIRDS = 14;
@@ -622,8 +581,6 @@ class Birds {
   private gulls: THREE.InstancedMesh; private flap: THREE.InstancedBufferAttribute;
   private fly = Array.from({ length: BIRDS }, (_, k) => ({ x: 1e9, z: 1e9, on: false, r: 12 + (k * 7) % 26, h: 9 + (k * 11) % 24, a: k, dir: k % 2 ? 1 : -1, beat: k * 1.7 }));
   private clock = 0;
-  /** Go on from where those of another area are. */
-  like(o: Birds, dx: number, dz: number) { this.clock = o.clock; this.fly = o.fly.map((f) => ({ ...f, x: f.x + dx, z: f.z + dz })); }
 
   constructor(private t: Terrain) {
     const tint = (g: THREE.BufferGeometry, colour: (x: number, y: number, z: number) => string) => { const q = g.index ? g.toNonIndexed() : g, p = q.attributes.position, c = new THREE.Color(), out: number[] = [], look: number[] = []; for (let i = 0; i < p.count; i++) { c.set(colour(p.getX(i), p.getY(i), p.getZ(i))); out.push(c.r, c.g, c.b); look.push(0.75, 0); } for (const a of Object.keys(q.attributes)) if (a !== 'position' && a !== 'normal') q.deleteAttribute(a); q.setAttribute('color', new THREE.Float32BufferAttribute(out, 3)); q.setAttribute('aLook', new THREE.Float32BufferAttribute(look, 2)); return q; };

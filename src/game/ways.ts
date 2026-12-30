@@ -31,11 +31,13 @@ export class Ways {
   /** Places along the ways, 12 m apart, by squares of 60 m. */
   private places = new Map<string, [number, number][]>();
   /** `closed` leaves out ways that nobody could really get through. */
-  constructor(readonly edges: Edge[], readonly kind: Kind, closed: (e: Edge) => boolean = () => false) {
+  constructor(readonly edges: Edge[], readonly kind: Kind, closed: (e: Edge) => boolean = () => false, known: { /** Metres from a place to the edge of the world. */ rim?: (x: number, z: number) => number; /** Legs already known to lead nowhere, as `closed` gives them. */ closed?: number[] } = {}) {
     this.length = edges.map((e) => e.p.reduce((s, p, i) => s + (i ? Math.hypot(p[0] - e.p[i - 1][0], p[1] - e.p[i - 1][1]) : 0), 0));
     this.list = edges.flatMap((e, i) => ((WAYS[kind].has(e.k) || (kind === 'foot' && e.x)) && !(kind === 'car' && e.x) && !e.t && !closed(e) ? [i] : []));
     for (const i of this.list) for (const [n, dir] of [[edges[i].a, 1], [edges[i].b, -1]] as const) if (!(kind === 'car' && edges[i].o && dir < 0)) this.near.set(n, [...(this.near.get(n) ?? []), { e: i, dir }]);
     if (kind !== 'car') { this.link(closed); this.mark(); return; }
+    if (known.closed) { const no = new Set(known.closed); this.open = new Set([...this.near.values()].flat().map((l) => this.key(l)).filter((k) => !no.has(k))); this.list = this.list.filter((e) => this.open!.has(2 * e) || this.open!.has(2 * e + 1)); this.mark(); return; }
+    if (known.rim) { const { rim } = known; this.open = new Set([...this.near.values()].flat().map((l) => this.key(l))); this.prune((l) => { const p = this.pose(l, 1e9); return rim(p.x, p.z) <= RIM; }); return; }
     const rim = Math.max(...this.list.flatMap((i) => edges[i].p.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z))))) - RIM;
     this.open = new Set([...this.near.values()].flat().map((l) => this.key(l))); this.prune((l) => { const p = this.pose(l, 1e9); return Math.max(Math.abs(p.x), Math.abs(p.z)) >= rim; });
   }
@@ -71,6 +73,8 @@ export class Ways {
     } }
     return best;
   }
+  /** Legs that lead nowhere. */
+  get closed(): number[] { return [...this.near.values()].flat().map((l) => this.key(l)).filter((k) => !this.open?.has(k)); }
   /** Nobody gets through here. */
   shut(l: Leg) { this.bad.add(this.key(l)); }
   private key(l: Leg) { return 2 * l.e + (l.dir > 0 ? 0 : 1); }

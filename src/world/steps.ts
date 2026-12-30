@@ -104,8 +104,8 @@ function smoothed(p: P2[], w: number, y: (x: number, z: number) => number, house
 const COLOUR = { stone: ['#8d8a84', '#97948d', '#85837f'].map(C), concrete: ['#a09d95', '#a6a39b', '#9a978f'].map(C), wood: ['#85765f', '#7a6c57', '#8f8069'].map(C) };
 
 /** Each flight in the piece of the town that `at` gives for its place. */
-export function drawSteps(flights: Laid[], at: (p: P2) => Mesher) {
-  flights.forEach(({ a, b, w, n, m, rails, deep }, f) => {
+export function drawSteps(flights: Laid[], at: (p: P2) => Mesher, mine: (f: Laid) => boolean = () => true) {
+  flights.forEach((flight, f) => { if (!mine(flight)) return; const { a, b, w, n, m, rails, deep } = flight;
     const g = at([a[0], a[1]]), to = g.fine ?? g, l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l, rise = (b[2] - a[2]) / n, run = l / n;
     for (let i = 0; i < n; i++) {
       const y = a[2] + rise * (i + 1), t = (i + 0.5) * run, c = COLOUR[m][(i * 7 + f) % 3], x = a[0] + ux * t, z = a[1] + uz * t;

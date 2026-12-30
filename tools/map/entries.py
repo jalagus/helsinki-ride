@@ -14,6 +14,7 @@ import json
 import numpy as np
 from pyproj import Transformer
 from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from area import CACHE, E0, HALF, N0, OUT
@@ -122,9 +123,53 @@ def find(say=print):
     return {"doors": out, "venues": venues}
 
 
+ROOM = 1.6  # metres that must be free before a door
+TIGHT = 0.7  # a rail nearer than this leaves no way along the wall; further off it runs beside a ramp
+
+
+def reachable(found, buildings, barriers, say=print):
+    """No door behind a wall. One that the map has stays, and the wall opens for it; one that was only guessed from the end of a path goes."""
+    houses = [Polygon(b["p"]).buffer(0) for b in buildings if len(b["p"]) > 2 and b.get("lo", 0) < 2]
+    houses = [h for h in houses if h.geom_type == "Polygon" and not h.is_empty]
+    lines = [LineString(b["p"]) if len(b["p"]) > 1 else Point(1e6, 1e6) for b in barriers]
+    tree, near = STRtree(houses), STRtree(lines)
+    kept, gaps = [], {}
+    for x, z, k in found["doors"]:
+        p = Point(x, z)
+        ring = houses[int(tree.nearest(p))].exterior
+        q = ring.interpolate(ring.project(p))
+        a, b = (ring.interpolate((ring.project(q) + d) % ring.length) for d in (-0.3, 0.3))
+        t = np.array([b.x - a.x, b.y - a.y])
+        if q.distance(p) > 3.2 or np.hypot(*t) < 0.3:
+            kept.append([x, z, k])
+            continue
+        t /= np.hypot(*t)
+        n = np.array([-t[1], t[0]])
+        if Polygon(ring).contains(Point(q.x + n[0] * 0.2, q.y + n[1] * 0.2)):
+            n = -n
+        front = Polygon([np.array([q.x, q.y]) + t * s + n * o for s, o in ((-0.7, 0.1), (0.7, 0.1), (0.7, ROOM), (-0.7, ROOM))])
+        shut = [int(j) for j in near.query(front) if lines[j].intersects(front) and barriers[j]["k"] != "gate" and (barriers[j]["k"] != "rail" or lines[j].distance(q) < TIGHT)]
+        if shut and k not in (1, 2):
+            continue
+        for j in shut:
+            gaps.setdefault(j, []).append(front.buffer(0.3))
+        kept.append([x, z, k])
+    out = []
+    for j, b in enumerate(barriers):
+        if j not in gaps:
+            out.append(b)
+            continue
+        left = lines[j].difference(unary_union(gaps[j]))
+        for l in getattr(left, "geoms", [left]):
+            if l.length > 0.8:
+                out.append({**b, "p": [[round(x, 2), round(z, 2)] for x, z in l.coords]})
+    say(f"doors behind walls: {len(found['doors']) - len(kept)} taken out, {len(gaps)} walls opened")
+    return {**found, "doors": kept, "barriers": out}
+
+
 if __name__ == "__main__":
     path = OUT / "world.json.gz"
     world = json.loads(gzip.decompress(path.read_bytes()))
-    world.update(find())
+    world.update(reachable(find(), world["buildings"], world["barriers"]))
     path.write_bytes(gzip.compress(json.dumps(world, separators=(",", ":"), ensure_ascii=False).encode(), 9))
     print("put into", path)

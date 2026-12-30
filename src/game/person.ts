@@ -253,7 +253,7 @@ const LR = (x: number) => (x > 0 ? 0 : 1);
 const kept = new Map<string, Piece[]>();
 /** Forget them: the next game takes its shapes from stock in the same order as the first. */
 export function undress() { kept.clear(); dressed.clear(); }
-/** Everyone's finished shape, by look and fineness: the same people walk in every area. */
+/** Everyone's finished shape, by look and fineness: the same people walk everywhere. */
 const dressed = new Map<Look, Map<number, THREE.BufferGeometry>>();
 const finished = (l: Look, coarse: number) => shareShape(join(pieces(l, coarse), l.face));
 function shapeOf(l: Look, coarse: number) { let d = dressed.get(l); if (!d) dressed.set(l, (d = new Map())); let g = d.get(coarse); if (!g) d.set(coarse, (g = finished(l, coarse))); return g; }

@@ -181,8 +181,6 @@ export class BikeModel {
   private steer = 0;
   private breaths = 0;
   private brake = 0; private was = 0;
-  /** Go on where another one is with its pedals and wheels. */
-  like(o: BikeModel) { for (const k of ['angle', 'down', 'pushed', 'clock', 'effort', 'hard', 'risen', 'steer', 'breaths', 'brake', 'was'] as const) this[k] = o[k]; this.wheels.forEach((w, i) => w.rotation.copy(o.wheels[i].rotation)); }
 
   /** Others on the road share the shapes of the first of them, `like`; `coarse` makes that first one lighter to draw. */
   constructor(like?: BikeModel, coarse = 1, who: Rides = {}) {

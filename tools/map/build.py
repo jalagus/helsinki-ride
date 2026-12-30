@@ -689,7 +689,26 @@ def tidied(raw, surface, edges):
 BEND = {"tram": 0.05, "cycleway": 0.12, "service": 0.2, "track": 0.25, "footway": 0.25, "path": 0.35, "pedestrian": 0.2}
 
 
-def rideable(H, edges, cuts, keep):
+def up_on_deck(p, y, decks):
+    """Heights `y` along a way as somebody riding it has them: its last metres often lie on the end of a bridge already, and the ground there is far below. Returns them and which points those are."""
+    on, y = np.zeros(len(p), bool), y.copy()
+    for d in decks:
+        nodes = np.array([w["pts"][k] for w in d["ways"] for k in (0, -1)], float)
+        for a, side in ((p[0], 1), (p[-1], -1)):
+            if np.hypot(*(nodes - a).T).min() > 0.5:
+                continue
+            here = shapely.contains_xy(d["outline"].buffer(0.8), *p.T)[::side]
+            many = len(p) if here.all() else int(np.argmin(here))
+            if many:
+                run = slice(0, many) if side == 1 else slice(len(p) - many, None)
+                axis = np.array([q[:3] for q in d["profile"]], float)
+                top = axis[cKDTree(axis[:, :2]).query(p[run])[1], 2]
+                if (top - y[run]).max() > 1.2:  # less is the bank that carries the end of the bridge
+                    y[run], on[run] = top, True
+    return y, on
+
+
+def rideable(H, edges, cuts, keep, decks=()):
     """Take steps out of the ground along the middle of roads and paths: where a line crosses the edge of a ramp or a wall, it becomes a short slope. Not where `keep` is set."""
     meet = defaultdict(int)
     for e in edges:
@@ -704,7 +723,7 @@ def rideable(H, edges, cuts, keep):
         if n < 8:
             continue
         p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, n + 1)))
-        y = ndimage.map_coordinates(H, [p[:, 1] + HALF, p[:, 0] + HALF], order=1, mode="nearest").astype(float)
+        y, on = up_on_deck(p, ndimage.map_coordinates(H, [p[:, 1] + HALF, p[:, 0] + HALF], order=1, mode="nearest").astype(float), decks)
         steep = np.abs(np.diff(y)) / (line.length / n)
         most = 0.07 if e["k"] == "tram" else 0.36 if e["k"] == "service" else 0.2 if e["k"] in CARS else 0.6  # paths over rock may be steep; a street climbs one in five at most
         # Nor may it lie across a step or a steep bank: then one half of it would be higher than the other.
@@ -714,7 +733,7 @@ def rideable(H, edges, cuts, keep):
             u /= np.maximum(np.linalg.norm(u, axis=1), 1e-6)[:, None]
             half = max(0.7, e["w"] / 2 - 0.5)
             sides = [ndimage.map_coordinates(H, [p[:, 1] + s * u[:, 0] * half + HALF, p[:, 0] - s * u[:, 1] * half + HALF], order=1, mode="nearest") - y for s in (-1, 1)]
-            over = np.maximum(*np.abs(sides))
+            over = np.where(on, 0, np.maximum(*np.abs(sides)))
             lean = np.clip(ndimage.gaussian_filter1d(ndimage.maximum_filter1d(((over > max(0.3, 0.16 * half)) & (over < 2.5)).astype(float), 9), 2) * 1.3, 0, 1)
         limit = BEND.get(e["k"], 0.09)
         bend = lambda v: np.abs(np.concatenate([np.zeros(10), (lambda g: g[20:] - 2 * g[10:-10] + g[:-20])(ndimage.gaussian_filter1d(v, 2)) / 5, np.zeros(10)])) if n > 24 else np.zeros(n + 1)
@@ -758,7 +777,7 @@ def rideable(H, edges, cuts, keep):
         d, k = cKDTree(p).query(np.stack([ii - HALF, jj - HALF], -1), distance_upper_bound=wide)
         k[k == len(p)] = 0
         w = np.clip((wide - d) / (2.6 if e["k"] == "tram" else 1.4), 0, 1)
-        w[keep[jj, ii]] = 0
+        w[keep[jj, ii] | on[k]] = 0
         if e["k"] == "tram" and (beside := [q for q in rails_ if q is not e]):  # two tracks lie three metres apart, each at a height of its own
             pts_ = np.concatenate([shapely.get_coordinates(shapely.segmentize(LineString(q["p"]), 0.5)) for q in beside])
             w *= np.clip(cKDTree(pts_).query(np.stack([ii - HALF, jj - HALF], -1), distance_upper_bound=12)[0] - np.minimum(d, 99) + 0.5, 0, 1)
@@ -770,7 +789,7 @@ def rideable(H, edges, cuts, keep):
         H[jj, ii] = here + (calm[k] - here) * (w * w * (3 - 2 * w) * np.maximum(np.clip(np.abs(calm - y) / 0.05, 0, 1), lean)[k])
 
 
-def even_joints(H, edges, cuts, keep):
+def even_joints(H, edges, cuts, keep, decks=()):
     """`rideable` leaves the ends of a way alone, since they belong to others too, and very short ways altogether. So a step can be left right where two ways meet: take it out along both."""
     ends = defaultdict(list)
     for i, e in enumerate(edges):
@@ -807,7 +826,7 @@ def even_joints(H, edges, cuts, keep):
                 if n < 8:
                     continue
                 p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, n + 1)))
-                y = ndimage.map_coordinates(H, [p[:, 1] + HALF, p[:, 0] + HALF], order=1, mode="nearest").astype(float)
+                y, on = up_on_deck(p, ndimage.map_coordinates(H, [p[:, 1] + HALF, p[:, 0] + HALF], order=1, mode="nearest").astype(float), decks)
                 most = 0.36 if {k0, k1} <= (CARS | {"cycleway", "service"}) else 0.6  # a path that leaves a road down a bank may be steep; evened, the road's own edge would sink
                 steep = np.abs(np.diff(y)) / (line.length / n)
                 if steep.max() < most:
@@ -828,7 +847,7 @@ def even_joints(H, edges, cuts, keep):
                 ii, jj = np.meshgrid(np.arange(max(0, x0), min(2 * HALF, x1) + 1), np.arange(max(0, z0), min(2 * HALF, z1) + 1))
                 d, k = cKDTree(p).query(np.stack([ii - HALF, jj - HALF], -1))
                 w = np.clip((wide - d) / 1.4, 0, 1)
-                w[keep[jj, ii]] = 0
+                w[keep[jj, ii] | on[k]] = 0
                 for r, c in zip(*np.nonzero(w)):  # not on the other side of a wall
                     u, v = int(ii[r, c]), int(jj[r, c])
                     if len(q := cuts.near(u, v)) and cuts.hidden(u, v, p[k[r, c], :1] + HALF, p[k[r, c], 1:] + HALF, q)[0]:
@@ -838,10 +857,31 @@ def even_joints(H, edges, cuts, keep):
     say("steps where ways meet taken out", done)
 
 
+def wavy(H, lines):
+    """Metres of kerb where the height turns up and down three times or more within some 8 m, by over 2 cm."""
+    total = 0
+    for line in lines:
+        m = int(line.length / 0.5)
+        if m < 4:
+            continue
+        p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, m + 1))) + HALF
+        y = ndimage.map_coordinates(H, [p[:, 1], p[:, 0]], order=1, mode="nearest").astype(float)
+        off = y - ndimage.gaussian_filter1d(y, 3.0, mode="nearest")
+        at = np.flatnonzero(np.abs(off) > 0.012)
+        turns = np.zeros(m + 1)
+        turns[at[1:][np.sign(off[at[1:]]) != np.sign(off[at[:-1]])]] = 1
+        total += ((ndimage.uniform_filter1d(turns, 17, mode="constant") * 17 > 2.5) & (ndimage.maximum_filter1d(np.abs(off), 17) > 0.02)).sum() * 0.5
+    return total
+
+
 def even_kerbs(H, lines, surface, cuts, keep):
-    """A kerb is laid to a string: along it the ground goes up and down as evenly as the street, whatever the survey says about the bank behind it."""
+    """A kerb is laid to a string: along it the ground goes up and down as evenly as the street, whatever the survey says about the bank behind it.
+
+    Where a bank begins right at the kerb, a square metre that the line crosses is half street and half bank, more of the one here and of the other there: the kerb's
+    height comes from the street's side then, and the bank rises behind a level shoulder, wide enough that no such square has a part of it."""
     n = 2 * HALF
     get = lambda q: ndimage.map_coordinates(H, [q[:, 1] + HALF, q[:, 0] + HALF], order=1, mode="nearest").astype(float)
+    OTHERS = [ROAD, PAINT, PATH, COBBLE, PAVER, YARD_ASPHALT, GRAVEL, RUBBER]
     todo = []
     for line in lines:
         m = int(line.length / 0.5)
@@ -856,19 +896,33 @@ def even_kerbs(H, lines, surface, cuts, keep):
             out = -out  # away from the street
         soft = lambda v, sigma: ndimage.gaussian_filter1d(v, sigma, mode="nearest")
         street, here, bank = get(p - out * 1.3), get(p), get(p + out * 1.1)
+        # Rock may lean over the edge as drawn: then the street, too, is asked further in.
+        inner = get(p - out * 2.6)
+        third = get(p - out * 3.9)
+        flat = inner + np.clip(inner - third, -0.08, 0.08)
+        sheer = ndimage.maximum_filter1d(np.abs(inner - third), 9) < 0.4  # it is plain how high the street is: whatever rises beside it may be cut back
+        street = np.where(np.abs(street - flat) > 0.12, flat, street)
+        plain = street + np.clip(street - inner, -0.08, 0.08)
+        steep = np.clip((ndimage.maximum_filter1d(np.abs(here - plain), 9) - 0.05) / 0.03, 0, 1)
+        here = here + (plain - here) * steep
         y0, y1 = soft(street, 6.0) + soft(here - street, 8.0), soft(bank - here, 6.0) / 1.1
+        steep = np.maximum(steep, np.clip((np.abs(y1) - 0.12) / 0.06, 0, 1))
+        y1 += (np.clip(y1, -0.05, 0.05) - y1) * steep
         fall = soft(here - street, 8.0) / 1.3
-        w = np.clip(np.minimum(np.arange(m + 1), m - np.arange(m + 1)) / 5, 0, 1) * np.clip((0.3 - ndimage.maximum_filter1d(np.abs(y0 - here), 7)) / 0.1, 0, 1)
-        nodes = np.unique((np.round(p + HALF).astype(int)[:, None] + np.stack(np.meshgrid(np.arange(-2, 3), np.arange(-2, 3)), -1).reshape(-1, 2)).reshape(-1, 2), axis=0)
+        w = np.clip((np.minimum(np.arange(m + 1), m - np.arange(m + 1)) + 1) / 4, 0, 1) * np.clip((0.3 - ndimage.maximum_filter1d(np.abs(y0 - here), 7)) / 0.1, 0, 1)
+        nodes = np.unique((np.round(p + HALF).astype(int)[:, None] + np.stack(np.meshgrid(np.arange(-3, 4), np.arange(-3, 4)), -1).reshape(-1, 2)).reshape(-1, 2), axis=0)
         nodes = nodes[(nodes >= 0).all(1) & (nodes <= n).all(1)]
         far, k = cKDTree(p).query(nodes - HALF)
         t = ((nodes - HALF - p[k]) * out[k]).sum(1)
-        share = w[k] * np.clip((np.where(t > 0, 2.0, 1.6) - far) / 0.9, 0, 1)
+        share = w[k] * np.clip((np.where(t > 0, 2.0 + 0.5 * steep[k], 1.6) - far) / 0.9, 0, 1)
         for (u, v), q, s, o in zip(nodes, k, share, t):
             if s <= 0 or keep[v, u] or len(c := cuts.near(u, v)) and cuts.hidden(u, v, p[q, :1] + HALF, p[q, 1:] + HALF, c)[0]:
                 continue
             y = y0[q] + o * (y1[q] if o > 0 else fall[q])
-            todo.append((v, u, s * np.clip((0.4 - abs(y - H[v, u])) / 0.15, 0, 1), y))
+            # Other paving behind the kerb keeps its height.
+            other = o > 1 and np.isin(surface[max(0, v - 1):v + 1, max(0, u - 1):u + 1], OTHERS).any()
+            room = 0.4 + (0 if other else 6.0 if sheer[q] and y < H[v, u] else 1.6) * steep[q]
+            todo.append((v, u, s * np.clip((room - abs(y - H[v, u])) / 0.15, 0, 1), y))
     before = H.copy()
     # Where two kerbs are near each other, each node takes the mean of what they ask for.
     sums, much = np.zeros_like(H, dtype=float), np.zeros_like(H, dtype=float)
@@ -878,6 +932,7 @@ def even_kerbs(H, lines, surface, cuts, keep):
     share = np.minimum(much, 1)
     H += np.where(much > 0, (sums / np.maximum(much, 1e-9) - H) * share, 0).astype(H.dtype)
     say("kerbs evened, nodes", len(todo), "by up to m", round(float(np.abs(H - before).max()), 2))
+    say("kerbs that go up and down, m", round(wavy(before, lines)), "now", round(wavy(H, lines)))
 
 
 def level_quays(H, raw, paved, wet):
@@ -1280,8 +1335,8 @@ def fine_heights(raw, survey, h, paved, built, by_hand, bores, wet, edges, surfa
         x0, z0, x1, z1 = (int(math.floor(v)) for v in Polygon(ring).bounds)
         px, pz = np.meshgrid(np.arange(x0, x1 + 2), np.arange(z0, z1 + 2))
         keep[z0 + HALF:z1 + HALF + 2, x0 + HALF:x1 + HALF + 2] |= shapely.contains_xy(Polygon(ring), px, pz)
-    rideable(H, edges, cut, keep)
-    even_joints(H, edges, cut, keep)
+    rideable(H, edges, cut, keep, decks)
+    even_joints(H, edges, cut, keep, decks)
     even_kerbs(H, kerbs, surface, cut, keep)
     ramps(H, raw, decks, wet, surface)
     abutments(H, decks, wet)
@@ -1508,15 +1563,33 @@ def bridges(osm, h, flown):
     return out
 
 
-def deck_way(w):
-    """The line of a way on a bridge, drawn on past the ends of the deck."""
-    c = np.array(w["pts"], float)
-    return LineString(np.vstack([c[0] + (c[0] - c[1]) / np.linalg.norm(c[0] - c[1]) * 6, c, c[-1] + (c[-1] - c[-2]) / np.linalg.norm(c[-1] - c[-2]) * 6]))
+def deck_way(w, past=None):
+    """The line of a way on a bridge, drawn on past the ends of the deck (`past`, else as `over_ends` has found)."""
+    c, (a, b) = np.array(w["pts"], float), past or w.get("past", (6, 6))
+    return LineString(np.vstack([c[0] + (c[0] - c[1]) / np.linalg.norm(c[0] - c[1]) * a, c, c[-1] + (c[-1] - c[-2]) / np.linalg.norm(c[-1] - c[-2]) * b]))
+
+
+def over_ends(decks):
+    """Where a deck widens into a junction or is cut off at a slant, it reaches further than its street's line: the lanes must go on to its very edge, or a strip of pavement with a kerb lies across them."""
+    told = []
+    for d in decks:
+        for w in d["ways"]:
+            p, past = np.array(w["pts"], float), []
+            for a, b in ((p[0], p[1]), (p[-1], p[-2])):
+                u = (a - b) / np.linalg.norm(a - b)
+                on = LineString([a, a + u * 20]).buffer(way_width(w["t"]) / 2, cap_style="flat").intersection(d["outline"])
+                near = [q for q in polys(on) if q.dwithin(Point(a), 0.5)]
+                met = any(o is not w and min(np.hypot(*(np.array(e) - a)) for e in (o["pts"][0], o["pts"][-1])) < 0.2 for o in d["ways"])
+                past.append(6 if met or not near else max(6.0, float(((shapely.get_coordinates(near[0]) - a) @ u).max()) + 1.5))
+            w["past"] = tuple(past)
+            if max(past) > 9:
+                told.append([w["t"]["highway"], *np.round(p[int(np.argmax(past)) * -1]).astype(int).tolist(), round(max(past), 1)])
+    say("ways carried on to the end of their deck", len(told), told)
 
 
 def deck_sides(w, road):
     """Both edges of the carriageway on a bridge, from the width it has before one end to that before the other, so that kerbs run on without a step. None where the measured road there is no plain street of about that width."""
-    line, half = deck_way(w), way_width(w["t"]) / 2
+    line, half = deck_way(w, (6, 6)), way_width(w["t"]) / 2
     p, found = shapely.get_coordinates(line), []
     for a, b in ((p[0], p[1]), (p[-1], p[-2])):
         u = (a - b) / max(np.linalg.norm(a - b), 1e-6)
@@ -1687,7 +1760,21 @@ def layered(layers, area):
         left = overlay(shapely.difference, left, got)
         if left.is_empty:
             break
-    return {c: shapely.union_all(gs, grid_size=0.01) for c, gs in out.items()}
+    return no_crumbs({c: shapely.union_all(gs, grid_size=0.01) for c, gs in out.items()})
+
+
+def no_crumbs(parts):
+    """Pieces of less than a square decimetre are not drawn (`tile_mesh`) and would leave a hole: each goes to the neighbour it shares most of its edge with."""
+    whole, gifts = {}, defaultdict(list)
+    small = {c: [p for p in polys(g) if p.area < 0.0101] for c, g in parts.items()}
+    for c, l in small.items():
+        whole[c] = MultiPolygon([p for p in polys(parts[c]) if p.area >= 0.0101]) if l else parts[c]
+    for c, l in small.items():
+        for p in l:
+            here = p.envelope.buffer(0.05)
+            near = [(p.boundary.intersection(g.intersection(here).buffer(0.004)).length, k) for k, g in whole.items() if g.dwithin(p, 0.003)]
+            gifts[max(near)[1] if near else c].append(p)
+    return {c: shapely.union_all([g, *gifts[c]], grid_size=0.01) if c in gifts else g for c, g in whole.items()}
 
 
 def no_scraps(layers, off):
@@ -2761,6 +2848,36 @@ def single_walls(osm):
     say("walls mapped twice, metres", sum(f[0] for f in found), sorted(found, reverse=True)[:12])
 
 
+def steep_banks(survey, road, ways):
+    """Ground drawn as carriageway that is far too steep for one, away from every way: banks of crushed stone, and those that are green in the photo."""
+    k = np.arange(2 * HALF) - HALF + 0.5
+    px, pz = np.meshgrid(k, k)
+    gz, gx = np.gradient(ndimage.uniform_filter(survey[:2 * HALF, :2 * HALF].astype(float), 3))
+    slope = np.hypot(gx, gz)
+    may = slope > 0.12
+    shapely.prepare(road)
+    shapely.prepare(ways)
+    may[may] = shapely.contains_xy(road, px[may], pz[may])
+    may[may] = ~shapely.contains_xy(ways, px[may], pz[may])
+    core = ndimage.binary_opening(may & (slope > 0.3), np.ones((4, 4)))
+    all_ = ndimage.binary_dilation(core, iterations=4, mask=may | core)
+    image, out = None if HOME else plots.photo(), ([], [])
+    label, n = ndimage.label(all_)
+    for i, at in enumerate(ndimage.find_objects(label), 1):
+        m = label[at] == i
+        if (m & core[at]).sum() < 24:
+            continue
+        x, z = px[at][m], pz[at][m]
+        r, g, b = plots.pick(image, x, z).T if image is not None else (np.zeros(1),) * 3
+        shape = union(shapely.box(x - 0.5, z - 0.5, x + 0.5, z + 0.5)).buffer(1.2)
+        # Along the lanes it ends in one smooth line, a shoulder's width from them.
+        lanes = ways.intersection(shape.envelope.buffer(20)).buffer(1.0)
+        shape = shape.union(lanes).buffer(3).buffer(-3).difference(lanes).buffer(-0.4).buffer(0.4).simplify(0.15).intersection(road)
+        # Live grass is green and dry grass yellow; crushed stone and bare building ground are grey.
+        out[int(np.median(2 * g - r - b) > 0.09 or np.median(r - b) > 0.055)].extend(p for p in polys(shape) if p.area > 12)
+    return out
+
+
 def main():
     osm = Osm()
     if gone := [Point(q) for q in given("GONE")]:  # still on the map, no longer there
@@ -2798,6 +2915,7 @@ def main():
     say("terrain", h.shape, round(float(h.max()), 1), "m; land km2", round(land.area / 1e6, 2))
 
     decks = bridges(osm, h, flown)
+    over_ends(decks)
     say("bridges", len(decks))
     deck_all = union([d["outline"] for d in decks])
 
@@ -2856,6 +2974,16 @@ def main():
             bays.append(g)  # and the paved ring inside a roundabout, for long vehicles only
         (hard if c in HARD else street_green if p.get("aluetieto") == "Katu" else green).append((c, g))
     say("streets of concrete that are asphalt", relaid)
+    # The register counts the banks between lanes as street. Nobody drives there: they are loose stone or grass.
+    kerbless = given("KERBLESS")
+    stones, grass = steep_banks(survey, union(carriageway).intersection(AREA), union([LineString(w["pts"]).buffer(way_width(w["t"]) / 2 + 0.5) for w in osm.ways if w["t"].get("highway") in ROAD_WIDTH and w["t"].get("tunnel") in (None, "no")]))
+    if stones or grass:
+        banks_ = union(stones + grass)
+        kerbless = kerbless + [list(p.exterior.coords) for p in polys(banks_.buffer(0.5).simplify(0.1))]  # nor is there a kerb at their foot
+        say("banks that are no carriageway, m2 of stone", round(sum(p.area for p in stones)), "of grass", round(sum(p.area for p in grass)), [[round(v) for v in p.centroid.coords[0]] for p in sorted(stones + grass, key=lambda p: -p.area)[:12]])
+        hard = [(c, q) for c, g in hard for q in ([g] if c != ROAD or not g.intersects(banks_) else polys(g.difference(banks_)))] + [(GRAVEL, p) for p in stones]
+        carriageway = [g if not g.intersects(banks_) else clean(g.difference(banks_)) for g in carriageway]
+        green += [(MEADOW, p) for p in grass]
     hard.sort(key=lambda e: e[0] == ROAD)
     paved = union([g for _, g in hard])
     near_paved = paved.buffer(2.5)
@@ -2966,13 +3094,13 @@ def main():
     inside = union([kerb, *base_cars, *rough_cars]).buffer(0.05, join_style="mitre").buffer(-0.24, join_style="mitre")
     bed = union([LineString(r["p"]).buffer(1.6, cap_style="flat") for r in track.get("rails", [])])  # no kerb lies across a track, and none ends one in an arc
     kerb = kerb.boundary.difference(kerb.boundary.intersection(crossing.buffer(-0.17).union(inside)).buffer(0.2))
-    kerb_lines = shapely.line_merge(kerb.difference(deck_all.intersection(ends.buffer(5))).difference(bed))
+    kerb_lines = shapely.line_merge(kerb.difference(deck_all.intersection(ends.buffer(5))).difference(union([bed] + [Polygon(p) for p in kerbless])))
     # Nor does a scrap of pavement between two stretches of carriageway: there the track goes on in the asphalt.
     in_bed = [p for p in polys(bed.difference(union([road, deck_all]).buffer(0.02))) if p.area < 30 and len([q for q in polys(p.buffer(0.3).intersection(road)) if q.area > 0.2]) > 1]
     say("scraps across tram tracks", len(in_bed))
     kerb = kerb_lines.buffer(0.13, cap_style="flat")
     # Where drives cross it, crumbs of kerb would be left lying on the asphalt.
-    kerb = union([p for p in polys(kerb) if p.area > 0.8]).difference(union([Polygon(p) for p in given("KERBLESS")] + [g for c, g in sights.GROUND if c in HARD and not HOME]))
+    kerb = union([p for p in polys(kerb) if p.area > 0.8]).difference(union([Polygon(p) for p in kerbless] + [g for c, g in sights.GROUND if c in HARD and not HOME]))
     say("surfaces", len(low), len(green), len(hard), "osm ways", len(ways))
 
     bldg, footprints, roofs, stops = building_list(osm, land, lambda x, z: height_at(h, x, z))
@@ -3209,6 +3337,8 @@ def main():
             fits = deck_sides(main[0], road) if len(main) == 1 else None
             shape = Polygon([*fits[0].coords, *fits[1].coords[::-1]]).buffer(0) if fits else None
             fitted += shape is not None
+            if fits and max(main[0].get("past", (6, 6))) > 9:
+                shape = shape.union(onwards(deck_way(main[0]), 3).buffer(way_width(main[0]["t"]) / 2, cap_style="flat"))
             whole = union([shape] if fits else [onwards(deck_way(w), 3).buffer(way_width(w["t"]) / 2, cap_style="flat") for w in main]).buffer(1.2, join_style="mitre").buffer(-1.05, join_style="mitre")
             carriageway = [(KERB, whole.buffer(0.3, join_style="mitre")), (ROAD, whole)]
             # Along the sides only: a line across the end would tell everyone to stop.
@@ -3321,10 +3451,11 @@ def main():
     barriers = [{"k": "hedge", "p": [list(p) for p in line], "h": h} for line, h in manor.HEDGES] + [{"k": "rail", "p": [list(p) for p in church.RAIL]}] * HOME + given("BARRIERS")
     for w in osm.ways:
         kind = w["t"].get("barrier")
+        beam = {"m": "beam"} if kind == "guard_rail" and "building" not in w["t"] else {}  # steel beams that hold cars back
         kind = {"retaining_wall": "wall", "guard_rail": "rail", "handrail": "rail"}.get(kind, kind)
         if kind in ("fence", "hedge", "wall", "rail") and w["id"] not in brook.FENCES | sights.OWN_FENCES and np.all(np.abs(w["pts"]) < HALF) and not LineString(w["pts"]).within(MAPPED_WALLS):
             for piece in lines_of(LineString(w["pts"]).difference(shaped).difference(on_decks).difference(gates(LineString(w["pts"])))):
-                barriers.append({"k": kind, "p": np.round(np.array(piece.coords), 2).tolist(), **({"h": num(w["t"]["height"])} if num(w["t"].get("height")) else {})})
+                barriers.append({"k": kind, "p": np.round(np.array(piece.coords), 2).tolist(), **({"h": num(w["t"]["height"])} if num(w["t"].get("height")) else {}), **beam})
 
     by_hand_, taken_, held_ = barriers[:len(manor.HEDGES) + HOME] if HOME else given("BARRIERS"), kerbside.lanes(edges + drives), kerbside.holding(moved, fine)
     barriers = kerbside.clear(barriers, on_ground, riding_room(edges).union(tram_room), by_hand_, taken_, held_, say)
@@ -3397,6 +3528,7 @@ def main():
     steps.beside(flights, edges, say)
     # Places built by hand have their own rails.
     own_rails = union([s.EDGE.buffer(4).union(s.UPPER) for s in SITES] + [church.AREA.buffer(4), bjerges.PLOT.buffer(2), sights.TOWER.buffer(2)] + [Polygon(p) for p in given("OWN_PLOTS")])
+    barriers = guards.on_top(barriers, faces.geometries, fine, riding_room(edges).union(tram_room), lambda b: any(b is h for h in by_hand_) or own_rails.intersects(LineString(b["p"])), say)
     barriers += [b for b in guards.rails(barriers, drops, fine, surface, riding_room(edges).union(tram_room), say) if not own_rails.intersects(LineString(b["p"]))]
     barriers, drops = kerbside.open_steps(barriers, drops, flights, say)
     parked = yards.off_cars(parked, courts)
@@ -3463,7 +3595,7 @@ def main():
         "piers": [ring(p) for p in piers], "lamps": lamps, "benches": [facing(p) for p in benches],
         "bins": [[round(p.x, 1), round(p.y, 1)] for p in bins], "shelters": [facing(p, street_tree, streets) for p in shelters], "hung": [facing(p, street_tree, streets)[:2] for p in hung],
         "cars": parked, "barriers": barriers, "yards": courts, **mats, **track, "steps": flights, "stacks": stacks, "roofs": roofs, "places": places, "shore": shore, "stony": stony, **({"brook": brook.COURSE} if HOME else {"ponds": ponds.world(lakes, ponds.reeds(lakes, None if HERE.sources else image, plots.pick))}),
-        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS + given("FLOORS") + terraces, "under": under, "far": far.build(say, [b["p"] for b in bldg]), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK + given("BLOCK") + walled, "drops": drops, **entries.find(say), "flush": given("KERBLESS") + unkerbed + level_drives,
+        "upper": {"o": [s.UPPER.exterior.coords[:-1] for s in SITES], "h": sorted(upper.items())}, "stairs": stairs, "floors": cafe.FLOORS + given("FLOORS") + terraces, "under": under, "far": far.build(say, [b["p"] for b in bldg]), "block": lauttis.BLOCK + manor.BLOCK + bjerges.BLOCK + church.BLOCK + given("BLOCK") + walled, "drops": drops, **entries.reachable(entries.find(say), bldg, barriers, say), "flush": kerbless + unkerbed + level_drives,
     }
     world.update(platforms.find(world, say))
     world.update(bike_racks.find(world, surface, say))  # after the platforms, which take room

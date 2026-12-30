@@ -1,9 +1,9 @@
 // Full-screen menus over the 3D scene.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { JERSEYS, type Settings } from '../game/settings';
-import { type AreaId, areaBy, AREAS, startIn } from '../areas';
+import { startBy, STARTS } from '../areas';
 import { BikeCheck } from './BikeCheck';
 import { CREDITS, LICENCES } from './credits';
 import { clock } from './Hud';
@@ -40,15 +40,24 @@ const MODES = [
 ] as const;
 const TIMES: [Settings['daylight'], string][] = [['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night'], ['cycle', 'Day to night']];
 
+/** From west to east. */
+const PLACES = [...STARTS].sort((a, b) => a.x - b.x);
 type Sub = 'settings' | 'bike' | 'controls' | 'map' | 'credits';
 
-/** `last` is the screen just come back from, whose button is chosen again. `shown` is the area whose starts are listed: the loaded one until another is chosen. */
-export function MainMenu({ game, last, shown, onShow, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; shown: AreaId; onShow: (a: AreaId) => void; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
-  const nav = useMenuNav(), here = game.area, stands = startIn(here, s.start), [other, setOther] = useState(''), chosen = shown === here.id ? stands : startIn(areaBy(shown), other), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
+/** `last` is the screen just come back from, whose button is chosen again. */
+export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
+  const nav = useMenuNav(), chosen = startBy(s.start), row = useRef<HTMLDivElement>(null), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
   // The view follows the place that is pointed at, once the pointer rests on it.
-  useEffect(() => { game.preview(stands.id); }, [game, stands.id]);
+  useEffect(() => { game.preview(chosen.id); }, [game, chosen.id]);
+  // The strip opens at the chosen place, and a wheel moves along it.
+  useEffect(() => {
+    const r = row.current!; const on = r.querySelector<HTMLElement>('[aria-current=true]'); if (on) r.scrollLeft = on.offsetLeft - r.clientWidth / 2 + on.offsetWidth / 2;
+    // Its ends fade where there is more to see.
+    const ends = () => { r.classList.toggle('more-before', r.scrollLeft > 8); r.classList.toggle('more-after', r.scrollLeft < r.scrollWidth - r.clientWidth - 8); }; ends(); r.addEventListener('scroll', ends, { passive: true });
+    const turn = (e: WheelEvent) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); r.scrollLeft += e.deltaY; } }; r.addEventListener('wheel', turn, { passive: false }); return () => { r.removeEventListener('wheel', turn); r.removeEventListener('scroll', ends); };
+  }, []);
   useEffect(() => () => clearTimeout(wait.current), []);
-  const point = (id: string) => { clearTimeout(wait.current); wait.current = window.setTimeout(() => (shown === here.id ? update({ start: id }) : setOther(id)), 220); };
+  const point = (id: string) => { clearTimeout(wait.current); wait.current = window.setTimeout(() => update({ start: id }), 220); };
   return (
     <div className="menu" ref={nav}>
       <div className="menu-top">
@@ -72,18 +81,8 @@ export function MainMenu({ game, last, shown, onShow, settings: s, update, onRid
             {TIMES.map(([id, name]) => <button key={id} aria-pressed={id === s.daylight} onClick={() => update({ daylight: id })}>{name}</button>)}
           </div>
         </div>
-        {/* A start in another area cannot be shown before its map is loaded: riding from it does that. One area's starts are seen at a time; all are laid out in the same place, so that nothing moves. */}
-        <div>
-          <div className="pick areas" role="group" aria-label="Area">
-            {AREAS.map((a) => <button key={a.id} aria-pressed={a.id === shown} onClick={() => { clearTimeout(wait.current); onShow(a.id); }}>{a.name}</button>)}
-          </div>
-          <div className="starts">
-            {AREAS.map((a) => (
-              <div key={a.id} className={a.id === shown ? 'places on' : 'places'} role="group" aria-label={`Start from ${a.name}`} aria-hidden={a.id !== shown} onMouseLeave={() => clearTimeout(wait.current)}>
-                {a.starts.map((q) => <button key={q.id} aria-current={a.id === shown && q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
-              </div>
-            ))}
-          </div>
+        <div className="places" ref={row} role="group" aria-label="Start from" onMouseLeave={() => clearTimeout(wait.current)}>
+          {PLACES.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
         </div>
         <CreditLine><button data-first={last === 'credits' || undefined} onClick={() => onOpen('credits')}>Credits and licences</button></CreditLine>
       </div>

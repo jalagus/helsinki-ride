@@ -1,9 +1,10 @@
 // Draws the platforms of `platforms.ts` after photographs of the stops of line 15: granite kerb, a dark strip to feel with the feet, slabs in mixed greys, and long shelters of dark steel and glass with lit posters. The prints are made up.
 import * as THREE from 'three';
+import { pooled } from './pool';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
 import { BACK, bays, BIN, FRONT, island, onPlatform, type Platform, shelterLine } from './platforms';
-import { dress, join, NOISE_GLSL, painted, plastic, propMaterial, soft, type Stuff, turned, wire, ZINC } from './propKit';
+import { dress, freshProp, join, NOISE_GLSL, painted, plastic, propMaterial, soft, type Stuff, turned, wire, ZINC } from './propKit';
 import type { Placed } from './skate';
 import type { Terrain } from './terrain';
 import { thinMeshes } from './thin';
@@ -126,7 +127,7 @@ class Prints {
 
 export function tramStops(world: World, t: Terrain): Scene | null {
   const list = world.platforms ?? []; if (!list.length) return null;
-  const group = new THREE.Group(), slab = paving(), steel = propMaterial(true), thin = thinMeshes(() => propMaterial(true)), glass = new THREE.MeshPhysicalMaterial({ color: '#a3bcb8', roughness: 0.04, transparent: true, opacity: 0.17, depthWrite: false, side: THREE.DoubleSide }), bin = binShape();
+  const group = new THREE.Group(), slab = pooled('platform', paving), steel = propMaterial(true), thin = thinMeshes(() => freshProp(true), 'props'), glass = pooled('stop glass', () => new THREE.MeshPhysicalMaterial({ color: '#a3bcb8', roughness: 0.04, transparent: true, opacity: 0.17, depthWrite: false, side: THREE.DoubleSide })), bin = binShape();
   const names = [...new Map(list.map((p) => [p.n, [p.n, p.o ?? ''] as [string, string]])).values()], { map, tall } = sheet(names);
   // Both shine as the street lamps do.
   const lamp = new THREE.MeshStandardMaterial({ color: '#e9e8e2', roughness: 0.35 }); lamp.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.90, 0.72) * 7.0 * uLampOn;'); }; lamp.customProgramCacheKey = () => 'shelter lamp';

@@ -1,4 +1,4 @@
-// Signs of the metro, shared by all areas: the red plate with a white M on a post or a wall, and the way in to a station with its name on a red band. The letters are lit after dark.
+// Signs of the metro, the same everywhere: the red plate with a white M on a post or a wall, and the way in to a station with its name on a red band. The letters are lit after dark.
 import { box, type Mesher } from './buildings';
 import { near } from './north/masses';
 import { beam, C, FLAT, glass, METAL, type Side, sign, STEEL } from './shapes';

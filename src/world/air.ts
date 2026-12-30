@@ -30,7 +30,7 @@ export const MIST = `
 /** What each cell sends on per metre, and how much it takes away per metre. */
 const FILL = `varying vec2 vUv; ${CLOUD_SHADE} ${SKY_LOOKUP}
   uniform highp sampler2DShadow uShadow; uniform mat4 uRing[3]; uniform vec4 uRingAt[3]; uniform sampler2D uLampMap, uNoise, uBefore;
-  uniform float uLampOn, uHalf, uSunOn, uShafts, uMist, uTime, uKeep, uTurn; uniform vec2 uTan; uniform mat3 uToWorld; uniform vec3 uEye, uSun, uSunColour, uEyeWas; uniform mat4 uWas; uniform vec3 uWasAhead;
+  uniform float uLampOn, uHalf, uSunOn, uShafts, uMist, uTime, uKeep, uTurn; uniform vec2 uTan; uniform highp vec2 uLampMid; uniform mat3 uToWorld; uniform vec3 uEye, uSun, uSunColour, uEyeWas; uniform mat4 uWas; uniform vec3 uWasAhead;
   ${CELLS} ${MIST}
   float sunAt(vec3 p, float deep) {
     for (int i = 0; i < 3; i++) if (deep < uRingAt[i].y) { vec4 c = uRing[i] * vec4(p, 1.0); return texture(uShadow, c.xyz / c.w); }
@@ -54,7 +54,7 @@ const FILL = `varying vec2 vUv; ${CLOUD_SHADE} ${SKY_LOOKUP}
     }
     if (uLampOn > 0.001) {
       // The bright part hangs round each lamp, not as a sheet between them.
-      vec4 m = textureLod(uLampMap, p.xz / (2.0 * uHalf) + 0.5, 0.0); float up = m.a * 64.0 - p.y;
+      vec4 m = textureLod(uLampMap, (p.xz - uLampMid) / (2.0 * uHalf) + 0.5, 0.0); float up = m.a * 64.0 - p.y;
       sum += vec3(1.0, 0.66, 0.36) * m.b * m.b * mix(smoothstep(0.0, 6.5, up), smoothstep(-0.6, 0.4, up), m.b * m.b * m.b) * uLampOn * 0.0004 * (1.0 + 7.0 * m.b * m.b * exp(-max(up, 0.0) * 0.8)) * (1.0 + mist * 160.0);
     }
     vec4 now = vec4(sum, mist);
@@ -82,7 +82,7 @@ export const AIR_LOOKUP = `uniform sampler2D uAir; uniform float uAirOn; ${CELLS
     return mix(a < 0.0 ? none : layer(uAir, uv, a), layer(uAir, uv, clamp(a + 1.0, 0.0, DEEP - 1.0)), f);
   }`;
 
-export interface AirNow { camera: THREE.PerspectiveCamera; tan: THREE.Vector2; time: number; cut: boolean; sunColour: THREE.Color; lamps: { map: THREE.Texture | null; power: number }; half: number }
+export interface AirNow { camera: THREE.PerspectiveCamera; tan: THREE.Vector2; time: number; cut: boolean; sunColour: THREE.Color; lamps: { map: THREE.Texture | null; power: number; half?: number; mid?: THREE.Vector2 }; half: number }
 
 export class Air {
   private make = () => new THREE.WebGLRenderTarget(WIDE * ACROSS, HIGH * DOWN, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -91,14 +91,12 @@ export class Air {
   constructor(private sky: Sky, noise: THREE.Texture) {
     const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => ({ u: uniforms, quad: new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false })) });
     this.fill = pass(FILL, {
-      ...sky.aurora.uniforms, ...placeAt, uSky: { value: sky.panorama.texture }, uShadow: { value: null }, uRing: { value: [] }, uRingAt: { value: [] }, uLampMap: { value: null }, uNoise: { value: noise }, uBefore: { value: null }, uLampOn: { value: 0 }, uHalf: { value: 1 }, uSunOn: { value: 0 }, uShafts: { value: 0 }, uMist: { value: 0 }, uTime: { value: 0 }, uKeep: { value: 0 }, uTurn: { value: 0 },
+      ...sky.aurora.uniforms, ...placeAt, uSky: { value: sky.panorama.texture }, uShadow: { value: null }, uRing: { value: [] }, uRingAt: { value: [] }, uLampMap: { value: null }, uLampMid: { value: new THREE.Vector2() }, uNoise: { value: noise }, uBefore: { value: null }, uLampOn: { value: 0 }, uHalf: { value: 1 }, uSunOn: { value: 0 }, uShafts: { value: 0 }, uMist: { value: 0 }, uTime: { value: 0 }, uKeep: { value: 0 }, uTurn: { value: 0 },
       uTan: { value: new THREE.Vector2() }, uToWorld: { value: new THREE.Matrix3() }, uEye: { value: new THREE.Vector3() }, uSun: { value: sky.dir }, uSunColour: { value: new THREE.Color() }, uEyeWas: { value: new THREE.Vector3() }, uWas: { value: new THREE.Matrix4() }, uWasAhead: { value: new THREE.Vector3() },
     });
     this.add = pass(SUM, { uBlock: { value: null }, uTan: this.fill.u.uTan });
   }
 
-  /** The player has gone over into another area, whose metres are counted from elsewhere. */
-  shift(by: THREE.Vector3) { const u = this.fill.u; u.uEyeWas.value.add(by); u.uWas.value.multiply(new THREE.Matrix4().makeTranslation(-by.x, 0, -by.z)); }
   /** Forget the frames before: the light has changed all at once. */
   restart() { this.kept = 0; }
 
@@ -107,7 +105,7 @@ export class Air {
     const { look, weather, sun } = this.sky, u = this.fill.u, shadow = sun.shadow as RingShadow, map = shadow.map?.depthTexture;
     if (look.shafts <= 0 && lamps.power <= 0.001 && weather.mist <= 0) { this.kept = 0; return null; }
     u.uShadow.value = map; u.uRing.value = shadow.rings.matrices; u.uRingAt.value = shadow.rings.ends; u.uSunOn.value = map && look.power > 0 ? 1 : 0; u.uShafts.value = look.shafts; u.uSunColour.value.copy(sunColour);
-    u.uLampMap.value = lamps.map; u.uLampOn.value = lamps.map ? lamps.power : 0; u.uHalf.value = half; u.uMist.value = weather.mist; u.uTime.value = time; u.uTurn.value = this.turn = (this.turn + 1) % 1024;
+    u.uLampMap.value = lamps.map; u.uLampOn.value = lamps.map ? lamps.power : 0; u.uHalf.value = lamps.half ?? half; u.uLampMid.value.copy(lamps.mid ?? u.uLampMid.value); u.uMist.value = weather.mist; u.uTime.value = time; u.uTurn.value = this.turn = (this.turn + 1) % 1024;
     u.uTan.value.copy(tan); u.uToWorld.value.setFromMatrix4(camera.matrixWorld); u.uEye.value.copy(camera.position); if (cut) this.kept = 0; u.uKeep.value = Math.min(0.92, this.kept / (this.kept + 1)); u.uBefore.value = this.blocks[1].texture;
     r.setRenderTarget(this.blocks[0]); this.fill.quad.render(r);
     this.add.u.uBlock.value = this.blocks[0].texture; r.setRenderTarget(this.sum); this.add.quad.render(r);

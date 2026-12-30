@@ -51,6 +51,7 @@ export function gearing(n: number): { share: number; rate: number }[] {
 /** What small hard things sound like when they knock together: many a second, in a range of pitches, ringing for a moment. */
 interface Knocks { rate: number; low: number; high: number; ring: number; /** Share of noise in each knock, and how unevenly they come. */ rough: number; uneven: number }
 
+export const groveOf = (x: number, z: number) => Math.floor(x / 40) * 1000 + Math.floor(z / 40);
 export class Sound {
   private ctx?: AudioContext;
   private master!: GainNode;
@@ -66,15 +67,14 @@ export class Sound {
   private around = { water: 0, trees: 0, road: 0 };
   private steps = 0;
   private hour = -1;
-  private trees = new Map<number, number>();
+  private trees: ReadonlyMap<number, number> = new Map();
   private roads: [number, number, number][] = [];
 
-  private terrain!: Terrain; private bells?: [number, number];
+  private terrain!: Terrain; private bells: [number, number][] = [];
 
-  /** Go by another area. `bells` is where a church strikes the hours, if one does. */
-  enter(world: World, terrain: Terrain, bells?: [number, number]) {
-    this.terrain = terrain; this.bells = bells; this.trees.clear(); this.roads = [];
-    for (const [x, z, kind] of world.trees) if (kind !== 'bush') { const k = Math.floor(x / 40) * 1000 + Math.floor(z / 40); this.trees.set(k, (this.trees.get(k) ?? 0) + 1); }
+  /** The world to be heard. `bells` are the churches that strike the hours, `trees` counts those that stand in squares of 40 m, as `groveOf` names them; it may change. */
+  enter(world: Pick<World, 'edges' | 'drives' | 'bridges'>, terrain: Terrain, bells: [number, number][], trees: Map<number, number>) {
+    this.terrain = terrain; this.bells = bells; this.trees = trees; this.roads = [];
     const loud: Record<string, number> = { motorway: 1, motorway_link: 0.7, secondary: 0.8, secondary_link: 0.6, tertiary: 0.5, tertiary_link: 0.4, residential: 0.12 };
     for (const e of [...world.edges, ...(world.drives ?? [])]) if (loud[e.k]) for (const [x, z] of e.p) this.roads.push([x, z, loud[e.k]]);
     for (const b of world.bridges) if (b.big) for (const [x, z] of b.p) this.roads.push([x, z, 1]);
@@ -286,7 +286,7 @@ export class Sound {
     }
   }
   private bell(h: Heard, count: number) {
-    if (!this.bells) return; const [x, z] = this.bells, d = Math.hypot(h.x - x, h.z - z), loud = 0.42 * near(d, 30, 1500) ** 2.2; if (loud < 0.004) return;
+    const b = this.bells.reduce<[number, number] | null>((p, q) => (!p || Math.hypot(h.x - q[0], h.z - q[1]) < Math.hypot(h.x - p[0], h.z - p[1]) ? q : p), null); if (!b) return; const [x, z] = b, d = Math.hypot(h.x - x, h.z - z), loud = 0.42 * near(d, 30, 1500) ** 2.2; if (loud < 0.004) return;
     const to = this.from(h, x, z, loud), t = this.ctx!.currentTime + 0.1 + d / 340;
     // Partials of a bell: hum, prime, minor third, fifth, octave and above, the high ones dying first.
     for (let k = 0; k < count; k++) for (const [f, a, s] of [[0.5, 0.5, 5.5], [1, 0.42, 3.8], [1.19, 0.4, 3], [1.5, 0.18, 2.4], [2, 0.5, 2.2], [2.52, 0.16, 1.2], [3.01, 0.14, 0.9], [4.1, 0.09, 0.5]]) {
@@ -344,7 +344,7 @@ export class Sound {
   private listen(h: Heard) {
     let water = 0, trees = 0, road = 0;
     for (const [r, much] of [[8, 1], [25, 0.8], [55, 0.5], [110, 0.22]]) for (let k = 0; k < 8; k++) if (this.sea(h.x + Math.cos(k * 0.785) * r, h.z + Math.sin(k * 0.785) * r)) water = Math.max(water, much);
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) trees += (this.trees.get((Math.floor(h.x / 40) + i) * 1000 + Math.floor(h.z / 40) + j) ?? 0) * (i || j ? 0.5 : 1);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) trees += (this.trees.get(groveOf(h.x + i * 40, h.z + j * 40)) ?? 0) * (i || j ? 0.5 : 1);
     for (const [x, z, loud] of this.roads) { const d = Math.abs(x - h.x) + Math.abs(z - h.z); if (d < 420) road = Math.max(road, loud * near(d, 10, 420) ** 1.5); }
     this.around = { water, trees: Math.min(1, trees / 130), road };
   }

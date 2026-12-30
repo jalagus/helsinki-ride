@@ -1,14 +1,13 @@
-// The mapped areas as places on one plane, each a map of its own with its origin in its middle.
-// Whoever goes over the seam between two (plane.ts) goes on at the same spot in the other map. No names of things here, only geometry: see src/areas/.
+// The sheets in which the world is surveyed, each with its origin in its middle. No names of things here, only geometry: see src/areas/.
 import type { World } from './data';
 
 export const AREA_IDS = ['lauttasaari', 'kuusisaari', 'munkkiniemi', 'otaniemi'] as const;
 export type AreaId = (typeof AREA_IDS)[number];
-/** What to add to a point of Lauttasaari to have it in this area, metres. */
+/** What to add to a point of Lauttasaari to have it in this sheet, metres. */
 export const OFFSET: Record<AreaId, readonly [number, number]> = { lauttasaari: [0, 0], kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700] };
-/** Which area a map is of. The first one says nothing about it. */
+/** Which sheet a map is. The first one says nothing about it. */
 export const areaOf = (world: { area?: string }): AreaId => AREA_IDS.find((id) => id === world.area) ?? 'lauttasaari';
-/** A point of one area as a point of another. */
+/** A point of one sheet as a point of another. */
 export const carried = (from: AreaId, to: AreaId, x: number, z: number): [number, number] => [x + OFFSET[to][0] - OFFSET[from][0], z + OFFSET[to][1] - OFFSET[from][1]];
 
 /** Bridges between two maps, by their ends in Lauttasaari's metres. Only for laying them back (below): where one goes over is for the seams to say. */
@@ -17,7 +16,7 @@ const BRIDGES: { a: [number, number]; b: [number, number]; maps: [AreaId, AreaId
   { a: [-2090, -2608.5], b: [-2020, -2626.3], maps: ['otaniemi', 'kuusisaari'] }, // Kuusisaarentie, from Otaniemi
   { a: [-397.2, -3377.6], b: [-316.8, -3404.2], maps: ['kuusisaari', 'munkkiniemi'] }, // Kuusisaarentie, to Munkkiniemi
 ];
-/** The bridges on the edge of an area, in its own metres. */
+/** The bridges on the edge of a sheet, in its own metres. */
 export const bridgesOf = (id: AreaId): [[number, number], [number, number]][] => BRIDGES.filter((q) => q.maps.includes(id)).map((q) => [carried('lauttasaari', id, ...q.a), carried('lauttasaari', id, ...q.b)]);
 
 /** A map leaves out ways that run over its edge, and with them the joining bridge. Lay it back from the way that ends at its foot. */

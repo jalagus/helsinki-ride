@@ -59,9 +59,10 @@ def aside(line, shut, most):
 def clear(barriers, asphalt, room, fixed, taken, held, say):
     """Fences, hedges and walls are drawn by eye: one that lies along a street in its asphalt swings out beside it, and what still reaches into a street, a drive or a path is cut off.
     What stands in the asphalt with no free ground near, as a rail between two carriageways, stays unless someone rides (`room`) or drives (`taken`) there. So does a wall that holds up ground (`held`)."""
-    soft, out, swung, had, left = unary_union([room, taken]), [], 0, Counter(), Counter()
+    soft, out, swung, moved, had, left = unary_union([room, taken]), [], 0, [], Counter(), Counter()
     shut = unary_union([asphalt.buffer(0.3), soft])
     shapely.prepare(shut)
+    core = room.buffer(-0.6)
     for b in barriers:
         line, pieces = LineString(b["p"]), None
         had[b["k"]] += line.length
@@ -72,6 +73,10 @@ def clear(barriers, asphalt, room, fixed, taken, held, say):
             pieces = [q for q in lines_of(line.difference(room)) if q.length > 0.3]
         else:
             pieces = [q for q in lines_of(line.intersection(held)) if q.length > 1] if b["k"] == "wall" else []
+            for k, q in enumerate(pieces):  # it may still be drawn a metre or two off, in the middle of a pavement
+                if q.intersection(core).length > max(3, 0.6 * q.length):  # not where it only crosses one: the step in the ground stays where it is
+                    pieces[k] = aside(q, room, 2.5)
+                    moved.append([round(v) for v in q.centroid.coords[0]])
             for part in lines_of(line.difference(held)) if pieces else [line]:
                 if part.length > 4 and any(q.length > max(4, 0.12 * part.length) for q in lines_of(part.intersection(shut))):
                     new = aside(part, shut, 4)
@@ -81,6 +86,8 @@ def clear(barriers, asphalt, room, fixed, taken, held, say):
         out += [{**b, "p": np.round(shapely.get_coordinates(q), 2).tolist()} for q in pieces]
     for b in out:
         left[b["k"]] += LineString(b["p"]).length
+    if moved:
+        say("walls that hold up ground moved off a way", moved)
     say("barriers swung out of the road", swung, "metres before and after", {k: (round(v), round(left[k])) for k, v in had.items()})
     return out
 

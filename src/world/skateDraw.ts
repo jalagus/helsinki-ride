@@ -1,5 +1,6 @@
 // Draws the skate places of `skate.ts`: smooth transitions cut exactly along their lips, pipes on them, ledges with steel edges and round rails. Curves are never built of blocks: those read as stairs.
 import * as THREE from 'three';
+import { pooled } from './pool';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
 import type { Cover } from './groundMap';
@@ -119,7 +120,7 @@ export function skatePlaces(world: World, t: Terrain): Scene | null {
   const yards = (world.yards ?? []).filter((y) => y.k === 'skateboard'); if (t.parks.every((p) => p.park.own) && !yards.length) return null;
   const group = new THREE.Group(), slab: Partial<Record<Park['of'], THREE.Material>> = {}, iron = propMaterial(false), far: { x: number; z: number; o: THREE.Object3D }[] = [], g = (x: number, z: number) => t.ground(x, z);
   const small = (parts: THREE.BufferGeometry[], at: Spot) => { if (!parts.length) return; const m = new THREE.Mesh(join(parts), iron); m.position.set(at[0], 0, at[1]); m.castShadow = m.receiveShadow = true; group.add(m); far.push({ x: at[0], z: at[1], o: m }); };
-  const lay = (geometry: THREE.BufferGeometry, of: Park['of'], casts: boolean) => { const m = new THREE.Mesh(geometry, (slab[of] ??= surface(of))); m.castShadow = casts; m.receiveShadow = true; group.add(m); };
+  const lay = (geometry: THREE.BufferGeometry, of: Park['of'], casts: boolean) => { const m = new THREE.Mesh(geometry, (slab[of] ??= pooled(`skate ${of}`, () => surface(of)))); m.castShadow = casts; m.receiveShadow = true; group.add(m); };
   for (const q of t.parks) if (!q.park.own) {
     const s = parkShape(q.park, (x, z) => t.side(x, z, 0)), at: Spot = [(q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2]; lay(shape(s.pos, s.nor, s.col), q.park.of, true); small(fittings(q.park, at, g), at);
   }

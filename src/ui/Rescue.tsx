@@ -5,5 +5,5 @@ import { explain, Loading } from './Loading';
 export class Rescue extends Component<{ children: ReactNode }, { error: string | null }> {
   state = { error: null as string | null };
   static getDerivedStateFromError(e: unknown) { return { error: explain(e) }; }
-  render() { return this.state.error ? <Loading world={null} stage="fetch" done={0} error={this.state.error} leaving={false} /> : this.props.children; }
+  render() { return this.state.error ? <Loading error={this.state.error} leaving={false} /> : this.props.children; }
 }
