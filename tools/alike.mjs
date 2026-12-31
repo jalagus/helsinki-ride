@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { turn } from './turn.mjs';
 
-const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, SEEN = 2000 /* points of trees: with fewer a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
   await turn();
   const dir = mkdtempSync(join(tmpdir(), 'alike-'));
@@ -70,15 +70,16 @@ try { await p.play(); await wait(1500);
         for (let i = 0; i < MODELS.length; i++) { const id = MODELS[i].join(' '); if (['log', 'snag', 'hedge', 'bush'].includes(MODELS[i][0]) || only.length && !only.includes(id)) continue;
           for (const [many, at] of [['grove', grove]]) { const seen = {}; for (const look of part === 'full' ? ['leaves', 'model', 'picture'] : ['model', 'picture']) { const away = put(i, at, look); if (!away) continue; await frames(36); seen[look] = grab(); away(); }
             if (!seen.model) continue; const W = empty.width, Hh = empty.height, E = empty.data, box = [Math.round(W * 0.2), 0, Math.round(W * 0.8), Math.round(Hh * 0.66)], differs = (d, o) => Math.abs(d[o] - E[o]) + Math.abs(d[o + 1] - E[o + 1]) + Math.abs(d[o + 2] - E[o + 2]) > 36;
-            const row = { light, hour, name, id, many }; for (const [look, img] of Object.entries(seen)) { const d = img.data; let n = 0, r = 0, gr = 0, b = 0, sq = 0, own = 0; const all = Object.values(seen); for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const o = (y * W + x) * 4; if (differs(d, o)) own++; if (!all.every((q) => differs(q.data, o))) continue; n++; r += d[o]; gr += d[o + 1]; b += d[o + 2]; const L = 0.3 * d[o] + 0.6 * d[o + 1] + 0.1 * d[o + 2]; sq += L * L; }
-              const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
+            const row = { light, hour, name, id, many, seen: 0 }; for (const [look, img] of Object.entries(seen)) { const d = img.data; let n = 0, r = 0, gr = 0, b = 0, sq = 0, own = 0; const all = Object.values(seen); for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const o = (y * W + x) * 4; if (differs(d, o)) own++; if (!all.every((q) => differs(q.data, o))) continue; n++; r += d[o]; gr += d[o + 1]; b += d[o + 2]; const L = 0.3 * d[o] + 0.6 * d[o + 1] + 0.1 * d[o + 2]; sq += L * L; }
+              const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row.seen = n; row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
             rows.push(row); } } } }
     [P.swap.value, P.shade.value, P.close.value] = keep; return rows;
   }, only, AWAY, { low: 'low', medium: 'medium' }[QUALITY] ?? 'full');
   if (out) writeFileSync(out, JSON.stringify(res));
-  const mean = (a) => a.reduce((s, q) => s + q, 0) / a.length, off = {}, all = [];
-  for (const r of res) { if (r.many !== 'grove' || !r.model || !r.picture) continue; const by = r.picture.rgb.map((q, k) => q / (r.leaves ?? r.model).rgb[k]); ((off[r.light] ??= {})[r.id] ??= []).push(mean(by)); all.push(mean(by)); }
+  const mean = (a) => a.reduce((s, q) => s + q, 0) / a.length, off = {}, all = [], blind = new Set();
+  for (const r of res) { if (r.many !== 'grove' || !r.model || !r.picture) continue; if (r.seen < SEEN) { blind.add(`${r.light} ${r.hour} h ${r.name}`); continue; } const by = r.picture.rgb.map((q, k) => q / (r.leaves ?? r.model).rgb[k]); ((off[r.light] ??= {})[r.id] ??= []).push(mean(by)); all.push(mean(by)); }
   for (const [light, kinds] of Object.entries(off)) for (const [id, a] of Object.entries(kinds)) { const by = mean(a), bad = Math.abs(by - 1) > KIND; if (bad) failed = 1; console.log(`${light.padEnd(6)} ${id.padEnd(9)} ${by.toFixed(2)}  (${a.map((q) => q.toFixed(2)).join(' ')})${bad ? '  <- off' : ''}`); }
+  if (blind.size) console.log(`Not counted, no trees in view: ${[...blind].join(', ')}`);
   const by = mean(all); if (!(Math.abs(by - 1) <= ALL)) failed = 1; console.log(`all together ${by.toFixed(3)}`);
   const said = [...new Set(p.log)].filter((l) => !/DevTools|non-indexed/.test(l)); if (said.length) console.log(said.slice(0, 5));
 } catch (e) { failed = 1; console.error(e.message ?? e); } finally { await p.close(); }
