@@ -23,7 +23,12 @@ const loadFiles = async ({ x, z }: { x: number; z: number }): Promise<Files> => 
 };
 /** Milliseconds within which a second loss of the graphics card means that trying again does not help. */
 const SOON = 120_000;
-/** After two crashes Chrome gives a page no graphics at all, neither new nor old, not even when it loads itself again: only the browser's own button lifts that. So no button of ours stands beside this. */
+/** After two losses Chrome gives a page no graphics at all, neither new nor old, not even when it loads itself again, until two minutes have passed since the first of them (`kBlockedDomainExpirationPeriod` in Chromium). So the game waits and asks now and then, milliseconds apart, for so long at most; the ride and the trainer stay. */
+const ASK = 5000, PATIENCE = 240_000;
+/** Said while the game starts again after a loss, and while it has to wait for that. */
+const ANEW = 'The picture broke off. Starting it again', OLDER = 'The picture broke off again. The game goes on with simpler graphics', RESTS = 'The graphics card gave up twice. The game goes on by itself in about two minutes';
+const given = () => !!document.createElement('canvas').getContext('webgl2');
+/** When waiting has not helped. Only the browser's own button may lift the ban at once, so no button of ours stands beside this. */
 const BREAKS = { text: 'The picture keeps breaking off. Close other games, films and tabs, then load the page again with the reload button of the browser.', stuck: true };
 type Screen = 'main' | 'ride' | 'pause' | 'settings' | 'bike' | 'controls' | 'map' | 'credits' | 'summary' | 'reports';
 
@@ -33,7 +38,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const [round, setTry] = useState(0);
   const [game, setGame] = useState<Game | null>(null), [covered, setCovered] = useState(true);
   // A lost graphics card is tried again once without asking, in the same page: loading that again would cut off the trainer, which only a click can bring back.
-  const lostAt = useRef(-Infinity), left = useRef<Left | null>(null), [anew, setAnew] = useState(false);
+  const lostAt = useRef(-Infinity), left = useRef<Left | null>(null), [note, setNote] = useState<string>(), resting = useRef<ReturnType<typeof setInterval>>(undefined);
   const [error, setError] = useState<{ text: string; download?: boolean; stuck?: boolean } | null>(null);
   const [screen, setScreen] = useState<Screen>('main');
   const [parent, setParent] = useState<'main' | 'pause' | 'ride'>('main');
@@ -44,10 +49,16 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const bike = useBike();
   const latest = useRef(settings);
   useEffect(() => { latest.current = settings; }, [settings]);
-  const again = useCallback((lost = false) => { setAnew(lost); setError(null); setGame(null); setCovered(true); setTry((n) => n + 1); }, []);
+  const again = useCallback((why?: string) => { clearInterval(resting.current); setNote(why); setError(null); setGame(null); setCovered(true); setTry((n) => n + 1); }, []);
+  useEffect(() => () => clearInterval(resting.current), []);
 
   useEffect(() => {
     let live = true, made: Game | null = null;
+    /** No graphics to be had for now. */
+    const rest = () => {
+      const from = performance.now(); setNote(RESTS); setGame(null); setCovered(true); clearInterval(resting.current);
+      resting.current = setInterval(() => { if (given()) again(RESTS); else if (performance.now() - from > PATIENCE) { clearInterval(resting.current); setError(BREAKS); } }, ASK);
+    };
     loadFiles(startBy(latest.current.start)).then(async (files) => {
       if (!live || !canvas.current) return;
       made = await Game.create(canvas.current, files, latest.current, () => live); if (!made) return;
@@ -56,11 +67,10 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       setGame(g); g.onLost = () => {
         if (!live) return; const now = performance.now(), soon = now - lostAt.current < SOON; lostAt.current = now;
         const twice = lose(), old = g.modern && twice; // from now on WebGL draws, which may well bear it
-        if (soon && !old) { setError(BREAKS); return; }
-        if (g.mode !== 'menu') left.current = g.leave(); setWalking(false); again(true);
+        if (g.mode !== 'menu' || g.owed) left.current = g.leave(); setWalking(false); if (soon && !old) rest(); else again(old ? OLDER : ANEW);
       };
       if (import.meta.env.DEV) Object.assign(window, { game: made }); // for poking at from the console
-    }).catch((e) => { if (e instanceof Again) { if (live) again(); return; } console.error(e); if (live) { const download = isDownload(e); setError(wrong.lost && /webgl/i.test(String(e)) ? BREAKS : { text: explain(e), download }); } });
+    }).catch((e) => { if (e instanceof Again) { if (live) again(); return; } console.error(e); if (live) { if (wrong.lost && /webgl/i.test(String(e))) { rest(); return; } setError({ text: explain(e), download: isDownload(e) }); } });
     return () => { live = false; made?.dispose(); };
   }, [round, again, update]);
 
@@ -215,7 +225,7 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   return (
     <>
       <canvas key={`scene ${round}`} ref={canvas} className="scene" />
-      {(covered || !game || error) && <Loading key={`loading ${round}`} error={error?.text ?? null} stuck={error?.stuck} leaving={!!game && !error} note={anew ? 'The picture broke off. Starting it again' : undefined} onRetry={error?.download ? () => again() : undefined} />}
+      {(covered || !game || error) && <Loading key={`loading ${round}`} error={error?.text ?? null} stuck={error?.stuck} leaving={!!game && !error} note={note} onRetry={error?.download ? () => again() : undefined} />}
       {game && at === 'main' && <MainMenu game={game} last={last} settings={settings} update={update} onRide={(id) => { update({ start: id }); game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
       {game && at === 'ride' && <Hud game={game} said={said} />}
       {game && at === 'pause' && (

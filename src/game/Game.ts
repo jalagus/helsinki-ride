@@ -353,10 +353,14 @@ export class Game {
   /** Begin a new ride at a place on the map. */
   startAt(x: number, z: number) { this.onBike(true); this.moveTo(x, z, this.rider.heading, ROADS_ONLY, () => { this.rider.setFollow(this.roads); this.rider.resetTrip(); }); }
 
+  /** A ride taken over whose place is still on its way: if this game has to be left as well, it is handed on as it came. */ owed: Left | null = null;
   /** Where the ride is and what it has come to, for a game that takes over from this one. */
-  leave(): Left { const { x, z, heading, distance, climb, seconds, joules } = this.rider; return { x, z, heading, hour: this.hour, trip: { distance, climb, seconds, joules } }; }
+  leave(): Left { if (this.owed) return this.owed; const { x, z, heading, distance, climb, seconds, joules } = this.rider; return { x, z, heading, hour: this.hour, trip: { distance, climb, seconds, joules } }; }
   /** Go on with a ride that another game had to leave: on the bike, on the road nearest to where it was. */
-  goOn({ x, z, heading, hour, trip }: Left) { if (this.daylight === 'cycle') this.setHour(hour); this.onBike(true); this.moveTo(x, z, heading, ROADS_ONLY, () => { this.rider.setFollow(this.roads); this.rider.resetTrip(); Object.assign(this.rider, trip); }); }
+  goOn(left: Left) {
+    const { x, z, heading, hour, trip } = left; let there = false; if (this.daylight === 'cycle') this.setHour(hour); this.onBike(true);
+    this.moveTo(x, z, heading, ROADS_ONLY, () => { this.rider.setFollow(this.roads); this.rider.resetTrip(); Object.assign(this.rider, trip); this.owed = null; there = true; }); if (!there) this.owed = left;
+  }
 
   /** The sight someone is at, if any: the closest one within its own distance. */
   private sightHere(x: number, z: number): Sight | null {
@@ -368,6 +372,7 @@ export class Game {
 
   /** Put the rider on the road nearest to a point on the map. */
   moveTo(x: number, z: number, heading = this.rider.heading, ways: (e: { k: string }) => boolean = ROADS_ONLY, then?: () => void) {
+    this.owed = null;
     this.stroll = null; const foot = this.walking;
     this.go(x, z, () => {
       this.rider.place(x, z, heading, ways); this.power = this.cadence = 0; this.bike?.settle(!foot && this.mode !== 'menu'); this.cutTo();
