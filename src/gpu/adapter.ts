@@ -21,7 +21,7 @@ export const HOW = { mapped: 1, cut: 2, painted: 4, tinted: 8, leafy: 16, fine: 
 /** Lists that a kind reads besides place, direction, colour, `uv` and bones, by docs/webgpu.md, "Kinds". Others hang on a shape from joining and are left alone. Its shader asks for those of `MINE` in cluster.ts by their number here. */
 const READS: Partial<Record<Kind, string>> = {
   ground: 'aClass aBed', facade: 'aWall aStyle', prop: 'aStuff aThin aHome', rail: 'aThin', leaf: 'aSoft aBark aRows aFoot', treePicture: 'aModel', grass: 'aSquare', reed: 'aSide', person: 'aPart aMoved', figure: 'aPart aSkin aHair aLegs aWho', bird: 'aLook aFlap aPart aPose aMove aMark', carPaint: 'aPlain',
-  carPart: 'aLook aHub aRoll aPaint aSeat', tram: 'aPart aDoor aTram', sign: 'aGlow', boat: 'aMore', platform: 'aAt', decal: 'aEdge aRut', water: 'aRun', cone: 'aPower', halo: 'aSpot aTint', farShore: 'aYard aKin', roughHouse: 'aRow', glass: 'alpha',
+  carPart: 'aLook aHub aRoll aPaint aSeat', tram: 'aPart aDoor aTram', sign: 'aGlow', boat: 'aMore', platform: 'aAt', decal: 'aEdge aRut', water: 'aRun', cone: 'aPower', halo: 'aSpot aTint', farShore: 'aYard aKin', roughHouse: 'aRow aHouse', glass: 'alpha',
 };
 /** Lists with one value a piece, of up to four numbers: each has its row, and a piece's rows make up one thing. `piece()` in lib/kind.wgsl reads them by their number here. */
 const PIECES: Partial<Record<Kind, readonly string[]>> = { figure: ['aSkin', 'aHair', 'aLegs', 'aWho'], bird: ['aFlap', 'aPose', 'aMove'], carPart: ['aRoll', 'aPaint', 'aSeat'], tram: ['aTram'] };

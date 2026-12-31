@@ -12,6 +12,12 @@ import { SOLID, SURFACE_COLOURS, SURFACES, WATER } from './surfaces';
 const SECONDS = 0.9, FAR_STEP = 2;
 /** Metres in a square of the rough world that goes as a whole. The blocks of all sheets begin on such squares. */
 const CELL = 50;
+/** What a house's height tells of it: in the map a workplace measures 0.8 m and 3.7 m a storey, a block of flats 1 m and 3 m, a small house 0.5 m and 2.9 m. That is right for 95% of all walls, so the drawing need not say it. Null for sheds, which have no windows. `from` is where the lowest storey begins, as in `addBuilding`. */
+export function storeysOf(h: number, area: number): { work: boolean; storey: number; bay: number; from: number } | null {
+  if (h < 2.9 || (area < 45 && h < 4)) return null; const off = ([more, each]: number[]) => Math.abs((h - more) / each - Math.max(1, Math.round((h - more) / each))) * each, [work, flats, small] = [[0.8, 3.7], [1, 3], [0.5, 2.9]].map(off), near = 0.11, homely = Math.min(flats, small) < near;
+  if ((work < near && work < Math.min(flats, small)) || area > (homely ? 2500 : 1100)) return { work: true, storey: (h - 0.4) / Math.max(1, Math.round((h - 0.8) / 3.7)), bay: 2.9, from: 0.4 };
+  return small < flats && h < 8 ? { work: false, storey: (h - 0.4) / Math.max(1, Math.round((h - 0.5) / 2.9)), bay: 3.3, from: 0.4 } : { work: false, storey: (h - 1) / Math.max(1, Math.round((h - 1) / 3)), bay: 3.3, from: 1 };
+}
 /** Metres that a house may reach over the edge of the square it belongs to: that far it has to dissolve too. */
 const OVER = 4 * CELL;
 
@@ -104,19 +110,19 @@ class RoughWorld {
     const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); col.length = 0; const m = new THREE.Mesh(g, this.going(named(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), 'roughLand', { layer: LAYER.roughLand.beyond, live: this.u }), 0)); slim(m); return m;
   }
 
-  /** Boxes with rows of dark windows; a ridge on what has four corners and a pitched roof. */
+  /** Boxes with rows of dark windows; a ridge on what has four corners and a pitched roof. `aRow`: metres along a wall and up, below 0 on roofs. `aHouse` is for WebGPU (`kinds/roughHouse.wgsl`): bay, storey, how high the first one begins, and a number of the house. */
   private *houses(): Parts<THREE.Mesh> {
-    const { s } = this, pos: number[] = [], nor: number[] = [], col: number[] = [], wall: number[] = [], paints = s.paints.map((c) => new THREE.Color(c));
-    const put = (p: readonly number[], n: readonly number[], c: THREE.Color, u = -1, v = -1) => { pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); col.push(c.r, c.g, c.b); wall.push(u, v); };
-    let since = performance.now(); for (let k = 0; k < s.houses.length; k += HOUSE) {
+    const { s } = this, pos: number[] = [], nor: number[] = [], col: number[] = [], wall: number[] = [], home: number[] = [], paints = s.paints.map((c) => new THREE.Color(c));
+    const put = (p: readonly number[], n: readonly number[], c: THREE.Color, u = -1, v = -1) => { pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); col.push(c.r, c.g, c.b); wall.push(u, v); home.push(...own); };
+    let own = [0, 0, 0, 0], since = performance.now(); for (let k = 0; k < s.houses.length; k += HOUSE) {
       if (performance.now() - since > 4) { yield; since = performance.now(); }
       const [lo, hi, paint, over, from, n] = s.houses.subarray(k, k + HOUSE), c = paints[paint], pitched = over & 1, roof = paints[over >> 1], y0 = lo / 10 - 0.6, y1 = hi / 10, p = Array.from({ length: n }, (_, i) => placeAt(s, s.corners[(from + i) * 2], s.corners[(from + i) * 2 + 1]));
-      let area = 0; p.forEach(([a, b], i) => { const [u, v] = p[(i + 1) % n]; area += a * v - u * b; }); if (area < 0) p.reverse();
+      let area = 0; p.forEach(([a, b], i) => { const [u, v] = p[(i + 1) % n]; area += a * v - u * b; }); if (area < 0) p.reverse(); const of = storeysOf((hi - lo) / 10, Math.abs(area) / 2), number = Math.abs(p[0][0] * 0.37 + p[0][1] * 0.73) % 1;
       p.forEach(([ax, az], i) => {
-        const [bx, bz] = p[(i + 1) % n], l = Math.hypot(bx - ax, bz - az); if (l < 0.05) return; const q = [(bz - az) / l, 0, -(bx - ax) / l], a0 = [ax, y0, az], b0 = [bx, y0, bz], a1 = [ax, y1, az], b1 = [bx, y1, bz], h = y1 - y0;
+        const [bx, bz] = p[(i + 1) % n], l = Math.hypot(bx - ax, bz - az); if (l < 0.05) return; const q = [(bz - az) / l, 0, -(bx - ax) / l], a0 = [ax, y0, az], b0 = [bx, y0, bz], a1 = [ax, y1, az], b1 = [bx, y1, bz], h = y1 - y0; own = of && l > 2.4 ? [(l / Math.max(1, Math.round(l / of.bay))) * (of.work ? -1 : 1), of.storey, of.from + 0.6, number] : [0, 0, 0, 0];
         put(a0, q, c, 0, 0); put(a1, q, c, 0, h); put(b1, q, c, l, h); put(a0, q, c, 0, 0); put(b1, q, c, l, h); put(b0, q, c, l, 0);
       });
-      if (pitched && n === 4) {
+      own = [0, 0, 0, 0]; if (pitched && n === 4) {
         // The ridge runs along the longer side.
         const len = (i: number) => Math.hypot(p[(i + 1) % 4][0] - p[i][0], p[(i + 1) % 4][1] - p[i][1]), o = len(0) >= len(1) ? p : [p[1], p[2], p[3], p[0]], w = Math.hypot(o[2][0] - o[1][0], o[2][1] - o[1][1]), top = y1 + w * 0.3;
         const [a, b, d, e] = o.map(([x, z]) => new THREE.Vector3(x, y1, z)), r = a.clone().add(e).multiplyScalar(0.5).setY(top), t = b.clone().add(d).multiplyScalar(0.5).setY(top);
@@ -124,7 +130,7 @@ class RoughWorld {
         face(a, r, t, b); face(d, t, r, e); for (const [q, w, u] of [[a, e, r], [b, d, t]]) { const m = w.clone().sub(q).cross(u.clone().sub(q)).normalize(), out = q.clone().add(w).multiplyScalar(0.5).sub(a.clone().add(d).multiplyScalar(0.5)); if (m.dot(out) < 0) { m.negate(); for (const v of [q, u, w]) put(v.toArray(), m.toArray(), c); } else for (const v of [q, w, u]) put(v.toArray(), m.toArray(), c); }
       } else for (const t of THREE.ShapeUtils.triangulateShape(p.map(([x, z]) => new THREE.Vector2(x, z)), [])) for (const i of [t[2], t[1], t[0]]) put([p[i][0], y1, p[i][1]], [0, 1, 0], roof);
     }
-    yield; const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aRow', new THREE.Float32BufferAttribute(wall, 2)); col.length = wall.length = 0;
+    yield; const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aRow', new THREE.Float32BufferAttribute(wall, 2)); g.setAttribute('aHouse', new THREE.Float32BufferAttribute(home, 4)); home.length = col.length = wall.length = 0;
     const look = this.going(named(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 'roughHouse', { live: this.u }), 1, false, (q) => {
       q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aRow; varying vec2 vRow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRow = aRow;');
       q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vRow;').replace('#include <color_fragment>', `#include <color_fragment>

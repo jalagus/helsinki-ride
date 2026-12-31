@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { classAt, heightAt, HOUSE, placeAt, readSketch, short, tileName, TREE } from '../src/world/sketch';
+import { storeysOf } from '../src/world/sketchDraw';
 import { squareOf } from '../src/world/nearWays';
 import { BUILT } from './maps';
 import { toWorld } from '../src/world/plane';
@@ -39,4 +40,12 @@ it('tells the same from afar and from close by', () => {
   let n = 0, off = 0; const s = { ...whole_, near: new Map() }, fine = { ...whole_, near: new Map(whole_.tiles!.map(([i, j], k) => [squareOf(i, j), squares[k]])) };
   for (const [i, j] of whole_.tiles!.slice(0, 40)) for (let a = 90; a < 1200; a += 97) for (let b = 90; b < 1200; b += 97) { const x = i * 1200 + a, z = j * 1200 + b; if (classAt(fine, x, z) > 20 || classAt(s, x, z) > 20) continue; n++; if (Math.abs(heightAt(s, x, z) - heightAt(fine, x, z)) > 6) off++; }
   expect(n).toBeGreaterThan(1000); expect(off / n).toBeLessThan(0.02);
+});
+
+it('reads use and storeys from the height of a house, as the map makes it', () => {
+  // Height, area, workplace, storeys: the heights most common in the map.
+  for (const [h, area, work, n] of [[8.2, 535, true, 2], [11.9, 900, true, 3], [15.6, 2000, true, 4], [10, 440, false, 3], [16, 440, false, 5], [3.4, 140, false, 1], [6.3, 140, false, 2], [30.2, 4000, true, 8]] as const) {
+    const s = storeysOf(h, area)!; expect(s.work, `${h} m`).toBe(work); expect(Math.round((h - s.from) / s.storey), `${h} m`).toBe(n); expect(s.from + n * s.storey, `${h} m: the top storey ends at the eaves`).toBeCloseTo(h, 5);
+  }
+  expect(storeysOf(2.3, 20)).toBeNull(); expect(storeysOf(3.4, 30)).toBeNull();
 });
