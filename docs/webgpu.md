@@ -719,6 +719,30 @@ B to G can run at once after the trial. H to J follow. The names `ground.wgsl` a
 
 **What would change the design as a whole**: multi-draw in Chrome without a flag (then real clusters with index lists), bindless textures (then a layer per material and larger pictures), or ray tracing in WebGPU (then it replaces the voxels).
 
+### The card hangs
+
+On 30 and 31 December 2026 the graphics card of the owner's computer (M3 Pro, macOS 27.2.1, Chrome 159) was reset several times without anyone asking for it. **The cause is not known.** It happened with the new renderer and once with the old one alone, so the state of that computer, the system or the browser may be behind it as well: it had been up for five days with 12 GB swapped out. No other machine has been tried.
+
+Standing still at one place (`rough-niipperi-from-the-air`, Medium, 13.6 h, `&floor` for the new renderer), with no other browser of ours unless noted:
+
+| What drew | Seconds | Resets |
+|---|---|---|
+| New, copy of 8b98baa, each pass handed over by itself | 2,674 | 2: "firmware-detected lockup", `matter` was the oldest pass under way, after 317 and 2,036 s |
+| New, the same copy, as the game draws | 2,049 | 1 lockup, 2 s after Apple's tracer had closed: counted neither way |
+| New, the same copy, `matter` six times over | 600 | 0 |
+| New, the same copy, `matter` split by pipeline | 1,200 | 0 |
+| New, f68ff6a | 2,701 | 0 |
+| New, f68ff6a, `matter` in seven passes, a WebGL page beside it | 2,293 | 1 of another kind: "MMU interrupt", culprit unknown |
+| The same, alone; 882 s of it with the buffers of `matter` destroyed and made anew after every frame | 1,034 | 0 |
+| Old (WebGL) | 2,701 | 0 |
+
+Elsewhere, by rough count: 10 to 15 hours of the new renderer in tools (Ultra for the most part) with four resets: 30 December 23:55 (marked a victim), 31 December 03:25 on High, 17:14 and 17:15 at the place above; about 7 hours of WebGL with one: 31 December 21:20, "progress timeout", nobody else drawing.
+
+- What these numbers can show: at one hang in some 3,000 s a quiet run of 2,700 s comes about two times in five. So neither the split nor the newer state of the code is shown to help, and `matter` stays one pass.
+- Ruled out at that place: numbers that are not numbers in the frame's uniforms; the store for triangles running over (Metal System Trace shows no "Partial Render" there, though it does with 24 times the triangles); buffers and blocks coming and going (there are none); loops without an end (`shaders.test.ts`); a second program drawing beside it as a sure trigger (422 s).
+- What the player notices is in "State": the ride goes on by itself.
+- To look further, start the computer afresh and stand at the same place: if it holds for hours, it was the machine. The reports lie in `/Library/Logs/DiagnosticReports/gpuEvent-*.ips`; "Caused GPU Hang" in the message means this page, "InnocentVictim" says little, for Chrome names only the first order that came back.
+
 ### Sources
 1. Limits and features: https://www.w3.org/TR/webgpu/
 2. Spread of features: https://web3dsurvey.com/webgpu
