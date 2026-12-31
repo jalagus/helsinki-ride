@@ -105,8 +105,8 @@ fn one(cell: vec2f, b: f32) {
   let beside = i32(select(m.y, m.x, edge < 0.0)); var over = vec2f(0.0);
   if (beside > 0 && beside != 6 && beside != 7 && beside != 8 && beside != 11 && beside != 14) {
     tall *= mix(select(0.40, 0.85, r1 > 0.6), 1.0, rise(0.0, select(1.1, 0.35, kind == 6), m.z * (0.6 + 0.8 * r1)));
-    // At the very edge nothing holds the blades up on the one side: they lean out over the path.
-    if (m.z < 0.35 && ring.step < 0.3) { var up = vec2f(around(root + vec2f(0.13, 0.0)).z, around(root + vec2f(0.0, 0.13)).z) - m.z; if (edge < 0.0) { up = -up; } over = -up / max(length(up), 0.02) * rise(0.35, 0.05, m.z) * (0.45 + 0.75 * r0); }
+    // At the very edge nothing holds the blades up on the one side: they lean out over the path. Broad leaves do not: their stems cannot be seen, and they would hang above the paving.
+    if (m.z < 0.35 && ring.step < 0.3 && leaf == 0.0) { var up = vec2f(around(root + vec2f(0.13, 0.0)).z, around(root + vec2f(0.0, 0.13)).z) - m.z; if (edge < 0.0) { up = -up; } over = -up / max(length(up), 0.02) * rise(0.35, 0.05, m.z) * (0.45 + 0.75 * r0); }
   }
   // Feet and wheels push blades aside and down; right under them they lie flat.
   for (var i = 0u; i < field.treading; i++) { let t = field.treads[i]; let d = root - t.xz; let k = rise(t.w, t.w * 0.35, length(d)) * step(abs(ground - t.y), 0.6); if (k > 0.0) { over += d / max(length(d), 0.01) * k * 0.9; tall *= 1.0 - 0.6 * k; begins *= 1.0 - 0.6 * k; } }
