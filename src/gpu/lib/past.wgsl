@@ -10,7 +10,7 @@ struct Found { light: vec3f, sure: f32, sky: bool }
 /** From a point, `way` from the eye, along d, in so many steps, each longer than the last: 18 reach 65 m, 24 reach 400 m. */
 fn seek(way: vec3f, d: vec3f, at: vec2f, steps: i32) -> Found {
   let p = way + frame.step; var t = 0.35 * (0.8 + 0.4 * fract(52.9829189 * fract(dot(at + 5.588238 * (1.0 + frame.count % 64.0), vec2f(0.06711056, 0.00583715))))); var was = 0.0; let none = Found(vec3f(0.0), 0.0, false);
-  for (var i = 0; i < steps; i++) {
+  for (var i = 0; i < min(steps, 32); i++) {
     var q = p + d * t; var c = inPast(frame.before * vec4f(q, 1.0)); if (!c.some) { return none; } let far = length(q); let gap = far - pastAt(c.uv).a;
     // The distance is kept in 16 bits, half a metre a step from 512 m on: less than a step is no hit, or far water finds itself and mirrors no cloud.
     if (gap > max(0.02, far / 1024.0) && gap < max(0.6, (t - was) * 1.6)) {

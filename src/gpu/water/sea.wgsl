@@ -60,7 +60,7 @@ fn surf(p: vec2f, land: vec2f) -> f32 { return surfAt(p, land, shot.time); }
 /** What boats leave behind them: slopes, foam, and how much smaller waves are flattened. */
 fn wakes(p: vec2f) -> vec4f {
   var sum = vec4f(0.0);
-  for (var i = 0; i < i32(water.how.z); i++) {
+  for (var i = 0; i < min(i32(water.how.z), WAKES); i++) {
     let b0 = water.boatAt[i]; let is = water.boatIs[i]; let d = p - b0.xy; let back = -dot(d, b0.zw); let reach = 14.0 + is.x * 15.0; if (back < -is.y * 1.1 || back > reach) { continue; }
     let side = vec2f(-b0.w, b0.z); let past = max(back, 0.0); let b = dot(d, side) - (water.boatMore[i].x + is.w * past) * past; let a = back + is.y; let o = abs(b); let arm = is.z * 0.55 + a * mix(0.33, 0.21, ramp(4.0, 9.0, is.x)); if (o > arm + 5.0) { continue; }
     let old = saturate(back / reach); let fade = (1.0 - old) * (1.0 - old) * ramp(0.0, 2.0, a); let strong = clamp(is.x / 7.0, 0.0, 1.3);
@@ -78,7 +78,7 @@ fn wakes(p: vec2f) -> vec4f {
 /** Ripples of birds on the water: a narrow fan of small waves behind those that swim, rings round those that splash. */
 fn paddled(p: vec2f) -> vec2f {
   var sum = vec2f(0.0);
-  for (var i = 0; i < i32(water.how.w); i++) {
+  for (var i = 0; i < min(i32(water.how.w), FOWLS); i++) {
     let d = p - water.fowl[i].xy; let go = water.fowl[i].zw; let big = water.fowlIs[i].x; let r = length(d); let v = length(go); if (r > 4.0 * big + 1.0) { continue; }
     if (v > 0.05) {
       let f = go / v; let g = vec2f(-f.y, f.x); let a = 0.20 * big - dot(d, f); let b = dot(d, g); let o = abs(b); let arm = 0.05 * big + a * 0.34; let q = (o - arm) / (0.05 * big + 0.09 * max(a, 0.0));
@@ -180,7 +180,7 @@ struct Wet { @location(0) lit: vec4f, @builtin(frag_depth) depth: f32 }
     glint *= mix(1.0, 0.015 + 2.2 * ramp(0.56, 0.74, mix(g1, g2, o - k)), 0.97); }
   seen = mix(seen, image, saturate(f)) + shot.light * glint * ramp(0.0, 0.05, shot.sun.y);
   // Lamps of boats draw long streaks on the water.
-  for (var i = 0; i < i32(water.how.z); i++) {
+  for (var i = 0; i < min(i32(water.how.z), WAKES); i++) {
     let l = water.boatLamp[i]; if (l.r + l.g + l.b < 0.02) { continue; } let to = vec3f(water.boatAt[i].x, l.a, water.boatAt[i].y) - eye - rel; let d2 = dot(to, to); let g = normalize(to / sqrt(d2) + v); let q = -g.xz / max(g.y, 0.02) - s;
     seen += l.rgb * min(4.0 / d2 * exp(-dot(q, q) / wide) / (3.14159 * wide) * (0.02 + 0.98 * pow(1.0 - saturate(dot(g, v)), 5.0)) / (4.0 * max(v.y, 0.35 * sigma + 0.02) * pow(max(g.y, 0.1), 4.0)), 1.5);
   }

@@ -25,7 +25,7 @@ fn surface(p: Point) -> Surface {
   let way = vec3f(dot(frame.sun, side), frame.sun.y, dot(frame.sun, toward)) / large.xyx; let here = vec3f(p.uv, (nd.b * 2.0 - 1.0) * DEEP); let turn = drift(p.at.xy + 61.0); var last = 0.0; var crossed = 0.0;
   // How far behind the leaves around it this one lies: there the sky does not reach.
   let sunk = max(0.0, textureSampleGrad(facings, smooth_, at, model, vec2f(0.10, 0.0), vec2f(0.0, 0.10 / VIEWS)).b - nd.b) * 2.0 * DEEP * large.x;
-  for (var k = 0.0; k < how.steps; k += 1.0) {
+  for (var k = 0.0; k < min(how.steps, 8.0); k += 1.0) {
     let far = 7.0 * pow((k + turn) / how.steps, 1.6); let q = here + way * far * vec3f(1.0 / FRAME, 1.0 / FRAME, 1.0); if (q.x < 0.01 || q.x > 0.99 || q.y > 0.99) { break; }
     let d = (textureSampleGrad(facings, smooth_, spot(q.xy, view), model, px * 2.0, py * 2.0).ba * 2.0 - 1.0) * DEEP; let within = saturate(vec2f(d.x - q.z, q.z - d.y) * large.x / 0.35); crossed += within.x * within.y * step(0.02, d.x - d.y) * (far - last); last = far;
   }

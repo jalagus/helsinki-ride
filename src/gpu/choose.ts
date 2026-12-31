@@ -73,7 +73,7 @@ export class Chooser {
     for (const b of this.batches) {
       // The number of a corner has 24 bits for its cluster.
       const long = b.bound.reduce((n, c, k) => n + c * CLASSES[k] * 3, 0); b.lists = this.lists && !b.clear && (corners + long) * 4 <= this.out.most && base + b.bound.reduce((x, y) => x + y) < 2 ** 24;
-      const set = (k: number, most: number, bound: number) => { const at = (b.slot + k) * SLOT; s[at] = most * 3; s[at + 4] = base; if (b.clear) { s[at + 1] = bound; s[at + 5] = 1; } s[at + 9] = 1; s[at + 10] = corners; o[((b.slot + k) * OWN) / 4] = base; o[((b.slot + k) * OWN) / 4 + 1] = b.slot + k; base += bound; if (b.lists) corners += bound * most * 3; };
+      const set = (k: number, most: number, bound: number) => { const at = (b.slot + k) * SLOT; s[at] = most * 3; s[at + 4] = base; s[at + 6] = bound; if (b.clear) { s[at + 1] = bound; s[at + 5] = 1; } s[at + 9] = 1; s[at + 10] = corners; o[((b.slot + k) * OWN) / 4] = base; o[((b.slot + k) * OWN) / 4 + 1] = b.slot + k; base += bound; if (b.lists) corners += bound * most * 3; };
       if (b.clear) set(0, CLASSES[CLASSES.length - 1], b.bound.reduce((x, y) => x + y)); else CLASSES.forEach((most, k) => { set(k, most, b.bound[k]); });
       for (const t of b.items) for (let i = 0; i < t.things; i += 64) { if (n * 4 >= this.c.length) { const more = new Uint32Array(this.c.length * 2); more.set(this.c); this.c = more; } const { c } = this; c[n * 4] = t.look; c[n * 4 + 1] = i; c[n * 4 + 2] = Math.min(64, t.things - i); c[n * 4 + 3] = b.slot; n++; }
     }

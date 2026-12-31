@@ -15,7 +15,7 @@ fn noise(p: vec3f) -> f32 {
   return mix(mix(mix(hash(i), hash(i + vec3f(1.0, 0.0, 0.0)), f.x), mix(hash(i + vec3f(0.0, 1.0, 0.0)), hash(i + vec3f(1.0, 1.0, 0.0)), f.x), f.y),
              mix(mix(hash(i + vec3f(0.0, 0.0, 1.0)), hash(i + vec3f(1.0, 0.0, 1.0)), f.x), mix(hash(i + vec3f(0.0, 1.0, 1.0)), hash(i + vec3f(1.0, 1.0, 1.0)), f.x), f.y), f.z);
 }
-fn fbm(q: vec3f, n: i32) -> f32 { var p = q; var s = 0.0; var a = 0.5; for (var i = 0; i < n; i++) { s += a * noise(p); p = p.yzx * 2.03 + 7.1; a *= 0.5; } return s; }
+fn fbm(q: vec3f, n: i32) -> f32 { var p = q; var s = 0.0; var a = 0.5; for (var i = 0; i < min(n, 8); i++) { s += a * noise(p); p = p.yzx * 2.03 + 7.1; a *= 0.5; } return s; }
 fn sphere(o: vec3f, d: vec3f, r: f32) -> vec2f { let b = dot(o, d); let c = dot(o, o) - r * r; let h = b * b - c; if (h < 0.0) { return vec2f(-1.0); } let s = sqrt(h); return vec2f(-b - s, -b + s); }
 
 fn thickness(h: f32) -> vec3f { return vec3f(exp(-h / 8.0), exp(-h / 1.2), max(0.0, 1.0 - abs(h - 25.0) / 15.0)); }

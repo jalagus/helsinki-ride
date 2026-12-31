@@ -48,7 +48,7 @@ fn ring(i: i32) -> vec2i { return vec2i(i % 3 - 1, i / 3 - 1); }
   let low = l.y < 0.16; if (abs(l.x) < select(0.42, 0.035 + max(l.y - 0.07, 0.0) * 1.2, low) && l.y > 0.03 && l.y < 1.85 && abs(l.z) < select(0.95, 0.72, low)) { w = (steps.bikeStep * vec4f(w, 1.0)).xyz; body = 1.0; }
   // Cars and trams: where this point of them was a moment ago.
   var rolls = false;
-  if (body == 0.0 && near < 140.0) { for (var i = 0; i < i32(steps.rollers); i++) {
+  if (body == 0.0 && near < 140.0) { for (var i = 0; i < min(i32(steps.rollers), ROLLERS); i++) {
     let r = steps.roll[i]; let d = w.xz - r.at.xy; let m = vec2f(dot(d, vec2f(r.at.w, -r.at.z)), dot(d, r.at.zw)); if (abs(m.x) > r.box.x || abs(m.y) > r.box.y || w.y < r.box.z || w.y > r.box.z + r.box.w) { continue; }
     w = vec3f(r.was.x + r.was.w * m.x + r.was.z * m.y, w.y + r.up.x, r.was.y - r.was.z * m.x + r.was.w * m.y); rolls = true; break;
   } }

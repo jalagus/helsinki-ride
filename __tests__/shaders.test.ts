@@ -16,6 +16,22 @@ describe('shaders of the new graphics', () => {
     const numbers = (name: string) => [...all.matchAll(new RegExp(`struct ${name} \\{([^}]*)\\}`, 'g'))].map(([, body]) => [...body.matchAll(/:\s*(?:array<(\w+),\s*(\d+)>|(\w+))/g)].reduce((n, [, of, many, one]) => n + (of ? SIZE[of] * Number(many) : SIZE[one]), 0));
     expect([numbers('Frame'), numbers('Thing'), numbers('Look')]).toEqual([[FRAME], [THING], [LOOK]]);
   });
+  /** Loops without a fixed end, or whose counter is set elsewhere than in their head: a card that never comes back takes the whole screen with it. */
+  const endless = (code: string) => {
+    const text = code.replace(/\/\/.*|\/\*[^]*?\*\//g, ''), wrong = [...text.matchAll(/\b(while|loop)\b/g)].map((m) => m[1]), split = (t: string, by: string) => { const out = ['']; let deep = 0; for (const c of t) { deep += c === '(' ? 1 : c === ')' ? -1 : 0; if (c === by && !deep) out.push(''); else out[out.length - 1] += c; } return out.map((x) => x.trim()); };
+    /** Where the bracket that opens at `from` is closed. */ const closed = (from: number) => { let deep = 0, i = from; do { deep += '({'.includes(text[i]) ? 1 : ')}'.includes(text[i]) ? -1 : 0; i++; } while (deep && i < text.length); return i; };
+    const fixed = (t: string): boolean => /^-?\d+(\.\d*)?[uif]?$/.test(t) || /^[A-Z][A-Z_\d]*$/.test(t) || /^u32\([A-Z]+\.[xyz]\)$/.test(t) || (/^min\(.*\)$/.test(t) && split(t.slice(4, -1), ',').some(fixed));
+    for (const m of text.matchAll(/\bfor \(/g)) {
+      const from = m.index + 4, to = closed(from), head = text.slice(from + 1, to - 1), [first, until, step] = split(head, ';'), name = /^var (\w+) = -?[\d.]+u?$/.exec(first)?.[1], body = text.slice(to, text[to + 1] === '{' ? closed(to + 1) : text.indexOf(';', to));
+      const up = step === `${name}++` || step === `${name} += 1.0`, end = until.split('&&').some((u) => { const c = /^(\w+) (<=?|>=?) (.*)$/.exec(u.trim()); return c?.[1] === name && c![2].startsWith(up ? '<' : '>') && fixed(c![3]); });
+      if (!name || !(up || step === `${name}--`) || !end || new RegExp(`(?<![.\\w])${name}\\s*([-+*/]?=(?!=)|\\+\\+|--)`).test(body)) wrong.push(head);
+    } return wrong;
+  };
+  it('end every loop after a fixed number of rounds', () => {
+    for (const bad of ['for (var i = 0; i < how.many; i++) { }', 'for (var i = 0; i < 4; i++) { i = 0; }', 'for (var i = 0; i > 4; i++) { }', 'for (var i = 0; i < max(n, 4); i++) { }', 'loop { }', 'while (a) { }']) expect(endless(bad)).toHaveLength(1);
+    for (const good of ['for (var i = 0; i < min(i32(a.b), MANY); i++) { x += i; }', 'for (var i = 2; i >= 0; i--) { s.i = 1; }', 'for (var i = 0; i < 9 && near; i++) { if (i == 0) { continue; } }']) expect(endless(good)).toEqual([]);
+    expect(Object.entries(SOURCES).flatMap(([name, code]) => endless(code).map((l) => `${name}: ${l}`))).toEqual([]);
+  });
   it.skipIf(!existsSync(chrome))('compile', async () => {
     const all = Object.fromEntries(PROGRAMS.map((p) => [p, joined(p, SOURCES).code]));
     const found = await ask(`(async () => { const a = await navigator.gpu?.requestAdapter(); if (!a) return null; const d = await a.requestDevice(), out = []; for (const [n, code] of Object.entries(${JSON.stringify(all)})) { const { messages } = await d.createShaderModule({ code }).getCompilationInfo(); for (const m of messages) if (m.type === 'error') out.push([n, m.lineNum, m.message]); } return out; })()`) as [string, number, string][] | null;

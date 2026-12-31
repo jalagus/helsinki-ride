@@ -57,7 +57,7 @@ fn windAt(p: vec2f, t: f32) -> vec2f { return vec2f(sin(t * 1.3 + p.x * 0.35 + p
   // First what needs no pictures: too far, too near, out of view.
   let off = (cell + 0.5) * ring.step - frame.eye.xz; let about = length(off); if (about > ring.ends + ring.step || about < ring.begins * 0.55 - ring.step) { return; }
   let middle = vec3f(off.x, coarse((cell + 0.5) * ring.step) + 1.0 - frame.eye.y, off.y); for (var i = 0; i < 4; i++) { if (dot(frame.sides[i].xyz, middle) < -1.6 - ring.step) { return; } }
-  gx = vec3f(1e-6); gy = vec3f(1e-6); for (var b = 0u; b < ring.blades; b++) { one(cell, f32(b)); }
+  gx = vec3f(1e-6); gy = vec3f(1e-6); for (var b = 0u; b < min(ring.blades, 16u); b++) { one(cell, f32(b)); }
 }
 
 fn one(cell: vec2f, b: f32) {
@@ -109,7 +109,7 @@ fn one(cell: vec2f, b: f32) {
     if (m.z < 0.35 && ring.step < 0.3 && leaf == 0.0) { var up = vec2f(around(root + vec2f(0.13, 0.0)).z, around(root + vec2f(0.0, 0.13)).z) - m.z; if (edge < 0.0) { up = -up; } over = -up / max(length(up), 0.02) * rise(0.35, 0.05, m.z) * (0.45 + 0.75 * r0); }
   }
   // Feet and wheels push blades aside and down; right under them they lie flat.
-  for (var i = 0u; i < field.treading; i++) { let t = field.treads[i]; let d = root - t.xz; let k = rise(t.w, t.w * 0.35, length(d)) * step(abs(ground - t.y), 0.6); if (k > 0.0) { over += d / max(length(d), 0.01) * k * 0.9; tall *= 1.0 - 0.6 * k; begins *= 1.0 - 0.6 * k; } }
+  for (var i = 0u; i < min(field.treading, 16u); i++) { let t = field.treads[i]; let d = root - t.xz; let k = rise(t.w, t.w * 0.35, length(d)) * step(abs(ground - t.y), 0.6); if (k > 0.0) { over += d / max(length(d), 0.01) * k * 0.9; tall *= 1.0 - 0.6 * k; begins *= 1.0 - 0.6 * k; } }
   // A coarser ring comes in slowly, too: its plants are larger, and used to vanish all at once.
   var fade = rise(ring.ends, ring.ends * 0.45, away); if (ring.begins > 0.0) { fade *= rise(ring.begins * 0.55, ring.begins * 1.1, away); }
   // There are fewer plants further away, so each covers more ground. How much follows the distance alone, not the ring: where one ring takes over from another its plants are as large as those they replace.
