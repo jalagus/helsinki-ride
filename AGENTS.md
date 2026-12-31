@@ -18,6 +18,7 @@ uv run tools/map/audit.py --all   # check finished maps; AREA=, MAP_OUT= as for 
 AREA=world MAP_OUT=public/world node tools/ride.mjs   # rides every way of the world both ways and checks every turn; AREA=<sheet> alone for one sheet; PART=x,z,x,z for a rectangle, EVERY=10 for every tenth way, SHARDS=2 for fewer riders (1 GB each)
 python3 tools/watch.py <agents' transcripts> <logs>   # is long work really moving? every half hour while agents or builds run; see docs/modelling-an-area.md
 EVERY=20 python3 tools/pictures.py <where to> <folders>   # copies every picture taken while working to the owner's external disk (`helsinki-ride/pictures`, with an index.html); start it in each session, with the folders of new agents
+node tools/hold.mjs 4 <folder>   # does the graphics card hold? both renderers stand still for hours, seconds and resets are added up ("The card hangs" in docs/webgpu.md)
 node tools/reports.mjs          # spots reported in the game that nobody has looked into; `look <id>` takes the picture again, `close <id>` notes the outcome
 node tools/turns.mjs            # slower: loops, swings, signs and metres against one-way traffic, independent of the rules in roads.ts
 ```
