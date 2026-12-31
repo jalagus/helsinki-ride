@@ -33,7 +33,7 @@ describe('the world round the player', () => {
   });
   it('keeps less for a light picture, and brings the rest when a finer one is wanted', async () => {
     const g = start(); await g.run(4050, 4050); g.s.spread(600, 0); for (let k = 0; k < 200; k++) g.tick(4050, 4050, 0.05); const far = () => Math.max(...[...g.s.built.values()].map(({ p }) => away(p, 4050, 4050))), few = g.s.built.size;
-    expect(far()).toBeLessThanOrEqual(900); expect(g.s.settled()).toBe(true); g.s.spread(REACH, 10); await g.run(4050, 4050); expect(g.s.settled()).toBe(true); expect(g.s.built.size).toBeGreaterThan(few);
+    expect(far()).toBeLessThanOrEqual(900); expect(g.s.settled()).toBe(true); g.s.spread(600, 0, 100); for (let k = 0; k < 200; k++) g.tick(4050, 4050, 0.05); expect(far()).toBeLessThanOrEqual(700); expect(g.s.settled()).toBe(true); g.s.spread(REACH, 10); await g.run(4050, 4050); expect(g.s.settled()).toBe(true); expect(g.s.built.size).toBeGreaterThan(few);
   });
   it('jumps like it rides: the place one lands on comes first', async () => {
     const g = start(); await g.run(1500, 1500, 12); const n = g.order.length; await g.run(6500, 6500); expect(g.s.settled()).toBe(true);

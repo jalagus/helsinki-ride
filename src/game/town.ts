@@ -39,8 +39,8 @@ import { type Facts } from '../world/facts';
 import { FarShore, knownEdge } from '../world/farShore';
 import type { Signals } from '../world/signals';
 
-/** Metres of real blocks round the viewer, and how many may stay beyond that: a large part of the page's memory. Only with the renderer of our own; WebGL keeps to `REACH`. */
-const SPREAD: Record<Settings['quality'], [out: number, most: number]> = { low: [600, 10], medium: [800, 20], high: [1000, 30], ultra: [1000, 30] };
+/** Metres of real blocks round the viewer, how many may stay from earlier, and how far beyond the first number the others go. What stays is drawn too: with 30 and 300 m a place came to half as many milliseconds again after a ride. Only with the renderer of our own; WebGL keeps to `REACH`. */
+const SPREAD: Record<Settings['quality'], [out: number, most: number, spare: number]> = { low: [600, 0, 100], medium: [800, 0, 100], high: [1000, 0, 100], ultra: [1000, 0, 100] };
 /** Where things are drawn finely and how far they show, by the quality of the picture. */
 export interface Detail { quality: Settings['quality']; life: boolean; near: number; far: number; grass: Parameters<Grass['setRings']>[0]; post: PostQuality }
 

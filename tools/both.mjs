@@ -50,7 +50,7 @@ const take = (url) => browser(async (send, run) => {
 });
 
 try {
-  const own = `${game}/?gpu=1`, old = await take(process.env.AGAIN ? own : game), now = await take(process.env.AGAIN || floor ? `${own}&floor` : own);
+  const own = `${game}/?gpu=1&times`, old = await take(process.env.AGAIN ? own : game), now = await take(process.env.AGAIN || floor ? `${own}&floor` : own);
   await browser(async (_send, run) => { for (const [i, v] of places.entries()) {
     const r = await run(async (a, b) => {
       const load = async (s) => { const q = document.createElement('img'); q.src = `data:image/png;base64,${s}`; await q.decode(); return q; }, [p, q] = [await load(a), await load(b)], w = p.width, h = p.height, c = document.createElement('canvas'); c.width = w * 3; c.height = h; const g = c.getContext('2d', { willReadFrequently: true });

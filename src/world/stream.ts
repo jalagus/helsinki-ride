@@ -33,7 +33,7 @@ export class Stream<T extends Built> {
   /** How far out blocks are wanted while memory is short, counted as `weight` does; and the way one has travelled over the last few dozen metres, so a turn of the head changes nothing. */
   private reach = Infinity; private dx = 0; private dz = 0; private told = false;
   /** `REACH` and `SPARE`, or less where a light picture is wanted: the rough world then begins sooner. */ private out = REACH; private gone = SPARE;
-  spread(out: number, most: number) { this.out = Math.min(REACH, out); this.gone = this.out + SPARE - REACH; this.most = most; }
+  spread(out: number, most: number, spare = SPARE - REACH) { this.out = Math.min(REACH, out); this.gone = this.out + spare; this.most = most; }
   /** `most` built blocks may stay beyond SPARE, for whoever turns round. */
   constructor(private blocks: Blocks, private make: Makers<T>, public most = 60) { this.all = new Squares([...blocks.all()].map((p) => ({ ...p, name: nameOf(p) })), ({ mx, mz }) => ({ x0: mx - BLOCK / 2, z0: mz - BLOCK / 2, x1: mx + BLOCK / 2, z1: mz + BLOCK / 2 }), 400); this.byName = new Map(this.all.all.map((p) => [p.name, p])); }
 
