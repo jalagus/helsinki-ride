@@ -30,7 +30,7 @@ fn lit(q: Surface, way: vec3f, at: vec2f) -> vec4f {
   // What grows: how much it mirrors, how much sun it takes, and how much shines through it.
   let far = s.model == FARLEAF; let leaf = far || s.model == LEAF; let blade = s.model == GRASS; let bloom = s.model == BLOOM; let grown = leaf || blade || bloom; var plain = vec3f(0.04); var f90 = 1.0; var takes = vec3f(s.shade); var place = way; var crossed = 0.0; var through = 0.0;
   if (grown) { plain *= select(0.18, 0.35, bloom); f90 = select(select(mix(1.0, 0.30, s.thin), 0.18, blade), 1.0, bloom); through = s.thin; }
-  if (s.model == LEAF) { takes = mix(vec3f(s.shade), SUNLIT, s.thin); }
+  if (s.model == LEAF) { takes = s.shade * mix(vec3f(1.0), SUNLIT, s.thin); through *= s.shade; }
   if (far) { f90 = 0.30; crossed = -2.0 * log(max(s.shade, 0.004)); takes = mix(vec3f(1.3), 0.62 * SUNLIT, s.thin) * exp(-mix(0.7, 1.75, s.thin) * crossed); through = 0.7 * s.thin; place += l * s.coat * FAR_STEP; }
   let pane = s.model == GLAZED; let tint = select(s.colour, tintOf(q), pane); let f0 = mix(plain, tint, s.metal); let dull = s.colour * (1.0 - select(s.metal, 0.0, pane)); let g = glossAt(s.rough, nv); let coat = select(s.coat, 0.0, grown); let sun = frame.light * sunAt(place, n, at); let vh = saturate(dot(v, normalize(l + v)));
   let again = 1.0 + f0 * (1.0 / max(g.x + g.y, 1e-3) - 1.0); // a rough mirror throws some of it on to itself once more

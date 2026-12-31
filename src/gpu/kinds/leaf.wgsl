@@ -13,6 +13,9 @@ const TWIGS = 2u; // `FLAG.leaf.twigs`
 /** The strip of leaves: how many pictures side by side, how many of them have directions too, and where shoots of needles and bark begin (`COLUMN` in src/world/foliage.ts). */
 const SIZE = 1024.0 /* points up a picture at its finest, whatever lies on the card */; const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
 
+/** On Low: how much sun reaches leaves on the far and on the near side of the crown, how much sky those below and above, and how much of both the wood of conifers. One set for all kinds, measured with QUALITY=low AWAY=17 tools/alike.mjs. */
+const LOW_SUN = vec2f(0.19, 0.51); const LOW_SKY = vec2f(0.28, 0.61); const LOW_WOOD = vec2f(0.62, 0.52);
+
 /** `more`: metres round and up the wood, and round it as a whole; for leaves, x to z are not used. `own`: what it is (see `Wood`), a number of the tree's own, how high its foot stands, and how high the tree is. */
 fn laid(c: Corner, t: Thing, q: Point) -> Point {
   var p = q; let at = origin(t); let tall = length(vec3f(t.x.y, t.y.y, t.z.y)); let own_ = fract(sin(dot(at.xz, vec2f(12.99, 78.23))) * 4375.5); let round_ = 6.2832 * c.wall.z * length(vec3f(t.x.x, t.y.x, t.z.x)); let trunk = (u32(c.own.x + 0.5) & 8u) != 0u;
@@ -40,7 +43,11 @@ fn surface(p: Point) -> Surface {
   let N = p.normal; let r1 = cross(e2, N); let r2 = cross(N, e1); s.model = LEAF; s.thin = select(0.0, 1.0, b.soft);
   if (b.soft) {
     let T = normalize(r1 * px.x + r2 * py.x + 1e-9); let B = normalize(r1 * px.y + r2 * py.y + 1e-9); let tilt = tilt_ * (1.0 - rise(18.0, 60.0, away));
-    s.normal = normalize(N + (T * tilt.x + B * tilt.y) * 0.95); s.colour *= t.rgb; s.alpha = 1.0; return s;
+    s.normal = normalize(N + (T * tilt.x + B * tilt.y) * 0.95); s.colour *= t.rgb; s.alpha = 1.0;
+    // On Low a crown has few, large cards and nobody works out how much sky they see: it lets light through that the leaves left out would have kept, and stood there twice as bright as on Ultra and as its own picture, a few metres on.
+    // So the crown as a whole gives the shade: from where a leaf hangs in it, its normal points out of the crown.
+    if (how.deep < 0.5) { s.shade = mix(LOW_SUN.x, LOW_SUN.y, rise(-0.7, 0.8, dot(N, frame.sun))); s.open = mix(LOW_SKY.x, LOW_SKY.y, rise(-0.6, 0.9, N.y)); }
+    return s;
   }
   // The number of times the pattern goes round is chosen here: chosen at the corners, it would shear the bark wherever two rings of a tapering trunk differ. One number melts into the next.
   if (b.trunk) { let round_ = p.more.z; let wide = select(select(0.9, 0.6, b.kind == 2), 0.8, b.kind > 2); px.x *= round_; py.x *= round_; q.x *= max(1.0, floor(round_ / wide + 0.5 + 0.16 * (drift(p.at.xy + 11.3) - 0.5))) * wide; }
@@ -63,5 +70,7 @@ fn surface(p: Point) -> Surface {
   var c = w.colour * (0.86 + 0.28 * p.own.y) * select(select(1.0, mix(0.80, 0.62, rise(0.05, 0.40, up)), b.kind == 4), 0.70, up > 8.0);
   // Green algae low down, mostly on the shaded side.
   c = mix(c, c * vec3f(0.66, 0.86, 0.42), rise(0.10, 0.0, up) * rise(0.75, 0.25, w.height) * (0.35 + 0.45 * rise(0.3, -0.6, -N.z)));
-  s.colour = c; s.alpha = 1.0; s.rough = w.rough; s.shade = w.lit; s.open = mix(1.0, w.open, 0.9) * under(b.kind, up); s.normal = normalize(N * w.normal.z + T * w.normal.x * 1.2 + B * w.normal.y * 1.2); return s;
+  s.colour = c; s.alpha = 1.0; s.rough = w.rough; s.shade = w.lit; s.open = mix(1.0, w.open, 0.9) * under(b.kind, up); s.normal = normalize(N * w.normal.z + T * w.normal.x * 1.2 + B * w.normal.y * 1.2);
+  // `under` shades the wood of broad crowns; for conifers the sky view does that, which Low has not.
+  if (how.deep < 0.5 && b.kind < 3) { s.shade *= LOW_WOOD.x; s.open *= LOW_WOOD.y; } return s;
 }

@@ -58,8 +58,8 @@ try { await p.play(); await wait(1500);
         if (look === 'leaves') { make(t.close.mesh.geometry, t.close.mesh.material); if (t.half) { const n = t.half.mesh.instanceMatrix.meshPerAttribute; make(t.half.mesh.geometry, t.half.mesh.material, null, n); } } }
       return () => { for (const q of made) { g.town.scene.remove(q); q.dispose(); } }; };
     const keep = [P.swap.value, P.shade.value, P.close.value];
-    // The second place lies under a cloud.
-    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8]], [-2804, -3115, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0);
+    // The second place, a sports field, lies wholly under a cloud: `cloudShade` in src/gpu/lib/clouds.wgsl is 0.20 there, and depends on the place alone.
+    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8, 20.7]], [-226, -154, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0);
       // The game shows a jump from the air first and then fades in from black: neither is to be measured. New blocks go to the card with the frames, so it has to draw.
       for (let k = 0, from = Date.now(); Date.now() - from < 300000 && (k < 10 || g.arriving || g.veil > 0 || !g.town.settled(X, Z, 300)); k++) { window.plain(0.05); g.draw(); await new Promise((ok) => setTimeout(ok, 10)); }
       if (g.arriving || g.veil > 0) throw new Error(`The place never came: ${JSON.stringify({ arriving: !!g.arriving, veil: g.veil, plants: !!g.town.plants, there: g.town.arrived(X, Z + 60, 20), calm: g.town.calm, stuck: g.town.stream.stuck })}`);
