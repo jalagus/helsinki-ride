@@ -14,10 +14,10 @@ function start(n = 40, bad: (p: Place) => boolean = () => false) {
   const { here, blocks } = world(n), order: Place[] = [], asked: string[] = []; let alive = 0, busiest = 0, open = 0;
   const s = new Stream(blocks, {
     fetch: async (p) => { asked.push(p.key); open++; busiest = Math.max(busiest, open); await rest(); open--; if (bad(p)) throw new Error('lost'); return {} as BlockData; },
-    *build(p) { yield; yield; order.push(p); alive++; return { dispose: () => { alive--; } }; },
+    *build(p) { yield; if (bad(p) || !blocks.ready(p)) throw new Error('not here'); yield; order.push(p); alive++; return { dispose: () => { alive--; } }; },
   }, 10);
   let now = 0; const run = async (x: number, z: number, frames = 400) => { for (let k = 0; k < frames && (!k || !s.settled()); k++) { s.update(x, z, (now += 0.05), 1); await rest(); } };
-  return { s, here, order, asked, run, stats: () => ({ alive, busiest }), tick: (x: number, z: number, t: number) => s.update(x, z, (now += t), 1) };
+  return { s, here, order, asked, run, stats: () => ({ alive, busiest }), tick: (x: number, z: number, t: number, budget = 1) => s.update(x, z, (now += t), budget) };
 }
 const away = (p: Place, x: number, z: number) => Math.hypot(Math.max(0, Math.abs(p.x + BLOCK / 2 - x) - BLOCK / 2), Math.max(0, Math.abs(p.z + BLOCK / 2 - z) - BLOCK / 2));
 
@@ -44,6 +44,17 @@ describe('the world round the player', () => {
     expect(g.s.built.size).toBeGreaterThan(20); // the rest does not wait for it
     for (let k = 0; k < 6; k++) { g.tick(4050, 4050, 3); await rest(); await rest(); } expect(g.s.stuck).toBe(true);
     broken = false; for (let k = 0; k < 60 && !g.s.settled(); k++) { g.tick(4050, 4050, 3); await rest(); await rest(); } expect(g.s.settled()).toBe(true); expect(g.s.stuck).toBe(false);
+  });
+  it('keeps the numbers of what is being built, however little may stay', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {}), g = start(); g.s.spread(600, 0, 100);
+    await g.run(1500, 4050); for (let x = 1500; x <= 5000; x += 5) { g.tick(x, 4050, 0.5, 0); await rest(); await rest(); } // as many blocks go behind as come ahead, often in the same picture
+    for (let k = 0; k < 1500 && !g.s.settled(); k++) { g.tick(5000, 4050, 0.05, 0); await rest(); } expect(g.s.settled()).toBe(true);
+    expect(said).not.toHaveBeenCalled(); said.mockRestore(); expect([...g.s.built.values()].every((q) => q.t)).toBe(true);
+  });
+  it('goes on when a block cannot be built, and tries it again later', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {}); let broken = true, lost = false; const g = start(40, (p) => broken && lost && p.key === '4000_4000'); g.tick(4050, 4050, 0.05); for (let k = 0; k < 20; k++) await rest();
+    lost = true; await g.run(4050, 4050, 200); expect(said).toHaveBeenCalled(); expect(g.s.built.size).toBeGreaterThan(20); expect([...g.s.built.values()].every((q) => q.t)).toBe(true); expect(g.s.settled()).toBe(false);
+    broken = false; for (let k = 0; k < 60 && !g.s.settled(); k++) { g.tick(4050, 4050, 3); await rest(); await rest(); } expect(g.s.settled()).toBe(true); expect(g.s.stuck).toBe(false); said.mockRestore();
   });
   describe('with little memory', () => {
     /** Room for so many blocks. */

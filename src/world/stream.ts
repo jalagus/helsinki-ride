@@ -68,12 +68,15 @@ export class Stream<T extends Built> {
     const until = performance.now() + budget;
     do {
       this.going ??= this.next(near.map((q) => q.p)); if (!this.going) break;
-      const { p, work } = this.going, s = work.next(); if (!s.done) continue;
-      this.going = null; this.built.set(p.name, { p, t: s.value }); this.make.onCome?.(p, s.value);
+      const { p, work } = this.going; let s: IteratorResult<unknown, T>;
+      // A generator that has thrown says next time that it is done, with nothing in its hands: taken for a block, that would stop the world for good.
+      try { s = work.next(); } catch (e) { console.error(`Block ${p.name} could not be built and is tried again.`, e); this.going = null; this.put(p.name); break; }
+      if (!s.done) continue;
+      this.going = null; this.failed.delete(p.name); this.built.set(p.name, { p, t: s.value }); this.make.onCome?.(p, s.value);
     } while (performance.now() < until);
-    this.drop(); if (this.tight) this.squeeze(this.tight(), dt, near);
+    this.drop(near); if (this.tight) this.squeeze(this.tight(), dt, near);
   }
-  private next(near: Spot[]) { const p = near.find((q) => !this.built.has(q.name) && this.blocks.ready(q) && (this.make.ready?.(q) ?? true)); return p ? { p, work: this.make.build(p) } : null; }
+  private next(near: Spot[]) { const p = near.find((q) => !this.built.has(q.name) && !(this.now < (this.failed.get(q.name)?.at ?? 0)) && this.blocks.ready(q) && (this.make.ready?.(q) ?? true)); return p ? { p, work: this.make.build(p) } : null; }
 
   /** Blocks are fetched with those their margins reach into, in the order in which they are needed. */
   private load(near: Spot[]) {
@@ -82,14 +85,16 @@ export class Stream<T extends Built> {
   private get(p: Place) {
     const name = nameOf(p), bad = this.failed.get(name); if (this.blocks.isHere(p) || this.coming.has(name) || (bad && this.now < bad.at)) return;
     this.coming.add(name);
-    this.make.fetch(p).then((d) => { this.failed.delete(name); this.blocks.add(p, d); }, () => { const times = (bad?.times ?? 0) + 1; this.failed.set(name, { times, at: this.now + AGAIN[Math.min(times, AGAIN.length) - 1] }); }).finally(() => this.coming.delete(name));
+    this.make.fetch(p).then((d) => { this.failed.delete(name); this.blocks.add(p, d); }, () => this.put(name)).finally(() => this.coming.delete(name));
   }
-  private drop() {
+  /** Puts off what failed, longer each time. */
+  private put(name: string) { const times = (this.failed.get(name)?.times ?? 0) + 1; this.failed.set(name, { times, at: this.now + AGAIN[Math.min(times, AGAIN.length) - 1] }); }
+  private drop(near: readonly { p: Spot }[]) {
     const left = [...this.built].map(([name, q]) => ({ name, ...q, d: this.far(q.p) })).filter((q) => q.d > this.gone).sort((a, b) => b.d - a.d);
     // One at a time: the graphics card takes a while to forget a block.
     for (const { name } of left.slice(0, Math.min(1, Math.max(0, left.length - this.most)))) this.let(name);
-    // Numbers nobody needs any more.
-    if (left.length <= this.most) return; const need = new Set([...this.built.values()].flatMap(({ p }) => this.blocks.needs(p).map(nameOf)));
+    // Numbers nobody needs any more. A block at the edge of what is wanted needs some from beyond `gone`: they stay for the one being built, or it breaks off half way, and for those still to come, or they are fetched for ever.
+    if (left.length <= this.most) return; const need = new Set([...this.built.values(), ...near, ...(this.going ? [this.going] : [])].flatMap(({ p }) => this.blocks.needs(p).map(nameOf)));
     for (const q of [...this.blocks.here()]) { const p = this.byName.get(nameOf(q))!; if (!need.has(p.name) && this.far(p) > this.gone) this.blocks.remove(p); }
   }
 

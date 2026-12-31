@@ -17,7 +17,8 @@ export async function inPage(work, flags = [], hear = () => {}) {
   try {
     const port = join(dir, 'DevToolsActivePort'); for (let i = 0; i < 100 && !existsSync(port); i++) await wait(100); await wait(200);
     const page = (await (await fetch(`http://127.0.0.1:${readFileSync(port, 'utf8').split('\n')[0]}/json`)).json()).find((t) => t.type === 'page'), ws = new WebSocket(page.webSocketDebuggerUrl), open = new Map(); let id = 0; await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-    ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) { open.get(m.id)?.(m); open.delete(m.id); } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') complain(m.params.args.map((a) => a.value ?? a.description).join(' ')); };
+    ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) { open.get(m.id)?.(m); open.delete(m.id); } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') complain(m.params.args.map((a) => a.value ?? a.description).join(' '));
+      else if (m.method === 'Runtime.exceptionThrown') { const e = m.params.exceptionDetails; complain(`Nobody caught: ${e.exception?.description ?? e.text}`); } }; // a game loop that breaks off says nothing on the console
     const send = (method, params = {}) => new Promise((ok, no) => { open.set(++id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))); ws.send(JSON.stringify({ id, method, params })); });
     const run = async (f, ...a) => { const r = await send('Runtime.evaluate', { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
     await send('Runtime.enable'); await send('Page.enable'); if (await work(send, run)) failed = 1;
