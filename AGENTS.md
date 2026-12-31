@@ -61,7 +61,7 @@ Run lint, typecheck and tests before declaring any task done.
   `src/gpu/paint/` paints surfaces, cloud noise and far trees like `textures.ts`, `sky.ts` and `plants.ts` do: change both together and run `node tools/paint.mjs name`, which compares every layer.
   `src/gpu/plants/`, `kinds/leaf.wgsl`, `treePicture.wgsl`, `reed.wgsl`, `flower.wgsl` and `hedge.wgsl` do what `plants.ts`, `grass.ts`, `reeds.ts`, `flowers.ts` and `speckled` in `props.ts` do: change both together; `GPU=1 node tools/alike.mjs` checks far trees there.
   `src/gpu/kinds/ground.wgsl` and the maps in `src/gpu/maps/` do what `surfaces.ts`, `groundMap.ts` and `tracks.ts` do, `kinds/facade.wgsl` what `facadeMaterial` in `buildings.ts` does: change both together and run `node tools/kinds.mjs name ground` or `facade`, which compares them class by class.
-- `tools/turn.mjs`: every tool that opens a browser on the game calls `await turn()` first, so that at most two run at once (6 to 12 GB each).
+- `tools/turn.mjs`: every tool that opens a browser on the game calls `await turn()` first, so that at most two run at once (6 to 12 GB each); `ALONE=1` takes both places, for measuring times.
 - For pictures `Game.fixed` holds the camera at a place; `tools/look.mjs` uses it, in the world's metres, or in a sheet's own with its name as the last word.
 
 ## Layout
