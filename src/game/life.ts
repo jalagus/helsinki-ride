@@ -148,6 +148,11 @@ export class Life {
   few = false; private first?: BikeModel;
   /** Make them now. Their shapes have to be ready (`redress`). */
   *fill(): Parts { yield* this.folk(FEW, 1); this.few = false; }
+  /** The other way: those who are not about on Low go. Returns what was drawn of them; their shapes are the caller's to give back, for some of those who stay may wear the same. */
+  thin(): THREE.Object3D[] {
+    const gone: THREE.Object3D[] = [], stays = (m: Mover) => { const own = m.bike?.group ?? m.walker?.group; if (!own || (m.number - 13) / 97 < COUNT[m.kind] * FEW) return true; this.quit(m); own.removeFromParent(); gone.push(own); return false; };
+    this.movers = this.movers.filter(stays); this.few = true; return gone;
+  }
   private join = (kind: Kind, k: number, extra: Partial<Mover> = {}) => this.movers.push({ kind, trip: null, x: 0, y: 0, z: 0, heading: 0, v: 0, want: 0, aside: 0, number: k * 97 + 13, still: 0, stuck: 0, course: 0, push: 0, slip: 0, jam: 0, back: 0, rest: 0, foe: null, off: 0, beyond: null, yaw: 0, gave: 0, by: null, lean: 0, line: [], ...extra });
   /** Those on bikes and on foot, from one share of them to another. */
   private *folk(from: number, to: number): Parts {

@@ -53,7 +53,7 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
   var bumps = lump(kind, p, px, py) * much; if (k == 18) { bumps.w = 0.0; }
   if (layer == ASPHALT && k != 17) {
     // Seen from the saddle single stones hardly show: the sharp ones are worn off and the pores are full of dust.
-    { let even = textureSampleLevel(colours, smooth_, p / SPAN[layer].xy, layer, 6.0).rgb; c = mix(c, even * even, select(0.45, 0.35, k == 13)); s.normal = vec3f(s.normal.xy * 0.80, s.normal.z); }
+    { let even = textureSampleLevel(colours, smooth_, p / SPAN[layer].xy, layer, f32(textureNumLevels(colours)) - 5.0).rgb; c = mix(c, even * even, select(0.45, 0.35, k == 13)); s.normal = vec3f(s.normal.xy * 0.80, s.normal.z); }
     c *= select(select(vec3f(1.75, 1.75, 1.72), vec3f(2.35, 2.30, 2.22), k == 2), vec3f(1.62, 1.62, 1.60), k == 1);
     c *= 0.84 + 0.18 * mid.r + 0.26 * (big.r - 0.5) + 0.12 * (fine.g - 0.5);
     // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.

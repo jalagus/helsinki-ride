@@ -114,7 +114,7 @@ function sheet(names: string[], icons: Icon[]) {
     round(50, 50, 47, WHITE); round(50, 50, 44.6, BLUE); g.fillStyle = WHITE; g.fillRect(8, 49, 84, 2.2); round(44, 17, 3.4, WHITE); round(57, 24, 2.7, WHITE);
     limbs([[[44, 23], [43, 33]], [[43, 33], [48, 44]], [[43, 33], [38, 44]], [[44, 24], [50, 31]], [[44, 24], [38, 31]], [[57, 29], [57, 36]], [[57, 36], [60, 44]], [[57, 36], [54, 44]], [[57, 30], [50, 31]]], 3, WHITE);
     g.lineWidth = 2.4; for (const x of [35, 65]) { g.beginPath(); g.arc(x, 74, 10, 0, 7); g.stroke(); } limbs([[[35, 74], [43, 61], [60, 61], [50, 74], [35, 74]], [[50, 74], [42, 58]], [[38, 58], [46, 58]], [[65, 74], [58, 56], [64, 55]]], 2.4, WHITE); });
-  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping; map.onUpdate = () => { c.width = c.height = 0; }; /* once it is on the card, the page needs no copy */ return { map, width, columns, first, across, down };
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping; map.userData.again = () => sheet(names, icons).map; map.onUpdate = () => { c.width = c.height = 0; }; /* once it is on the card, the page needs no copy */ return { map, width, columns, first, across, down };
 }
 
 /** About the most light on a plate at night. */

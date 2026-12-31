@@ -10,7 +10,7 @@ struct Back { @builtin(position) at: vec4f, @location(0) way: vec3f }
 
 fn h2(p: vec2f) -> f32 { var q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn soft(p: vec2f) -> f32 { let i = floor(p); var f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2f(1.0, 0.0)), f.x), mix(h2(i + vec2f(0.0, 1.0)), h2(i + 1.0), f.x), f.y); }
-fn clearAt(d: vec3f, lod: f32) -> f32 { return textureSampleLevel(skyMap, skyBy, skySpot(d), lod).a; }
+fn clearAt(d: vec3f, lod: f32) -> f32 { return textureSampleLevel(skyMap, skyBy, skySpot(d), max(lod - heaven.coarser, 0.0)).a; }
 
 fn seen(d: vec3f) -> vec3f {
   var c = skyAt(d, 0.0); let to = dot(d, heaven.sun); let sunny = ramp(0.99992, 0.99997, to);

@@ -37,6 +37,7 @@ import { clearStock } from './sculpt';
 import { Cinema, LASTS } from './cinema';
 import type { Pedestrian } from './pedestrian';
 import { HEAD, redress, undress } from './person';
+import { originOf } from '../world/shared';
 import { FEW, kit, passer, strolling, TOWNIES } from './passers';
 import { ASIDE, FOOT_DOWN, MOUNT_TIME } from './mount';
 import { PACE, Stroll } from './stroll';
@@ -155,7 +156,7 @@ export class Game {
 
   /** Show the world as soon as there is a rough picture of it. The real one, block by block, and all who live there come while it is seen already. */
   static async create(canvas: HTMLCanvasElement, files: Files, settings: Settings, wanted = () => true): Promise<Game | null> {
-    carsAhead(); const bodies = shapesAhead(settings.fitted && settings.quality === 'low'), trees = new TreesAhead(), rest = () => new Promise((r) => setTimeout(r, 0)), drawing = which(location.search, wrong) === 'webgpu' ? await (await import('../gpu')).open(canvas).catch((e: unknown) => { console.error('Shader Error: the new graphics did not start', e); wrong.failed = true; throw new Again(); /* the next try is on a canvas of its own, for one canvas knows only one kind */ }) : null; if (!wanted()) { drawing?.dispose(); return null; }
+    carsAhead(); const bodies = shapesAhead(settings.fitted && settings.quality === 'low'), trees = new TreesAhead(), rest = () => new Promise((r) => setTimeout(r, 0)), drawing = which(location.search, wrong) === 'webgpu' ? await (await import('../gpu')).open(canvas, settings.fitted ? settings.quality : undefined).catch((e: unknown) => { console.error('Shader Error: the new graphics did not start', e); wrong.failed = true; throw new Again(); /* the next try is on a canvas of its own, for one canvas knows only one kind */ }) : null; if (!wanted()) { drawing?.dispose(); return null; }
     const g = new Game(canvas, files, settings, drawing); if (drawing) drawing.onLost = g.lost;
     if (!settings.fitted) { g.fitting = new Fitting(g.machine()); settings = { ...settings, quality: g.fitting.at }; }
     try {
@@ -207,10 +208,17 @@ export class Game {
     const had = new Set(life.group.children); yield* life.fill(); undress(); clearStock();
     for (const o of life.group.children) if (!had.has(o)) { o.traverse((q) => { q.userData.small = true; }); mirrored(o); town.lamplight.reach(o); yield* sendingBodies(renderer, o); }
   }
+  /** Since when the quality has been Low, in milliseconds; 0 if it is not. */ private lowSince = 0;
+  /** Down to Low with everybody made: after a while, for the player may only be trying, half of them go, and their shapes with them (some 55 MB). */
+  private thin() {
+    const { life, town } = this, shapes = (o: THREE.Object3D, to: (g: THREE.BufferGeometry) => void) => { o.traverse((q) => { if (q instanceof THREE.Mesh) to(q.geometry as THREE.BufferGeometry); }); }; if (!life || life.few || !this.drawing || !this.lowSince || this.fitting || performance.now() - this.lowSince < 10_000) return;
+    const gone = life.thin(), worn = new Set<THREE.BufferGeometry>(); shapes(town.scene, (g) => { worn.add(originOf(g)); });
+    for (const o of gone) shapes(o, (g) => { const from = originOf(g); if (!worn.has(from)) { g.dispose(); from.dispose(); } });
+  }
   /** All who move, by the quality of the picture. */
   private show() {
     if (this.missing && !this.making) this.making = this.more();
-    const d = this.detail, low = d.quality === 'low'; if (this.life) this.life.amount = !d.life ? 0 : low ? FEW : 1; if (this.parked) this.parked.reach = low ? 160 : 330; if (this.trams) this.trams.reach = low ? 0 : d.quality === 'medium' ? 40 : 62;
+    const d = this.detail, low = d.quality === 'low'; this.lowSince = low ? this.lowSince || performance.now() : 0; if (this.life) this.life.amount = !d.life ? 0 : low ? FEW : 1; if (this.parked) this.parked.reach = low ? 160 : 330; if (this.trams) this.trams.reach = low ? 0 : d.quality === 'medium' ? 40 : 62;
   }
   /** What burns by the clock. */
   private light() {
@@ -272,7 +280,8 @@ export class Game {
     // The size that was found to suit this machine stays until something else is asked for.
     const most = Math.min(window.devicePixelRatio, q.px); if (s.quality !== this.quality || most !== this.maxPixels) this.pixels = this.fitting ? Math.min(1, most) : most; // tried at a middling size, for `size` can give or take from there
     this.maxPixels = most;
-    this.renderer.setPixelRatio(q.post.steady ? Math.min(window.devicePixelRatio, 2) : this.pixels);
+    // The new graphics gather the frames at the screen's size on Low as well, or what moves turns soft; one point for each of the page is enough there.
+    this.renderer.setPixelRatio(q.post.steady ? Math.min(window.devicePixelRatio, 2) : this.drawing ? Math.min(window.devicePixelRatio, 1) : this.pixels);
     this.surfaces.uFine.value = q.post.steady ? 0.6 : 1;
     this.sky.shadows(q.shadow, q.reach);
     this.post.setQuality(q.post); this.detail = { ...q, quality: s.quality, life: s.life }; this.town.show(this.detail); this.show();
@@ -517,7 +526,7 @@ export class Game {
   private spare = 5;
   private work(budget: number) {
     // `true` is what waits for something done elsewhere: no use in asking again before the next picture.
-    const until = performance.now() + budget; this.roam(performance.now() + budget / 2); while (this.making && performance.now() < until) { const s = this.making.next(); if (s.done) this.making = null; else if (s.value) return; }
+    const until = performance.now() + budget; this.roam(performance.now() + budget / 2); if (!this.making) this.thin(); while (this.making && performance.now() < until) { const s = this.making.next(); if (s.done) this.making = null; else if (s.value) return; }
   }
 
   /** Someone waits for the next picture: it can be read only right after it was drawn. */
@@ -796,7 +805,7 @@ export class Game {
     f.n = f.t = 0;
     const px = size(f.fps, this.pixels, this.quality ?? 'ultra', this.maxPixels); if (px === this.pixels) return;
     this.pixels = px;
-    if (this.quality === 'low') this.renderer.setPixelRatio(px);
+    if (this.quality === 'low' && !this.drawing) this.renderer.setPixelRatio(px);
     this.resize();
   }
 }

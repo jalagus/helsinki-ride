@@ -7,7 +7,7 @@ export class Pool {
   /** The first of `n` pieces in a row. */
   take(n: number): number {
     const size = Pool.room(n), old = this.free.get(size)?.pop(); if (old !== undefined) return old; const at = this.top; this.top += size;
-    if (this.top * this.step > this.data.length) { const more = new Float32Array(Math.max(this.data.length * 2, this.top * this.step)); more.set(this.data); this.data = more; this.whole = new Uint32Array(more.buffer); this.buffer.destroy(); this.buffer = this.make(); this.dirty = [[0, at]]; this.grown(); }
+    if (this.top * this.step > this.data.length) { const more = new Float32Array(Math.max(this.data.length + Math.min(this.data.length, 2 ** 22) /* at most 16 MB at a time */, this.top * this.step)); more.set(this.data); this.data = more; this.whole = new Uint32Array(more.buffer); this.buffer.destroy(); this.buffer = this.make(); this.dirty = [[0, at]]; this.grown(); }
     return at;
   }
   give(at: number, n: number) { const size = Pool.room(n); let l = this.free.get(size); if (!l) this.free.set(size, l = []); l.push(at); }

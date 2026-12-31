@@ -65,6 +65,9 @@ export class Adapter {
     this.things = new Pool(device, 'things', THING, 1 << 15, grown); this.looks = new Pool(device, 'looks', LOOK, 1 << 12, grown); this.shapes = new Shapes(device, heap, budget, grown);
   }
 
+  /** A picture has taken another's place (`Pictures.fit`). */
+  swapped(old: GPUTexture, now: GPUTexture) { for (const k of this.known.values()) { if (k.map === old) k.map = now; if (k.item?.map === old) k.item.map = now; } }
+
   /** Everything the camera sees, in no order, and into `items` of each ring all that casts a shadow there. */
   look(scene: THREE.Scene, camera: THREE.PerspectiveCamera, now: number, out: Item[], rings: readonly { ring: Sight; /** Without what is marked `small`. */ wide: boolean; items: Item[] }[], /** What the water mirrors (mirror.ts): all in its layer but small things, glass and single leaves. */ below?: { sight: Sight; items: Item[] }) {
     this.sees = camera.layers.mask | (1 << THIN); const layers = this.sees | (below ? 1 << MIRRORED : 0);

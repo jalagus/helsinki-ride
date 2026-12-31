@@ -263,7 +263,7 @@ fn surface(p0: Point) -> Surface {
       s.colour *= mix(vec3f(1.0), (0.84 + 0.30 * k + 0.35 * batch) * mix(vec3f(1.0), select(vec3f(0.95, 1.0, 1.05), vec3f(1.06, 0.99, 0.92), k > 0.5), 0.8 * rnd(b.yx + 3.0)), rise(0.34, 0.50, s.height) * (1.0 - rise(0.02, 0.075, fw)));
     }
     // From afar single bricks melt into one tone; without this the pattern shows as blotches that repeat.
-    if (layer == 10) { let far_ = 0.72 * rise(0.012, 0.060, fw); let mean = textureSampleLevel(colours, smooth_, p / 2.1, layer, 7.0).rgb; s.colour = mix(s.colour, mean * mean * 0.94, far_); s.height = mix(s.height, 0.62, far_); s.normal = normalize(mix(s.normal, vec3f(0.0, 0.0, 1.0), far_)); }
+    if (layer == 10) { let far_ = 0.72 * rise(0.012, 0.060, fw); let mean = textureSampleLevel(colours, smooth_, p / 2.1, layer, f32(textureNumLevels(colours)) - 4.0).rgb; s.colour = mix(s.colour, mean * mean * 0.94, far_); s.height = mix(s.height, 0.62, far_); s.normal = normalize(mix(s.normal, vec3f(0.0, 0.0, 1.0), far_)); }
     if (plinth) { c = mix(vec3f(0.27, 0.262, 0.25), c, 0.22) * s.colour * 2.0; }
     else if (tex == 9) { c *= mix(0.97, 1.0, rise(0.30, 0.50, s.height)) * (0.97 + 0.05 * fine.r); s.open = mix(s.open, 1.0, 0.7); s.normal = normalize(vec3f(s.normal.xy * 0.7, s.normal.z)); } // painted over, joints and all: only light from the side shows them
     else if (layer == 10) { c = mix(s.colour * 0.92, c * s.colour * 2.1, rise(0.34, 0.50, s.height)); }

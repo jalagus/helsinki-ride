@@ -1,13 +1,14 @@
 // What the shaders of trees read besides the pictures of surfaces: `Woods` in woods.wgsl, the leaves painted by src/world/foliage.ts, and the pictures of trees far off, which are painted here once the trees are grown.
 import * as THREE from 'three';
 import { alone } from '../core/alone';
-import { Plants } from '../../world/plants';
+import { foliageTexture } from '../../world/foliage';
+import { CELL, Plants } from '../../world/plants';
 import { woodsOf } from '../adapter';
 import { Painter } from '../paint/painter';
 import type { Go, Part } from '../part';
 
 interface Far { colour: GPUTexture; facing: GPUTexture }
-interface Held { how: GPUBuffer; far: Far | null; /** Numbers of models by the shape they came with, which itself is emptied. */ kept: Map<THREE.BufferGeometry, THREE.BufferGeometry> | null }
+interface Held { how: GPUBuffer; far: Far | null; /** What the pictures are painted from, to paint them again. */ again: (() => Generator<void, Far>) | null; /** Numbers of models by the shape they came with, which itself is emptied. */ kept: Map<THREE.BufferGeometry, THREE.BufferGeometry> | null }
 const made = new WeakMap<Go, Held>();
 export const woodsBuffer = (go: Go) => made.get(go)!.how;
 /** Trees from all sides; null until they are painted. */
@@ -25,15 +26,19 @@ export function keepTree(go: Go, g: THREE.BufferGeometry) {
 }
 
 export function woods(go: Go): Part {
-  const { device } = go, how = device.createBuffer({ label: 'woods', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), held: Held = { how, far: null, kept: new Map() }, painter = new Painter(device, go.pictures); made.set(go, held); let work: Generator<void, Far> | null = null;
+  const { device } = go, how = device.createBuffer({ label: 'woods', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), held: Held = { how, far: null, again: null, kept: new Map() }, painter = new Painter(device, go.pictures); made.set(go, held); let work: Generator<void, Far> | null = null, later: (() => void) | null = null;
   const begin = (p: Plants) => {
-    const { flora } = woodsOf(p), map = go.pictures.of(flora.texture), { kept } = held; if (!map || !kept) return null;
-    const models = flora.models.map((g, i) => { const m = kept.get(g) ?? g, parts = flora.grown[i]?.parts.full; if (parts) m.setDrawRange(...parts); return m; }); for (const g of kept.keys()) if (!flora.models.includes(g)) go.shapes.spare.delete(g); held.kept = null; return painter.trees(models, models.map((_, i) => Plants.even(i)), map);
+    const { flora } = woodsOf(p), { kept } = held; if (!go.pictures.of(flora.texture) || !kept) return null;
+    const models = flora.models.map((g, i) => { const m = kept.get(g) ?? g, parts = flora.grown[i]?.parts.full; if (parts) m.setDrawRange(...parts); return m; }); for (const g of kept.keys()) if (!flora.models.includes(g)) go.shapes.spare.delete(g); kept.clear(); /* the functions made here share one scope, and would hold on to all of it */ held.kept = null; held.again = () => painter.trees(models, models.map((_, i) => Plants.even(i)), go.pictures.of(flora.texture)!); let again: ReturnType<typeof foliageTexture> | null = null;
+    // From now on the leaves may lie here half as fine, for they can be painted again: both pictures come from one painting.
+    const both = (k: 'colour' | 'facing') => () => { const l = again ?? foliageTexture(); again = again ? null : l; return l[k]; }; later = () => { flora.texture.userData.again = both('colour'); flora.facing.userData.again = both('facing'); go.pictures.several.add(flora.texture).add(flora.facing); }; return held.again();
   };
   return {
     name: 'woods', stage: 'fields',
-    run() {
-      const p = go.f.plants; if (p && !held.far) { work ??= begin(p); for (const until = performance.now() + 8; work && performance.now() < until;) { const s = work.next(); if (s.done) { held.far = s.value; work = null; if (alone) { const leaves = woodsOf(p).flora.texture as THREE.DataTexture; leaves.image = { ...leaves.image, data: null! }; } /* 34 MB, on the card by now */ } } }
+    run(g) {
+      const p = go.f.plants, { far } = held, small = !!far && far.facing.width < CELL, swap = (to: Far) => { g.drop(painter.leave(far!.colour)); g.drop(painter.leave(far!.facing)); held.far = to; };
+      // With the quality the directions of leaves change between full and half as fine; full ones are painted again, a tree a frame, from leaves that are whole again.
+      if (far) { if (work) { const s = work.next(); if (s.done) { work = null; swap(s.value); } } else if (g.lean.trees && !small) { g.drop(painter.leave(far.facing)); held.far = { colour: far.colour, facing: painter.smaller(far.facing) }; } else if (!g.lean.trees && small && p && g.pictures.whole(woodsOf(p).flora.texture)) work = held.again!(); } if (p && !held.far) { work ??= begin(p); for (const until = performance.now() + 8; work && performance.now() < until;) { const s = work.next(); if (s.done) { held.far = s.value; work = null; later?.(); if (alone) { const leaves = woodsOf(p).flora.texture as THREE.DataTexture; leaves.image = { ...leaves.image, data: null! }; } /* 34 MB, on the card by now */ } } }
       // `deep` and `fine` as in maps/ground.ts.
       device.queue.writeBuffer(how, 0, new Float32Array([p?.room.value ?? 1, p ? woodsOf(p).steps.value : 6, go.f.quality === 'low' ? 0 : 1, go.blends ? 0.6 : 1]));
     },

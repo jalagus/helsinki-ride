@@ -17,7 +17,9 @@ export interface Shared { visible: Room; out: Room; pieces: GPUBuffer; /** Whoev
 /** A buffer that is made anew when it gets too small. */
 class Room {
   buffer: GPUBuffer;
-  constructor(private device: GPUDevice, private label: string, private usage: number, bytes: number, private grown: () => void, readonly most = Infinity) { this.buffer = device.createBuffer({ label, size: bytes, usage }); }
+  constructor(private device: GPUDevice, private label: string, private usage: number, bytes: number, private grown: () => void, private top = Infinity) { this.buffer = device.createBuffer({ label, size: bytes, usage }); }
+  private limit = Infinity; /** Bytes it may have: what the card allows, or less. */ get most() { return Math.min(this.top, this.limit); }
+  set most(bytes: number) { this.limit = bytes; if (this.buffer.size <= this.most) return; this.buffer.destroy(); this.buffer = this.device.createBuffer({ label: this.label, size: Math.floor(this.most / 256) * 256, usage: this.usage }); this.grown(); }
   fit(bytes: number) { if (bytes <= this.buffer.size) return; this.buffer.destroy(); this.buffer = this.device.createBuffer({ label: this.label, size: Math.min(this.most, Math.ceil((bytes * 1.5) / 256) * 256), usage: this.usage }); this.grown(); }
 }
 

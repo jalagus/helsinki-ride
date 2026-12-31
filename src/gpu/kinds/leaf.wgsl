@@ -11,7 +11,7 @@
 
 const TWIGS = 2u; // `FLAG.leaf.twigs`
 /** The strip of leaves: how many pictures side by side, how many of them have directions too, and where shoots of needles and bark begin (`COLUMN` in src/world/foliage.ts). */
-const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
+const SIZE = 1024.0 /* points up a picture at its finest, whatever lies on the card */; const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
 
 /** `more`: metres round and up the wood, and round it as a whole; for leaves, x to z are not used. `own`: what it is (see `Wood`), a number of the tree's own, how high its foot stands, and how high the tree is. */
 fn laid(c: Corner, t: Thing, q: Point) -> Point {
@@ -25,7 +25,7 @@ fn holes(p: Point) -> f32 { return textureSample(map, smooth_, p.uv).a; }
 fn surface(p: Point) -> Surface {
   var s = plainSurface(p); let b = woodOf(p.own.x); let real = (looks[p.look].marks & TWIGS) != 0u; let tall = p.own.w; let away = length(p.way);
   // Everything that asks its neighbours comes first. Upwards counts up here, as in WebGL.
-  let e1 = dpdx(p.way); let e2 = -dpdy(p.way); var q = select(p.more.xy, p.uv, b.soft); var px = dpdx(q); var py = -dpdy(q); let rows = f32(textureDimensions(map).y); let fine = log2(max(fwidth(p.uv.y) * rows, 1.0));
+  let e1 = dpdx(p.way); let e2 = -dpdy(p.way); var q = select(p.more.xy, p.uv, b.soft); var px = dpdx(q); var py = -dpdy(q); let fine = log2(max(fwidth(p.uv.y) * SIZE, 1.0));
   let t = textureSampleBias(map, smooth_, p.uv, -0.8); let tilt_ = textureSample(facing, smooth_, vec2f(p.uv.x * COLUMNS / LEAVES, p.uv.y)).xy * 2.0 - 1.0;
   // Small copies of the picture average the gaps away; lift alpha so crowns do not thin out. Needles stay loose, or their tufts would close up into leaves;
   // brushes of needles too small to see one by one have no edge: they thin out into the air.

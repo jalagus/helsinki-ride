@@ -4,6 +4,7 @@ import type { Card } from './core/device';
 import type { Pictures } from './core/pictures';
 import { Told } from './fields';
 import type { Frames } from './frame';
+import { Leaning } from './lean';
 import type { Shapes } from './shapes';
 
 /** The order of a frame. Parts of one stage run in the order of the list in parts.ts. */
@@ -29,13 +30,17 @@ export class Go {
   /** For parts that keep maps of the world: `go.told.hear({ lamps(…) { … } })` when they are made. */ readonly told = new Told(); /** Every shape there is, for whoever draws the world in another way. */ shapes!: Shapes;
   /** Milliseconds left in this frame for work that may wait, and how many such work has taken (index.ts). */ spare = 0; waited = 0;
   wait(work: () => void) { const from = performance.now(); work(); const ms = performance.now() - from; this.spare -= ms; this.waited += ms; }
+  /** How large the largest pictures are to be (lean.ts). */ readonly leaning: Leaning; get lean() { return this.leaning.now; }
+  private old: GPUTexture[] = [];
+  /** Gives a picture back once nothing of this frame can read it any more. */ drop(t: GPUTexture) { this.old.push(t); } sweep() { for (const t of this.old) t.destroy(); this.old.length = 0; }
   f!: Frame; frames!: Frames; /** `Frame` of lib/world.wgsl for this picture, as numbers and as a buffer. */ data!: Float32Array<ArrayBuffer>; numbers!: GPUBuffer; /** Size of the world as it is drawn, and of the screen. */ size: [number, number] = [1, 1]; out: [number, number] = [1, 1]; /** Numbers of the view from below the water (`Frame` in lib/world.wgsl), whose pictures are `mirror` and `mirrorDepth`; null where none is drawn. */ mirror: GPUBuffer | null = null; /** Draws things thinner than a point into a pass over `hazed`, with `depth` only read: for a part between haze and steady. False if there are none, and then no pass is needed. */ thin: (p: GPURenderPassEncoder | null) => boolean = () => false; /** Draws the surface of ponds and the panes of trams into a pass that keeps depth alone; the same answer (water/top.ts). */ ponds: (p: GPURenderPassEncoder | null) => boolean = () => false; /** Frames so far. */ count = 0;
   /** The canvas, for this frame. */ screen!: () => GPUTextureView;
   /** Set by whoever blends frames: how far to shift frame n, in points to the right and down; and whether the world may then be drawn smaller than the screen. */ jitter?: (n: number) => readonly [number, number]; blends = false;
   /** Group 0 of everything that draws or lights the world: `Frame` of lib/world.wgsl, a sampler, the table of twigs. */ readonly frameLayout: GPUBindGroupLayout; frameGroup!: GPUBindGroup; /** The third of them. */ twigs!: GPUTextureView;
   /** Blends between points: `smooth` stops at the edge, `round` wraps. */ readonly smooth: GPUSampler; readonly round: GPUSampler;
   private made = new Map<string, { w: Wanted; t: GPUTexture | null }>(); private views = new WeakMap<GPUTexture, Map<string, GPUTextureView>>(); private ids = new WeakMap<object, number>(); private id = 0; private groups = new Map<string, GPUBindGroup>();
-  constructor(readonly card: Card, readonly pictures: Pictures) {
+  constructor(readonly card: Card, readonly pictures: Pictures, full = false, quality?: Frame['quality']) {
+    this.leaning = new Leaning(full, quality);
     const { device } = card, { VERTEX: V, FRAGMENT: F, COMPUTE: C } = GPUShaderStage, linear = { minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' } as const;
     this.frameLayout = device.createBindGroupLayout({ label: 'frame', entries: [{ binding: 0, visibility: V | F | C, buffer: {} }, { binding: 1, visibility: F | C, sampler: {} }, { binding: 2, visibility: V | C, texture: { sampleType: 'unfilterable-float' } }] });
     this.smooth = device.createSampler(linear); this.round = device.createSampler({ ...linear, addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 4 });
@@ -64,5 +69,5 @@ export class Go {
     const key = `${of(layout)}:${what.map((r) => (plain(r) ? `${of(r.buffer)}/${r.offset ?? 0}/${r.size ?? ''}` : of(r))).join()}`; let g = this.groups.get(key); if (g) return g; if (this.groups.size > 2000) this.groups.clear();
     this.groups.set(key, g = this.device.createBindGroup({ layout, entries: what.map((r, binding) => ({ binding, resource: r instanceof GPUBuffer ? { buffer: r } : r })) })); return g;
   }
-  dispose() { for (const m of this.made.values()) m.t?.destroy(); }
+  dispose() { this.sweep(); for (const m of this.made.values()) m.t?.destroy(); }
 }

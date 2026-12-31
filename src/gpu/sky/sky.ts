@@ -9,6 +9,7 @@ const STRIPS = 96, FADES = 16, /** Seconds after which the light follows the nor
 const SIDE = 256, SMALLEST = 5, DULL = 3, LOOKS = 256;
 /** Edges of the strips in which the northern lights are drawn, one a frame. Measured: due east and west a ray runs along the curtains and costs ten times what it does in the middle. */
 const CUTS = [0, 46, 92, 143, 213, 312, 677, 1085, 1252, 1331, 1394, 1442, 1486, 1529, 1536], NORTH = [1536, 768] as const;
+/** Points round the whole sky at its finest. */ const FULL = 6144;
 const FORM: GPUTextureFormat = 'rgba16float', LIT = 256; // bytes from one row of `Lit` to the next
 
 type Now = Pick<Frame, 'hour' | 'relit' | 'dt' | 'aurora' | 'camera'>;
@@ -16,8 +17,8 @@ type Name = 'paint' | 'curtains' | 'halve' | 'evened' | 'around' | 'sharp' | 'du
 
 export class Sky {
   readonly ready: Promise<void>;
-  /** The painting (rgb: light; alpha: how clear), the northern lights before the northern half of it, the light on surfaces, and how to read them. The same for as long as the sky lives. */
-  readonly panorama: GPUTextureView; readonly aurora: GPUTextureView; readonly shine: GPUTextureView; readonly by: GPUSampler; /** `Heaven` in lookup.wgsl. */ readonly numbers: GPUBuffer;
+  /** The painting (rgb: light; alpha: how clear), the northern lights before the northern half of it, the light on surfaces, and how to read them. The first two are others after `fit`, and once there are northern lights: ask for them anew each time. */
+  panorama: GPUTextureView; aurora: GPUTextureView; readonly shine: GPUTextureView; readonly by: GPUSampler; /** `Heaven` in lookup.wgsl. */ readonly numbers: GPUBuffer;
   /** What the sky is at the hour of the last picture. */ above: Above = aboveAt(12);
   private made: { destroy(): void }[] = []; private whole: GPUTexture; private draft: GPUTexture; private north: GPUTexture; private northDraft: GPUTexture; private cube: GPUTexture; private lights: GPUTexture[]; private source: GPUTexture;
   private paintIs: GPUBuffer; private nightIs: GPUBuffer; private litIs: GPUBuffer; private even: GPUBuffer; private round: GPUSampler;
@@ -26,11 +27,10 @@ export class Sky {
   private cut = 0; private time = 40; private shown = false; private moment = 40;
 
   /** `billows`: the block of noise, see `Painter.clouds`. `wide`: points round the whole sky; weak machines take half of it. `lit`: what the sky is drawn into, over a depth of this format. */
-  constructor(private device: GPUDevice, private billows: GPUTexture, private wide = 6144, private lit: GPUTextureFormat = FORM, private depth: GPUTextureFormat = 'depth32float') {
-    const { TEXTURE_BINDING: READ, STORAGE_BINDING: WRITE, RENDER_ATTACHMENT: DRAW, COPY_DST: TO, COPY_SRC: OUT } = GPUTextureUsage, keep = <T extends { destroy(): void }>(t: T) => { this.made.push(t); return t; };
-    const flat = (label: string, w: number, h: number, usage: number, smaller = false) => keep(device.createTexture({ label, size: [w, h], format: FORM, mipLevelCount: smaller ? 32 - Math.clz32(Math.max(w, h)) : 1, usage: usage | READ }));
+  constructor(private device: GPUDevice, private billows: GPUTexture, private wide = FULL, private lit: GPUTextureFormat = FORM, private depth: GPUTextureFormat = 'depth32float') {
+    const { TEXTURE_BINDING: READ, STORAGE_BINDING: WRITE, COPY_SRC: OUT } = GPUTextureUsage, keep = <T extends { destroy(): void }>(t: T) => { this.made.push(t); return t; };
     const cube = (label: string, levels: number) => keep(device.createTexture({ label, size: [SIDE, SIDE, 6], format: FORM, mipLevelCount: levels, usage: READ | WRITE | OUT }));
-    this.whole = flat('sky', wide, wide / 3, DRAW | WRITE | OUT, true); this.draft = flat('next sky', wide, wide / 3, WRITE); this.north = flat('northern lights', ...NORTH, TO | WRITE | OUT, true); this.northDraft = flat('next northern lights', ...NORTH, WRITE | OUT);
+    [this.whole, this.draft] = this.canvas(); [this.north, this.northDraft] = this.polar(1, 1);
     this.source = cube('all round', Math.log2(SIDE) + 1); this.cube = cube('light of the sky', SMALLEST + 1); this.lights = [cube('light before', SMALLEST + 1), cube('light after', SMALLEST + 1)];
     const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage, room = (label: string, size: number, usage = UNIFORM | COPY_DST) => keep(device.createBuffer({ label, size, usage }));
     this.numbers = room('heaven', 128); this.paintIs = room('paint', 48); this.nightIs = room('night', 16); this.litIs = room('lit', LIT * (SMALLEST + 2)); this.even = room('even', 16, STORAGE);
@@ -38,6 +38,13 @@ export class Sky {
     this.panorama = this.whole.createView(); this.aurora = this.north.createView(); this.shine = this.cube.createView({ dimension: 'cube' });
     this.ready = this.compile();
   }
+
+  private flat(label: string, w: number, h: number, usage: number, smaller = false) { return this.device.createTexture({ label, size: [w, h], format: FORM, mipLevelCount: smaller ? 32 - Math.clz32(Math.max(w, h)) : 1, usage: usage | GPUTextureUsage.TEXTURE_BINDING }); }
+  private canvas() { const { STORAGE_BINDING: WRITE, RENDER_ATTACHMENT: DRAW, COPY_SRC: OUT } = GPUTextureUsage, { wide } = this; return [this.flat('sky', wide, wide / 3, DRAW | WRITE | OUT, true), this.flat('next sky', wide, wide / 3, WRITE)]; }
+  /** Room for the northern lights: a single dark point until there are any. */
+  private polar(w: number, h: number) { const { STORAGE_BINDING: WRITE, COPY_DST: TO, COPY_SRC: OUT } = GPUTextureUsage; return [this.flat('northern lights', w, h, TO | WRITE | OUT, true), this.flat('next northern lights', w, h, WRITE | OUT)]; }
+  /** Paint on another size from now on, all at once with the next `update`. `drop` takes what was used until now. */
+  fit(wide: number, drop: (t: GPUTexture) => void) { if (wide === this.wide) return; this.wide = wide; drop(this.whole); drop(this.draft); [this.whole, this.draft] = this.canvas(); this.panorama = this.whole.createView(); this.groups.clear(); this.empty = true; }
 
   private async compile() {
     const { device } = this, make = async (name: Name, file: string, entryPoint: string) => { this.pipes[name] = await device.createComputePipelineAsync({ label: `sky ${name}`, layout: 'auto', compute: { module: modules[file] ??= program(device, `sky/${file}.wgsl`), entryPoint } }); }, modules: Record<string, GPUShaderModule> = {};
@@ -73,7 +80,7 @@ export class Sky {
 
   private write({ camera: c, aurora }: Now, [jx, jy]: readonly [number, number]) {
     const { data: d, above: a } = this, m = c.matrixWorld.elements, up = Math.tan((c.fov * Math.PI) / 360), side = up * c.aspect;
-    d.set([...a.light, this.shown ? aurora : 0, ...a.moon, a.look.stars, ...a.disc, a.look.ambient, ...a.below, 0]);
+    d.set([...a.light, this.shown ? aurora : 0, ...a.moon, a.look.stars, ...a.disc, a.look.ambient, ...a.below, Math.log2(FULL / this.wide)]);
     for (let i = 0; i < 3; i++) { d[16 + i] = m[i] * side; d[20 + i] = m[4 + i] * up; d[24 + i] = -m[8 + i] + d[16 + i] * jx + d[20 + i] * jy; } this.device.queue.writeBuffer(this.numbers, 0, d, 0, 32);
   }
 
@@ -89,6 +96,7 @@ export class Sky {
   /** One picture of the northern lights after the other, each of a single moment, while there is anything to see. */
   private lightsUp(e: GPUCommandEncoder, { aurora, dt }: Now) {
     if (!aurora) { this.cut = 0; this.shown = false; return; }
+    if (this.north.width === 1) { this.north.destroy(); this.northDraft.destroy(); [this.north, this.northDraft] = this.polar(...NORTH); this.aurora = this.north.createView(); this.groups.clear(); }
     this.time += dt; if (!this.cut) this.moment = this.time; const from = CUTS[this.cut++], to = CUTS[this.cut];
     const now = new ArrayBuffer(16); new Float32Array(now)[0] = this.moment; new Uint32Array(now).set([from, to], 1); this.device.queue.writeBuffer(this.nightIs, 0, now);
     this.run(e, 'curtains', () => [{ buffer: this.nightIs }, this.northDraft.createView()], [Math.ceil((to - from) / 8), NORTH[1] / 8]);
@@ -137,7 +145,7 @@ export class Sky {
 
   /** Behind everything, wherever the depth is still 0. Before what one sees through. */
   behind(p: GPURenderPassEncoder) { p.setPipeline(this.back); p.setBindGroup(0, this.group('behind', this.back, () => [{ buffer: this.numbers }, this.panorama, this.aurora, this.by])); p.draw(3); }
-  dispose() { for (const t of this.made) t.destroy(); this.groups.clear(); }
+  dispose() { for (const t of [...this.made, this.whole, this.draft, this.north, this.northDraft]) t.destroy(); this.groups.clear(); }
 }
 
 /** One size of a picture, all its layers. */

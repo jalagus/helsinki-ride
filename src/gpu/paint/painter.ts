@@ -36,6 +36,15 @@ export class Painter {
     for (const t of [heights, roughs, shapes]) t.destroy(); own.destroy(); wide.destroy(); this.made.push(colour, relief, lumps); return { colour, relief, lumps };
   }
 
+  /** The same without its finest copy: whatever is seen from a little further away stays exactly as it was. */
+  smaller(t: GPUTexture): GPUTexture {
+    const { label, format, width, height, depthOrArrayLayers: n, mipLevelCount: levels } = t, small = this.device.createTexture({ label, format, size: [width >> 1, height >> 1, n], mipLevelCount: levels - 1, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const e = this.device.createCommandEncoder({ label: 'smaller' }); for (let i = 1; i < levels; i++) e.copyTextureToTexture({ texture: t, mipLevel: i }, { texture: small, mipLevel: i - 1 }, [Math.max(1, width >> i), Math.max(1, height >> i), n]);
+    this.device.queue.submit([e.finish()]); this.made.push(small); return small;
+  }
+  /** What was painted here goes to whoever gives it back. */
+  leave(t: GPUTexture) { this.made = this.made.filter((q) => q !== t); return t; }
+
   /** The block of billows, `n` points each way. */
   *clouds(n = 128): Generator<void, GPUTexture> {
     const t = this.device.createTexture({ label: 'billows', format: 'rgba8unorm', dimension: '3d', size: [n, n, n], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });

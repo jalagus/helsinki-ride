@@ -12,9 +12,10 @@ import { PARTS } from './parts';
 import { farTrees, keepTree } from './plants/woods';
 import { World } from './world';
 
-export async function open(canvas: HTMLCanvasElement): Promise<Drawing | null> {
+/** `quality`: what the player has chosen, if that is known already. */
+export async function open(canvas: HTMLCanvasElement, quality?: Frame['quality']): Promise<Drawing | null> {
   const asked = new URLSearchParams(location.search), card = await openCard(asked.has('floor'), asked.get('without')?.split(',')); if (typeof card === 'string') { console.warn(`The new graphics cannot start: ${card}. The game goes on with the old ones.`); return null; }
-  const g = new Gpu(canvas, card); await g.ready; return g;
+  const g = new Gpu(canvas, card, quality); await g.ready; return g;
 }
 
 /** Milliseconds on the page's thread that a frame is to stay within, and the most and the least of them that go into what may wait. */
@@ -31,12 +32,12 @@ class Gpu implements Drawing {
   /** Milliseconds on the page's thread in the last frame: the scene's places, new shapes, looking through the scene, then each part, and handing it over. */ readonly pieces: Record<string, number> = {}; private must = 0; private at = 0;
   private piece(name: string) { const now = performance.now(); this.pieces[name] = now - this.at; this.at = now; }
   private still = new THREE.Matrix4(); private stood = new THREE.Vector3();
-  constructor(private canvas: HTMLCanvasElement, readonly card: Card) {
+  constructor(private canvas: HTMLCanvasElement, readonly card: Card, quality?: Frame['quality']) {
     const { device, format } = card, context = canvas.getContext('webgpu')!; context.configure({ device, format, viewFormats: [`${format}-srgb` as GPUTextureFormat], alphaMode: 'opaque' });
     void device.lost.then((why) => { if (why.reason !== 'destroyed' && !this.over) { console.error(`The graphics card is lost: ${why.message}`); this.gone = true; this.hears?.(); } });
-    const pictures = new Pictures(device), go = this.go = new Go(card, pictures); go.frames = new Frames(device, card.has.has('timestamp-query')); go.screen = () => context.getCurrentTexture().createView({ format: `${format}-srgb` as GPUTextureFormat });
+    const pictures = new Pictures(device), go = this.go = new Go(card, pictures, new URLSearchParams(location.search).has('full'), quality); go.frames = new Frames(device, card.has.has('timestamp-query')); go.screen = () => context.getCurrentTexture().createView({ format: `${format}-srgb` as GPUTextureFormat });
     this.numbers = device.createBuffer({ label: 'frame', size: FRAME * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.table = pictures.numbers(new Float32Array(16), 4, 1, 'rgba32float');
-    const asked = new URLSearchParams(location.search); this.world = new World(go, (this.asked = Number(asked.get('budget'))) * 1e6 || BUDGET.ultra * 1e6); go.shapes = this.world.adapter.shapes; const all = [...this.world.parts, ...PARTS.map((make) => make(go))]; for (const p of all) go.announce(p.makes); this.parts = STAGES.flatMap((s) => all.filter((p) => p.stage === s));
+    const asked = new URLSearchParams(location.search); this.world = new World(go, (this.asked = Number(asked.get('budget'))) * 1e6 || BUDGET.ultra * 1e6); go.shapes = this.world.adapter.shapes; go.shapes.heap.page = go.lean.page; pictures.small = go.lean.leaves; pictures.swapped = (old, now) => { go.drop(old); this.world.adapter.swapped(old, now); }; const all = [...this.world.parts, ...PARTS.map((make) => make(go))]; for (const p of all) go.announce(p.makes); this.parts = STAGES.flatMap((s) => all.filter((p) => p.stage === s));
     this.ready = Promise.all(this.parts.map((p) => p.ready)).catch((e: Error) => { console.error(`Shader Error: ${e.message}`); throw e; });
   }
 
@@ -73,7 +74,7 @@ class Gpu implements Drawing {
   /** Milliseconds of this frame for what may wait: shapes, blocks to come, maps. What must be done took so long the last time; together they are to stay within `PAGE`. A slow machine gives at least a tenth of its long frames, or its world would never stand. */
   private share(dt: number) { return Math.min(MOST, Math.max(LEAST, dt * 100, PAGE - this.must)); }
   frame(f: Frame) {
-    const { go, world } = this, from = this.at = performance.now(); go.f = f; world.adapter.shapes.heap.budget = (this.asked || BUDGET[f.quality]) * 1e6; this.bring(f); f.scene.updateMatrixWorld(); f.camera.updateMatrixWorld(); this.piece('places'); const share = go.spare = this.share(f.dt); go.wait(() => { world.adapter.note(f.time, f.camera.position, performance.now() + share * 0.3); }); this.piece('note'); go.wait(() => { world.adapter.shapes.work(share * 0.5); }); this.piece('shapes'); world.look(f); this.piece('look'); this.write(f);
+    const { go, world } = this, from = this.at = performance.now(); go.f = f; go.sweep(); go.leaning.follow(f.quality, from / 1000); { const { heap } = world.adapter.shapes; heap.budget = (this.asked || BUDGET[f.quality]) * 1e6; heap.page = go.lean.page; const { pictures } = go; pictures.small = go.lean.leaves; pictures.fit(); world.chooser.shared.out.most = go.lean.lists; } this.bring(f); f.scene.updateMatrixWorld(); f.camera.updateMatrixWorld(); this.piece('places'); const share = go.spare = this.share(f.dt); go.wait(() => { world.adapter.note(f.time, f.camera.position, performance.now() + share * 0.3); }); this.piece('note'); go.wait(() => { world.adapter.shapes.work(share * 0.5); }); this.piece('shapes'); world.look(f); this.piece('look'); this.write(f);
     go.data = this.data; go.numbers = this.numbers; go.twigs = go.view(this.table); go.frameGroup = go.group(go.frameLayout, [this.numbers, go.round, go.twigs]); const encoder = go.frames.begin(); for (const p of this.parts) { p.run(go); this.piece(p.name); } world.chooser.count(encoder); go.frames.end(); world.chooser.counted(); go.count++; this.piece('send');
     const ms = performance.now() - from; this.must = Math.max(ms - go.waited, this.must * 0.9); go.waited = 0; this.page = this.page ? this.page * 0.9 + ms * 0.1 : ms; this.longest = Math.max(this.longest, ms);
   }
