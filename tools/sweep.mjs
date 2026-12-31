@@ -2,6 +2,7 @@
 //   node tools/sweep.mjs folder [places] [webgl] [webgpu] [compare]     all four without a word; what is there already is not taken again, so a run that broke off goes on
 // Every place is seen at 13.6 h and by a third of the other hours, no two neighbours at the same. The clock, the wind and everyone who moves stand still, the same in both.
 // folder/index.html shows all pairs, the worst first; `result.json` has the numbers. ONLY=bridge,sight-manor takes some kinds or places, FIRST=160 the first so many (both renderers' pictures of a part are there sooner), QUALITY=low another quality, FLOOR=1 what every card has.
+// If the card is lost it stops at once, names the place and ends with 2.
 // AGAIN=1 draws both with the new one: how much two pictures differ that should not.
 // `share` is the part of the picture, in squares of 16 points, whose colour is off by more than 6 %: it finds a wrong thing in the right brightness, which the mean of a field does not.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -23,14 +24,14 @@ const views = JSON.parse(readFileSync(list, 'utf8')).slice(0, Number(process.env
 async function take(name, address) {
   const to = join(folder, name), log = join(folder, `${name}.json`), notes = existsSync(log) ? JSON.parse(readFileSync(log, 'utf8')) : {}, lost = join(folder, `${name}-faults.json`), faults = existsSync(lost) ? JSON.parse(readFileSync(lost, 'utf8')) : {}; mkdirSync(to, { recursive: true });
   for (let tries = 0; tries < 6; tries++) {
-    const left = views.filter((v) => v.hours.some((h) => !existsSync(join(to, `${v.id}_${h}.jpg`)))); if (!left.length) return; let now = 'start', done = 0; const from = Date.now(); console.log(`${name}: ${left.length} places to go to`);
+    const left = views.filter((v) => v.hours.some((h) => !existsSync(join(to, `${v.id}_${h}.jpg`)))); if (!left.length) return; let now = 'start', done = 0, hung = false; const from = Date.now(); console.log(`${name}: ${left.length} places to go to`);
     const { said } = await inPage(async (send, run) => {
       await send('Emulation.setDeviceMetricsOverride', { width: SIZE[0], height: SIZE[1], deviceScaleFactor: SIZE[2], mobile: false });
       await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('settings.v3', ${JSON.stringify(JSON.stringify({ mode: 'road', quality, fitted: true, life: false }))})` }); await send('Page.navigate', { url: `${game}/${address}` });
       for (let i = 0; !(await run(() => !!document.querySelector('.places button') && !!window.game?.trams).catch(() => false)); i++) { if (i > 1000) throw new Error('The game did not start in five minutes.'); await wait(300); }
       const by = await run((sharp) => {
         [...document.querySelectorAll('button')].find((b) => b.matches('.places [aria-current=true]')).click(); const st = document.createElement('style'); st.textContent = '#root > * > *:not(canvas) { visibility: hidden !important }'; document.head.append(st);
-        const g = window.game; window.faults_ = {}; g.drawing?.card?.device?.addEventListener('uncapturederror', (e) => { const m = e.error.message; window.faults_[m] = (window.faults_[m] ?? 0) + 1; }); g.daylight = 'x'; g.measure = () => {}; g.pixels = sharp; g.resize(); g.life.amount = 0;
+        const g = window.game; window.faults_ = {}; g.drawing?.card?.device?.lost.then((l) => window.console.error(`The graphics card is lost: ${l.reason} ${l.message}`)); g.drawing?.card?.device?.addEventListener('uncapturederror', (e) => { const m = e.error.message; window.faults_[m] = (window.faults_[m] ?? 0) + 1; }); g.daylight = 'x'; g.measure = () => {}; g.pixels = sharp; g.resize(); g.life.amount = 0;
         window.frames_ = 0; const count = () => { window.frames_++; window.requestAnimationFrame(count); }; count(); window.pass = async (n, ms) => { const a = window.frames_, t = window.performance.now(); while (window.frames_ < a + n || window.performance.now() < t + ms) await new Promise((r) => setTimeout(r, 30)); };
         return g.drawing ? 'webgpu' : 'webgl';
       }, SIZE[2]);
@@ -50,7 +51,11 @@ async function take(name, address) {
         }
         if (++done % 20 === 0) console.log(`${name}: ${done} of ${left.length}, ${((Date.now() - from) / 1000 / done).toFixed(1)} s a place`); writeFileSync(log, JSON.stringify(notes, null, 1));
       }
-    }, [], (text) => { (notes[now] ??= []).push(text.slice(0, 600)); writeFileSync(log, JSON.stringify(notes, null, 1)); });
+    }, [], (text) => {
+      (notes[now] ??= []).push(text.slice(0, 600)); writeFileSync(log, JSON.stringify(notes, null, 1));
+      // A card that hangs takes the whole computer's picture with it: never try again by itself. Two seconds, for the reason comes after the first complaints.
+      if (!hung && /device\W+is lost|graphics card is lost/i.test(text)) { hung = true; setTimeout(() => { console.error(`${name}: the graphics card was lost at ${now}, or on the way there, after ${done} places in this browser. Stopped. The same command goes on from there.`); process.exit(2); }, 2000); }
+    });
     if (said.length) console.log(`${name}: ${new Set(said).size} different complaints`);
   }
 }
