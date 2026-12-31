@@ -268,7 +268,7 @@ export class Rider {
     const back = this.route.sample(-0.4, () => this.offNow, 28), on = this.route.sample(0.4, () => this.offNow, 28), stretch = Math.max(0.5, Math.min(2, Math.hypot(on.x - back.x, on.z - back.z) / 0.8));
     const lane = this.lane(); this.route.advance(step / stretch); const slope = step > 1e-4 ? (this.lane() - lane) / step : 0;
     // Change sides of the road gradually when the road's width changes.
-    const usual = this.usual = this.side(), target = this.dodge ? Math.max(usual - this.dodge, -Math.max(0.3, this.route.edge.w / 2 - 0.7)) : usual;
+    const usual = this.usual = this.side(), target = this.aim(usual);
     // Along the line as it moves over, and towards it: never more sideways than a rider would steer, nor with a jerk of the bars.
     const room = this.swinging ? this.route.corner(LATE) : ANYWHERE; this.veer = steer(this.offNow, this.veer, target, room, (this.around && !this.swinging) || beside(this.route.edge, this.offNow, target) ? 2 : this.swinging || this.byWater ? 1 : 0, Math.abs(slope) > 0.4 || this.dodge ? 0 : slope, this.speed, step); this.offNow += this.veer * step;
     const p = this.route.sample(0, () => this.offNow, 56);
@@ -317,7 +317,16 @@ export class Rider {
       const bend = this.speed * Math.min(t, 1.5), h = this.heading + turn, on = d - bend;
       return { x: this.x + (bend * (Math.cos(this.heading) - Math.cos(h))) / turn + Math.sin(h) * on, z: this.z + (bend * (Math.sin(h) - Math.sin(this.heading))) / turn + Math.cos(h) * on };
     }
-    const off = this.offNow + this.drift(d), p = this.route.sample(d, () => off, 56), fade = Math.exp(-t * 1.6); return { x: p.x + this.pull.x * fade, z: p.z + this.pull.z * fade };
+    const off = this.over(d) + this.drift(d), p = this.route.sample(d, () => off, 56), fade = Math.exp(-t * 1.6); return { x: p.x + this.pull.x * fade, z: p.z + this.pull.z * fade };
+  }
+
+  /** Where to ride instead of the usual line while someone is being passed: to their left, but on the road. */
+  private aim(usual: number) { return this.dodge ? Math.max(usual - this.dodge, -Math.max(0.3, this.route.edge.w / 2 - 0.7)) : usual; }
+  /** How far right of the middle the bike will be `d` metres on. Swinging out takes its metres: whoever looks ahead for a free way must see the line that is really ridden, or it leads into the one being passed. */
+  private over(d: number) {
+    let off = this.offNow; if (!this.dodge) return off; const to = this.aim(this.usual), hurry = beside(this.route.edge, off, to) ? 2 : 0;
+    for (let gone = 0, veer = this.veer; gone < d; gone += 0.5) { const l = Math.min(0.5, d - gone); veer = steer(off, veer, to, ANYWHERE, hurry, 0, this.speed, l); off += veer * l; }
+    return off;
   }
 
   /** Is the bike moving over for a sharp corner? */

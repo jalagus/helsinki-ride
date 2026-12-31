@@ -115,8 +115,8 @@ export class Trip {
   private legs: Leg[]; private i = 0; s: number;
   constructor(private ways: Ways, leg: Leg, s: number, private random: () => number = Math.random) { this.legs = [leg]; this.s = s; }
   get edge() { return this.ways.edges[this.legs[this.i].e]; }
-  /** Turns round, because nobody gets through here. */
-  back() { const l = this.legs[this.i]; this.ways.shut(l); this.legs = [{ e: l.e, dir: l.dir > 0 ? -1 : 1 }]; this.i = 0; this.s = this.ways.length[l.e] - this.s; }
+  /** Turns round: because nobody gets through here, or, with `shut` false, only this time. */
+  back(shut = true) { const l = this.legs[this.i]; if (shut) this.ways.shut(l); this.legs = [{ e: l.e, dir: l.dir > 0 ? -1 : 1 }]; this.i = 0; this.s = this.ways.length[l.e] - this.s; }
   /** False when the way has come to an end. */
   go(d: number): boolean {
     this.s += d;

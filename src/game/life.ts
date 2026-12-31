@@ -25,7 +25,7 @@ import { Beams } from '../world/beams';
 import { type At, Drive, footSide, type Kind, RIM, Trip, Ways } from './ways';
 import type { Heavy } from '../world/trams';
 
-interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; /** Which way their lane goes, how fast they gain speed, and how fast they move to the right of their lane: the nose points where all of it leads. */ course: number; push: number; slip: number; /** Seconds the player and they have been in each other's way; metres still to back off, and seconds to wait after it. */ jam: number; back: number; rest: number; /** Whether they moved backwards in the last frame. */ backing?: boolean; /** For whom, and how far right of their lane that takes them. */ foe: { x: number; z: number; heading: number } | null; off: number; /** The way over the land beyond the map, for a car that has left it in plain view. */ beyond: { x: number; z: number }[] | null; /** Which way a wall pushes someone on foot, and for how long they mind it. */ press?: { x: number; z: number; t: number }; /** How far the nose is turned right of the lane, radians. */ yaw: number; /** Seconds spent letting others go first. */ gave: number; /** Who stands in their way now, if anyone. */ by: unknown; bike?: BikeModel | TownBike; walker?: Pedestrian; lean: number; /** Points every metre of the line ahead, as far as asked for in this frame. */ line: At[] }
+interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; /** Which way their lane goes, how fast they gain speed, and how fast they move to the right of their lane: the nose points where all of it leads. */ course: number; push: number; slip: number; /** Seconds the player and they have been in each other's way; metres still to back off, and seconds to wait after it. */ jam: number; back: number; rest: number; /** Whether they moved backwards in the last frame, and how many metres of it they have done. */ backing?: boolean; made?: number; /** Seconds for which someone on foot slips sideways through a knot of people. */ slim?: number; /** For whom, and how far right of their lane that takes them. */ foe: { x: number; z: number; heading: number } | null; off: number; /** The way over the land beyond the map, for a car that has left it in plain view. */ beyond: { x: number; z: number }[] | null; /** Which way a wall pushes someone on foot, and for how long they mind it. */ press?: { x: number; z: number; t: number }; /** How far the nose is turned right of the lane, radians. */ yaw: number; /** Seconds spent letting others go first. */ gave: number; /** Who stands in their way now, if anyone. */ by: unknown; bike?: BikeModel | TownBike; walker?: Pedestrian; lean: number; /** Points every metre of the line ahead, as far as asked for in this frame. */ line: At[] }
 export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean; /** Where the picture is taken from and which way it looks, if not from just behind. */ eye?: { x: number; y: number; z: number }; look?: number; /** The bike that the player has left standing. */ bike?: { x: number; z: number; heading: number } | null; /** Where a rider will be, every STEP seconds from now. */ path?: { x: number; z: number }[]; }
 export const STEP = 0.4;
 
@@ -220,8 +220,8 @@ export class Life {
     this.cars.begin(); this.drivers.begin(); this.beams.begin(); let lamps = 0;
     for (const m of this.movers) m.line.length = 0;
     this.stood = v.speed > 0.3 || jumped ? 0 : this.stood + dt;
-    // Who has the player stuck in front of them for a while backs off.
-    for (const m of this.movers) m.jam = this.wall === m && v.speed < 0.6 && !v.walking ? m.jam + dt : Math.max(0, m.jam - dt);
+    // Who has the player stuck in front of them for a while drives on or backs off; while they do, or wait after it, that is not counted.
+    for (const m of this.movers) if (m.back <= 0 && m.rest <= 0) m.jam = this.wall === m && v.speed < 0.6 && !v.walking ? m.jam + dt : Math.max(0, m.jam - dt);
     for (const [i, m] of this.movers.entries()) {
       const [, , , near, far] = RING[m.kind], own = m.bike?.group ?? m.walker?.group, wanted = (m.number - 13) / 97 < COUNT[m.kind] * this.amount;
       if (m.trip && (Math.hypot(m.x - v.x, m.z - v.z) > far || jumped || !wanted)) this.quit(m);
@@ -292,13 +292,18 @@ export class Life {
     if (far < 3) { const e = line[line.length - 1], b = line.length > 1 && far > 0.5 ? line[0] : null, l = b ? Math.hypot(e.x - b.x, e.z - b.z) || 1 : 1, dx = b ? (e.x - b.x) / l : Math.sin(v.heading), dz = b ? (e.z - b.z) / l : Math.cos(v.heading); line.length = 0; line.push({ x: v.x, z: v.z }, ...(b ? [{ x: e.x, z: e.z }] : []), { x: (b ? e.x : v.x) + dx * 3, z: (b ? e.z : v.z) + dz * 3 }); }
     for (const [who, o] of [...this.heavy.map((m) => [m, m] as const), ...this.movers.filter((m) => m.trip).map((m) => [m, { x: m.x, z: m.z, heading: m.heading, v: m.v, half: BODY[m.kind] }] as const)]) {
       if (Math.abs(o.x - v.x) > 40 || Math.abs(o.z - v.z) > 40) continue; const q = place(o), goes = Math.max(0, o.v * Math.cos(o.heading - v.heading) - 0.3), foot = (who as Mover).kind === 'foot' && o.v > 0.3;
+      // A car that is being passed may turn off to that side: what counts is where it will be by then.
+      const turns = (who as Mover).kind === 'car' && !(who as Mover).beyond && o.v > 0.5 && v.speed > 1 && Math.abs(o.x - v.x) < 16 && Math.abs(o.z - v.z) < 16 && q.dx * Math.sin(v.heading) + q.dz * Math.cos(v.heading) > 0.3;
       for (let k = 0, gone = 0; k + 1 < line.length; k++) {
         const a = line[k], b = line[k + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 0.02) continue; const n = Math.ceil(l / 0.8), dx = (b.x - a.x) / l, dz = (b.z - a.z) / l; let met = false;
         for (let i = 0; i < n && !met; i++) {
           const d = gone + (l * i) / n, here = { x: a.x + (dx * l * i) / n, z: a.z + (dz * l * i) / n, dx, dz };
+          // The further on, the less sure it is where exactly the bike will be: whoever is passed by a hand's breadth is scraped as often as not.
           // People on foot are met where they will be by then, or a moment later.
-          const hit = foot ? [0, 0.5, 1].some((late) => { const at = (Math.min(4, d / Math.max(1, v.speed)) + late) * o.v; return apart(here, [0.9, 0.3], { ...q, x: q.x + q.dx * at, z: q.z + q.dz * at }, [0.3, 0.3]) < 0.1; }) : apart(here, [0.9, slow ? 0.23 : 0.3], q, o.half) < (slow ? 0.01 : 0.05);
-          if (!hit) continue; met = true; if (d < 0.1 && (o.x - v.x) * dx + (o.z - v.z) * dz < 0) break; const can = Math.sqrt(goes * goes + 2 * 2.5 * Math.max(0, d - 1.2)); if (can < most) { most = can; this.wall = can < 0.5 ? who : null; }
+          const hit = foot ? [0, 0.5, 1].some((late) => { const at = (Math.min(4, d / Math.max(1, v.speed)) + late) * o.v; return apart(here, [0.9, 0.3], { ...q, x: q.x + q.dx * at, z: q.z + q.dz * at }, [0.3, 0.3]) < 0.1; }) : turns && d < 14 && apart(here, [0.9, 0.3], this.way(who as Mover, (o.v * d) / Math.max(1, v.speed)), o.half) < 0.05 ? true : apart(here, [0.9, slow ? 0.23 : 0.3 + Math.min(0.2, 0.05 * d)], q, o.half) < (slow ? 0.01 : 0.05);
+          if (!hit) continue; met = true; if (d < 0.1 && (o.x - v.x) * dx + (o.z - v.z) * dz < 0) break; 
+          // As fast as they go only with a gap between the two: at their bumper one waits for it to open, or a car that turns off is ridden into.
+          const pace = goes * Math.min(1, d / 1.2), can = Math.sqrt(pace * pace + 2 * 2.5 * Math.max(0, d - 1.2)); if (can < most) { most = can; this.wall = can < 0.5 ? who : null; }
         }
         if (met) break; gone += l;
       }
@@ -409,6 +414,15 @@ export class Life {
     return best;
   }
 
+  /** Do they wait for each other, two or more in a ring, so that nobody can begin? True for the one whose turn it is to back off: the lowest number first, the next ones if that has not helped. */
+  private ring(m: Mover, first: Mover): boolean {
+    let lower = 0, o: unknown = first;
+    for (let k = 0; k < 8 && o !== m; k++) { const q = o as Mover | null; if (!q?.trip || !this.movers.includes(q) || q.v >= 0.25) return false; if (q.number < m.number) lower++; o = q.by; }
+    return o === m && m.stuck > 5 + 3 * lower;
+  }
+  /** Does the way ahead of `m` lead into the player, where they stand now? */
+  private meets(m: Mover, size: readonly [number, number], v: Viewer): boolean { for (let d = 0; d <= 9; d++) if (apart(this.way(m, d), size, place(v), [0.9, 0.35]) < 0.12) return true; return false; }
+
   /** Does `m` have to let `o` go first where their ways meet? */
   private after(m: Mover, o: Mover): boolean {
     if (m.kind !== o.kind) return m.kind === 'car' || o.kind === 'foot';
@@ -437,8 +451,10 @@ export class Life {
       if (m.kind === 'bike' && rider && same && Math.abs(left) < 1.6 && ahead < 12) { aside = ahead < 0 ? 0.6 : left > 0.3 ? 1 : -1.6; if (ahead > 0 && ahead < 5 && Math.abs(left) < 0.9) top = Math.min(top, speed + (ahead - 2.6)); return; }
       const room = (big ? 6.4 : m.kind === 'car' ? (rider && same ? TAIL : 4) : 2.2); if (ahead > 0 && Math.abs(left) < (m.kind === 'car' ? 1.9 : 0.8) && ahead < room + 4 + m.v * 1.6) { const most = Math.max(0, (same ? speed : 0) + (ahead - room) * 0.7); if (most < top) { top = most; by = who; } }
     };
+    // A rider who stands beside the back of a car is no reason for it to wait: they wait for the car.
+    const rear = m.kind === 'car' && !v.walking && v.speed < 0.6 && (v.x - m.x) * s + (v.z - m.z) * c < -0.3;
     // The player who has stood for a moment, on foot or not, and the bike they left are driven round. Everyone else is on their way somewhere.
-    const stands: { at: At; half: readonly [number, number] }[] = m.kind === 'foot' ? [] : [...(v.walking ? [{ at: place(v), half: [0.35, 0.35] as const }] : this.stood > 1.5 ? [{ at: place(v), half: [0.95, 0.35] as const }] : []), ...(v.bike ? [{ at: place(v.bike), half: [0.95, 0.4] as const }] : [])].filter((q) => Math.abs(q.at.x - m.x) < 34 && Math.abs(q.at.z - m.z) < 34);
+    const stands: { at: At; half: readonly [number, number] }[] = m.kind === 'foot' ? [] : [...(v.walking ? [{ at: place(v), half: [0.35, 0.35] as const }] : this.stood > 1.5 ? [{ at: place(v), half: [0.95, 0.35] as const }] : []), ...(v.bike ? [{ at: place(v.bike), half: [0.95, 0.4] as const }] : [])].filter((q) => Math.abs(q.at.x - m.x) < 34 && Math.abs(q.at.z - m.z) < 34 && !(rear && q.at.x === v.x && q.at.z === v.z));
     if (m.kind === 'foot' || (!v.walking && this.stood <= 1.5)) mind(v, v.x, v.z, v.speed, v.heading, !v.walking, false);
     if (m.kind === 'foot' && v.bike) mind(v, v.bike.x, v.bike.z, 0, m.heading, false, false);
     const alone = top;
@@ -468,7 +484,8 @@ export class Life {
       if (o.kind === 'car' && same < -0.5 && on > -4 && on < 40 && Math.abs(left) < 6) meets = true;
       if (o.kind === 'car' && same < -0.6 && on > -4 && on < 46 && Math.abs(left) < 12) makeRoom(on, BODY.car[1], o.v, (d) => this.way(o, d), m.kind === 'car' ? 0.6 : 1);
       // Where two ways cross or join, one lets the other go first; that one only minds someone who stands in its way or is about to hit it. Nobody waits for one who waits for them.
-      if (m.gave > 14 || (o.by === m && o.v < 0.3) || Math.abs(dx) > 32 || Math.abs(dz) > 32) continue;
+      // Nor does anyone keep the player waiting for the sake of somebody who only stands there.
+      if (m.gave > 14 || (o.by === m && o.v < 0.3) || (m.jam > 1 && o.v < 0.3) || Math.abs(dx) > 32 || Math.abs(dz) > 32) continue;
       const wait = this.after(m, o); if (!wait && same < -0.8) continue; const goes = wait || o.v > 0.5 ? o.v : 0;
       const want = yieldTo(m.v, top, (d) => this.way(m, d), Array.from({ length: wait || !goes ? 9 : 4 }, (_, k) => this.way(o, goes * k * STEP)), size, 0, BODY[o.kind], o.kind === 'foot' ? 0.6 : same < -0.8 ? 0.2 : 0.4);
       if (want < top) { top = want; gives = true; brake = Math.max(brake, 4.5); }
@@ -500,7 +517,7 @@ export class Life {
       for (const q of stands) behind(v, q.at, q.half, 0, 0.3, round == null ? (m.kind === 'car' ? 6 : 3.5) : 1.5, round == null ? undefined : line(round));
       if (round != null) top = Math.min(top, m.kind === 'car' ? 4.5 : 3.5);
     }
-    if (m.kind === 'foot') { for (const q of v.bike ? [v.bike] : []) behind(v, place(q), [0.9, 0.35], 0, 0.1, 0.3); behind(v, place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35], Math.max(0, v.speed * Math.cos(v.heading - m.heading)), 0.1, 0.5); } else if (!stands.length || (!v.walking && this.stood <= 1.5)) behind(v, place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35], Math.max(0, v.speed * Math.cos(v.heading - m.heading)), 0.4, 2);
+    if (m.kind === 'foot') { for (const q of v.bike ? [v.bike] : []) behind(v, place(q), [0.9, 0.35], 0, 0.1, 0.3); behind(v, place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35], Math.max(0, v.speed * Math.cos(v.heading - m.heading)), 0.1, 0.5); } else if (!rear && (!stands.length || (!v.walking && this.stood <= 1.5))) behind(v, place(v), v.walking ? [0.3, 0.3] : [0.9, 0.35], Math.max(0, v.speed * Math.cos(v.heading - m.heading)), 0.4, 2);
     // People on foot let a rider pass before they step into the way.
     if (m.kind === 'foot' && !v.walking && v.path && v.speed > 1 && Math.hypot(v.x - m.x, v.z - m.z) < 45) {
       const path = v.path, sweep = path.map((p, k): At => { const q = path[Math.min(path.length - 1, k + 1)], l = Math.hypot(q.x - p.x, q.z - p.z); return { x: p.x, z: p.z, dx: l > 0.05 ? (q.x - p.x) / l : Math.sin(v.heading), dz: l > 0.05 ? (q.z - p.z) / l : Math.cos(v.heading) }; });
@@ -512,29 +529,36 @@ export class Life {
     }
     // Two who stand in each other's way for good: one backs off to the side and waits until the other is past, whoever is behind them first of all.
     if (drive) {
-      const other = by && by !== v && !('lead' in (by as object)) ? (by as Mover) : null, held = m.v < 0.25 && other && other.by === m && other.v < 0.25 && m.stuck > (m.number < other.number ? 5 : 8), close = m.v < 0.25 && by === v && round == null && stands.some((q) => apart(here, size, q.at, q.half) < 5);
+      const other = by && by !== v && !('lead' in (by as object)) ? (by as Mover) : null, held = m.v < 0.25 && other && m.stuck > 5 && this.ring(m, other), close = m.v < 0.25 && by === v && round == null && stands.some((q) => apart(here, size, q.at, q.half) < 5);
       m.still = close ? m.still + dt : 0;
       // Whoever rides behind them the same way only has to wait: backing off would not help.
       const chased = m.jam > 2 && (v.x - m.x) * s + (v.z - m.z) * c < 0 && Math.cos(v.heading - m.heading) > 0.3; if (chased) m.jam = 0;
-      const why = m.back <= 0 && m.rest <= 0 && (m.jam > 2 || held || m.still > 4);
+      // Who crosses in front of the player and can get past goes on: backing off is for those who cannot, or who have tried for a while.
+      const past = m.jam > 2 && m.jam < 7 && !this.meets(m, size, v);
+      const why = m.back <= 0 && m.rest <= 0 && ((m.jam > 2 && !past) || held || m.still > 4);
       // Everybody behind who is in the way backs off with them, at the same time. Who cannot leaves it to the other.
       if (why && Math.random() < dt * 4) {
         const row = this.row(m, v); if (row) {
           m.foe = held ? other : m.jam > 2 ? v : null; m.off = m.aside; if (m.foe) m.off = this.clearOf(m, drive, place(m.foe), m.foe === v ? 0.35 : BODY[(m.foe as Mover).kind][1]);
-          for (const o of row) { o.back = Math.max(o.back, m.kind === 'car' ? 6 : 3); o.jam = o.still = 0; if (o !== m) { o.foe = null; o.off = o.aside; o.rest = 0; } }
+          for (const o of row) { o.back = Math.max(o.back, m.kind === 'car' ? 6 : 3); o.jam = o.still = o.made = 0; if (o !== m) { o.foe = null; o.off = o.aside; o.rest = 0; } }
         }
       }
       if (m.back > 0) {
         const { next, shut, by: miss } = this.tail(m, v), stop = shut || next.some((o) => !(o.back > 0 && o.backing) || apart(here, size, place(o), BODY[o.kind]) < 0.15);
-        const pace = m.kind === 'car' ? 1.4 : 0.8; if (!stop && dt > 0) { drive.reverse(pace * dt); const by = Math.max(-0.36 * pace * dt, Math.min(0.36 * pace * dt, miss || m.off - m.aside)); m.aside += by; m.yaw += (-Math.sign(by) * (Math.abs(by) > 1e-5 ? 0.34 : 0) - m.yaw) * Math.min(1, dt * 1.5); m.line.length = 0; }
-        m.backing = !stop; m.back -= dt * (stop ? 0.6 : pace); if (m.back <= 0) { m.rest = m.foe ? 9 : 1; m.backing = false; } top = 0; m.v = m.push = m.slip = 0;
+        const pace = m.kind === 'car' ? 1.4 : 0.8; if (!stop && dt > 0) { drive.reverse(pace * dt); m.made = (m.made ?? 0) + pace * dt; const by = Math.max(-0.36 * pace * dt, Math.min(0.36 * pace * dt, miss || m.off - m.aside)); m.aside += by; m.yaw += (-Math.sign(by) * (Math.abs(by) > 1e-5 ? 0.34 : 0) - m.yaw) * Math.min(1, dt * 1.5); m.line.length = 0; }
+        // Who could not make room has nothing to wait for afterwards.
+        m.backing = !stop; m.back -= dt * (stop ? 0.6 : pace); if (m.back <= 0) { m.rest = m.foe && (m.made ?? 0) > 2 ? 9 : 1; m.backing = false; } top = 0; m.v = m.push = m.slip = 0;
       } else if (m.rest > 0) {
         // Until the other is past.
         m.rest -= dt; top = 0; const f = m.foe; if (f && (f.x - m.x) * s + (f.z - m.z) * c < -size[0]) m.rest = 0;
       }
     }
+    // Someone on foot whom the player cannot get past turns round and walks off: at once if they stand face to face or across the way, later if both go the same way.
+    if (m.kind === 'foot') { if (m.rest > 0) m.rest -= dt; else if (m.jam > (Math.cos(v.heading - m.heading) > 0.5 ? 5 : 1.5) && trip instanceof Trip) { trip.back(false); m.jam = m.aside = 0; m.rest = 4; }
+      // Out of the way first, to the side, wherever their own way leads.
+      if (m.rest > 0 && !v.walking) { const x = m.x - v.x, z = m.z - v.z, l = Math.hypot(x, z); if (l > 0.1 && l < 2.5) m.press = { x: x / l, z: z / l, t: 0.5 }; } }
     // Past a parked car, a trunk or a post they swing towards the middle.
-    if (m.rest > 0) aside = m.off; else if (round != null) aside = round; else if (over > 0 && drive && trip.edge.d == null) {
+    if (drive && m.rest > 0) aside = m.off; else if (round != null) aside = round; else if (over > 0 && drive && trip.edge.d == null) {
       const free = (a: number) => [1, 4, 7].every((d) => { const p = drive.at(d, a), y = this.terrain.ride(p.x, p.z, m.y); return !this.walls.push(p.x, p.z, size[1] + 0.08, this.out, m.y) && this.terrain.surface(p.x, p.z) !== WATER && Math.abs(y - m.y) < 0.15 + d * 0.12; });
       while (over > 0.1 && !free(over)) over -= 0.2; aside = over > 0.1 ? over : 0;
     } else if (drive && trip.edge.d == null && aside >= 0) { while (aside > 0 && !this.keeps(m, drive, aside)) aside = Math.max(0, aside - 0.2); const wide = BODY[m.kind][1] + 0.12; aside = (meets ? [aside, 0, -0.3] : [aside, 0, -0.5, -1, -1.6]).find((a) => [2, 5, 8].every((d) => { const p = drive.at(d, a); return !this.walls.push(p.x, p.z, wide, this.out, m.y); })) ?? 0; }
@@ -557,14 +581,16 @@ export class Life {
       // People walk the way they face: they turn towards their line instead of being moved onto it.
       const path = trip as Trip, side = (e: Edge) => footSide(e) + m.aside, to = path.at(1.3 + m.v * 0.6, side, 1.6), press = m.press; let tx = to.x - m.x, tz = to.z - m.z;
       // Along a wall they brush against, not against it.
-      if (press && (press.t -= dt) > 0) { const into = tx * press.x + tz * press.z; if (into < 0) { tx -= into * press.x; tz -= into * press.z; } }
+      if (press && (press.t -= dt) > 0) { const into = tx * press.x + tz * press.z; if (into < 0) { tx -= into * press.x; tz -= into * press.z; if (m.rest > 0 && Math.hypot(tx, tz) < 0.5) { const e = tx * press.z - tz * press.x < 0 ? -1 : 1; tx += e * press.z; tz -= e * press.x; } } }
       const off = turn(Math.atan2(tx, tz) - m.heading);
       m.heading = m.course = m.heading + Math.max(-1.8 * dt, Math.min(1.8 * dt, off * Math.min(1, dt * 3.5)));
       let v_ = m.v * Math.max(0.35, Math.cos(off)), shut = false;
+      // Where several meet at one spot each would wait for the others for good: they turn their shoulders and slip through.
+      m.slim = m.stuck > 0.6 || m.rest > 0 ? 3 : Math.max(0, (m.slim ?? 0) - dt);
       // Nor does anyone walk into somebody: they stop short, turning on the spot until the way they face is free.
       if (v_ > 0) {
-        const mine = place(m), next = { ...mine, x: m.x + mine.dx * (v_ * dt + 0.05), z: m.z + mine.dz * (v_ * dt + 0.05) }, hits = (o: { x: number; z: number; heading: number }, half: readonly [number, number]) => { if (Math.abs(o.x - m.x) > 9 || Math.abs(o.z - m.z) > 9) return false; const q = place(o), then = apart(next, size, q, half); return then < 0.06 && then < apart(mine, size, q, half); };
-        if (hits(v, v.walking ? [0.3, 0.3] : [0.9, 0.35]) || (v.bike && hits(v.bike, [0.9, 0.35])) || this.movers.some((o) => o !== m && o.trip && Math.abs(o.y - m.y) < 2.5 && hits(o, BODY[o.kind])) || this.heavy.some((o) => hits(o, o.half))) { v_ = m.v = m.push = 0; shut = true; }
+        const mine = place(m), next = { ...mine, x: m.x + mine.dx * (v_ * dt + 0.05), z: m.z + mine.dz * (v_ * dt + 0.05) }, hits = (o: { x: number; z: number; heading: number }, half: readonly [number, number], keep = 0.06) => { if (Math.abs(o.x - m.x) > 9 || Math.abs(o.z - m.z) > 9) return false; const q = place(o), then = apart(next, size, q, half), nearer = apart(mine, size, q, half) - then; return then < keep && nearer > (then < keep - 0.11 ? 0 : 0.3 * (v_ * dt + 0.05)); }; // sideways past somebody is no step into them
+        if (hits(v, v.walking ? [0.3, 0.3] : [0.9, 0.35]) || (v.bike && hits(v.bike, [0.9, 0.35])) || this.movers.some((o) => o !== m && o.trip && Math.abs(o.y - m.y) < 2.5 && hits(o, BODY[o.kind], o.kind === 'foot' && (m.slim ?? 0) > 0 ? -0.14 : 0.06)) || this.heavy.some((o) => hits(o, o.half))) { v_ = m.v = m.push = 0; shut = true; }
       }
       const vx = Math.sin(m.heading) * v_, vz = Math.cos(m.heading) * v_; m.x += vx * dt; m.z += vz * dt;
       if (trip.edge.d == null) for (let k = 0; k < 3 && this.walls.push(m.x, m.z, 0.24, this.out, m.y); k++) { m.x += this.out.x; m.z += this.out.z; const l = Math.hypot(this.out.x, this.out.z); if (l > 1e-4) m.press = { x: this.out.x / l, z: this.out.z / l, t: 0.5 }; }
@@ -576,10 +602,11 @@ export class Life {
       this.moves(m, dt, v_, m.course);
       return true;
     }
+    // Who drives off from somebody beside their rear wheel goes on, though the first metre may bring the two a finger's breadth closer: held there, both would stand for good.
     // Whatever they misjudged, nobody takes a step into someone else: they brake as hard as they can just before, and stop at the very last.
     if (drive && dt > 0 && m.v > 0) {
       const soon = nosed(drive.at(0.25 + m.v * 0.12, m.aside), m.yaw), next = nosed(drive.at(m.v * dt + 0.02, m.aside), m.yaw), others = [...this.movers.filter((o) => o !== m && o.trip).map((o) => [o, BODY[o.kind]] as const), ...this.heavy.map((o) => [o, o.half] as const), ...(v.walking ? [] : [[v, [0.9, 0.35]] as const]), ...(v.bike ? [[v.bike, [0.9, 0.35]] as const] : [])];
-      for (const [o, half] of others) if (Math.abs(o.x - m.x) < 13 && Math.abs(o.z - m.z) < 13 && !('y' in o && Math.abs((o as Mover).y - m.y) > 2.5)) { const q = place(o), now = apart(here, size, q, half); if (now > 2.5) continue; const then = apart(next, size, q, half); if (then < 0.01 && then < now) m.v = m.push = 0; else { const later = apart(soon, size, q, half); if (later < 0.04 && later < now) m.v = Math.max(0, m.v - 9 * dt); } }
+      for (const [o, half] of others) if (Math.abs(o.x - m.x) < 13 && Math.abs(o.z - m.z) < 13 && !('y' in o && Math.abs((o as Mover).y - m.y) > 2.5)) { const q = place(o), now = apart(here, size, q, half); if (now > 2.5) continue; const then = apart(next, size, q, half); if ((o === v || then > -0.04) && now < 0.3 && now - then < 0.4 * (m.v * dt + 0.02) && (o.x - m.x) * here.dx + (o.z - m.z) * here.dz < 0) continue; if (then < 0.01 && then < now) m.v = m.push = 0; else { const later = apart(soon, size, q, half); if (later < 0.04 && later < now) m.v = Math.max(0, m.v - 9 * dt); } }
     }
     if (!trip.go(m.v * dt)) { if (m.kind !== 'car' || !this.far || !this.seen(v, m.x, m.z, m.y, m.kind)) return false; m.beyond = this.onward(m); if (!m.beyond) { drive.reverse(m.v * dt); m.v = 0; } return true; }
     const p = drive.at(0, m.aside), was = m.course; if (this.terrain.surface(p.x, p.z) === WATER && trip.edge.d == null) return false;
