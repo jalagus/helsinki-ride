@@ -15,6 +15,7 @@ struct Frame {
   size: vec4f, // of the picture as it is drawn, in points, and 1 over that
   shake: vec2f, cut: f32, lamps: f32, // the shift of this frame in -1 to 1; 1 if nothing of the frame before can be used; street lamps, 0 to 1
   seat: vec3f, level: f32, gaze: vec3f, bank: f32, // bank of fog, per metre; for the view from below the water (mirror.ts): from the eye the shadows are laid round to this one, below which height nothing is drawn, and where the former looks
+  melts: vec4f, // x: at which share of its distance a tree begins to melt into its picture (lean.ts); the rest is free
 }
 /** A ring of the sun's shadow is drawn: `view` and `sides` of its `Frame` are the ring's, all else the picture's. */
 override SHADE = false;
@@ -34,7 +35,7 @@ fn sizeOf(t: Thing) -> f32 { let a = vec3f(t.x.x, t.y.x, t.z.x); let b = vec3f(t
 
 // Each plant changes at its own distance, so a whole row never switches at once.
 fn ownWay(at: vec3f) -> f32 { return 0.85 + 0.3 * fract(at.x * 7.31 + at.z * 3.17); }
-fn asPicture(at: vec3f) -> f32 { let s = frame.swap * ownWay(at); return smoothstep(s * 0.82, s * 1.04, distance(at.xz, frame.eye.xz)); }
+fn asPicture(at: vec3f) -> f32 { let s = frame.swap * ownWay(at); return smoothstep(s * frame.melts.x, s * 1.04, distance(at.xz, frame.eye.xz)); }
 /** Share of a tree's shade that its model gives. */
 fn asShade(at: vec3f) -> f32 { let s = frame.shades * ownWay(at); return smoothstep(s, s * 0.82, distance(at.xz, frame.eye.xz)); }
 fn asFine(at: vec3f) -> f32 { let s = frame.close * ownWay(at) + 0.001; return 1.0 - smoothstep(s * 0.5, s, distance(at.xz, frame.eye.xz)); }

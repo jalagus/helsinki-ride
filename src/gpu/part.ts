@@ -10,7 +10,7 @@ import type { Shapes } from './shapes';
 /** The order of a frame. Parts of one stage run in the order of the list in parts.ts. */
 export const STAGES = ['fields', 'shadows', 'choose', 'matter', 'light', 'water', 'clear', 'blend', 'finish'] as const;
 /** Numbers of `Frame` in lib/world.wgsl. */
-export const FRAME = 104;
+export const FRAME = 108;
 export type Stage = typeof STAGES[number];
 
 /** A picture a part makes. `drawn`: as large as the world is drawn, which varies; `half` of that; `out`: the screen; else fixed numbers, with depth or layers. */
