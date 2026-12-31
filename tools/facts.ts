@@ -3,15 +3,15 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { AREAS, LOOPS, SIGHTS, SWANS } from '../src/areas';
-import { lanesOf } from '../src/game/lane';
+import { Lanes } from '../src/game/lane';
 import { blocked, Life } from '../src/game/life';
 import { viewOf } from '../src/game/views';
 import { homes } from '../src/game/waterfowl';
-import type { AreaId } from '../src/world/crossings';
+import { type AreaId, DRAFT } from '../src/world/crossings';
 import { type Facts, spot } from '../src/world/facts';
 import { type Edge, type Far, FarGround, FarShore, heightLetter, letter } from '../src/world/farShore';
 import type { World } from '../src/world/data';
-import { ownerAt, toWorld } from '../src/world/plane';
+import { toWorld } from '../src/world/plane';
 import { eavesOf } from '../src/world/roofs';
 import { SURFACES, WATER } from '../src/world/surfaces';
 import { inRing, type Terrain } from '../src/world/terrain';
@@ -21,10 +21,10 @@ type P2 = [number, number];
 const STEP = 20, tenth = (v: number) => Math.round(v * 10) / 10;
 
 /** The land beyond the world: what each sheet has beyond its own edge, less what the others have as real ground. */
-function beyond(fars: { id: AreaId; g: FarGround; half: number }[], t: Terrain): Far {
+function beyond(fars: { id: AreaId; g: FarGround; half: number }[], t: Terrain, ownerAt: (x: number, z: number) => AreaId | null): Far {
   const at = Object.fromEntries(fars.map(({ id }) => [id, toWorld(id, 0, 0)])) as Record<AreaId, P2>, byId = new Map(fars.map((f) => [f.id, f.g]));
   /** Real ground, or open sea on a sheet. */
-  const own = (x: number, z: number) => { const id = ownerAt(x, z); return !!id && byId.get(id)!.within(x - at[id][0], z - at[id][1]); };
+  const own = (x: number, z: number) => { const id = ownerAt(x, z); return id === DRAFT || !!id && byId.get(id)!.within(x - at[id][0], z - at[id][1]); };
   /** The sheets by how near they are: a sheet has measured what lies round it and guesses the rest. */
   const nearest = (u: number, v: number) => fars.map((f) => ({ f, d: Math.max(Math.abs(u - at[f.id][0]), Math.abs(v - at[f.id][1])) - f.half })).sort((a, b) => a.d - b.d).map(({ f }) => f);
   const x = Math.floor(Math.min(...fars.map(({ id, g }) => g.far.x + at[id][0])) / STEP) * STEP, z = Math.floor(Math.min(...fars.map(({ id, g }) => g.far.z + at[id][1])) / STEP) * STEP;
@@ -67,18 +67,29 @@ function beyond(fars: { id: AreaId; g: FarGround; half: number }[], t: Terrain):
 
 const named = (...n: (typeof SURFACES)[number][]) => new Set<number>(n.map((k) => SURFACES.indexOf(k))), GREENERY = named('yard', 'lawn', 'meadow', 'forest', 'plants', 'reed'), LAID = named('road', 'path', 'cobble', 'paver', 'gravel', 'kerb', 'yardAsphalt', 'paint');
 
+/** The shore in pieces that lie together: that of the finished sheets, and the rough one by squares. `homes` goes to and fro along what it is given, and far places would have to be read again and again. */
+function stretches(shore: readonly P2[][], rough: (x: number, z: number) => boolean): P2[][][] {
+  const by = new Map<string, P2[][]>(); for (const line of shore) {
+    let key = '', run: P2[] = []; const end = () => { if (run.length > 1) (by.get(key) ?? by.set(key, []).get(key)!).push(run); };
+    line.forEach((p) => { const k = rough(...p) ? `${Math.floor(p[0] / 2400)},${Math.floor(p[1] / 2400)}` : ''; if (k !== key) { const last = run[run.length - 1]; if (last) run.push(p); end(); run = last && !k ? [last] : []; key = k; } run.push(p); }); end();
+  }
+  return [...by].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([, l]) => l);
+}
+
 export function facts(maps: string, folder: string): Facts {
-  const { terrain: t, obstacles, graph, world } = whole(folder), say = (s: string) => console.log(s);
-  const fars = AREAS.map(({ id, path }) => { const w = JSON.parse(gunzipSync(readFileSync(`${maps}/${path}world.json.gz`)).toString()) as World; return { id, g: new FarGround(w.far!), half: w.half }; }), far = beyond(fars, t), ground = new FarGround(far); say(`far: ${far.houses.length} houses, ${far.spans.length} streets, ${far.mixed!.length} squares on the edge`);
+  const { terrain: t, obstacles, graph, world, blocks } = whole(folder, true), rough = (e: { p: P2[] }) => blocks.rough(...e.p[Math.floor(e.p.length / 2)]), say = (s: string) => console.log(s);
+  const fars = AREAS.filter(({ id }) => blocks.head.sheets.some((s) => s.area === id)).map(({ id, path }) => { const w = JSON.parse(gunzipSync(readFileSync(`${maps}/${path}world.json.gz`)).toString()) as World; return { id, g: new FarGround(w.far!), half: w.half }; }), far = beyond(fars, t, (x, z) => blocks.ownerAt(x, z)), ground = new FarGround(far); say(`far: ${far.houses.length} houses, ${far.spans.length} streets, ${far.mixed!.length} squares on the edge`);
   // Whatever the far shore asks of the edge while it is made is written down for the game.
   const rim: Facts['rim'] = {}, write = (x: number, z: number, k: 0 | 1, y: number | null) => { if (y != null) (rim[spot(x, z)] ??= [null, null])[k] = Math.round(y * 100) / 100; return y; };
   const near = (x: number, z: number, most: number[]) => { for (const r of most) for (let k = 0; k < (r ? 8 : 1); k++) { const u = x + r * Math.sin(k * 0.785), v = z + r * Math.cos(k * 0.785); if (ground.within(u, v) && (t.surface(u, v) !== WATER || t.deck(u, v) != null)) return [u, v] as const; } return null; };
   const edge: Edge = { ground: (x, z) => { const p = near(x, z, [0, 1.5]); return write(x, z, 0, p && t.ground(...p)); }, street: (x, z) => { const p = near(x, z, [0, 1.5, 3, 5]); return write(x, z, 1, p && (t.deck(...p) ?? t.street(...p))); },
     kind: (x, z) => { const r = rim[spot(x, z)], p = r?.[0] != null && near(x, z, [1.5]); if (!p) return 0; const s = t.surface(...p), n = GREENERY.has(s) ? 1 : LAID.has(s) ? -1 : 0; if (n) r[2] = n; return n; } };
   const none = new THREE.MeshBasicMaterial(); new FarShore(far, edge, world.nodes, none, { beyond: () => new THREE.InstancedMesh(new THREE.PlaneGeometry(), none as THREE.Material, 1) }, new THREE.Texture()); say(`${Object.keys(rim).length} heights on the edge`);
-  const barred = blocked(obstacles, t), shut = world.edges.flatMap((e, i) => (barred(e) ? [i] : [])), life = new Life(world, t, obstacles, { homes: [] }, undefined, { shut: { bike: shut, foot: shut }, far });
-  const inside = (x: number, z: number) => [[-70, 0], [70, 0], [0, -70], [0, 70]].every(([a, b]) => ownerAt(x + a, z + b)), birds = homes(world, t, { swans: SWANS, loops: LOOPS }).filter((h) => h.kind === 'swan' || inside(h.x, h.z));
-  const trees = world.trees, views = Object.fromEntries(SIGHTS.map((s) => [s.id, viewOf(s, graph, trees, obstacles).map((v) => Math.round(v * 1000) / 1000) as [number, number, number]]));
+  // The rough sheet has no fences to run into, and its streets are ridden by rule (`Lanes.at`).
+  const barred = blocked(obstacles, t), shut = world.edges.flatMap((e, i) => (!rough(e) && barred(e) ? [i] : [])), life = new Life(world, t, obstacles, { homes: [] }, undefined, { shut: { bike: shut, foot: shut }, far });
+  const inside = (x: number, z: number) => [[-70, 0], [70, 0], [0, -70], [0, 70]].every(([a, b]) => blocks.ownerAt(x + a, z + b)), birds = stretches(world.shore as P2[][], (x, z) => blocks.rough(x, z)).flatMap((shore, i) => homes({ shore, half: world.half }, t, { swans: i ? [] : SWANS, loops: LOOPS })).filter((h) => h.kind === 'swan' || inside(h.x, h.z));
+  const trees = world.trees, views = Object.fromEntries(SIGHTS.filter((s) => blocks.placeOf(s.x, s.z)).map((s) => [s.id, viewOf(s, graph, trees, obstacles).map((v) => Math.round(v * 1000) / 1000) as [number, number, number]]));
   const canopies = (world.roofs ?? []).map((q) => { const low = eavesOf(q, t); return { low: tenth(low), high: tenth(low + (q.r === 'gabled' ? 1.6 : 0.8)), p: q.p.map(([x, z]): P2 => [tenth(x), tenth(z)]) }; });
-  return { lanes: lanesOf(graph, t).known, shut: { bike: shut, foot: shut, car: life.closedToCars }, homes: birds.map((h) => ({ ...h, x: tenth(h.x), z: tenth(h.z) })), piers: world.piers.map((p) => p.map(([x, z]): P2 => [tenth(x), tenth(z)])), canopies, views, far, rim };
+  const lanes = new Lanes(graph, t, undefined, (e) => !rough(e)).known;
+  return { ways: graph.known, lanes, shut: { bike: shut, foot: shut, car: life.closedToCars }, homes: birds.map((h) => ({ ...h, x: tenth(h.x), z: tenth(h.z) })), piers: world.piers.map((p) => p.map(([x, z]): P2 => [tenth(x), tenth(z)])), canopies, views, far, rim };
 }

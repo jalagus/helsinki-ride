@@ -5,7 +5,7 @@ import { SOLID, SOLID_COLOUR, SURFACE_COLOURS, WATER, WATER_COLOUR } from '../wo
 export const SEA = WATER_COLOUR, AFAR = '#7f97a0', HOUSE = SOLID_COLOUR;
 /** A picture and the rectangle of the world that it shows, in metres. */
 export interface Sheet { image: HTMLCanvasElement; x: number; z: number; wide: number; high: number }
-export interface WorldMap { near: Sheet; far: Sheet }
+export interface WorldMap { near: Sheet; far: Sheet; /** Land just beyond the edge. */ land: Sheet }
 
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 function painted(w: number, h: number, colour: (k: number) => number[] | null): HTMLCanvasElement {
@@ -33,16 +33,23 @@ function outline(w: number, h: number, land: (k: number) => boolean, colour: num
   }
   g.putImageData(img, 0, 0); return c;
 }
+/** The ground of a drawing in the colours of the map, with its bridges. */
+function ground(s: Sketch): HTMLCanvasElement {
+  const colours = SURFACE_COLOURS.map(rgb), water = rgb(WATER_COLOUR), solid = rgb(SOLID_COLOUR), c = painted(s.gw, s.gh, (k) => { const c = s.ground[k]; return c === BEYOND ? null : c === WATER ? water : c & SOLID ? solid : colours[c]; }), g = c.getContext('2d')!;
+  for (const b of s.bridges) { g.fillStyle = SURFACE_COLOURS[1]; g.beginPath(); b.o.forEach(([x, z]) => g.lineTo((x - s.x) / s.fine, (z - s.z) / s.fine)); g.fill(); } return c;
+}
 const made = new WeakMap<Sketch, WorldMap>();
 export function mapImage(s: Sketch): WorldMap {
   const was = made.get(s); if (was) return was;
-  const colours = SURFACE_COLOURS.map(rgb), water = rgb(WATER_COLOUR), solid = rgb(SOLID_COLOUR), afar = rgb(AFAR), { far: f } = s;
-  const near = painted(s.gw, s.gh, (k) => { const c = s.ground[k]; return c === BEYOND ? null : c === WATER ? water : c & SOLID ? solid : colours[c]; }), g = near.getContext('2d')!;
-  for (const b of s.bridges) { g.fillStyle = SURFACE_COLOURS[1]; g.beginPath(); b.o.forEach(([x, z]) => g.lineTo((x - s.x) / s.fine, (z - s.z) / s.fine)); g.fill(); }
+  const afar = rgb(AFAR), { far: f } = s, near = ground(s), g = near.getContext('2d')!;
   // Towards the edge of the world it fades into the land beyond, instead of ending in a cut.
   const edge = distances(s.gw, s.gh, (k) => s.ground[k] === BEYOND), img = g.getImageData(0, 0, s.gw, s.gh); for (let k = 0; k < edge.length; k++) img.data[k * 4 + 3] *= Math.min(1, (edge[k] * s.fine) / FADES); g.putImageData(img, 0, 0);
-  const map: WorldMap = { near: { image: near, x: s.x, z: s.z, wide: s.wide, high: s.high }, far: { image: outline(f.w, f.h, (k) => !!s.farHeights[k], afar), x: f.x - f.step / 2, z: f.z - f.step / 2, wide: f.w * f.step, high: f.h * f.step } };
+  const map: WorldMap = { near: { image: near, x: s.x, z: s.z, wide: s.wide, high: s.high }, far: { image: outline(f.w, f.h, (k) => !!s.cover[k], afar), x: f.x - f.step / 2, z: f.z - f.step / 2, wide: f.w * f.step, high: f.h * f.step },
+    land: { image: outline(s.hw, s.hh, (k) => s.heights[k] > 0, afar), x: s.x - s.coarse / 2, z: s.z - s.coarse / 2, wide: s.hw * s.coarse, high: s.hh * s.coarse } };
   made.set(s, map); return map;
 }
-/** Lay both on a canvas whose units are metres of the world. */
-export function drawMap(g: CanvasRenderingContext2D, { near, far }: WorldMap) { for (const m of [far, near]) g.drawImage(m.image, m.x, m.z, m.wide, m.high); }
+const tiles = new WeakMap<Sketch, Sheet>();
+/** A fine square as a picture, made when somebody looks at it. */
+export function tileImage(t: Sketch): Sheet { let m = tiles.get(t); if (!m) tiles.set(t, (m = { image: ground(t), x: t.x, z: t.z, wide: t.wide, high: t.high })); return m; }
+/** Lay all of it on a canvas whose units are metres of the world, and the fine squares that are here on top. */
+export function drawMap(g: CanvasRenderingContext2D, { near, far, land }: WorldMap, fine: Iterable<Sketch> = []) { for (const m of [far, land, near]) g.drawImage(m.image, m.x, m.z, m.wide, m.high); for (const t of fine) { const m = tileImage(t); g.drawImage(m.image, m.x, m.z, m.wide, m.high); } }

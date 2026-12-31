@@ -19,7 +19,8 @@ describe.each(BUILT.map((a) => a.id))('cars: %s', (id) => {
     const d = new Drive(ways, { e, dir }, 0, random); let run = 0, was = d.at(0);
     for (let k = 0; k < 70 && d.go(1); k++) {
       const p = d.at(0); if (Math.hypot(p.x - was.x, p.z - was.z) > 1.3) seen.jumps++; was = p; if (d.edge.d != null) continue;
-      let any = false; for (const u of [1.35, -1.35]) for (const o of [0.78, -0.78]) { seen.wheels++; if (off(p.x + p.dx * u - p.dz * o, p.z + p.dz * u + p.dx * o)) { seen.off++; any = true; } }
+      const gravel = terrain.surface(p.x, p.z) === 5; // some streets of Espoo are gravel, by the city's register: there the road is what is gravel under the whole car
+      let any = false; for (const u of [1.35, -1.35]) for (const o of [0.78, -0.78]) { seen.wheels++; if (!(gravel && terrain.surface(p.x + p.dx * u - p.dz * o, p.z + p.dz * u + p.dx * o) === 5) && off(p.x + p.dx * u - p.dz * o, p.z + p.dz * u + p.dx * o)) { seen.off++; any = true; } }
       run = any ? run + 1 : 0; if (run > seen.longest) { seen.longest = run; seen.where = `${d.edge.n ?? d.edge.k} at ${p.x.toFixed()}, ${p.z.toFixed()}`; }
       for (const u of [1.7, 0, -1.7]) if (parked.push(p.x + p.dx * u, p.z + p.dz * u, 0.8, out)) seen.hits++;
     }

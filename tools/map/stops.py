@@ -22,6 +22,7 @@ from hand import given
 
 ROOM = 1.34      # metres from the middle of a track to the edge of its platform: a tram is 2.4 m wide
 FAR = 6          # a track further off than this belongs to another platform
+NARROWEST = 2.2  # room for a shelter and to walk past it
 SHORTEST = 15    # what a crossing way leaves of a platform must be this long
 SHELTER, SMALL = 10, 6  # length of a shelter where nobody has measured it; the second where several stand in a row
 _gk = Transformer.from_crs(4326, 3879, always_xy=True)
@@ -48,7 +49,29 @@ def mapped():
         yield p, t.get("name", ""), t.get("name:sv", "")
 
 
-def find(world, say=print):
+def behind(world, face, back, half, rel, place, surface, road):
+    """Where the back of a platform with one track must be: the map's outline often holds the cycle path or the lane behind it as well. All is measured towards the track, `face` its edge there.
+    `surface` is the ground of the whole map and `road` its classes for that: a street's width is a guess, its ground is not."""
+    ends = [back]
+    room = Polygon([(-half, back - 6), (half, back - 6), (half, face), (-half, face)])
+    for e in world["edges"] + (world.get("drives") or []):
+        if "d" in e:
+            continue
+        part = LineString(rel(e["p"])).intersection(room)
+        for l in getattr(part, "geoms", [part]):
+            if l.geom_type == "LineString" and l.length > 8 and l.bounds[2] - l.bounds[0] > 3 * (l.bounds[3] - l.bounds[1]):  # one that crosses is cut out of its length instead
+                ends.append(l.bounds[3] + (e["w"] / 2 if e["k"] in ("cycleway", "footway", "path", "pedestrian", "service") else 0) + 0.15)
+    if surface is not None:
+        across = np.arange(back, face, 0.25)
+        for v in np.arange(-half, half, 0.5):
+            q = np.clip((place(v, across) + HALF).astype(int), 0, 2 * HALF - 1)
+            on = np.isin(surface[q[:, 1], q[:, 0]], road)
+            if on.any():
+                ends.append(across[np.flatnonzero(on)[-1]] + 0.6)
+    return max(ends)
+
+
+def find(world, say=print, surface=None, road=()):
     tracks, out, old = [LineString(r["p"]) for r in world.get("rails") or []], [], world.get("platforms") or []
     shelters, bins, lamps, barriers = (list(world[k]) for k in ("shelters", "bins", "lamps", "barriers"))
     for o in old:  # run again on a map that has them: its shelters are asked for once more
@@ -90,9 +113,18 @@ def find(world, say=print):
                 rails.append((q[:, 0].min(), q[:, 0].max(), float(np.median(-q[:, 1] * faces[0]))))
             else:
                 rest.append(b)
-        barriers = rest
+        barriers, all_ = rest, barriers
         if rails:
             edge[-faces[0]] = max(r[2] for r in rails) + 0.22
+        if len(faces) == 1:
+            f = faces[0]
+            back = behind(world, edge[f], -edge[-f], half, lambda p: rel(p) * [1, f], lambda v, t: o + ax * v + np.outer(t, right * f), surface, road)
+            if back > -edge[-f] and edge[f] - back < NARROWEST:
+                say(f"a tram platform reaches {back + edge[-f]:.1f} m into the way behind it, but would be {edge[f] - back:.1f} m wide without that: {name}, {o.round().astype(int).tolist()}")
+                back = min(back, max(edge[f] - NARROWEST, -edge[-f]))
+            if rails and back > -edge[-f] + 0.4:  # they hold those on the way behind it, not those who wait
+                barriers, rails = all_, []
+            edge[-f] = -back
         # Ways across it stay level: what they take is cut off.
         free = LineString([(-half, 0), (half, 0)])
         for e in world["edges"] + (world.get("drives") or []):
@@ -148,6 +180,8 @@ def find(world, say=print):
 if __name__ == "__main__":
     path = OUT / "world.json.gz"
     world = json.loads(gzip.decompress(path.read_bytes()))
-    world.update(find(world))
+    import compare
+    surface = compare.ground(gzip.decompress((OUT / "ground.bin.gz").read_bytes()), HALF)["surface"]
+    world.update(find(world, surface=surface, road=(1, 16)))  # ROAD and PAINT in build.py
     path.write_bytes(gzip.compress(json.dumps(world, separators=(",", ":"), ensure_ascii=False).encode(), 9))
     print("put into", path)

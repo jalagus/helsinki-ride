@@ -1,5 +1,6 @@
 // Buildings from real outlines and floor counts. Facades (windows, bricks,
 // panels, boards) are computed in the shader, in metres, so they stay sharp.
+import { named } from '../draw/kinds';
 import { NEAR, SmallParts } from './smallParts';
 import type { Parts } from './parts';
 import { drawSteps } from './steps';
@@ -612,7 +613,7 @@ export function box(m: Mesher, x: number, z: number, ux: number, uz: number, l: 
 }
 
 export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
+  const mat = named(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), 'facade', { moves: true }); // its glow is how many windows are lit
   const shaded = SHADED('gLit', 'gOpen');
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, look, { uNoise: { value: noise } });

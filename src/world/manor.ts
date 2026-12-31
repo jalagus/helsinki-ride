@@ -20,13 +20,13 @@ export function pierced(m: Mesher, s: Side, y0: number, y1: number, holes: Hole[
     const [a, b] = [cuts[i - 1], cuts[i]], over = holes.filter((h) => h.u0 < b - 1e-6 && h.u1 > a + 1e-6).sort((p, q) => p.y0 - q.y0);
     let y = y0;
     for (const end of [...over, { y0: y1, y1 }]) {
-      if (end.y0 > y) m.quad([s.at(a, 0, y), s.at(a, 0, end.y0), s.at(b, 0, end.y0), s.at(b, 0, y)], [-s.dz, 0, s.dx], c, [[a, y - y0, 0, 3], [a, end.y0 - y0, 0, 3], [b, end.y0 - y0, 0, 3], [b, y - y0, 0, 3]], style);
+      if (end.y0 > y) m.quad([s.at(b, 0, y), s.at(b, 0, end.y0), s.at(a, 0, end.y0), s.at(a, 0, y)], [-s.dz, 0, s.dx], c, [[b, y - y0, 0, 3], [b, end.y0 - y0, 0, 3], [a, end.y0 - y0, 0, 3], [a, y - y0, 0, 3]], style);
       y = end.y1;
     }
   }
   for (const h of holes) {
     const e = [[h.u0, h.y0], [h.u0, h.y1], [h.u1, h.y1], [h.u1, h.y0]];
-    e.forEach(([u, y], i) => { const [v, w] = e[(i + 1) % 4]; m.face([s.at(u, 0, y), s.at(v, 0, w), s.at(v, -(h.deep ?? deep), w), s.at(u, -(h.deep ?? deep), y)], c, [STYLE.plain, 0, 0.2], false); });
+    e.forEach(([u, y], i) => { const [v, w] = e[(i + 1) % 4]; m.face([s.at(u, -(h.deep ?? deep), y), s.at(v, -(h.deep ?? deep), w), s.at(v, 0, w), s.at(u, 0, y)], c, [STYLE.plain, 0, 0.2], false); });
   }
 }
 

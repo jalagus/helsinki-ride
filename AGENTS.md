@@ -8,13 +8,16 @@ owner's laptop. Hobby project.
 
 ```bash
 npm run dev         # http://localhost:5173 (fixed port: Bluetooth permission is per origin)
-npm test            # Vitest
+npm test            # Vitest; in four parts at once: `npx vitest run --shard=1/4 --maxWorkers=3` and so on, for with more workers they starve each other and run into the time limit
+tools/tests.sh <folder for logs>   # all tests in four parts, one run at a time on this computer: use it whenever several agents work
 npm run typecheck
 npm run lint
 npm run build
 uv run tools/map/build.py   # rebuild public/map after changing tools/map; AREA=kuusisaari for the northern islands; then `node tools/join.mjs`
 uv run tools/map/audit.py --all   # check finished maps; AREA=, MAP_OUT= as for the build
-AREA=world MAP_OUT=public/world node tools/ride.mjs   # rides every way of the world both ways and checks every turn; AREA=<sheet> alone for one sheet
+AREA=world MAP_OUT=public/world node tools/ride.mjs   # rides every way of the world both ways and checks every turn; AREA=<sheet> alone for one sheet; PART=x,z,x,z for a rectangle, EVERY=10 for every tenth way, SHARDS=2 for fewer riders (1 GB each)
+python3 tools/watch.py <agents' transcripts> <logs>   # is long work really moving? every half hour while agents or builds run; see docs/modelling-an-area.md
+EVERY=20 python3 tools/pictures.py <where to> <folders>   # copies every picture taken while working to the owner's external disk (`helsinki-ride/pictures`, with an index.html); start it in each session, with the folders of new agents
 node tools/reports.mjs          # spots reported in the game that nobody has looked into; `look <id>` takes the picture again, `close <id>` notes the outcome
 node tools/turns.mjs            # slower: loops, swings, signs and metres against one-way traffic, independent of the rules in roads.ts
 ```
@@ -25,30 +28,47 @@ Run lint, typecheck and tests before declaring any task done.
 
 - The game knows one world with one set of metres and no areas: no word, list or loading screen may tell that the survey was made in parts. The world's metres are those of the first sheet.
 - **Sheet**: what `tools/map/build.py` makes, with metres of its own (`lauttasaari`, `kuusisaari`, `munkkiniemi`, `otaniemi` with Keilaniemi, in Espoo). Only tools and tests read sheets (`public/map/`); the published site leaves them out (`vite.config.ts`).
+  `espoo` (`DRAFT` in `crossings.ts`) is the rough sheet of the whole city: 30 km across, made straight into blocks, without a folder in `public/map/`. Inside a finished sheet it gives way; `KNOWN` in `plane.ts` lists the finished ones, one line each, and `merge.py` reads that table. `AREAS` leaves it out, `areaBy` knows it.
+  A sheet may be registered before it is built (`leppavaara`, `tapiola`): the tools and tests leave out those without files, and the game asks `Blocks.ownerAt()`, which knows the sheets of its own world, not `ownerAt()` in `plane.ts`. `join.mjs` takes in the rough sheet when `draft.py` has made it; `NO_DRAFT=1` leaves it out.
   `tools/map/area.py` has their places; every tool reads `AREA`. `place.py` works out the settings of a new one, `blank.py` is its empty module, `compare.py` shows what differs between two builds. `hand.py` turns Lauttasaari's hand-made modules into nothing elsewhere; a sheet's own corrections are in the module with its name.
 - **Block**: 200 m square with its ground and whatever stands on it (`blocks.ts`). It keeps the metres of its sheet and is put in its place as a whole (`head.at`); a thing belongs to the block its middle is in (`terrain.holds`).
 - `SEAMS` in `plane.ts` says from which of two overlapping sheets `merge.py` takes a place. Lay such a line along streets, water and open ground, not through houses. The game itself knows nothing of seams. `crossings.ts` lays back bridges that a sheet's edge cut off.
-- `node tools/join.mjs` goes from the sheets to the world (`public/world`) in about 2 min; run it after every `build.py`. Inside: `settle.mjs` (posts, lamps, signs, lights: each finds its place once), `sketch.mjs` (the rough world), `merge.py`, `facts.mjs`.
-  `facts.json.gz` has what takes long to work out over the whole world: lanes, ways that lead nowhere, homes of birds, views of sights, the far shore. `world.test.ts` checks that it belongs to the world.
+- `node tools/join.mjs` goes from the sheets to the world (`public/world`) in about 2 min; run it after every `build.py`. Inside, in this order: `settle.mjs` (posts, lamps, signs, lights: each finds its place once; not for the rough sheet), `merge.py`, `facts.mjs`, `sketch.mjs` (the rough world, drawn from the blocks and facts).
+  `ways.bin.gz` holds the network and other long lists, packed by `ways_file.py` and read by `waysFile.ts`: change both together. Its stamp must be that of `world.json.gz`.
+  `facts.json.gz` has what takes long to work out over the whole world: what each way leads to (`RoadGraph.known`), lanes (streets of the rough sheet are ridden by rule, `Lanes.byRule`), ways that lead nowhere, homes of birds, views of sights, the far shore. `world.test.ts` checks that it belongs to the world.
 - `src/areas/` lists what is known by sheet: starts, sights, boat routes (`loops`), swans, rubber patches, bells and models at fixed places. `index.ts` gives them all in the world's metres (`STARTS`, `SIGHTS`, `LOOPS`, `SWANS`). Modules in `src/world/` import only types from it; never write a position of one sheet into a shared module.
-- `stream.ts` keeps the blocks within `REACH` (1 km) of the viewer, the nearest first, and lets go of far ones, one a frame, once more than `most` lie beyond `SPARE`. A ride and a jump are the same to it. `town.ts` is the world round the player: builds blocks, renews light, lamps and grass for a square of 2 km (`around.ts`), hides the rough world where a block is shown.
+- `stream.ts` keeps the blocks within `REACH` (1 km; with `?gpu=1` 600 m on Low and 800 m on Medium: `SPREAD` in `town.ts`) of the viewer, the nearest first, and lets go of far ones, one a frame, once more than `most` lie beyond `SPARE`. A ride and a jump are the same to it. `town.ts` is the world round the player: builds blocks, renews light, lamps and grass for a square of 2 km (`around.ts`), hides the rough world where a block is shown.
 - `Game` has the player, the renderer, the sky and the sea. Work is shared out by `BUDGET`: a share of each frame, more while blocks close by are missing. A builder is a generator that pauses (`yield`) every few milliseconds, with a plain function beside it that runs it at once. One piece over about 30 ms is a jerk in the ride.
 - `block.worker.ts` makes the ground of blocks in up to four workers (`groundCrew.ts`), which read the files themselves. Paths of files come from `BASE` (`base.ts`): in the published build a worker's own links start one folder further down, which the dev server hides. After changing workers or downloads try the build from a subfolder.
-- `sketch.ts` and `sketchDraw.ts` are the rough world: one file of about 1 MB, there from the first picture and under every block that has not come. The menu opens over it, and a jump shows the place from the air (`Game.approach`) until the ground within `FOOTING` is real. A note appears only when a download keeps failing.
-  Places in it are 16-bit numbers, `STEPS` to a metre (13 km at most): `short()` stops the build when the world outgrows them. `coloursOf()` in `tools/sketch.ts` draws each house with the game's own code and keeps the mean colour of walls and roof: run `node tools/sketch.mjs` after changing how houses look.
+- `sketch.ts` and `sketchDraw.ts` are the rough world: one coarse drawing of it all (20 m), there from the first picture, and fine squares of 1200 m (`public/world/sketch/`), brought round the viewer by `RoughLand`. Those round a start come with the first picture. The menu opens over it, and a jump shows the place from the air (`Game.approach`) until the ground within `FOOTING` is real. A note appears only when a download keeps failing.
+  Places in it are 16-bit numbers, `steps` to a metre: read them with `placeAt()`. `short()` stops the build when a drawing outgrows them. `coloursOf()` in `tools/sketch.ts` draws each house with the game's own code and keeps the mean colour of walls and roof: run `node tools/sketch.mjs` after changing how houses look.
+  A square dissolves where blocks stand, also `OVER` metres round it, for houses reach over its edge. Beyond the rough sheet the land comes from `tools/map/beyond.bin.gz` (`beyond.py`, national heights every 40 m, made once).
   The rough world is what one sees beyond 1 km, so judge it beside the real one from the same spot; `roughWorld.test.ts` checks that its houses stand where they should.
+- The world is far too large to go through all of it in the game: ask `NearWays` for ways and `Squares` for anything else by place, key squares with `squareOf()` (never `x * 4096 + z`, which runs over), and work out only what is near.
+- Tools and tests read a world through `FolderBlocks` (`tools/folder.ts`, `whole()` in `tools/riding.ts`), which keeps some hundred blocks. Go through it place by place: random order reads the same blocks again and again.
+- `worldShore.ts` knows the sea 4 km round the player and is made anew, bit by bit, once they are `ROAM` from its middle.
 - `pool.ts`: a material that looks the same in every block is made once (`pooled`). Do all that belongs to it (shader hooks, keys) where it is made: a second block that sets `onBeforeCompile` again takes the lighting out of it. `freshProp` is for those who must change theirs. Shapes shared by blocks are marked in `shared.ts`; `BlockScene.dispose` leaves both alone.
 - `gate.ts`: a block out of view is left out whole, for each camera and shadow ring by itself. Before a block is shown its shaders are compiled aside (`Town.compiled`).
 - `smallParts.ts`: `Nearby` makes what stands in a square when the viewer is near, a few milliseconds a frame, and drops it again. Fences (`Props.fences`), small parts of houses and models of trees (`Plants.woods`; their pictures stay everywhere) use it; hang new things of that kind there too, with whatever is seen from far off made at once. What goes to `Mesher.fine` of ordinary houses, villas and gates is made there.
   Blocks never work out their matrices again: `Nearby` hangs a thing first and then works out its place. Only one sheet lies at zero, so look at another one too.
   The same function makes walls and small parts, each time throwing half away (`twice` in `raiseBuildings`), so it must give the same result every time: no `Math.random`, nothing remembered between calls.
 - Whoever needs the ground's shape asks `Terrain`, never the meshes: they come and go. Whatever is drawn from the ground's meshes must be drawn again when a block comes (`onGround`, `GroundMap.changed`). In tests `mapOf()` puts a whole sheet together, `whole()` in `tools/riding.ts` the whole world.
-- People (`shapeOf` in `person.ts`), cars and birds are sculpted once: `share()` marks them, `likewise()` makes another shape of the same numbers with lists of its own. Never change such a shape for one of them.
+- People (`shapeOf` in `person.ts`), cars and birds are sculpted once: `share()` marks them, `likewise()` makes another shape of the same numbers with lists of its own. Never change such a shape for one of them. Once on the card their numbers leave the page, and each game has them made anew.
 - `Game.dispose()` must leave nothing behind, so timers and module-level caches may not hold on to a game. After adding textures, targets or caches, jump to and fro and compare `renderer.info.memory`.
+- `?gpu=1` draws with the renderer of our own on WebGPU (`src/gpu/`, plan and state in `docs/webgpu.md`); `&floor` holds it to what WebGPU promises on every machine: look at every change both ways. Without `?gpu` nothing of it is loaded. There is no WebGL then: a stand-in takes the renderer's place in the game (`aside.ts`); `&webgl` brings a real one back for the tools that compare. `&budget=200` sets the megabytes for shapes (`BUDGET` in `src/gpu/index.ts` by quality; all within reach must fit at the densest places). `node tools/weigh.mjs` is the one way to weigh page and card, `light.test.ts` compares the formulas of light with Three's.
+  `adapter.ts` reads the scene and `src/draw/kinds.ts`; in dev `game.drawing.missing` lists what is not drawn yet, `spare` lists of corners nobody reads, `times()` milliseconds and counts. Shaders are `.wgsl` files joined by `#include`; `shaders.test.ts` compiles them in Chrome. `node tools/both.mjs name` puts both pictures side by side with numbers.
+  `node tools/sweep.mjs folder` compares both all over the world, the worst places first, and `tools/film.mjs` films both in motion; `tools/places.ts` lists the places by rule.
+  `src/gpu/paint/` paints surfaces, cloud noise and far trees like `textures.ts`, `sky.ts` and `plants.ts` do: change both together and run `node tools/paint.mjs name`, which compares every layer.
+  `src/gpu/plants/`, `kinds/leaf.wgsl`, `treePicture.wgsl`, `reed.wgsl`, `flower.wgsl` and `hedge.wgsl` do what `plants.ts`, `grass.ts`, `reeds.ts`, `flowers.ts` and `speckled` in `props.ts` do: change both together; `GPU=1 node tools/alike.mjs` checks far trees there.
+  `src/gpu/kinds/ground.wgsl` and the maps in `src/gpu/maps/` do what `surfaces.ts`, `groundMap.ts` and `tracks.ts` do, `kinds/facade.wgsl` what `facadeMaterial` in `buildings.ts` does: change both together and run `node tools/kinds.mjs name ground` or `facade`, which compares them class by class.
+- `tools/turn.mjs`: every tool that opens a browser on the game calls `await turn()` first, so that at most two run at once (6 to 12 GB each).
 - For pictures `Game.fixed` holds the camera at a place; `tools/look.mjs` uses it, in the world's metres, or in a sheet's own with its name as the last word.
 
 ## Layout
 
+- `src/draw/` is the seam between the world and whoever draws it (WebGL today, WebGPU to come: `docs/webgpu.md`).
+  `kinds.ts`: every material carries the name of its kind and its numbers (`named()`); a new one needs a name too, and `tools/look.mjs` fails on one without (`KINDS=1` lists them).
+  `frame.ts`: `Frame` is all that changes from picture to picture, filled in `Game.picture` alone; never push such a number into `Post` from elsewhere. `Fields` are the maps worked out from the world, told by `Town.tell`; `src/world/maps.ts` is WebGL's side of them.
 - `tools/map/`: Python that turns open data into `public/map/`. The file format
   is read in `src/world/data.ts`; change both together.
 - `src/world/`: terrain, buildings, plants, props, sky. All visuals are
@@ -58,7 +78,7 @@ Run lint, typecheck and tests before declaring any task done.
   tone); the sea is drawn there, not as a mesh. `plants.ts` swaps tree models
   for pictures of them with distance. `grass.ts` places blades on the GPU.
 - Realism comes before frame rate: the game need not run smoothly on the owner's laptop, so there are no frame rate goals and nothing on Ultra is thinned for speed.
-  Ultra is the default; keep Low and Medium light (`grown.test.ts` holds the triangles of their trees).
+  Ultra is the default. There is no limit to triangles or to the size of the world (the owner, 30 December 2026): build a thing as finely as it looks best. Only Low and Medium are kept light (`grown.test.ts` holds the triangles of their trees).
 - Medium and above draw the scene at a varying size (`Game.pixels`) and build the picture at the screen's full size from many frames (`STEADY` in `post.ts`):
   each frame is shifted a little, and earlier frames are moved to where things are now. What moves with the bike is found by a box round `bike.tilt`, the part that leans;
   keep the road out of that box or it smears. Hardware antialiasing is off there: leaf edges are grain that the blending averages out (`GRAINY` in `plants.ts`).
@@ -67,7 +87,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `skyView.ts` works out at start how much sky each place sees (4 m grid, six heights); `Lamplight.patch` puts it in every material and dims sky light and reflections by it, clear coat included.
 - `bounce.ts` works out reflected light in a 512 m block of points around the viewer (`FLOW` × `STEP`, heights `LEVELS`), a part per frame whenever the sun or the viewer has moved, at once after a jump;
   `skyView.ts` adds it to every material, replacing the fixed guess used further away and on Low. `uFlowGain` is its strength. New kinds of houses need vertex colours, which are read as the colour of their walls.
-- `air.ts` holds mist on low ground, sunbeams and the glow round lamps as one block of cells before the camera; call `post.air.restart()` after an abrupt change of light. `MIST` there and the mist term in `COMPOSE` (`post.ts`) must stay alike. Haze and mist pass through `notGreen()` in `sky.ts`.
+- `air.ts` holds mist on low ground, sunbeams and the glow round lamps as one block of cells before the camera; set `Game.relit` after an abrupt change of light, or the old light lingers in it. `MIST` there and the mist term in `COMPOSE` (`post.ts`) must stay alike. Haze and mist pass through `notGreen()` in `sky.ts`.
 - Shadows blur with distance from what casts them (`gSoft` in `sunShadow.ts`), in the two near rings only. Glass and clear coat mirror the frame before (`MIRROR` in `skyView.ts`), so only what is on screen.
 - `weatherAt()` in `daylight.ts` gives clouds, ice veils, morning mist and cloud drift by the clock. Judge changes to the sky at 6.3, 6.75, 9, 13.6, 20.35, 20.7, 21.6 and 0.6 h side by side.
 - The clouds in `sky.ts` are marched through a block of noise made at start: `heap()` shapes the cumulus, `cloud()` its density, `hg()` how light scatters forwards. Ice clouds are combed fibres, or rows of small puffs when `uIce` is high.
@@ -80,7 +100,7 @@ Run lint, typecheck and tests before declaring any task done.
   (`Game.wear`, `lamp` in `bikeModel.ts`), riding and on foot; it follows dusk and dawn until the player presses L.
 - `brook.ts` and `tools/map/brook.py` hold the stream at Kasinonranta and its wooden bridge (after the owner's photo): course and water level, the bed cut into the ground, and the deck. Its bridge is marked `own` in the map, so `ground.ts` does not draw it.
 - `on_top()` in `guards.py` sets rails and fences on one side of a step, `standsAt()` in `props.ts` gives the height of each post: ask it, not `Terrain.ground()`, where a fence stands. Ways that end at a bridge have their last metres on its deck: `up_on_deck()` in `build.py`.
-- To save triangles: grass is split into squares and fences into 100 m pieces that are left out when not in view, and lamps beyond 75 m are simple. Static groups never recompute their matrices, so moving one later has no effect.
+- What cannot be seen is left out: grass is split into squares and fences into 100 m pieces that are left out when not in view, and lamps beyond 75 m are simple. Static groups never recompute their matrices, so moving one later has no effect.
 - `textures.ts` paints the surface materials (colour, height, normals) on the GPU at
   start. `landmarks.ts` holds buildings modelled by hand, `lauttis.ts` the shopping centre, `manor.ts` the manor and its garden. `sunShadow.ts` patches
   Three's sun shadow shader; recheck it when updating Three.
@@ -108,6 +128,7 @@ Run lint, typecheck and tests before declaring any task done.
 - In `surfaces.ts` texture axes on steep natural ground are fixed; only laid surfaces follow the wall. Per-pixel axes make zigzags. `masonry()` in `props.ts` draws walls with straight tops.
 - Underpasses are listed in `tools/map/underpass.py` and drawn in `src/world/underpass.ts`. One point then has two floors: pass `y` to
   `Terrain.ride()`, `bore()` and `Obstacles.push()`. `ground()` is the top.
+  Bridges can lie above bridges, and a ramp can wind over itself: `Terrain.deck(x, z, y)` is the deck someone at height `y` can be on, `ownDeck(x, z, e.d)` that of a way which lies on a bridge (`decks.test.ts`). Without `y` it is just any deck there.
 - `groundMap.ts` draws the ground's classes from above around the eye; `border()` there makes neighbouring surfaces blend, for ground and grass alike.
   The map's alpha holds the distance to the nearest border (`BROAD`, up to 8 m); `frayed()` softens edges between paths and grass.
 - Facades age in `weather()` in `buildings.ts`.
@@ -116,6 +137,7 @@ Run lint, typecheck and tests before declaring any task done.
 - The ground at Lauttis and at Lauttasaari manor has two levels, split at walls: `tools/map/lauttis.py` and `manor.py` hold the outline,
   stairs, blocked lines and what is paved whatever the city's drawing says (`PAVED`), `Terrain.level()` tells which one a point is on. Use `Terrain.side()` right at the edge. Positions in
   `lauttis.ts` and `manor.ts` must match. `shapes.ts` has the shared pieces for buildings modelled by hand.
+  Normals must point out of a piece: the sun's shadow is asked for a step along them, so a wall whose normals look inwards always lies in shade. `outward.test.ts` checks every shared piece: add new ones there, and draw a face of unsure winding with `away()`.
 - `bjerges.ts` holds Villa Bjerges and the walls, steps and pond of its rock garden, `flowers.ts` the planting (species as in the real garden) and hand-laid stones;
   `tools/map/bjerges.py` has the ground, steps and trees, and positions must match.
 - Other buildings modelled by hand: `villas.ts`, `civic.ts`, `ruoholahti.ts`, all on the helpers of `kit.ts` (`Plan`, `front`, `roof`). `BY_NAME` in
@@ -150,6 +172,8 @@ Run lint, typecheck and tests before declaring any task done.
 - `cinema.ts` films the rider behind the main menu: slow shots chosen by what is clear, a fade between them (`Post.dark`), blur of what is out of focus (`LENS` in `post.ts`, menu only).
   `Cinema.mind()` fades a shot out before traffic reaches the camera.
   Where a start has a `walk` (`src/areas/`), the menu shows someone strolling there (`stroll.ts`) instead of riding; keep menu motion slow, `smooth.test.ts` limits turning and leaning.
+- `src/draw/which.ts` says which renderer draws: `STANDARD` is what everyone gets, `?gpu=1` and `?webgl` ask for one. `node tools/weak.mjs folder` tries the new one as weak cards would have it (docs/webgpu.md).
+- `src/game/fit.ts` finds the quality at the first start (numbers in, numbers out; `Game.fit` measures), and `size()` there how small the picture is drawn when it comes too slowly: down to half the screen's points on Low, 0.75 elsewhere. Whoever sets `quality` for the player sets `fitted` as well, or it is measured anew.
 - `settings.mode` is `free` (default) or `road`. In the menu the rider always follows the road, so ask `Game.roads` for the choice, not `rider.follow`.
 - `src/game/`: rider, road following, camera, game loop (`Game.ts`). No React, but for the hook in `settings.ts`.
   Walls, trunks and lamp posts that stop people are in `src/world/obstacles.ts`; water is in `terrain.ts`.
@@ -253,7 +277,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `Route.corner()` keeps a line set off to the side within the room inside a corner, and `RoadGraph.aims()` judges short links by where they lead; `junctions.test.ts` checks every turn.
 - `lane.ts` works out where on a street a careful cyclist rides, `swing.ts` measures how far a ridden line swings or goes round. `RoadGraph.choose()` judges a turn as a whole with it. `tools/junctions.ts`, `habits.ts` and `riding.ts` are the checks behind `tools/ride.mjs`; excused places stand in `REAL`, each looked at from above.
   Before a change of the riding line goes in, ride every installed map and compare with the count before.
-- `waterMirror.ts` draws the scene once more from below the water (`post.water` is made with its question which level is in view: without an answer ponds go black); whatever is to show there needs the layer `MIRRORED` (`Game.mirrorAll`).
+- `waterMirror.ts` draws the scene once more from below the water (`Frame.waterLevel` says which level is in view: without an answer ponds go black); whatever is to show there needs the layer `MIRRORED` (`Game.mirrorAll`).
   `mirrored()` puts what moves into the water's view; `trace()` in `post.ts` stands in only where that is missing.
 - `skyView.ts` keeps roof and underside of every house, so light reaches the ceilings of open halls; what hangs over ground marked SOLID counts as a house down to the ground. The factor 1.6 for undersides was chosen by eye after photos.
 - A kerb stands between two kinds of ground, not two kinds of paint; `cracks.test.ts` samples both sides of every edge no neighbour shares. Nothing may switch at one distance: rings of grass (`uFrom`, `uTo`) and trees fade over a long way.
@@ -276,12 +300,14 @@ Run lint, typecheck and tests before declaring any task done.
 - `stops.py` lays the raised platforms of trams (`world.platforms`), `racks.py` the bicycle parking (`world.racks`); both also run alone in seconds, platforms first. `CANOPIES` and `RACKS` of an area give shelters measured in the photo and racks the map lacks.
   `platforms.ts` has the platforms as ground (`Terrain.parks` with `own`), `platformDraw.ts` draws them; ask `standsOn()` before putting a post there. `racks.ts` says which bicycle stands where, `src/game/parkedBikes.ts` draws them: fine models (relatives of `townBike.ts`) within 18 m, thin bars beyond, never both (`uEye`).
 - `FLIGHTS` and `DUG` in `tools/map/keilaniemi.py` must match `FLIGHTS_AT` and `TERRACE` in `keilaniemi/places.ts`.
-- `slim.ts` empties the page's copy of every still shape once it is on the graphics card: never read or write its arrays after start. Work out what you need first, or give it a dynamic usage. `slim.test.ts` watches the size of the ground.
-- Vertex attributes go to the card in steps of 4 bytes (`packed()`), or Metal keeps a second copy. Large things that move in one piece go into `Post.rollers`, or the blending of frames notches their edges.
-- The materials of houses and ground show both sides of a face: draw each face once, and thin things with `Mesher.sheet()`. Two faces in one plane flicker (`twice.test.ts`). `once()` in `keilaniemi_roofs.py` and `apart()` in `tidy.py` take doubles out of the data.
-- `BORES` in `lamplight.ts` is the most underpasses a map may have.
+- `slim.ts` empties the page's copy of every still shape once it is on the graphics card: never read or write its arrays after start. Work out what you need first, or give it a dynamic usage. 
+- Vertex attributes go to the card in steps of 4 bytes (`packed()`), or Metal keeps a second copy. Large things that move in one piece go into `Frame.rollers`, or the blending of frames notches their edges.
+- The materials of houses and ground show both sides of a face: draw each face once, and thin things with `Mesher.sheet()`. Two faces in one plane flicker, also a narrow strip in the plane of a large wall: `twice.test.ts`, which finds the latter with `overlaps.ts` for whatever `mass()` builds; add other builders there. `once()` in `keilaniemi_roofs.py` and `apart()` in `tidy.py` take doubles out of the data.
+- `BORES` in `lamplight.ts` is the most underpasses that may lie within `REACH` of one place, not on a sheet: `Town` gives the shaders the nearest ones.
+- `BORES = None` in an area's module lets `underpass.py` find the underpasses by rule and carry the ground on over them and over tunnels (`FOUND`); the sheets before Leppävaara list theirs by hand. `nearby.py` (`Near`) holds the only fast way to ask what lies close to a shape: do not cut against a union of everything.
+- What is made after the map runs in `attempt()` in `build.py`, so a fault there never throws the map away; the build then ends with an error. Rehearse a new rule on the middle of a sheet (`half` 400 in a copy of `tools/map`) before a whole build.
 - In traffic, "never drive into where someone is now" (`behind`) always holds; "who goes first" (`yieldTo`, `after`) is dropped after a while. `traffic.test.ts` counts overlaps.
-- `mapImage.ts` paints the one map of the world from the rough one, fading into the land beyond, where nobody can ride. `tools/rim.ts` finds where a sheet ends in the middle of land; `credits.ts` holds the sources shown. `--big` in `styles.css` enlarges menus on large screens.
+- `mapImage.ts` paints the one map of the world from the rough one, fading into the land beyond, where nobody can ride. `MapScreen.tsx` fetches fine squares when zoomed in; the map itself takes arrows and pad while it has the focus (`data-steered`, `useMenuNav.ts`). The menu lists only starts where the world has ground (`Game.has`). `tools/rim.ts` finds where a sheet ends in the middle of land; `credits.ts` holds the sources shown. `--big` in `styles.css` enlarges menus on large screens.
 - `TrainerConnection.sendState()` tries a failed write again, `TRIES` times in a row at most. `src/bike/problems.ts` words Bluetooth errors.
 - Tests that read a map loop over `BUILT` or `TRAMMED` from `__tests__/maps.ts`.
 - The logo is `public/favicon.svg`, used for the tab, the main menu and the README.

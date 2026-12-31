@@ -84,8 +84,9 @@ const MIRROR = `#ifndef MIRROR_MOST
     float jit = 0.8 + 0.4 * fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uLastOn, vec2(0.06711056, 0.00583715)))), t = 0.35 * jit, was = 0.0;
     for (int i = 0; i < MIRROR_STEPS; i++) {
       vec3 q = p + d * t; vec4 c = uLastView * vec4(q, 1.0); vec2 uv = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.1 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
-      float gap = distance(q, uLastEye) - textureLod(uLast, uv, 0.0).a;
-      if (gap > 0.02 && gap < max(0.6, (t - was) * 1.6)) {
+      // The distance is kept in 16 bits, half a metre a step from 512 m on: less than a step is no hit, or far water finds itself and mirrors no cloud. As seek() in src/gpu/lib/past.wgsl.
+      float far = distance(q, uLastEye), gap = far - textureLod(uLast, uv, 0.0).a;
+      if (gap > max(0.02, far / 1024.0) && gap < max(0.6, (t - was) * 1.6)) {
         float lo = was, hi = t;
         for (int k = 0; k < 5; k++) { float m = (lo + hi) * 0.5; q = p + d * m; c = uLastView * vec4(q, 1.0); uv = c.xy / c.w * 0.5 + 0.5; if (distance(q, uLastEye) > textureLod(uLast, uv, 0.0).a) hi = m; else lo = m; }
         vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return vec4(bleached(textureLod(uLast, uv, 0.0).rgb), e.x * e.y);
@@ -163,7 +164,7 @@ const LIGHT = `
 /** Which squares of FINE metres one can walk over: at least three of their four square metres are no ground of a house. */
 export function passable(surface: ArrayLike<number>, half: number, m: number): Uint8Array {
   const wide = 2 * half, out = new Uint8Array(m * m);
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) { let n = 0; for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (surface[(j * 2 + b) * wide + i * 2 + a] < SOLID) n++; out[j * m + i] = n > 2 ? 255 : 0; }
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) { const k = j * 2 * wide + i * 2, n = (surface[k] < SOLID ? 1 : 0) + (surface[k + 1] < SOLID ? 1 : 0) + (surface[k + wide] < SOLID ? 1 : 0) + (surface[k + wide + 1] < SOLID ? 1 : 0); out[j * m + i] = n > 2 ? 255 : 0; }
   return out;
 }
 
@@ -183,6 +184,9 @@ export class SkyView {
 
   constructor(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number, later?: Later) { begin(this.raise(renderer, data, houses, ground), later); }
   private *raise(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number): Parts { (yield* this.renew(renderer, data, houses, ground))(); }
+  private made = new Map<string, THREE.ShaderMaterial>();
+  /** The same material each time: the browser takes more than 100 ms to put a new one together, and this is done over and over during a ride. */
+  private lasting(name: string, q: THREE.ShaderMaterialParameters) { const m = this.made.get(name); if (!m) { const n = new THREE.ShaderMaterial(q); this.made.set(name, n); return n; } for (const [k, u] of Object.entries(q.uniforms ?? {})) m.uniforms[k].value = u.value; return m; }
   /** Work all out for a square round `mid`; what is returned puts it in the place of what was there. `data` counts from that middle, but trees, houses and `ground` are where they are. */
   *renew(renderer: THREE.WebGLRenderer, data: MapData, houses: THREE.Object3D, ground: (x: number, z: number) => number, mid: readonly [number, number] = [0, 0]): Parts<() => void> {
     const half = data.world.half, n = (2 * half) / STEP, m = (2 * half) / FINE, r = renderer, auto = r.autoClear;
@@ -195,23 +199,23 @@ export class SkyView {
     above.up.set(0, 0, 1); above.position.set(mid[0], 400, mid[1]); above.lookAt(mid[0], 0, mid[1]);
     // Seen from above with south up, so that rows run the way z does. That would mirror x, so left and right are swapped above.
     scene.add(houses);
-    scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'varying float vY; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying float vY; void main() { gl_FragColor = vec4(vY, 0.0, 0.0, 1.0); }' });
+    scene.overrideMaterial = this.lasting('roofs', { side: THREE.DoubleSide, vertexShader: 'varying float vY; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying float vY; void main() { gl_FragColor = vec4(vY, 0.0, 0.0, 1.0); }' });
     const colour = r.getClearColor(new THREE.Color()).clone(), alpha = r.getClearAlpha();
     r.setClearColor('#000000', 1); r.setRenderTarget(roofs); r.render(scene, above);
     // And from below: the lowest side that faces down, higher than a door. Only what is no ground of a house itself is open beneath it.
-    const below = new THREE.OrthographicCamera(-half, half, half, -half, 1, 900); below.up.set(0, 0, 1); below.position.set(mid[0], -200, mid[1]); below.lookAt(mid[0], 0, mid[1]); scene.overrideMaterial.dispose();
-    scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size }, uMid: { value: new THREE.Vector2(...mid) } }, vertexShader: 'varying vec3 vP; varying float vN; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal).y; gl_Position = projectionMatrix * viewMatrix * w; }',
+    const below = new THREE.OrthographicCamera(-half, half, half, -half, 1, 900); below.up.set(0, 0, 1); below.position.set(mid[0], -200, mid[1]); below.lookAt(mid[0], 0, mid[1]);
+    scene.overrideMaterial = this.lasting('under', { side: THREE.DoubleSide, uniforms: { uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size }, uMid: { value: new THREE.Vector2(...mid) } }, vertexShader: 'varying vec3 vP; varying float vN; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal).y; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: `varying vec3 vP; varying float vN; uniform sampler2D uLand; uniform float uHalf, uSize; uniform highp vec2 uMid; void main() { if (vN > -0.5 || vP.y < textureLod(uLand, ((vP.xz - uMid + uHalf) / ${STEP.toFixed(1)} + 0.5) / uSize, 0.0).r + 1.9) discard; gl_FragColor = vec4(vP.y, 0.0, 0.0, 1.0); }` });
     r.setRenderTarget(under); r.render(scene, below);
     const free = new THREE.DataTexture(passable(data.surface, half, m), m, m, THREE.RedFormat); free.needsUpdate = true;
-    const both = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, depthTest: false, depthWrite: false, uniforms: { uRoofs: { value: roofs.texture }, uUnder: { value: under.texture }, uFree: { value: free } },
+    const both = new FullScreenQuad(this.lasting('both', { vertexShader: QUAD, depthTest: false, depthWrite: false, uniforms: { uRoofs: { value: roofs.texture }, uUnder: { value: under.texture }, uFree: { value: free } },
       fragmentShader: 'varying vec2 vUv; uniform sampler2D uRoofs, uUnder, uFree; void main() { float a = texture2D(uRoofs, vUv).r, b = texture2D(uUnder, vUv).r; gl_FragColor = vec4(a, texture2D(uFree, vUv).r > 0.5 && a > 0.0 ? (b > 0.0 ? b : a - 0.4) : -1000.0, 0.0, 1.0); }' }));
-    r.setRenderTarget(top); both.render(r); (both.material as THREE.Material).dispose(); both.dispose(); free.dispose(); roofs.dispose(); under.dispose();
+    r.setRenderTarget(top); both.render(r); both.dispose(); free.dispose(); roofs.dispose(); under.dispose();
     // The colours of the walls, folded inwards so that they can be seen from above.
-    const walls = new THREE.WebGLRenderTarget(m, m, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false }); scene.overrideMaterial.dispose();
-    scene.overrideMaterial = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'attribute vec3 color; attribute vec4 aWall; varying vec4 vC; void main() { vec3 n = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); w.xz -= normalize(n.xz + 1e-5) * clamp(aWall.y, -0.5, 5.0); vC = vec4(color, abs(n.y)); gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying vec4 vC; void main() { if (vC.a > 0.3) discard; gl_FragColor = vec4(vC.rgb, 1.0); }' });
+    const walls = new THREE.WebGLRenderTarget(m, m, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    scene.overrideMaterial = this.lasting('walls', { side: THREE.DoubleSide, vertexShader: 'attribute vec3 color; attribute vec4 aWall; varying vec4 vC; void main() { vec3 n = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); w.xz -= normalize(n.xz + 1e-5) * clamp(aWall.y, -0.5, 5.0); vC = vec4(color, abs(n.y)); gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying vec4 vC; void main() { if (vC.a > 0.3) discard; gl_FragColor = vec4(vC.rgb, 1.0); }' });
     r.setClearColor('#000000', 0); r.setRenderTarget(walls); r.render(scene, above); r.setClearColor(colour, alpha);
-    scene.overrideMaterial.dispose(); home?.add(houses);
+    home?.add(houses);
 
     // Crowns: highest and lowest leaves, and how thick they are.
     yield; const wood = new Float32Array(m * m * 4); let nth = 0;
@@ -230,13 +234,13 @@ export class SkyView {
 
     const layers = () => new THREE.WebGLArrayRenderTarget(n, n, LEVELS.length, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
     yield; const raw = layers(), done = layers();
-    const look = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: LOOK, depthTest: false, depthWrite: false, uniforms: { uTop: { value: top.texture }, uWood: { value: trees }, uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size }, uLevel: { value: 0 } } }));
-    const fill = new FullScreenQuad(new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: FILL, depthTest: false, depthWrite: false, uniforms: { uRaw: { value: raw.texture }, uLayer: { value: 0 } } }));
+    const look = new FullScreenQuad(this.lasting('look', { vertexShader: QUAD, fragmentShader: LOOK, depthTest: false, depthWrite: false, uniforms: { uTop: { value: top.texture }, uWood: { value: trees }, uLand: { value: land }, uHalf: { value: half }, uSize: { value: data.size }, uLevel: { value: 0 } } }));
+    const fill = new FullScreenQuad(this.lasting('fill', { vertexShader: QUAD, fragmentShader: FILL, depthTest: false, depthWrite: false, uniforms: { uRaw: { value: raw.texture }, uLayer: { value: 0 } } }));
     r.autoClear = false;
     LEVELS.forEach((h, i) => { (look.material as THREE.ShaderMaterial).uniforms.uLevel.value = h; r.setRenderTarget(raw, i); look.render(r); });
     LEVELS.forEach((_, i) => { (fill.material as THREE.ShaderMaterial).uniforms.uLayer.value = i; r.setRenderTarget(done, i); fill.render(r); });
     r.setRenderTarget(null); r.autoClear = auto;
-    for (const q of [look, fill]) { (q.material as THREE.Material).dispose(); q.dispose(); }
+    for (const q of [look, fill]) q.dispose(); for (const m of this.made.values()) for (const u of Object.values(m.uniforms)) u.value = null;
     raw.dispose(); return () => {
       for (const t of this.drawn.splice(0)) t.dispose(); (this.maps.uWood.value as THREE.Texture | null)?.dispose(); (this.maps.uLand.value as THREE.Texture | null)?.dispose(); this.drawn.push(top, walls, done);
       const m = this.maps, u = this.uniforms; m.uTop.value = top.texture; m.uWood.value = trees; m.uLand.value = land; m.uSize.value = data.size; m.uWalls.value = walls.texture;

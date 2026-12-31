@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { LOOPS, SIGHTS, STARTS, SWANS } from '../src/areas';
+import { LOOPS, SIGHTS as EVERY, STARTS as ALL, SWANS } from '../src/areas';
 import { Rider } from '../src/game/rider';
 import { Walker } from '../src/game/walker';
 import type { Facts } from '../src/world/facts';
@@ -12,7 +12,7 @@ import { whole } from '../tools/riding';
 const folder = process.env.WORLD ?? new URL('../public/world', import.meta.url).pathname;
 describe.runIf(existsSync(`${folder}/facts.json.gz`))('the world', () => {
   if (!existsSync(`${folder}/facts.json.gz`)) return;
-  const { terrain, obstacles, graph, world } = whole(folder), facts = JSON.parse(gunzipSync(readFileSync(`${folder}/facts.json.gz`)).toString()) as Facts, { nodes, edges } = world;
+  const { terrain, obstacles, graph, world, blocks } = whole(folder), STARTS = ALL.filter((s) => blocks.placeOf(s.x, s.z)), SIGHTS = EVERY.filter((s) => blocks.placeOf(s.x, s.z)), facts = JSON.parse(gunzipSync(readFileSync(`${folder}/facts.json.gz`)).toString()) as Facts, { nodes, edges } = world;
   let seed = 5; const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   const placed = (x: number, z: number, heading = 0) => { const r = new Rider(terrain, graph, obstacles); r.place(x, z, heading); return r; };
 
@@ -47,17 +47,17 @@ describe.runIf(existsSync(`${folder}/facts.json.gz`))('the world', () => {
       expect(gone(w)).toBeGreaterThan(l - 1);
     }
   });
-  it('can be ridden with random turns, without jumps or swimming, and from one end to the other', () => {
-    const problems = new Set<string>(); let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity;
-    for (const s of STARTS) {
-      const r = placed(s.x, s.z); let at = [r.x, r.y, r.z];
-      while (r.distance < 5000) {
-        if (random() < 0.01) r.route.ask(random() < 0.5 ? 'left' : 'right'); r.update(0.05, { powerW: 250, steer: 0, brake: 0 }); const where = `${r.route.edge.n ?? r.route.edge.k} at ${r.x.toFixed(0)}, ${r.z.toFixed(0)}`;
-        if (Math.hypot(r.x - at[0], r.z - at[2]) > 2.5) problems.add(`jumped: ${where}`); if (Math.abs(r.y - at[1]) > 0.45) problems.add(`height step ${Math.abs(r.y - at[1]).toFixed(2)} m: ${where}`);
-        if (terrain.surface(r.x, r.z) === WATER && terrain.deck(r.x, r.z) == null) problems.add(`in the water: ${where}`); at = [r.x, r.y, r.z];
-        west = Math.min(west, r.x); east = Math.max(east, r.x); north = Math.min(north, r.z); south = Math.max(south, r.z);
-      }
+  // Some 5 km from every start, less once there are many; tools/ride.mjs rides every way there is.
+  const ends = { west: Infinity, east: -Infinity, north: Infinity, south: -Infinity }, each = Math.min(5000, 45_000 / STARTS.length);
+  it.each(STARTS.map((s) => [s.id, s] as const))('can be ridden from %s with random turns, without jumps or swimming', (_, s) => {
+    const problems = new Set<string>(), r = placed(s.x, s.z); let at = [r.x, r.y, r.z];
+    while (r.distance < each) {
+      if (random() < 0.01) r.route.ask(random() < 0.5 ? 'left' : 'right'); r.update(0.05, { powerW: 250, steer: 0, brake: 0 }); const where = () => `${r.route.edge.n ?? r.route.edge.k} at ${r.x.toFixed(0)}, ${r.z.toFixed(0)}`;
+      if (Math.hypot(r.x - at[0], r.z - at[2]) > 2.5) problems.add(`jumped: ${where()}`); if (Math.abs(r.y - at[1]) > 0.45) problems.add(`height step ${Math.abs(r.y - at[1]).toFixed(2)} m: ${where()}`);
+      if (terrain.surface(r.x, r.z) === WATER && terrain.deck(r.x, r.z) == null) problems.add(`in the water: ${where()}`); at = [r.x, r.y, r.z];
+      ends.west = Math.min(ends.west, r.x); ends.east = Math.max(ends.east, r.x); ends.north = Math.min(ends.north, r.z); ends.south = Math.max(ends.south, r.z);
     }
-    expect([...problems].slice(0, 12)).toEqual([]); expect(east - west).toBeGreaterThan(4000); expect(south - north).toBeGreaterThan(4500);
-  });
+    expect([...problems].slice(0, 12)).toEqual([]);
+  }, 60_000);
+  it('leads those rides from one end to the other', () => { expect(ends.east - ends.west).toBeGreaterThan(4000); expect(ends.south - ends.north).toBeGreaterThan(4500); });
 });

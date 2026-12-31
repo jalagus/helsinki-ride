@@ -29,7 +29,7 @@ const isRoad = (s: number) => s === 1 || s === 16;
 
 const ROCK = 9, BOARDS = 15;
 const FACET = 0.3; // metres
-const KNOWN = 1 << 16;
+const KNOWN = 1 << 16 /* with a quarter of it rides took up to twice as long to work out */, NOWHERE = -(2 ** 31);
 /** Thickness of the walls of an underpass; the same as in tools/map/underpass.py. */
 export const SHELL = 0.35;
 const APPROACH = 5; // metres at each end where a deck comes down to the ground
@@ -70,6 +70,23 @@ export function fromEnds(b: Pick<Bridge, 'o' | 'p'>, x: number, z: number): numb
 
 /** Ground up to this much higher than a deck, in metres, is an error of the survey: the deck wins. */
 const POKES = 0.8;
+/** Metres: a deck this much above someone's feet is still the one they are coming onto; beyond, it is a roof over them. */
+const REACH_UP = 1.5;
+/** How high a bridge's own line lies beside a place, and how far off that is. */
+export function onLine(b: Pick<Bridge, 'p'>, x: number, z: number): { y: number; off: number } {
+  let off = Infinity, y = 0;
+  for (let i = 1; i < b.p.length; i++) {
+    const [ax, az, ay] = b.p[i - 1], dx = b.p[i][0] - ax, dz = b.p[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(ax + dx * t - x, az + dz * t - z);
+    if (d < off) { off = d; y = ay + (b.p[i][2] - ay) * t; }
+  }
+  return { y, off };
+}
+/** Of all decks over a place the one closest to that height; null if that bridge does not reach there. */
+export function deckNear(t: { deck(x: number, z: number, y?: number): number | null }, x: number, z: number, { y, off }: { y: number; off: number }): number | null {
+  if (off > 12) return null; let best: number | null = null;
+  for (let top = 1e6, h = t.deck(x, z, top); h != null; h = t.deck(x, z, top)) { if (best == null || Math.abs(h - y) < Math.abs(best - y)) best = h; top = h - REACH_UP - 0.001; }
+  return best != null && Math.abs(best - y) < REACH_UP ? best : null;
+}
 
 /** The pieces of a deck's outline that carry a railing, as [x, y, z] of both ends: its long sides, but not where it has met the ground. */
 export function railings(b: Pick<Bridge, 'o' | 'p'> & { gaps?: Bridge['gaps'] }, y: (x: number, z: number) => number, ground: (x: number, z: number) => number): [number[], number[]][] {
@@ -77,8 +94,8 @@ export function railings(b: Pick<Bridge, 'o' | 'p'> & { gaps?: Bridge['gaps'] },
   b.o.forEach(([ax, az], i) => {
     const [bx, bz] = b.o[(i + 1) % b.o.length], len = Math.hypot(bx - ax, bz - az);
     if (len < 0.05 || Math.abs(((bx - ax) * (ex - sx) + (bz - az) * (ez - sz)) / l / len) <= 0.7) return;
-    // Between the gaps, if there are any on this side.
-    const open = (b.gaps ?? []).flatMap(([x, z, r]) => { const t = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / len, off = Math.abs((x - ax) * (bz - az) - (z - az) * (bx - ax)) / len; return off < 0.3 && t > -r && t < len + r ? [[t - r, t + r]] : []; }).sort((p, q) => p[0] - q[0]);
+    // Between the gaps, if there are any on this side: also on the next piece of it where the deck bends, but not across a narrow deck.
+    const open = (b.gaps ?? []).flatMap(([x, z, r]) => { const t = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / len, off = Math.abs((x - ax) * (bz - az) - (z - az) * (bx - ax)) / len; return off < 1 && t > -r && t < len + r ? [[t - r, t + r]] : []; }).sort((p, q) => p[0] - q[0]);
     const kept: [number, number][] = []; let from = 0; for (const [s, e] of open) { if (s - from > 0.3) kept.push([from, s]); from = Math.max(from, e); } if (!open.length || len - from > 0.3) kept.push([from, len]);
     for (const [s0, s1] of kept) { const steps = Math.ceil((s1 - s0) / 3), at = (s: number) => { const t = (s0 + ((s1 - s0) * s) / steps) / len, x = ax + (bx - ax) * t, z = az + (bz - az) * t; return [x, y(x, z), z]; };
     for (let s = 0; s < steps; s++) { const p = at(s), r = at(s + 1); if (Math.max(p[1] - ground(p[0], p[2]), r[1] - ground(r[0], r[2])) > 0.4) out.push([p, r]); } }
@@ -192,13 +209,14 @@ class Plot {
     return (this.facet(i, j) * (1 - a) + this.facet(i + 1, j) * a) * (1 - b) + (this.facet(i, j + 1) * (1 - a) + this.facet(i + 1, j + 1) * a) * b;
   }
   private facet(i: number, j: number): number {
-    const key = (i + 32768) * 65536 + j + 32768, at = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) & (KNOWN - 1);
-    if (this.knownAt[at] !== key) { this.knownAt[at] = key; this.known[at] = this.shape(i * FACET, j * FACET); }
-    return this.known[at];
+    const known = this.known ??= { at: new Int32Array(KNOWN).fill(NOWHERE), high: new Float32Array(KNOWN) }, key = (i << 16) | (j & 65535), at = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) & (KNOWN - 1);
+    if (known.at[at] !== key) { known.at[at] = key; known.high[at] = this.shape(i * FACET, j * FACET); }
+    return known.high[at];
   }
-  /** Lately asked points of the rock. */
-  private known = new Float32Array(KNOWN);
-  private knownAt = new Float64Array(KNOWN).fill(-1);
+  /** Lately asked points of the rock, once somebody asks: every block has its own. */
+  private known: { at: Int32Array; high: Float32Array } | null = null;
+  /** The block stands: hardly anybody asks from now on, and whoever does has the points worked out again. */
+  forget() { this.known = null; }
 
   private shape(x: number, z: number): number {
     const n = this.wide, u = x - this.x0 - 0.5, v = z - this.z0 - 0.5, i = Math.floor(u), j = Math.floor(v), r = this.room;
@@ -377,13 +395,18 @@ class Plot {
     out.x = -dx / l; out.y = 1 / l; out.z = -dz / l;
   }
 
-  /** The bridge deck over a point, if any. */
-  deck(x: number, z: number): number | null {
+  /** The bridge deck over a point, if any. Where bridges cross or a ramp winds over itself there are several: with `y`, the height of whoever asks, it is the highest they can be on, and none if all are above them. */
+  deck(x: number, z: number, y?: number): number | null {
+    let best: number | null = null;
     for (const { b, x0, z0, x1, z1 } of this.boxes) {
-      if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inRing(x, z, b.o)) return deckHeight(b, x, z, this.beside);
+      if (x < x0 || x > x1 || z < z0 || z > z1 || !inRing(x, z, b.o)) continue;
+      const h = deckHeight(b, x, z, this.beside); if (y == null) return h;
+      if (h <= y + REACH_UP && (best == null || h > best)) best = h;
     }
-    return null;
+    return best;
   }
+  /** The deck of bridge number `d`, on which a way lies (`Edge.d`): where several cross, the one at that bridge's own height. */
+  ownDeck(x: number, z: number, d: number): number | null { const b = this.data.world.bridges[d]; return b ? deckNear(this, x, z, onLine(b, x, z)) : null; }
   private beside = (x: number, z: number) => this.street(x, z);
   /** What a railing keeps people from falling to: over water that is the sea, where the survey may have taken the bridge itself for ground. */
   drop(x: number, z: number): number { return this.surface(x, z) === WATER ? Math.min(0, this.ground(x, z)) : this.ground(x, z); }
@@ -394,7 +417,7 @@ class Plot {
     for (const { b, x0, z0, x1, z1 } of this.boxes) {
       if (x < x0 || x > x1 || z < z0 || z > z1 || !inRing(x, z, b.o)) continue;
       const deck = deckHeight(b, x, z, this.beside), end = fromEnds(b, x, z);
-      if (y < deck + POKES) return Math.min(y, deck - 0.006 - 0.244 * Math.min(1, end / 2));
+      if (y < deck + POKES) y = Math.min(y, deck - 0.006 - 0.244 * Math.min(1, end / 2)); // and on to the next: the lowest of several counts
     }
     return y;
   }
@@ -437,9 +460,9 @@ class Plot {
   ride(x: number, z: number, y: number): number {
     const bore = this.bore(x, z, y);
     if (bore) return bore.floor(x, z);
-    const deck = this.deck(x, z);
+    const deck = this.deck(x, z, y);
     const here = this.surface(x, z), ground = this.street(x, z);
-    return deck != null && deck <= y + 1.5 && (deck > ground - POKES || here === WATER) ? deck : ground;
+    return deck != null && (deck > ground - POKES || here === WATER) ? deck : ground;
   }
 
   /** What someone on foot stands on: also the stairs and platform of the bird tower. */
@@ -458,7 +481,7 @@ class Plot {
 
   /** On a bridge, out of reach of what stands below it? */
   onDeck(x: number, z: number, y: number): boolean {
-    const deck = this.deck(x, z);
+    const deck = this.deck(x, z, y);
     return deck != null && Math.abs(deck - y) < 1.5 && deck - this.ground(x, z) > 0.5;
   }
 
@@ -473,8 +496,7 @@ class Plot {
   wet(x: number, z: number, y: number): boolean {
     if (Math.abs(x) > this.half - 6 || Math.abs(z) > this.half - 6) return true;
     if (this.surface(x, z) !== WATER) return false;
-    const deck = this.deck(x, z);
-    return deck == null || deck > y + 1.5;
+    return this.deck(x, z, y) == null;
   }
 }
 

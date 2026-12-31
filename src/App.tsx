@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBike } from './bike/BikeContext';
 import type { PadButton } from './ble/zwiftController';
-import { type Files, Game, type Snapshot } from './game/Game';
+import { startBy } from './areas';
+import { lose, wrong } from './draw/which';
+import { Again, type Files, Game, type Left, type Snapshot } from './game/Game';
 import type { Settings } from './game/settings';
 import { Hud } from './ui/Hud';
 import { MapScreen } from './ui/MapScreen';
@@ -10,11 +12,19 @@ import { BikeScreen, ControlsScreen, CreditsScreen, MainMenu, Panel, PauseMenu, 
 import { explain, isDownload, Loading } from './ui/Loading';
 import { reportNow, Reports, type Said } from './ui/Reports';
 import { loadFacts } from './world/facts';
-import { loadSketch } from './world/sketch';
+import { loadSketch, loadTile, tilesRound } from './world/sketch';
 import { loadWorld } from './world/worldFiles';
 
 /** What belongs to all of the world. The blocks come later, one by one. */
-const loadFiles = async (): Promise<Files> => { const facts = loadWorld().then(async (head) => ({ head, facts: await loadFacts(head.stamp) })), [w, sketch] = await Promise.all([facts, loadSketch()]); return { ...w, sketch }; };
+const CLOSE = 1300; // metres round a start within which the first picture has it all
+const loadFiles = async ({ x, z }: { x: number; z: number }): Promise<Files> => {
+  const around = loadSketch().then(async (s) => { await Promise.all(tilesRound(s, x, z, CLOSE).map(({ i, j }) => loadTile(s, i, j).catch(() => {}))); return s; });
+  const facts = loadWorld().then(async (head) => ({ head, facts: await loadFacts(head.stamp) })), [w, sketch] = await Promise.all([facts, around]); return { ...w, sketch };
+};
+/** Milliseconds within which a second loss of the graphics card means that trying again does not help. */
+const SOON = 120_000;
+/** After two crashes Chrome gives a page no graphics at all, neither new nor old, not even when it loads itself again: only the browser's own button lifts that. So no button of ours stands beside this. */
+const BREAKS = { text: 'The picture keeps breaking off. Close other games, films and tabs, then load the page again with the reload button of the browser.', stuck: true };
 type Screen = 'main' | 'ride' | 'pause' | 'settings' | 'bike' | 'controls' | 'map' | 'credits' | 'summary' | 'reports';
 
 export function App({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => void }) {
@@ -22,7 +32,9 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   // Each try has a canvas and a game of its own.
   const [round, setTry] = useState(0);
   const [game, setGame] = useState<Game | null>(null), [covered, setCovered] = useState(true);
-  const [error, setError] = useState<{ text: string; download?: boolean } | null>(null);
+  // A lost graphics card is tried again once without asking, in the same page: loading that again would cut off the trainer, which only a click can bring back.
+  const lostAt = useRef(-Infinity), left = useRef<Left | null>(null), [anew, setAnew] = useState(false);
+  const [error, setError] = useState<{ text: string; download?: boolean; stuck?: boolean } | null>(null);
   const [screen, setScreen] = useState<Screen>('main');
   const [parent, setParent] = useState<'main' | 'pause' | 'ride'>('main');
   const [ended, setEnded] = useState<Snapshot | null>(null);
@@ -32,18 +44,25 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   const bike = useBike();
   const latest = useRef(settings);
   useEffect(() => { latest.current = settings; }, [settings]);
-  const again = useCallback(() => { setError(null); setGame(null); setCovered(true); setTry((n) => n + 1); }, []);
+  const again = useCallback((lost = false) => { setAnew(lost); setError(null); setGame(null); setCovered(true); setTry((n) => n + 1); }, []);
 
   useEffect(() => {
     let live = true, made: Game | null = null;
-    loadFiles().then(async (files) => {
+    loadFiles(startBy(latest.current.start)).then(async (files) => {
       if (!live || !canvas.current) return;
       made = await Game.create(canvas.current, files, latest.current, () => live); if (!made) return;
-      setGame(made); made.onLost = () => { if (live) setError({ text: 'The graphics card stopped answering. Load the game again to go on.' }); };
+      if (made.tries) update({ quality: made.tries }); made.onFit = (quality, fitted) => { if (live) update({ quality, fitted }); };
+      if (left.current) { made.goOn(left.current); left.current = null; } const g = made;
+      setGame(g); g.onLost = () => {
+        if (!live) return; const now = performance.now(), soon = now - lostAt.current < SOON; lostAt.current = now;
+        const twice = lose(), old = g.modern && twice; // from now on WebGL draws, which may well bear it
+        if (soon && !old) { setError(BREAKS); return; }
+        if (g.mode !== 'menu') left.current = g.leave(); setWalking(false); again(true);
+      };
       if (import.meta.env.DEV) Object.assign(window, { game: made }); // for poking at from the console
-    }).catch((e) => { console.error(e); if (live) setError({ text: explain(e), download: isDownload(e) }); });
+    }).catch((e) => { if (e instanceof Again) { if (live) again(); return; } console.error(e); if (live) { const download = isDownload(e); setError(wrong.lost && /webgl/i.test(String(e)) ? BREAKS : { text: explain(e), download }); } });
     return () => { live = false; made?.dispose(); };
-  }, [round]);
+  }, [round, again, update]);
 
   useEffect(() => { game?.apply(settings); }, [game, settings]);
   // The loading screen fades away over the first moments of the finished picture.
@@ -196,14 +215,14 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
   return (
     <>
       <canvas key={`scene ${round}`} ref={canvas} className="scene" />
-      {(covered || !game || error) && <Loading key={`loading ${round}`} error={error?.text ?? null} leaving={!!game && !error} onRetry={error?.download ? again : undefined} />}
+      {(covered || !game || error) && <Loading key={`loading ${round}`} error={error?.text ?? null} stuck={error?.stuck} leaving={!!game && !error} note={anew ? 'The picture broke off. Starting it again' : undefined} onRetry={error?.download ? () => again() : undefined} />}
       {game && at === 'main' && <MainMenu game={game} last={last} settings={settings} update={update} onRide={(id) => { update({ start: id }); game.start(id); setWalking(false); resume(); }} onOpen={(s) => open('main', s)} />}
       {game && at === 'ride' && <Hud game={game} said={said} />}
       {game && at === 'pause' && (
         <PauseMenu game={game} last={last} onResume={resume} onOpen={(s) => open('pause', s)} onReport={() => void report().then(() => open('pause', 'reports'))} onEnd={() => { setEnded(game.snapshot()); setScreen('summary'); }} />
       )}
       {game && at === 'summary' && ended && <Summary ride={ended} onAgain={resume} onMenu={() => { setLast(null); setWalking(false); setParent('main'); setScreen('main'); }} />}
-      {game && at === 'map' && <Panel title="Map" full onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.startAt(x, z); setWalking(false); } else game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
+      {game && at === 'map' && <Panel title="Map" full first={false} onBack={back}><MapScreen game={game} onPick={(x, z) => { if (parent === 'main') { game.startAt(x, z); setWalking(false); } else game.moveTo(x, z); resume(); }} onSight={(id) => { game.visit(id); setWalking(false); resume(); }} /></Panel>}
       {at === 'settings' && <SettingsScreen settings={settings} update={update} onBack={back} />}
       {at === 'bike' && <BikeScreen onBack={back} />}
       {at === 'reports' && <Reports fresh={fresh} failed={said && !said.ok ? said.text : ''} onBack={() => { setFresh(false); back(); }} />}

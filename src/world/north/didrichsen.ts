@@ -1,5 +1,6 @@
 // The Didrichsen Art Museum on Kuusisaari: the villa of 1957 with its deep white eave, one storey to the court and two to the sea, and the gallery of brick and concrete round the pool.
 // After photographs of the place, the city's aerial photo and register. Outline, court, stairs and the wall of loose stones must match tools/map/museums.py.
+import { LAYER, named } from '../../draw/kinds';
 import * as THREE from 'three';
 import '../buildings'; // first: it and `kit.ts` need each other
 import type { Mesher } from '../buildings';
@@ -249,7 +250,7 @@ export class Pool {
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{ float e = 0.04, h = ripple(vRun), far = smoothstep(45.0, 5.0, length(vViewPosition)); vec2 g = vec2(ripple(vRun + vec2(e, 0.0)) - h, ripple(vRun + vec2(0.0, e)) - h) / e * 0.028 * far; vec3 up = normalize(vec3(-g.x * uAxis.x + g.y * uAxis.y, 1.0, -g.x * uAxis.y - g.y * uAxis.x)); normal = normalize((viewMatrix * vec4(up, 0.0)).xyz); }')
         .replace('#include <clearcoat_normal_fragment_begin>', 'vec3 clearcoatNormal = normal;');
     };
-    water.customProgramCacheKey = () => 'pool'; const mesh = new THREE.Mesh(g, water); mesh.receiveShadow = true; this.group.add(mesh);
+    water.customProgramCacheKey = () => 'pool'; named(water, 'water', { layer: LAYER.water.tiled, own: [D.ux, D.uz, w, 1.6, l] }); const mesh = new THREE.Mesh(g, water); mesh.receiveShadow = true; this.group.add(mesh);
   }
 }
 

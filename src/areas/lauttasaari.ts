@@ -4,6 +4,7 @@ import { bellTower } from '../world/church';
 import { Garden } from '../world/flowers';
 import { beachThings } from '../world/kasinonranta';
 import { LINES, Monuments, SOLID } from '../world/monuments';
+import type { Later } from '../world/parts';
 import { exerciseStairs, FLOODS, pyrkkaGlow, pyrkkaThings, stairLines } from '../world/pyrkka';
 import { Bridges } from '../world/north/bridges';
 import { panelLines } from '../world/north/spans';
@@ -99,6 +100,6 @@ export const LAUTTASAARI: Area = {
       { at: [145.5, 1144.3], to: [145, 1149], doors: 2 }, { at: [501.8, 1196.5], to: [500.1, 1202], doors: 2 }, { at: [-168.2, 1326.6], to: [-166.1, 1312.6], own: true }, { at: [-1386.5, 265], to: [-1391, 264.4], own: true }, { at: [-1231.9, 576.4], to: [-1236, 576], own: true },
       { at: [167.4, 1202.4], to: [164.6, 1202], cabins: 1 },
     ],
-    scenes: [({ terrain, facade, ground }) => new Monuments(terrain, facade, ground), ({ terrain, ground, time }) => new Garden(terrain, ground, time), (site) => new Bridges(site), exerciseStairs],
+    scenes: [function* ({ terrain, facade, ground }) { const later: Later = {}, m = new Monuments(terrain, facade, ground, later); yield* later.rest!; return m; }, ({ terrain, ground, time }) => new Garden(terrain, ground, time), (site) => new Bridges(site), exerciseStairs],
   },
 };

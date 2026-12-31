@@ -29,9 +29,15 @@ export function walls(m: Mesher, ring: P2[], y0: number, y1: number | ((x: numbe
   });
 }
 
+/** A flat face that looks away from a point behind it, whichever way its corners go round. Normals have to point outwards: the sun's shadow is asked for a step along them. */
+export function away(m: Mesher, from: number[], p: number[][], c: THREE.Color, style: number[], wall?: number[][]) {
+  const [a, b, d] = [p[0], p[1], p[p.length - 1]].map((q) => new THREE.Vector3(...(q as [number, number, number]))), back = b.sub(a).cross(d.sub(a)).dot(a.sub(new THREE.Vector3(...(from as [number, number, number])))) < 0;
+  m.face(back ? [...p].reverse() : p, c, style, false, back && wall ? [...wall].reverse() : wall);
+}
+
 export function cap(m: Mesher, ring: P2[], y: number, c: THREE.Color, style: number = STYLE.roof, up = true) {
   const v = ring.map(([x, z]) => new THREE.Vector2(x, z));
-  for (const t of THREE.ShapeUtils.triangulateShape(v, [])) m.face((up ? t : [...t].reverse()).map((i) => [ring[i][0], y, ring[i][1]]), c, [style, 0, 0.2], up);
+  for (const t of THREE.ShapeUtils.triangulateShape(v, [])) { const p = t.map((i) => [ring[i][0], y, ring[i][1]]); if (up) m.face(p, c, [style, 0, 0.2]); else away(m, [p[0][0], y + 1, p[0][2]], p, c, [style, 0, 0.2]); }
 }
 
 /** The outline moved outwards by `o` metres. */
@@ -76,7 +82,7 @@ export function sign(m: Mesher, text: string, x: number, y: number, z: number, d
         const [[a0, b0], [a1, b1]] = [pts[k - 1], pts[k]], l = Math.hypot(a1 - a0, b1 - b0) || 1, sx = ((a1 - a0) / l) * thick, sy = ((b1 - b0) / l) * thick;
         const q = ([[a0 - sx - sy, b0 - sy + sx], [a1 + sx - sy, b1 + sy + sx], [a1 + sx + sy, b1 + sy - sx], [a0 - sx + sy, b0 - sy - sx]]);
         const at = (o: number) => q.map(([a, b]) => [x + dx * a - dz * o, y + b, z + dz * a + dx * o]);
-        m.face(at(deep), c, [STYLE.metal, 0, 0.2], false);
+        m.face(at(deep).reverse(), c, [STYLE.metal, 0, 0.2], false);
         const [f, g] = [at(deep), at(0)];
         for (let e = 0; e < 4; e++) m.face([f[e], f[(e + 1) % 4], g[(e + 1) % 4], g[e]], c, [STYLE.metal, 0, 0.2], false);
       }
@@ -101,7 +107,7 @@ export const clockwise = (ring: P2[]) => (area(ring) > 0 ? ring : [...ring].reve
 export function pane(m: Mesher, s: Side, u0: number, u1: number, y0: number, y1: number, o: number, c: THREE.Color, style: number[], bay = 0, floor = 3) {
   if (style[1] === TEXTURE.cast) floor = y1 - y0;
   const b = bay ? (u1 - u0) / Math.max(1, Math.round((u1 - u0) / bay)) : 0;
-  m.quad([s.at(u0, o, y0), s.at(u0, o, y1), s.at(u1, o, y1), s.at(u1, o, y0)], [-s.dz, 0, s.dx], c, [[0.001, 0.001, b, floor], [0.001, y1 - y0, b, floor], [u1 - u0, y1 - y0, b, floor], [u1 - u0, 0.001, b, floor]], style);
+  m.quad([s.at(u1, o, y0), s.at(u1, o, y1), s.at(u0, o, y1), s.at(u0, o, y0)], [-s.dz, 0, s.dx], c, [[u1 - u0, 0.001, b, floor], [u1 - u0, y1 - y0, b, floor], [0.001, y1 - y0, b, floor], [0.001, 0.001, b, floor]], style);
 }
 export const glass = (m: Mesher, s: Side, u0: number, u1: number, y0: number, y1: number, o: number, bay: number, floor: number, seed = 0.3) => pane(m, s, u0, u1, y0, y1, o, C('#2b2e31'), [STYLE.glazed, 0, seed], bay, floor);
 
@@ -111,19 +117,19 @@ export function beam(m: Mesher, s: Side, u0: number, u1: number, o0: number, o1:
   if (o0 === 0) o0 = -0.03;
   if (style[1] === TEXTURE.rock) { const [x, , z] = s.at(u0, o1, y0); style = [style[0], style[1], ownStone(style[0], style[1], style[2], x, z, y0)]; }
   const p = (u: number, o: number, y: number) => s.at(u, o, y), L = u1 - u0, H = y1 - y0, D = o1 - o0, T = style[1] === TEXTURE.cast ? H : 0;
-  m.face([p(u0, o1, y0), p(u0, o1, y1), p(u1, o1, y1), p(u1, o1, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [L, H, 0, T], [L, 0, 0, T]]);
-  m.face([p(u1, o0, y0), p(u1, o0, y1), p(u0, o0, y1), p(u0, o0, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [L, H, 0, T], [L, 0, 0, T]]);
-  m.face([p(u0, o0, y0), p(u0, o0, y1), p(u0, o1, y1), p(u0, o1, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [D, H, 0, T], [D, 0, 0, T]]);
-  m.face([p(u1, o1, y0), p(u1, o1, y1), p(u1, o0, y1), p(u1, o0, y0)], c, style, false, [[0, 0, 0, T], [0, H, 0, T], [D, H, 0, T], [D, 0, 0, T]]);
+  m.face([p(u1, o1, y0), p(u1, o1, y1), p(u0, o1, y1), p(u0, o1, y0)], c, style, false, [[L, 0, 0, T], [L, H, 0, T], [0, H, 0, T], [0, 0, 0, T]]);
+  m.face([p(u0, o0, y0), p(u0, o0, y1), p(u1, o0, y1), p(u1, o0, y0)], c, style, false, [[L, 0, 0, T], [L, H, 0, T], [0, H, 0, T], [0, 0, 0, T]]);
+  m.face([p(u0, o1, y0), p(u0, o1, y1), p(u0, o0, y1), p(u0, o0, y0)], c, style, false, [[D, 0, 0, T], [D, H, 0, T], [0, H, 0, T], [0, 0, 0, T]]);
+  m.face([p(u1, o0, y0), p(u1, o0, y1), p(u1, o1, y1), p(u1, o1, y0)], c, style, false, [[D, 0, 0, T], [D, H, 0, T], [0, H, 0, T], [0, 0, 0, T]]);
   m.face([p(u0, o0, y1), p(u1, o0, y1), p(u1, o1, y1), p(u0, o1, y1)], c, style);
-  m.face([p(u0, o1, y0), p(u1, o1, y0), p(u1, o0, y0), p(u0, o0, y0)], c, style, false);
+  m.face([p(u0, o0, y0), p(u1, o0, y0), p(u1, o1, y0), p(u0, o1, y0)], c, style, false);
 }
 export const chance = (seed: number, k: number) => { const v = Math.sin(seed * 91.7 + k * 47.31) * 43758.5453; return v - Math.floor(v); };
 
 /** Upright railing of thin bars along a line. */
 export function railing(m: Mesher, a: number[], b: number[], h = 1.05) {
   const l = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(1, Math.round(l / 1.6)), ux = (b[0] - a[0]) / l, uz = (b[2] - a[2]) / l;
-  const rail = (y: number, r: number) => { const p = (q: number[], o: number, v: number) => [q[0] - uz * o, q[1] + v, q[2] + ux * o]; for (const [o, v, o2, v2] of [[-r, y - r, -r, y + r], [-r, y + r, r, y + r], [r, y + r, r, y - r], [r, y - r, -r, y - r]]) m.face([p(a, o, v), p(b, o, v), p(b, o2, v2), p(a, o2, v2)], STEEL, METAL, false); };
+  const rail = (y: number, r: number) => { const p = (q: number[], o: number, v: number) => [q[0] - uz * o, q[1] + v, q[2] + ux * o]; for (const [o, v, o2, v2] of [[-r, y - r, -r, y + r], [-r, y + r, r, y + r], [r, y + r, r, y - r], [r, y - r, -r, y - r]]) m.face([p(a, o2, v2), p(b, o2, v2), p(b, o, v), p(a, o, v)], STEEL, METAL, false); };
   rail(h, 0.025); for (const k of [0.2, 0.4, 0.6, 0.8]) rail(h * k, 0.008);
   for (let k = 0; k <= n; k++) { const t = k / n, y = a[1] + (b[1] - a[1]) * t; box(m, a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, ux, uz, 0.02, 0.02, y - 0.1, y + h, STEEL, 0.2, STYLE.metal); }
 }

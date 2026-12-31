@@ -1,6 +1,7 @@
 // Smooth shapes from a distance function: overlapping rounded forms melt into
 // each other, and the surface between inside and outside becomes one mesh.
 import * as THREE from 'three';
+import { finish, type Parts } from '../world/parts';
 
 export type Vec = readonly [number, number, number];
 /** Distance to a shape: negative inside. */
@@ -27,33 +28,40 @@ export function rod(x: number, y: number, z: number, a: Vec, b: Vec, ra: number,
 
 /** The numbers of a finished mesh. */
 export interface Shape { pos: Float32Array; nor: Float32Array; idx: Uint32Array }
-/** Shapes made ahead by the worker, by box and size of cells; the same box twice comes in the order it was made. */
-const ahead = new Map<string, Shape[]>(), used = new Map<string, number>();
+/** Shapes made ahead by the worker, by box, size of cells and what a few points of the field say: men and women have their heads in the same box, and each worker makes some that others make too. */
+const ahead = new Map<string, Shape[]>();
 let log: [string, Shape][] | null = null;
 /** Keep every shape made while `work` runs. */
 export function record(work: () => void): [string, Shape][] { const l = (log = []); try { work(); } finally { log = null; } return l; }
 export function stock(shapes: [string, Shape][]) { for (const [k, s] of shapes) ahead.set(k, [...(ahead.get(k) ?? []), s]); }
 
-/** Start again from the first of each: every game makes the same people in the same order. */
-export function restock() { used.clear(); }
+/** Let go of what is left of it. */
+export function clearStock() { ahead.clear(); }
 
-/** A shape from stock, or else made now. The stock keeps its own, for the game after this one. */
+/** A shape from stock, or else made now. It is handed over and not kept: dozens of megabytes. The game after this one has its own made again (`shapesAhead`). */
 export function ready(key: string, make: () => Shape): Shape {
-  const n = used.get(key) ?? 0, had = ahead.get(key)?.[n], s = had ? { pos: had.pos.slice(), nor: had.nor.slice(), idx: had.idx.slice() } : make(); if (had) used.set(key, n + 1);
+  const left = ahead.get(key), s = left?.shift() ?? make(); if (left && !left.length) ahead.delete(key);
   log?.push([key, { pos: s.pos.slice(), nor: s.nor.slice(), idx: s.idx.slice() }]);
   return s;
 }
 
+const POINTS: Vec[] = [[0.5, 0.5, 0.5], [0.31, 0.12, 0.62], [0.68, 0.87, 0.37], [0.13, 0.42, 0.81], [0.86, 0.63, 0.22], [0.44, 0.94, 0.55], [0.57, 0.06, 0.45], [0.25, 0.71, 0.15]];
+/** What tells one field from another in the same box. */
+const tell = (f: Field, lo: Vec, hi: Vec) => POINTS.map((p) => f(...([0, 1, 2].map((i) => lo[i] + (hi[i] - lo[i]) * p[i]) as [number, number, number])).toFixed(6)).join();
+
 /** Mesh of the surface inside a box, with cells of `cell` metres. */
-export function sculpt(f: Field, lo: Vec, hi: Vec, cell: number): THREE.BufferGeometry {
-  const s = ready(`${lo}|${hi}|${cell}`, () => shape(f, lo, hi, cell)), g = new THREE.BufferGeometry();
+export const sculpt = (f: Field, lo: Vec, hi: Vec, cell: number) => geometry(ready(`${lo}|${hi}|${cell}|${tell(f, lo, hi)}`, () => finish(shape(f, lo, hi, cell))));
+/** The same with pauses, for what is made during a ride. */
+export function* sculpting(f: Field, lo: Vec, hi: Vec, cell: number): Parts<THREE.BufferGeometry> { return geometry(yield* shape(f, lo, hi, cell)); }
+function geometry(s: Shape): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(s.pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(s.nor, 3));
   g.setIndex(new THREE.BufferAttribute(s.idx, 1));
   return g;
 }
 
-function shape(f: Field, lo: Vec, hi: Vec, cell: number): Shape {
+function* shape(f: Field, lo: Vec, hi: Vec, cell: number): Parts<Shape> {
   const n = [0, 1, 2].map((i) => Math.ceil((hi[i] - lo[i]) / cell) + 2), [nx, ny, nz] = n, B = 6;
   const at = (i: number, j: number, k: number) => (k * ny + j) * nx + i, values = new Float32Array(nx * ny * nz).fill(1);
   const X = (i: number) => lo[0] + (i - 0.5) * cell, Y = (j: number) => lo[1] + (j - 0.5) * cell, Z = (k: number) => lo[2] + (k - 0.5) * cell;
@@ -66,12 +74,13 @@ function shape(f: Field, lo: Vec, hi: Vec, cell: number): Shape {
   }
   // And there, only in the eighths of it that the surface can reach.
   const H = B / 2, close = cell * H * 1.7;
-  for (const [i, j, k] of blocks) for (let q = 0; q < 8; q++) {
+  for (const [n, [i, j, k]] of blocks.entries()) for (let q = 0; q < 8; q++) {
+    if (!q && !(n & 31)) yield;
     const a0 = i + (q & 1) * H, b0 = j + ((q >> 1) & 1) * H, c0 = k + (q >> 2) * H, d = f(X(a0 + 1), Y(b0 + 1), Z(c0 + 1)), all = Math.abs(d) < close, rest = d < 0 ? -1 : 1;
     for (let c = c0; c < Math.min(nz, c0 + H); c++) for (let b = b0; b < Math.min(ny, b0 + H); b++) for (let a = a0; a < Math.min(nx, a0 + H); a++) values[at(a, b, c)] = all ? f(X(a), Y(b), Z(c)) : rest;
   }
 
-  const pos: number[] = [], idx: number[] = [], ids = new Int32Array(nx * ny * nz).fill(-1), v = new Float64Array(8);
+  yield; const pos: number[] = [], idx: number[] = [], ids = new Int32Array(nx * ny * nz).fill(-1), v = new Float64Array(8);
   for (const [i, j, k] of blocks) for (let c = k; c < Math.min(nz - 1, k + B); c++) for (let b = j; b < Math.min(ny - 1, j + B); b++) for (let a = i; a < Math.min(nx - 1, i + B); a++) {
     let mask = 0;
     for (let q = 0; q < 8; q++) { v[q] = values[at(a + (q & 1), b + ((q >> 1) & 1), c + (q >> 2))]; if (v[q] < 0) mask |= 1 << q; }
@@ -94,9 +103,11 @@ function shape(f: Field, lo: Vec, hi: Vec, cell: number): Shape {
     if (o !== values[at(a, b + 1, c)] < 0) quad(ids[at(a - 1, b, c - 1)], ids[at(a - 1, b, c)], ids[at(a, b, c)], ids[at(a, b, c - 1)], !o);
     if (o !== values[at(a, b, c + 1)] < 0) quad(ids[at(a - 1, b - 1, c)], ids[at(a, b - 1, c)], ids[at(a, b, c)], ids[at(a - 1, b, c)], !o);
   }
+  yield;
   // Settle each point onto the surface and take its direction from the shape itself.
   const nor = new Float32Array(pos.length), e = cell * 0.5;
   for (let q = 0; q < pos.length; q += 3) {
+    if (q % 3000 === 0) yield;
     for (let pass = 0; pass < 2; pass++) {
       const [x, y, z] = [pos[q], pos[q + 1], pos[q + 2]];
       // Four corners of a tetrahedron give the slope as well as six sides do.

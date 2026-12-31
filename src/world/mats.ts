@@ -1,9 +1,11 @@
 // Artificial turf laid as thin mats over the ground, and the white lines of tracks and football fields. Outlines and lines come from tools/map/sports.py; the running tracks themselves are the ground's own red rubber.
+import { LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
 import { courtsOf } from './padel';
+import { finish, type Parts } from './parts';
 import { NOISE_GLSL } from './propKit';
 import type { P2 } from './shapes';
 import type { Terrain } from './terrain';
@@ -27,11 +29,14 @@ export function within(ring: P2[], tri: P2[]): P2[] {
 }
 
 /** A mat cut along the same triangles as the ground, so that nothing beneath can come through it. */
-export function matOver(line: P2[], y: (x: number, z: number) => number, up = LAID): number[] {
+export const matOver = (line: P2[], y: (x: number, z: number) => number, up = LAID): number[] => finish(matParts(line, y, up));
+/** The same with pauses: a whole field takes a tenth of a second. */
+export function* matParts(line: P2[], y: (x: number, z: number) => number, up = LAID): Parts<number[]> {
   // What is cut out keeps the turn of the outline, which must be that of the triangles, or it faces down.
   const ring = line.reduce((s, p, i) => { const q = line[(i + 1) % line.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) < 0 ? [...line].reverse() : line;
   const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]), x0 = Math.floor(Math.min(...xs)), x1 = Math.ceil(Math.max(...xs)), z0 = Math.floor(Math.min(...zs)), z1 = Math.ceil(Math.max(...zs)), pos: number[] = [];
   for (let z = z0; z < z1; z++) {
+    if (!((z - z0) & 3)) yield;
     // Only edges that reach this row can cut its squares.
     const rows = ring.filter((_, i) => { const a = ring[i][1], b = ring[(i + 1) % ring.length][1]; return Math.max(a, b) >= z && Math.min(a, b) <= z + 1; }).map((p) => { const q = ring[(ring.indexOf(p) + 1) % ring.length]; return [p, q]; });
     for (let x = x0; x < x1; x++) {
@@ -60,24 +65,25 @@ export function ribbon(line: P2[], wide: number, y: (x: number, z: number) => nu
   return out;
 }
 
-export const geometry = (pos: number[], y: (x: number, z: number) => number) => {
+export const geometry = (pos: number[], y: (x: number, z: number) => number) => finish(shaped(pos, y));
+function* shaped(pos: number[], y: (x: number, z: number) => number): Parts<THREE.BufferGeometry> {
   const g = new THREE.BufferGeometry(), n: number[] = []; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  for (let i = 0; i < pos.length; i += 3) { const x = pos[i], z = pos[i + 2], a = y(x - 1, z) - y(x + 1, z), b = y(x, z - 1) - y(x, z + 1), l = Math.hypot(a, 2, b); n.push(a / l, 2 / l, b / l); }
+  for (let i = 0; i < pos.length; i += 3) { if (i % 6000 === 0) yield; const x = pos[i], z = pos[i + 2], a = y(x - 1, z) - y(x + 1, z), b = y(x, z - 1) - y(x, z + 1), l = Math.hypot(a, 2, b); n.push(a / l, 2 / l, b / l); }
   g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); return g;
-};
+}
 
 /** Light of the masts on what lies on the field: through the lamp map alone, light this strong would draw a bank of fog. */
 const flooded = ({ at, h, power = 150 }: Floods) => (at.length ? `{ float e = 0.0; ${at.map(([x, z]) => `{ vec3 l = vec3(vec2(${x.toFixed(1)}, ${z.toFixed(1)}) - vMat, ${h.toFixed(1)}); float d = length(l); e += ${h.toFixed(1)} / (d * d * d); }`).join(' ')}
   vec3 lampC = material.diffuseColor * vec3(1.0, 0.93, 0.82) * e * ${power.toFixed(1)} * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC; }\n#include <lights_fragment_end>` : '#include <lights_fragment_end>');
 
-const material = (colour: string, name: string, paint: string, relief: string, floods: Floods) => pooled(`mat ${colour} ${name} ${floods.at.flat()} ${floods.h} ${floods.power}`, () => {
+const material = (colour: string, name: 'line' | 'turf' | 'dyed', paint: string, relief: string, floods: Floods) => pooled(`mat ${colour} ${name} ${floods.at.flat()} ${floods.h} ${floods.power}`, () => {
   const m = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.92, envMapIntensity: 0.6 });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vMat;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMat = position.xz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vMat;\n${NOISE_GLSL}`).replace('#include <color_fragment>', `#include <color_fragment>\n{ vec2 p = vMat; float px = length(fwidth(p)), close = smoothstep(0.02, 0.003, px), mid = smoothstep(0.10, 0.02, px); vec3 c = diffuseColor.rgb; ${paint} diffuseColor.rgb = c; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${relief}`).replace('#include <lights_fragment_end>', flooded(floods));
   };
-  m.customProgramCacheKey = () => `mats ${name} ${floods.at.flat().join(' ')}`; return m;
+  m.customProgramCacheKey = () => `mats ${name} ${floods.at.flat().join(' ')}`; return named(m, 'mat', { layer: LAYER.mat[name], own: [floods.h, floods.power ?? 150, ...floods.at.flat()] });
 });
 
 // Pile brushed one way and the other by the machine that tends it, black grains between the blades, and wear in broad patches.
@@ -99,14 +105,14 @@ export const looseMaterial = (colour: string) => material(colour, 'line', WORN, 
 export const whiteLines = (floods: Floods) => material('#d9dad3', 'line', WORN, '', floods);
 
 /** Everything of the kind in a block, or nothing. Padel courts have their own (`padelDraw.ts`). */
-export function sportsMats(world: Pick<World, 'turf' | 'lines' | 'yards' | 'area'>, t: Terrain, floods: Floods = { at: [], h: 1 }): Scene | null {
+export function* sportsMats(world: Pick<World, 'turf' | 'lines' | 'yards' | 'area'>, t: Terrain, floods: Floods = { at: [], h: 1 }): Parts<Scene | null> {
   const { courts } = courtsOf(world), padel = (r: P2[]) => { const x = r.reduce((s, p) => s + p[0], 0) / r.length, z = r.reduce((s, p) => s + p[1], 0) / r.length; return r.length === 4 && courts.some((c) => Math.hypot(c.x - x, c.z - z) < 5); }, turf = (world.turf ?? []).filter((r) => !padel(r)), { lines = [] } = world; if (!turf.length && !lines.length) return null;
   const y = (x: number, z: number) => t.street(x, z), group = new THREE.Group(), boxes = turf.map((r) => ({ r, x0: Math.min(...r.map((p) => p[0])), x1: Math.max(...r.map((p) => p[0])), z0: Math.min(...r.map((p) => p[1])), z1: Math.max(...r.map((p) => p[1])) }));
   const green = turfMaterial('#4f7a45', floods), white = whiteLines(floods);
-  for (const ring of turf) group.add(new THREE.Mesh(geometry(matOver(ring, y), y), green));
+  for (const ring of turf) group.add(new THREE.Mesh(yield* shaped(yield* matParts(ring, y), y), green));
   const on = ([x, z]: P2) => boxes.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && inside(b.r, x, z));
-  const drawn = lines.flatMap((l) => { const up = DRAWN + (on(l[l.length >> 1]) || on(l[0]) ? LAID : 0); return ribbon(l, up > DRAWN ? 0.11 : 0.06, (x, z) => y(x, z) + up); });
-  if (drawn.length) group.add(new THREE.Mesh(geometry(drawn, y), white));
+  const drawn: number[] = []; for (const l of lines) { yield; const up = DRAWN + (on(l[l.length >> 1]) || on(l[0]) ? LAID : 0); for (const v of ribbon(l, up > DRAWN ? 0.11 : 0.06, (x, z) => y(x, z) + up)) drawn.push(v); }
+  if (drawn.length) group.add(new THREE.Mesh(yield* shaped(drawn, y), white));
   for (const o of group.children) o.receiveShadow = true;
   return { group };
 }

@@ -4,19 +4,24 @@ import type { TramLine } from '../world/trams';
 import type { AreaId } from '../world/crossings';
 import { toWorld } from '../world/plane';
 import type { Area, Sight, Start } from './area';
+import { ESPOO } from './espoo';
 import { KUUSISAARI } from './kuusisaari';
 import { LAUTTASAARI } from './lauttasaari';
+import { LEPPAVAARA } from './leppavaara';
 import { MUNKKINIEMI } from './munkkiniemi';
 import { OTANIEMI } from './otaniemi';
+import { TAPIOLA } from './tapiola';
 
 export type { Area, Hand, Scene, Sight, Site, Start } from './area';
 export type { AreaId } from '../world/crossings';
 
-export const AREAS: Area[] = [LAUTTASAARI, KUUSISAARI, MUNKKINIEMI, OTANIEMI];
-export const areaBy = (id: AreaId): Area => AREAS.find((a) => a.id === id)!;
+/** The sheets made by `tools/map/build.py`. */
+export const AREAS: Area[] = [LAUTTASAARI, KUUSISAARI, MUNKKINIEMI, OTANIEMI, LEPPAVAARA, TAPIOLA];
+const ALL = [...AREAS, ESPOO];
+export const areaBy = (id: AreaId): Area => ALL.find((a) => a.id === id)!;
 
 // The same for the one world, in its own metres. What belongs together there does not ask on which of the maps it was drawn.
-const every = <T, U>(pick: (a: Area) => readonly T[] | undefined, put: (t: T, at: (x: number, z: number) => [number, number]) => U): U[] => AREAS.flatMap((a) => (pick(a) ?? []).map((t) => put(t, (x, z) => toWorld(a.id, x, z))));
+const every = <T, U>(pick: (a: Area) => readonly T[] | undefined, put: (t: T, at: (x: number, z: number) => [number, number]) => U): U[] => ALL.flatMap((a) => (pick(a) ?? []).map((t) => put(t, (x, z) => toWorld(a.id, x, z))));
 const moved = <T extends { x: number; z: number }>(t: T, at: (x: number, z: number) => [number, number]): T => { const [x, z] = at(t.x, t.z); return { ...t, x, z }; };
 /** All places to start from. */
 export const STARTS: Start[] = every((a) => a.starts, (s, at) => ({ ...moved(s, at), ...(s.walk && { walk: { way: s.walk.way.map(([x, z]) => at(x, z)), bike: [...at(s.walk.bike[0], s.walk.bike[1]), s.walk.bike[2]] as [number, number, number] } }) }));

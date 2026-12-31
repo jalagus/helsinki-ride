@@ -1,6 +1,7 @@
 // The air before the camera as one body: mist on low ground and water, dust that shows sunbeams, and the glow round street lamps.
 // It is worked out in a block of cells (`WIDE` × `HIGH` × `DEEP`), wide apart far away, and laid out as tiles of one picture, since WebGL has nothing that writes into a volume.
 import * as THREE from 'three';
+import type { Lamplight } from './lamplight';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { CLOUD_SHADE, placeAt, type RingShadow } from './sunShadow';
 import { SKY_LOOKUP, type Sky } from './sky';
@@ -82,7 +83,7 @@ export const AIR_LOOKUP = `uniform sampler2D uAir; uniform float uAirOn; ${CELLS
     return mix(a < 0.0 ? none : layer(uAir, uv, a), layer(uAir, uv, clamp(a + 1.0, 0.0, DEEP - 1.0)), f);
   }`;
 
-export interface AirNow { camera: THREE.PerspectiveCamera; tan: THREE.Vector2; time: number; cut: boolean; sunColour: THREE.Color; lamps: { map: THREE.Texture | null; power: number; half?: number; mid?: THREE.Vector2 }; half: number }
+export interface AirNow { camera: THREE.PerspectiveCamera; tan: THREE.Vector2; time: number; cut: boolean; sunColour: THREE.Color; /** Null until the lamps of the world are known. */ lamps: Lamplight['uniforms'] | null }
 
 export class Air {
   private make = () => new THREE.WebGLRenderTarget(WIDE * ACROSS, HIGH * DOWN, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -101,11 +102,11 @@ export class Air {
   restart() { this.kept = 0; }
 
   /** Work it out for this view. Null: the air is clear. */
-  update(r: THREE.WebGLRenderer, { camera, tan, time, cut, sunColour, lamps, half }: AirNow): THREE.Texture | null {
-    const { look, weather, sun } = this.sky, u = this.fill.u, shadow = sun.shadow as RingShadow, map = shadow.map?.depthTexture;
-    if (look.shafts <= 0 && lamps.power <= 0.001 && weather.mist <= 0) { this.kept = 0; return null; }
+  update(r: THREE.WebGLRenderer, { camera, tan, time, cut, sunColour, lamps }: AirNow): THREE.Texture | null {
+    const { look, weather, sun } = this.sky, power = lamps?.uLampOn.value ?? 0, u = this.fill.u, shadow = sun.shadow as RingShadow, map = shadow.map?.depthTexture;
+    if (look.shafts <= 0 && power <= 0.001 && weather.mist <= 0) { this.kept = 0; return null; }
     u.uShadow.value = map; u.uRing.value = shadow.rings.matrices; u.uRingAt.value = shadow.rings.ends; u.uSunOn.value = map && look.power > 0 ? 1 : 0; u.uShafts.value = look.shafts; u.uSunColour.value.copy(sunColour);
-    u.uLampMap.value = lamps.map; u.uLampOn.value = lamps.map ? lamps.power : 0; u.uHalf.value = lamps.half ?? half; u.uLampMid.value.copy(lamps.mid ?? u.uLampMid.value); u.uMist.value = weather.mist; u.uTime.value = time; u.uTurn.value = this.turn = (this.turn + 1) % 1024;
+    if (lamps) { u.uLampMap.value = lamps.uLampMap.value; u.uHalf.value = lamps.uLampHalf.value; u.uLampMid.value.copy(lamps.uLampMid.value); } u.uLampOn.value = power; u.uMist.value = weather.mist; u.uTime.value = time; u.uTurn.value = this.turn = (this.turn + 1) % 1024;
     u.uTan.value.copy(tan); u.uToWorld.value.setFromMatrix4(camera.matrixWorld); u.uEye.value.copy(camera.position); if (cut) this.kept = 0; u.uKeep.value = Math.min(0.92, this.kept / (this.kept + 1)); u.uBefore.value = this.blocks[1].texture;
     r.setRenderTarget(this.blocks[0]); this.fill.quad.render(r);
     this.add.u.uBlock.value = this.blocks[0].texture; r.setRenderTarget(this.sum); this.add.quad.render(r);

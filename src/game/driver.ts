@@ -1,4 +1,5 @@
 // Whoever drives a car in traffic: a seated body with both hands on the wheel, seen through the glass.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { STYLES } from '../world/carBody';
 import { CarSet, type CarKind } from '../world/cars';
@@ -33,18 +34,18 @@ export const crown = (kind: CarKind) => { const s = seat(kind); return { x: s.x,
 export class Drivers {
   readonly mesh: THREE.InstancedMesh;
   private skin: THREE.InstancedBufferAttribute; private hair: THREE.InstancedBufferAttribute;
-  private m = new THREE.Matrix4(); private at = new THREE.Matrix4(); private one = new THREE.Vector3(1, 1, 1); private c = new THREE.Color(); private n = 0;
+  private m = new THREE.Matrix4(); private at = new THREE.Matrix4(); private one = new THREE.Vector3(1, 1, 1); private c = new THREE.Color(); private n = 0; private who: Int32Array;
   constructor(count: number) {
     const g = body(), mat = new THREE.MeshStandardMaterial({ roughness: 0.75 }), make = () => new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3); g.setAttribute('aSkin', (this.skin = make())); g.setAttribute('aHair', (this.hair = make()));
     mat.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aPart; attribute vec3 aSkin, aHair;').replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = aPart < 0.5 ? aSkin : aPart < 1.5 ? aHair : aPart < 2.5 ? vColor.rgb : vec3(0.022, 0.026, 0.036);'); };
-    mat.customProgramCacheKey = () => 'driver'; this.mesh = new THREE.InstancedMesh(g, mat, count); this.mesh.setColorAt(0, this.c); this.mesh.frustumCulled = false; this.mesh.count = 0; this.mesh.receiveShadow = true;
+    mat.customProgramCacheKey = () => 'driver'; named(mat, 'figure'); this.mesh = new THREE.InstancedMesh(g, mat, count); this.mesh.setColorAt(0, this.c); this.mesh.frustumCulled = false; this.mesh.count = 0; this.mesh.receiveShadow = true; this.mesh.userData.who = this.who = new Int32Array(count);
   }
   begin() { this.n = 0; }
   /** Puts the driver of car `number` into it: place and lean as handed to `CarSet.put`. */
   put(x: number, y: number, z: number, heading: number, lean: number, number: number) {
     if (this.n >= this.mesh.instanceMatrix.count) return; const p = seat(CarSet.kind(number)), who = number * 7 + (number >> 3), tall = Math.min(p.w, 0.93 + (who % 5) * 0.012);
     this.m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, heading, 0, 'YXZ')), this.one).multiply(this.at.makeTranslation(p.x, p.y, p.z)).multiply(this.at.makeScale(1, tall, 1));
-    this.mesh.setMatrixAt(this.n, this.m); this.mesh.setColorAt(this.n, this.c.set(TOP[who % TOP.length])); this.c.set(SKIN[who % SKIN.length]).toArray(this.skin.array, this.n * 3); this.c.set(HAIR[who % HAIR.length]).toArray(this.hair.array, this.n * 3); this.n++;
+    this.mesh.setMatrixAt(this.n, this.m); this.mesh.setColorAt(this.n, this.c.set(TOP[who % TOP.length])); this.c.set(SKIN[who % SKIN.length]).toArray(this.skin.array, this.n * 3); this.c.set(HAIR[who % HAIR.length]).toArray(this.hair.array, this.n * 3); this.who[this.n++] = number;
   }
   end() { const { mesh } = this; mesh.count = this.n; mesh.visible = this.n > 0; if (this.n) mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = this.skin.needsUpdate = this.hair.needsUpdate = true; }
 }

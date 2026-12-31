@@ -43,7 +43,7 @@ describe.each(BUILT.map((a) => a.id))('%s', (id) => {
     for (const p of t.parks.filter((q) => !q.park.own)) { hole(p); const { pos, nor } = parkShape(p.park, (x, z) => t.side(x, z, 0)); expect(pos.every(Number.isFinite) && nor.every(Number.isFinite)).toBe(true); expect(pos.length).toBeGreaterThan(50); }
   });
   it('has padel courts that are entered beside the net only', () => {
-    const { courts } = courtsOf(world), want = { lauttasaari: 3, otaniemi: 4 }[id as string] ?? 0; expect(courts).toHaveLength(want);
+    const { courts } = courtsOf(world), want = { lauttasaari: 3, otaniemi: 4, tapiola: 1 }[id as string] ?? 0; expect(courts).toHaveLength(want);
     for (const c of courts) { const at = (u: number, v: number) => onCourt(c, u, v); for (const s of [-1, 1]) expect(walk([at(s * 6.3, 0.75 * s), at(s * 3, 0.75 * s)]), `way in ${c.x}, ${c.z}`).toBeLessThan(0.3); expect(walk([at(3, 7), at(7, 7)])).toBeGreaterThan(1.5); expect(walk([at(0, 8), at(0, 12)])).toBeGreaterThan(1.5); expect(walk([at(1, 3), at(1, -3)])).toBeGreaterThan(2.5); }
   });
   it('has its toilets where the map has a hut, or room for cabins', () => {
@@ -62,7 +62,7 @@ describe.each(BUILT.map((a) => a.id))('%s', (id) => {
     expect(bad).toEqual([]);
   });
   it('leaves the railing of a bridge open where a way comes onto it from the side', () => {
-    for (const b of world.bridges) for (const [x, z, r] of b.gaps ?? []) expect(t.rails().filter(([ax, az, bx, bz]) => { const dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * k - x, az + dz * k - z) < r - 0.05; }), `${x.toFixed(1)}, ${z.toFixed(1)}`).toEqual([]);
+    for (const b of world.bridges) for (const [x, z, r] of b.gaps ?? []) expect(t.rails().filter(([ax, az, bx, bz]) => { const dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * k - x, az + dz * k - z) < r - 0.05 && Math.abs((x - ax) * dz - (z - az) * dx) / Math.hypot(dx, dz) < 1 /* on this side: a narrow deck has its other rail within reach */; }), `${x.toFixed(1)}, ${z.toFixed(1)}`).toEqual([]);
   });
   it('has nothing of a playground on a path', () => {
     const onWay = (x: number, z: number) => world.edges.some((e) => !e.t && e.d == null && e.p.some(([bx, bz], i) => { if (!i) return false; const [ax, az] = e.p[i - 1], dx = bx - ax, dz = bz - az, k = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * k - x, az + dz * k - z) < e.w / 2; }));

@@ -1,0 +1,717 @@
+# The switch to WebGPU
+
+Decided by the owner on 30 December 2026: the whole game goes over to WebGPU once the heights of Espoo are right, and the graphics shall not be locked to Three.js. Until then no new shaders for WebGL beyond repairs.
+
+## Direction
+
+- A renderer of our own on WebGPU, with shaders in WGSL: `src/gpu/`. It decides about passes, light, memory and what is drawn, so nothing has to wait for a library.
+- Three.js stays at most as a box of tools without drawing: vectors, matrices, curves and lists of corners (`three.core`), because all that builds houses, trees and people makes such shapes. Nothing outside `src/gpu/` may know how a thing is drawn: it hands over shapes, materials by name and places.
+- The world, roads, riding, bike, sound and menus do not change.
+
+## For all machines
+
+The owner, 30 December 2026: not only for the owner's own graphics card; the game must be playable on all machines. This goes before anything the design below says about limits.
+
+- **The floor is what WebGPU guarantees everywhere**: the default limits of the standard (8 storage buffers a stage, 128 MB a binding, 256 MB a buffer, 32 bytes a sample of colour targets, 16 textures a stage, 4 bind groups) and no optional feature. The whole game, every place and every thing in it, works with that. Numbers of the owner's Mac are never a requirement.
+- **More is used where it is offered**: larger buffers, a G-buffer of 40 bytes, timestamps, subgroups. Each such use has a way without it, chosen once at start in `src/gpu/core/device.ts`, nowhere else.
+- **`?gpu=1&floor`** starts with the bare floor on any machine. Every part is looked at and tested in both ways before it counts as done: otherwise the floor breaks unseen.
+- Cards lack things one by one, too: `&without=float32-filterable,maxBufferSize` leaves out single features and keeps single limits at the least the standard allows. `node tools/weak.mjs folder` starts the game once for each, on the whole floor, with 300 MB for shapes and with a processor six times slower, goes through all four qualities (a picture, a ride, a jump) and compares with the full card. Run it after changing what `device.ts` asks for.
+- **Older cards play with WebGL 2**, so WebGL is not taken out. WebGPU's compatibility level (`featureLevel: 'compatibility'`) was tried on 31 December 2026 (`&floor&without=core-features-and-limits`): the game does not start on it. It allows no storage buffer in the vertex stage, and every kind of surface, the grass, the shadows and the ground map read their corners from such buffers.
+  Smaller things it refuses: `textureLoad` on depth (8 passes), more than 4 colour targets, `dpdxFine`, `@interpolate(flat)` without `either`, an sRGB view of the canvas, a sky wider than 4096, 256 calls a workgroup, storage in `rg32float`, single layers of an array as a view. Chrome offers the level on Android so far; look again when it comes to Windows (Direct3D 11).
+- **The quality chooses itself** at the first start, never asking: `src/game/fit.ts` guesses from memory, processor and the card's name, then times real pictures behind the menu, quality by quality, until the best one that keeps 30 a second is found. A poorer quality that is hardly faster is not taken: then it is not the card that is slow. `Settings.fitted` says that it is found or that the player has chosen; from then on nothing is measured. A card lost while a quality is tried gets the one below. Who played before keeps their quality. If the new graphics fail to start, the game starts again with WebGL by itself (`Again` in `Game.ts`; `src/draw/which.ts` chooses the renderer). Memory is a budget per setting: blocks further off are let go before it is used up.
+- Low must look like the same place with less of everything, not like another game.
+
+## Order
+
+1. Begun in the evening of 30 December 2026, before the last heights of Espoo were right: the owner put it first.
+2. A trial: one block with ground, grass, trees, houses, sky and sun shadows, beside the same view of today. Measured: looks, processor and graphics card per frame. It shows how the parts fit; the decision to switch stands.
+3. Part by part behind a switch in the address, each compared with pictures of today from the same places, until nothing is missing.
+4. WebGPU becomes the standard (`STANDARD` in `src/draw/which.ts`, one line). WebGL and its shaders stay for whoever has no full WebGPU, and get no new looks.
+5. Then the pass on looks: "Maximum", denser woods and towns, better reflected light.
+
+## State
+
+**30 December 2026, first picture.** `?gpu=1` draws every shape of the world in plain light, with the world loading and the ride as ever: right places and depth (reversed, without end), instances, bones, trees with their leaves and pictures, the rough world giving way to blocks. No shadows, surfaces, windows, clouds or blending of frames yet. Not drawn at all: grass, thin wires and nets, contact shade, light cones and halos. The sea is a flat mirror of a plain sky.
+
+- Measured beside WebGL at six places (`tools/both.mjs`), at 1500 × 855 on the owner's Mac, Ultra. Times are of a busy machine, on this one machine only.
+
+**30 December 2026, clusters.** Shapes are cut into clusters of up to 128 triangles in workers (`cluster.ts`, `pack.worker.ts`) and lie in heaps (`core/heap.ts`). The card chooses what is in view (`choose.ts`, `passes/choose.wgsl`), and all is drawn by some 20 to 60 indirect draws.
+
+- **Lists or instances**, measured in turn in one page, ten rounds at each of four places, nothing else running: drawing each cluster as an instance took 10.1 / 12.6 / 17.1 / 14.6 ms, writing lists of corners first 8.1 / 9.1 / 11.1 / 9.7 ms with the writing. So lists are written (`passes/lists.wgsl`). They take 100 to 260 MB; batches for which one binding has no room left (128 MB on the floor) are drawn as instances. `game.drawing.lists = false` shows the other way.
+- **Heaps**: a draw binds one, so there may be any number of them, also with 128 MB a binding. The budget (`BUDGET` in `index.ts`) goes by quality; `?budget=200` sets another. From 95 % on `Stream.tight` lets go of the blocks furthest off and behind, and asks for them again below 80 %; the rough world stands in for them. What the rider needs (`KEEP`, and the route `AHEAD`) stays even beyond the budget, with one warning. There is no coarser version of a block to draw instead yet. Tried with 200 MB on the floor, jumping between Lauttasaari and Tapiola: 181 to 190 MB, no holes, no growth. All within reach at the densest places of the world takes 520 MB on Low, 720 on Medium, 850 on High and 880 on Ultra, so the budgets are 700, 800, 1000 and 1600: on Low there is room for another 100, which the shapes of all people take where the game has come down from a finer quality. The first guess for Low, 300, held 7 to 9 blocks of 45 there: people and other things that belong to no block take 170 MB, and 270 once the game has fitted itself down from a finer quality, for the shapes of all people stay. What stood then was all within 200 m and 400 m straight ahead; the rest was the rough world.
+  What fills it on Low, MB at the densest place (Otaniemi, 45 blocks): ground 165, facades 85, props 63, people 98, leaves 21, rough world 24, all else some 60. A block takes 2 to 12, one 31. To make it lighter one would start with people (11 words a corner, where 8 would do) and facades (six of their words say where on the wall a corner lies).
+- **The page's thread**: `game.drawing.pieces` names the pieces of the last frame. Our own part of it (without the game's), on Ultra, two runs without tests beside them: riding, median 4 to 4.6 ms, 95 of 100 frames below 7, worst 7.7 to 9.9; after a jump, while 50 to 100 blocks come, median 5.4 to 6.6, 95 of 100 below 10, worst 9.5 to 14, and once 32, of which 20 were the map of lamps. Before that median 9 to 11 and worst 14 to 21. So the bar of 8 ms holds for nearly all frames, not for the worst after a jump: most of those is walking through the scene (`Adapter.look`). The game's own part is larger then: 27 to 49 ms in 95 of 100 frames, for it builds blocks as fast as `BUDGET` lets it while they are missing.
+  What stands still is taken as it is (`Known.item`): a glance at its place finds what has moved, and about once a second all is looked at in full, 500 things a frame at most. They go in turns (`turn`), each frame beginning where the one before ended: at first every frame began at the front, and what came last in the walk was never looked at again, so that windows stayed in daylight at night. Windows are checked by their own light at every glance (`relit`).
+
+**30 December 2026, light and sun shadows.** The light pass uses Three's formulas (`lib/light.wgsl`; the table behind them is worked out in `gloss.ts` and tested against Three's), with the painted sky as light from above and as mirror. Three rings of sun shadow as in WebGL (`rings.ts`, `lib/sun.wgsl`), soft by distance, also on glass.
+
+- A ring is one more view: the numbers of `Frame` with another `view` and other `sides`, its own `Chooser`, the lists of the main view shared. The near ring is drawn every frame, the others every 2nd and 4th. Width of the maps by quality: 1024, 2048, 3072, 4096.
+- Beside WebGL at the same six places, by day and in the evening: mean brightness within 2 %; fields (of 48) off by more than 8 %: 2, 0, 2, 31, 1, 0. The 31 are the flat sea. Walls in shade and kerbs still differ, for there is no light thrown back by the ground and no measured sky view.
+- With `floor` looked at for two places only.
+- The published build runs from a subfolder, packing worker included.
+- Not there yet: coarser blocks. The formulas are compared with Three's number by number in `__tests__/light.test.ts`: one page draws 66 surfaces (dull, metal, varnish, cloth, leaf, blade, petal, by six roughnesses) with Three's own material and works them out with `lit()`, for 28 slants and 5 directions of light, by sun, sky and lamp apart. All agree within 0.7 %; the test allows 1 %. `SAY=1` with `--silent=false --disable-console-intercept` prints the worst of each. It found two faults on its first day: under the helmet's lamp rough metal gave back 62 % too little, and cloth kept too much gloss in the sun. Whoever changes a look on purpose changes the test's row for it in the same step. It leaves out what Three has no formula for: light through leaves, skin and hair, houses round about (`open`), what mirrors the picture before, plates and panes.
+
+**30 December 2026, sky view and thrown light.** What `skyView.ts` and `bounce.ts` do in WebGL: change both together.
+
+- `maps/open.ts` draws tops, undersides and walls of what stands round the viewer from the heaps and works out how much sky each place sees, at six heights, every 4 m. `maps/flow.ts` follows 40 rays from each point of a block round the viewer and keeps the light thrown back in one 3D texture; a quarter of a level a frame, everything at once after a jump. It is off on Low.
+- `lib/lights.wgsl` reads both (`aroundAt`). With the map of street lamps and the picture of the frame before (`lib/past.wgsl`, for smooth panes and varnish) the light pass binds all 16 textures every machine has, and the lights alone 10: whoever lights a thing in its own shader has 6 left, and the next map has to go into an array.
+- What is SEEN below the horizon is not the light the ground throws up: surfaces take `open.ground`, never the sky's picture.
+- Beside WebGL at five places (street, wood and rock, birches, street in the evening, houses and boats) mean brightness is within 2 %, and no field (of 48) is off by more than 8 %.
+
+**30 December 2026, lamps and the view from below the water.**
+
+- `lib/lamps.wgsl` has street lamps (from the map of `maps/lamps.ts`), lamps in underpasses and the one on the helmet, after `lamplight.ts` and Three's spot light. None of them counts as sunlight in the alpha of `lit`. Thrown light takes street lamps in as well.
+- `Look` and `Frame` are declared once each; `shaders.test.ts` compares their sizes with `LOOK` and `FRAME`. A second declaration had once fallen behind, and all lists of corners were garbage.
+- Beside WebGL, with `&floor`, at eight places by day (glass fronts and the beach among them): mean brightness within 0.3 %, no field off by more than 2 %. At night, on the owner's Mac without `&floor`, a street at 21.6 and 0.6 h, a crossing, an underpass and the beach: within 1.1 %, no field off by more than 5 %.
+- What the player wears on foot is missing from the mirror.
+
+**30 December 2026, open questions of sky and picture.**
+
+- Gathered frames: `steady` gives the same colours as WebGL, but its alpha (how many frames a point has gathered) differs at 1 to 9 % of the points of the test scene. The reason is not known. Nothing of it was seen in pictures.
+- The sky at half size: `wide` 3072 is written in `src/gpu/sky/` but neither connected nor tried. Low and Medium paint it at full size, as WebGL does.
+
+**30 December 2026, people, cars and things.** Compared point by point with WebGL (`tools/kinds.mjs`: colour, direction, roughness, light of its own).
+
+- No deviation: every part of a person, far figures, birds, car paint, trams, platforms of trams, turf and rubber, signs, the rough land and its houses. Props match but for grain in the roughness of zinc and paint.
+- Skate places had the sides of their slabs turned inwards, so WebGL lit them from the wrong side. Mended in `skateDraw.ts` for both; `outward.test.ts` checks closed shapes.
+- `tools/kinds.mjs` cannot compare panes: WebGL draws them there as solid, here they come in a later stage. Judge them in lit pictures.
+- Lit pictures beside WebGL with `&floor` (people from the front, behind and the side, on foot and on the bike; cars by day and in the evening; a tram; a bus shelter): mean brightness within 0.4 % for people, within 2 % for the rest, no field (of 48) off by more than 4 %.
+- Motion: cars, birds and far figures give exactly the way they went; of people and riders the trunk does, and limbs add their own.
+- At night (cars with their lamps on, coming and going; signals; signs), by a bus shelter, a tram, parked bicycles, a bridge and the far shore: within 0.3 %, no field off by more than 2.5 %.
+- Panes are dimmed by small shadows in `haze.wgsl`, together with what lies behind them, as in WebGL: by the share of cover in alpha, the dimming of the ground behind is taken back and done again for both.
+- Directions have length 1 at each corner before they are spread over a face, or stretched things lean to their wide side.
+
+**31 December 2026, what comes and goes, and the page's memory.**
+
+- **Weighing**: `node tools/weigh.mjs` is the one way, for the page and for the card: at a fixed quality, in a browser of its own (in one that has weighed another, the old page still counts, 400 to 1,000 MB of it), 100 s of riding from the first start, then 20 jumps between six dense places; six collections of garbage 0.7 s apart, of which the least counts. The page's number is `usedSize` + `backingStorageSize`. On 31 December 2026, in MB, page and card (of the card, shapes) after the ride → after the jumps, with the blocks that stood:
+  Ultra 568 and 2,303 (512), 74 blocks → 962 and 2,886 (714), 120; High 581 and 2,129 (517), 74 → 961 and 2,772 (715), 120; Medium 536 and 2,044 (466), 58 → 862 and 2,572 (614), 86; Low 496 and 1,934 (350), 42 → 898 and 2,135 (443), 54. Two runs on Ultra differed by 11 on the page and 35 on the card.
+- Why numbers differed before. One collection leaves up to 100 MB of lists on their way to a worker or the card. 672 and 565 MB (Ultra, Low) were weighed on the code of the evening before, 560 and 480 after the tables that only WebGL reads were left out: a real fall, not a rise. Menu or ride makes no difference.
+- After jumps more is really held, not garbage: 1,094 to 1,190 MB on High after 6, 12 and 20 jumps, against 600 at the start, for 137 to 151 blocks stood instead of 72, about 6 MB each. Up to 60 blocks beyond reach were kept for whoever turns round (`SPREAD` in `town.ts`); now 30 on High and Ultra, 20 on Medium, 10 on Low. A finished block also lets go of the points of its rock (`Terrain.forget`).
+- **Pictures weigh more than shapes**: every block painted its street signs on a sheet of 2048 × 2048 of its own, 22 MB on the card and 16 on the page, mostly empty: 0.9 GB on Low and 1.7 on High. A sheet is now as large as its names and pictures need (`layout` in `signs.ts`). Pictures on the card: High 2,991 → 1,483 MB. The largest that are left: sky 134 and the next one 101, painted surfaces 258, far trees 240, tracks 67, sun shadows 50 to 200, and as buffers the lists of corners 180 to 530. Before a picture is made for each block, work out what it weighs times a hundred.
+- A block is packed before it is shown (`ahead` and `note` in `adapter.ts`, 1.5 ms a frame): `Town.compiled` waits for it, as it does for shaders in WebGL. The gate says for each block which viewers can see it at all (`seers`), and its parts are tested for those only.
+- Once a shape is on the card, `Shapes` calls `onUploadCallback` of its lists, as WebGL does, and `Pictures.of` a picture's `onUpdate`: so whatever asks to be freed (`slim.ts`) is freed here as well. Nobody else calls them, for there is no WebGL.
+- People, riders, birds, cars and the pictures of the lines on cars leave the page once they are on the card: `sendingBodies()` in `slim.ts` sends skinned shapes as plain ones. What the workers made ahead is used by one game only and made anew for the next (`takeShapes`, `dropCars`, `dropBirds`).
+- `ready()` in `sculpt.ts` finds a shape made ahead by its box, its cells and what eight points of its field say. By box and order alone a man could get the head of a woman when the order changed.
+- Shapes made by `likewise()` share one copy on the card (`originOf()` in `shared.ts`). Never dispose the first while a relative is still drawn.
+- On Low half as many people walk and cycle (`FEW` in `passers.ts`), and only those are made. When the quality is raised, `Game.more()` makes the rest.
+- A lost card is told once, also to those who begin to listen later (`onLost`): one was lost while the game was starting, and the page waited for ever. The game then starts once more in the same page and goes on with the ride at the same place and hour (`leave`, `goOn`), since loading the page again would cut off the trainer. After a second loss Chrome refuses the page any graphics, WebGL too, until the player loads it again with the browser's own button; the message asks for that, and WebGL draws from then on (`which.ts`). Seen with a graphics process crashed on purpose, twice.
+- Whatever hangs a listener on a shape or picture that several games share must take it off in `dispose()`: `Shapes` did not, and a lost game stayed whole in memory (480 MB). To check: a `WeakRef` to the game, `game.lost()`, and a look once the second one stands.
+- `alone` (`core/alone.ts`): with no WebGL beside it, `Maps` leaves out what only WebGL reads, and the page's numbers go once they are on the card. With `?gpu=1&webgl` both stay.
+- `metal` of glass means how much of a pane is glass; such points carry the model `GLAZED`, so that lamps and thrown light do not take their colour for that of metal. All other metal gets lamps and thrown light on its full colour, as in Three 0.188.
+
+## How to add a part
+
+`src/gpu/index.ts` holds the renderer together and need not be touched. Two lists do: `kinds/table.ts` for how surfaces look, `parts.ts` for everything else. Whatever is built must run with `?gpu=1&floor` as well: at most 8 storage buffers and 16 textures a stage, 4 groups, no optional feature without another way.
+
+### A kind: how one sort of surface looks
+
+A file `src/gpu/kinds/<name>.wgsl` that includes `lib/kind.wgsl`, declares its own pictures in group 2 and has one function; `kinds/plain.wgsl` is the example.
+
+```wgsl
+#include "lib/kind.wgsl"
+@group(2) @binding(0) var colours: texture_2d_array<f32>;
+fn surface(p: Point) -> Surface { var s = plainSurface(p); s.rough = 0.8; return s; }
+```
+
+- `Point` (what it gets) and `Surface` (what it answers) stand in `lib/surface.wgsl`, each field with a word on it. `plainSurface(p)` fills in what the material says. Colours are linear, places and normals the world's, the normal faces the viewer.
+- `p.more` and `p.own` are `aWall` and `aStyle` (as style, second number, seed) where the corners have them, or `aBed` and, in `own.x`, the class of the ground.
+- `looks[p.look]` is the row: `matter`, `glow`, `layer`, `marks` (`FLAG` of the kind), `own` (its 16 numbers). `frame` is `Frame` in `lib/world.wgsl`: time, sun, size of the picture and so on.
+- Read all pictures first, before any `if` and `discard`, or give `textureSampleGrad` derivatives taken at the top (of `p.way`, which is exact near the eye; `p.place` is coarse far from the middle of the world).
+- Give no light: `shade` is what its own relief leaves of the sun (`gLit`), `open` what its hollows leave of the sky (`gOpen`), `model` how light meets it. `lib/light.wgsl` does the rest, once, for the light pass and for glass.
+- Its line in `DRAWN` (`kinds/table.ts`) names the file, what group 2 holds (`reads`) and what to put there (`bind(item, go)`; null until it is ready, then plain draws it). Meshes with the same group go into the same draw.
+- Functions may be put in place of empty ones by `#unless`: `shaped()` bends a corner before its thing is placed (wheels, wings, doors), `moved()` shifts it afterwards (wind), `laid()` hands something on to `surface()`, `holes()` cuts out points (nought is a hole in the shade even where the material is not cut out), `clear_()` and `thin_()` light what is seen through by themselves. A kind with `shaped`, `moved` or holes says `shade: 'holes'` or `'solid'` in its line, so that its shadow does the same; for all others `plain.wgsl` casts it.
+- **Lists of corners** (`aStuff`, `aPart`, …): name them in `MINE` (`cluster.ts`: kept whole, as halves or as bytes) and in `READS` (`adapter.ts`), at most five a kind. `mine(c, j, k)` is the k-th number of the kind's j-th list, `mineHalf(c, j)` a list of halves; both reach corners only, so `laid()` has to hand on what `surface()` needs.
+- **One value a piece** (what differs between cars of one mesh): `PIECES` in `adapter.ts`, read by `piece(c, j, was)`, up to four rows of four.
+- **Numbers the game changes** (`live` of a row): `LIVE` in `adapter.ts` says where in `own` they go. A person's 13 colours are rows of their own, from `looks[…].paper` on.
+- `front` says whether the front of a face is seen, `turnedAway` is the normal before it was turned to the viewer: use them where GLSL asks `gl_FrontFacing`, not the way a face looks.
+- `Look` is declared once, in `lib/look.wgsl`, for kinds and for the lists of corners: it and `LOOK` in `adapter.ts` go together.
+- `dpdy` runs down the picture, GLSL's `dFdy` up: write `-dpdy` wherever a direction comes out of it. `rise()` in `lib/glsl.wgsl` is a `smoothstep` that may fall, `lib/grain.wgsl` has `grit` and `cloud` of `NOISE_GLSL`, `lib/bump.wgsl` relief from a height.
+- In its line: `adds` for glass whose mirror image is there in full while alpha hides what is behind; `lies` for what is laid on the ground (drawn as if a little nearer, before all glass); `thin` for bars that may be thinner than a point.
+- **Motion**: `matter` works out how far a point has moved by itself from the thing, bones and pieces of the picture before, which the adapter keeps for whatever moves. Sets that fill their places anew every picture must say whose each is, in `mesh.userData.who` (cars, drivers, passengers, lamps), or they have no past; never set it on what stands still, for that is looked at every picture.
+
+### A pass
+
+A function `(go: Go) => Part` with a line in `parts.ts`; `passes/simple.ts` has three small examples.
+
+- `stage` says when it runs: `fields` (maps worked out now and then), `shadows`, `choose`, `matter`, `light`, `water`, `clear` (glass), `blend`, `finish`. Within a stage the order of the list counts.
+- `makes` lists the pictures it owns: name, format, size (`drawn`, `half`, `out` or fixed numbers), and whether they are drawn or written by compute. Those that go with the screen are made anew by themselves.
+- `ready` resolves when its pipelines are compiled; the game waits for it. Compile everything at start, by `program(device, 'folder/file.wgsl')`.
+- `run(go)` records the work: `go.frames.draw(name, targets, …)` or `go.frames.compute(name, …)`, which also take the time. `go.f` is the `Frame` of the game, `go.view('depth')` a picture by name, whoever made it. `go.group(layout, [ … ])` gives a bind group for bindings 0, 1, 2 …, and the same one again while nothing in it has changed. Group 0 is `go.frameLayout` and `go.frameGroup`. `go.swap('now', 'past')` turns this picture into the past of the next.
+- A file others include (light, sky) lies in `lib/` or has no entry point; it names at its head the bindings its reader must declare. Files with an entry point are compiled by `shaders.test.ts`.
+
+### Pictures painted at start
+
+`src/gpu/paint/` paints them on the card, a layer at a time with a pause between, so that a weak card is never held by one long order. `Painter` has them all; `passes/paint.ts` runs it, and `surfacesOf(go)` gives a kind the surfaces.
+
+| Picture | Painted by | Size |
+|---|---|---|
+| Colour (square roots) and height of 23 surfaces; their relief (direction, roughness, openness) | `surface.wgsl`, `relief.wgsl`, noise in `lib/pattern.wgsl` | 1024², 23 layers each |
+| Larger relief: slope, height, hollow | `lumps.wgsl`, `slope.wgsl` | 1024², 4 layers |
+| Block of noise for the clouds | `clouds.wgsl` | 128³ |
+| Far trees from four sides: colour, and facing with nearest and farthest leaf | `trees.wgsl` | 448 × 1792, 28 layers each |
+
+- What is drawn on a canvas or worked out as numbers (noise, strip of leaves, signs, plates, table of twigs, map) comes over by `Pictures.of()` and needs no port.
+- `lib/layers.wgsl` numbers the layers; `paint.test.ts` compares it with `LAYERS`. `node tools/paint.mjs name` paints everything in both renderers and compares it by numbers and in sheets of pictures: run it after every change to either side.
+- WebGL thins the crowns of far trees by chance: it takes derivatives behind `||`, which GLSL leaves undefined, so other cards may give fuller crowns. `EVEN` was measured with the thin ones, so `trees.wgsl` thins them by a rule.
+
+### The ground
+
+- `kinds/ground.wgsl` says how each class of ground looks; `kinds/land.wgsl` has its pieces (borders, repairs, joints in rock), `kinds/relief.wgsl` what facades will need as well. It is `ground` in `src/world/surfaces.ts` over again: change both together.
+- Three maps come before it, in `src/gpu/maps/`: `around` draws the classes from above out of the heaps and works out the distance to the nearest border (`groundMap.ts`), `tracks` presses tyres and feet into sand (`tracks.ts`), `ground` holds the numbers. `aroundOf(go)`, `tracksOf(go)` and `groundOf(go)` give them to others, grass for one.
+- Stones strewn as copies have no `aBed`: `LOOSE` in the flags of a look tells them from the ground, whose material they share.
+- What the game tells the fields (`Fields`) goes through `go.told`: a map calls `go.told.hear({ … })` for what it wants to know. `go.shapes` finds a mesh in the heaps.
+- `node tools/kinds.mjs name ground` draws both renderers in one page with one camera and compares colour, direction, roughness and shade for each class, without light (`TRACKS=1` walks over the sand first). Edges only match because it shifts WebGL's picture as `go.jitter` shifts ours.
+- `go.f.quality` is what the player has chosen. On Low the ground has no parallax, as in WebGL.
+
+### Facades
+
+- `kinds/facade.wgsl` is `facadeMaterial` in `src/world/buildings.ts` over again: walls, roofs, windows and the rooms behind them. Change both together, then `node tools/kinds.mjs name facade` compares each sort of surface and texture, and the light rooms give, by day and by night.
+- Glass is told to the light as metal (`metal` 1), and its colour is what it mirrors, `gTint`: the light pass must take the colour of metal for its mirror, as WebGL does with `specularColor`. What is seen behind the pane is `glow`.
+- `looks[…].glow.r` is no light here but the dial for lit windows, as `emissive` is in WebGL.
+- A roof seen from its back shows boards (`turnedAway`), as in WebGL.
+
+### People, cars and things
+
+- **People**: `kinds/body.wgsl` paints skin, scalp and face, `person.wgsl` a whole walker by `aPart`, `skin`, `cloth` and `hair` the rider, `figure` those inside cars and trams, `bird` gulls and waterfowl. How light meets them is in `lib/people.wgsl`, called by `lib/light.wgsl` through the models `CLOTH`, `SKINNED` and `HAIR`. What `Surface` says means something else there: for cloth `thin` is the strength of its nap and `metal` how pale that is (0: from its colour); for skin `thin` is how soft light goes round it and `metal` the rider's bloom; for hair `coat` and `coatRough` are the way it is combed and `thin` the shift of its shine + 0.5.
+- In the saddle the rider is seen in the water alone: `Bike.onlyMirrored()` puts them into the layer `MIRRORED`, only while the new renderer draws. The head of the player on foot is left out by `headless`, but is mirrored and casts a shadow.
+- **Cars, trams, street furniture**: `carPaint` (lines between panels from the pictures in `Row.picture`), `carPart`, `tram`, `signal`, `boat`, `prop`, `rail`, `sign`, `mat`, `platform`, `decal`, `glass`. Each is a function of `src/world/` over again and says in its first line of which: change both.
+- **The rough world**: `roughLand`, `roughHouse`, `roughTree` and `farShore`. `left()` in `lib/rough.wgsl` dissolves a square where real blocks stand.
+- **Light of lamps**: `passes/beams.ts` draws patches of light and halos straight from the lists of `src/world/beams.ts`. They leave a trace of cover in alpha (`ADDED`), so that `haze.wgsl` dims them by small shadows together with the road, as WebGL does: without it the road before a car was a fifth too bright.
+- The ground keeps the direction of its corners as it is (`turnedAway`), as in WebGL. Turned to the viewer, a bank that falls away from the eye was lit from below.
+- `CAST='{"foot":[0,1],"bike":[0],"car":[3],"tram":0.6,"turn":180}'` puts people, cars and a tram before the camera of `tools/kinds.mjs` and `tools/both.mjs` (`tools/stage.ts`). `tools/kinds.mjs name prop,sign,mat` compares several kinds in one go.
+
+### Plants
+
+- **Trees close by** are `kinds/leaf.wgsl` (leaves, needles and wood in one, told apart by `Wood` in `plants/woods.wgsl`). `moved` is the wind, asked for now, for a frame ago and for the shade; `holes` the cut-out the shade uses. Reeds, flowers and hedges have files of their own.
+- **Far trees**: `plants/woods.ts` keeps the shapes of all models before their numbers leave the page and paints them with `Painter.trees()`, about 8 ms a frame after the start. `kinds/treePicture.wgsl` reads those pictures: 8 views (4 painted, the others are their mirror images), two mixed by dots, the way through the crown to the sun. What WebGL does in one shader is shared with the light pass through `FARLEAF` (`shade` is what the crown lets through, `coat` how far along the ray to the sun shade is asked for).
+- Until the pictures are painted `farTrees(go)` gives null: nothing is drawn from them, and models of trees stay at every distance (the swap distance in `index.ts`). On a slow machine the woods come late, never with holes.
+- Low and Medium draw a smaller part of a tree's shape, chosen after its numbers have gone to the card. `Shapes.spare` leads to the copy that `keepTree` holds (22 MB for all models), so that it can be packed again.
+- **Grass**: `plants/grow.wgsl` goes through every place of every ring in compute (stage `choose`), and writes a `Blade` of 48 bytes for what is alive and in view; `plants/grass.wgsl` draws the list with two indirect draws after everything else solid (part `blades`). Rings come from `Frame.grass`, feet and wheels that press it down from `Frame.treads`: that is new, WebGL has it not. `MOST` in `plants/grass.ts` is how many blades fit at each quality; what does not fit is left out, so raise it with the rings: in development the console says when that happens. The fullest places seen fill 38 % of it. Low has no grass. On a slope each wheel and foot presses at the height of its own ground; whoever crosses a bridge leaves the grass below alone.
+- The numbers of `grow.wgsl` are those of `src/world/grass.ts`, `kinds/land.wgsl` gives both the ground and the blades their green: change them together.
+- Compare with `node tools/kinds.mjs name leaf` (or `treePicture`, `reed`, `flower`, `hedge`). `GPU=1 node tools/alike.mjs` compares pictures of trees with the trees in the new renderer. `kinds.mjs` looks only at points where both renderers have the kind: whether one draws more of it, only `both.mjs` shows.
+- WebGL turns the normals of flowers by the winding of their faces, which is wrong for some; here they face the viewer. They differ on purpose.
+
+### Sky and picture
+
+- `aboveAt(hour)` in `src/world/daylight.ts` holds all numbers of the sky for both renderers. `src/gpu/sky/` paints with them what `src/world/sky.ts` and `aurora.ts` paint: change both together, then `node tools/sky.mjs name` compares the painting, its light and four views at eight hours (`aurora`, `floor`).
+- To read the sky: include `sky/lookup.wgsl` (`skyAt(d, lod)`, `notGreen`) and `sky/shine.wgsl` (`skyLight(n)`, which has the hour's strength in it and is not to be divided by pi, and `skyGloss(to, n, rough)`), and bind what `skyOf(go)` gives. Its views stay the same as long as the sky lives.
+- `src/gpu/picture/` goes from `lit` to the screen in the order of `parts.ts`: `hollow` (small shadows), `bounce` (light thrown back), `sea` (puts both on), `haze` (small shadows on glass and ponds, haze, air, mist and fog; alpha is metres), `steady` (blends the frames and enlarges), `finish` (lens of the menu, glow, meter, film). The passes are those of `src/world/post.ts`: change both together, then `node tools/picture.mjs name` runs one small moving scene through `Post.render` and through the parts and compares every pass.
+- `hollow` is put on in `sea`, by the alpha of `lit` (the share that is not direct sun or moon), as WebGL does. The light pass must not do it again.
+- `steady` finds still points by their depth, bike, cars and trams by boxes as WebGL does, and everything else by `motion`: how far a point has moved by itself on the screen, in -1 to 1, y up.
+- Times by pass on Apple's cards overlap and hold waiting: even the meter, one point, shows milliseconds. Do not add them up.
+
+### Water and air
+
+- `src/gpu/water/water.ts` has the waves (compute, stage `fields`), the numbers all water reads (`Waters`, `watersOf(go)`), the sea and the kind of ponds. After `COMPOSE` in `src/world/post.ts`, `waves.ts`, `ponds.ts` and `brook.ts`: change both together. `node tools/picture.mjs name` has six scenes with sea.
+- `sea` is one pass over the whole picture that writes light and depth anew: it swaps `lit` with `dry` and `depth` with `bed`, so after it `dry` and `bed` are the world without the sea. That is why `hollow` and `bounce` run before it.
+- The same pass puts small shadows and thrown light (`closed()` in `picture/closed.wgsl`) on all that stands, wet or dry, and leaves 0 in the alpha of `lit`. Glass and ponds, laid over that, blend their cover into this alpha, and `haze` dims so much of the point by the same small shadows. WebGL does it for all at once, so `haze` first takes back what the sea's pass did to the ground behind, from `dry`, and then dims both by the share of the two. They matter: on open level ground the map says 0.01 to 0.2, so without them a pond is three times too bright.
+- Ponds, pools, brook and the tiled pool are the kind `water` (`water/pond.wgsl`), drawn with glass. It has a `clear_` of its own, which `#unless` allows (`lib/cleared.wgsl`): water has one surface, not a coat over another.
+- The view from below is one more view of the world (`mirror.ts`, part `mirror` in `world.ts`): half size, 1.16 times as wide, cut off at the water by `MIRROR` in the shaders, trees as pictures, without glass and grass. Small things are in it, as in WebGL: without them water between reeds is too blue. All views share their lists, so each one chooses and is drawn before the next chooses; the main view comes last.
+- What water mirrors: first the sky, before it the view from below (`mirror`, `mirrorDepth`, whenever `go.mirror` is set; `water/mirror.wgsl` makes it ready, `still.wgsl` reads it), and where that is missing what `found()` meets on the screen. Without either, the banks of ponds are taken to be dark. How far off a mirrored thing is comes from true metres; WebGL turns three depths into metres by the slope of the middle one, which puts dark patches on the water before far shores (seen at the beach, 13.6 and 20.7 h). That is a known difference: do not count it as a fault of ours when comparing. The wood itself is mirrored in both.
+- Ponds take the sky as light from `skyGloss()` (times `ambient`), not from `skyAt()`: the mirror view hides the difference on Ultra, on Low ponds were 13 % too dark. What is near they look for in the finished picture of the frame before (`seek()` in lib/past.wgsl, 24 steps, or a house across the pond is missing); raw light lacks the small shadows and made such a house too bright.
+- Who is in the view from below (layer `MIRRORED`), in both renderers. `Town.unveil` gives it to what hangs in a block (ground, shore, bridges, houses, fences, reeds, lamps, signs, moored boats), though not to ponds. Whatever hangs beside the blocks has to take it where it is made, with `mirrored()`; after the world became one, trees and stones had lost it, and the sea mirrored houses that a wood hides (`waterMirror.test.ts`):
+  - in it: pictures of trees, bushes and hedges (`plants.ts`, at any distance: a model close by would stand in its own picture), boulders (`boulders.ts`), the rough world (`sketchDraw.ts`), the far shore (`Town.shore`), stones of walls made when one comes near (`north/stonework.ts`), and through `join()` in `Game.ts` people, bicycles, cars, trams, birds and sailing boats;
+  - not in it: grass (seen from below it hides behind the bank), models of trees close by, the sky (read from its panorama), water itself, halos and beams of lamps.
+- A pond hands on its level (`own.x` in `pond.wgsl`), and lays the pattern of the wind in the metres of its sheet, as WebGL does.
+- Whatever looks for a reflection in the frame before (`seek()` in `lib/past.wgsl`, `MIRROR` in `skyView.ts`, keep them alike) counts a hit only from distance / 1024 on: that frame keeps metres in 16 bits, half a metre a step from 512 m on, and with a fixed 2 cm far water found itself and mirrored no cloud, by chance from run to run.
+- Which water the view from below is for: `levelAt()` in `src/world/waterMirror.ts` asks for a pond first and takes the map of waves only for the sea, since that map counts lakes as land. `ChosenWater` stays with one water until another has been the nearest for 0.6 s and fades between them, or the level changes many times along a shore with streams. `Frame.waterShare` says how much of it counts; both renderers read it. Any other pond in view goes by the screen and its dark bank.
+- A texture of another size is made in the middle of a frame (`reflect()` in `water.ts`), when ponds may have read the old one already: the old one goes with the next frame. Destroyed at once, the whole frame is lost ("used in a submit").
+- Two films of water can only be compared with the same `game.clock` at their start: rippled and calm patches (`shiver`) drift over a pond within some 20 seconds, so one film showed a smooth pond and the other ripples at the same metre. With the same clock both renderers have the same ripples.
+- Open points: where two streams meet at Otaniemi (-3603, -3520) the map has two surfaces, 0.69 and 0.67 m, one over the other for some metres; the seam shows in both renderers, and they differ in which lies on top. Of several waters in view only one has the view from below, the others go by the screen. The times of `ground map` and `thrown light` in `times()` grow from picture to picture and those of `bloom` are 50 to 220 ms: nobody has looked whether they are true.
+- An even difference in brightness over a whole picture at dusk comes from `tools/both.mjs`: it stops the clock before the exposure has settled. After 15 s of running clock both agree.
+- three.js writes the depth of see-through things too, so in WebGL small shadows, thrown light and haze go by the surface of a pond. `water/top.ts` makes a depth `top` with that surface for these passes; with the bed's depth the steps of a pool's walls stood on its water as bright squares.
+- A kind that reads depth is marked `behind` in its table entry and goes with the glass, whatever its material says: the tiled pool at Didrichsen is not see-through, was drawn with the solid things and made the card throw every frame away.
+- `swell` is written three times, for what floats, GLSL and WGSL: `swell.test.ts` compares them.
+- `src/gpu/air/` is `src/world/air.ts` with a real volume: `fill` makes each cell, `add` sums from the eye outwards, `haze` reads it through `air/seen.wgsl`. One single cell stands for clear air and for Low.
+- `src/gpu/maps/lamps.ts` paints the map of street lamps' light with the same numbers as WebGL (`lampNumbers()` in `lamplight.ts`), a little each frame; ground, houses and air read it.
+- Things thinner than a point (`src/world/thin.ts`: wires, bars, mesh) have `thin: true` in `kinds/table.ts`. `veils` (`air/veils.ts`) draws them after the haze at the picture's full size: `thinned()` widens them to a point, `coverOf()` says how much of it they fill. They carry haze, mist and fog themselves, for they come after it.
+- Under `?gpu=1` there is no WebGL at all: `standIn()` in `aside.ts` stands where the game expects its renderer, draws nothing, and hands shapes on as they pass. That took 1.6 GB off the browser's graphics process. `&webgl` puts a real one back, for tools that compare both on one page (`tools/kinds.mjs`).
+- Under `?gpu=1` WebGL's `Sky` and `Aurora` only count (`paints` false) and `Game` sets the clock of its waves, by which boats bob.
+
+### Pictures there are
+
+| Name | Format | Holds |
+|---|---|---|
+| `colour` | `rgba8unorm-srgb` | Base colour; a: `open` |
+| `glow` | `rg11b10ufloat`, else `rgba16float` | Light it gives |
+| `direction` | `r32uint` | Normal 2 × 14 bits, model 4 |
+| `matter` | `r32uint` | Roughness 8, metal 4, coat 6, `shade` 8, `thin` 6 |
+| `number` | `r32uint` | Line in `looks` 16, roughness of the coat 6 |
+| `motion` | `rg16float` | How far a point has moved by itself since the frame before, -1 to 1, y up; 0 for what stands still, whatever the eye does. So far 0 everywhere |
+| `depth` | `depth32float` | 0.2 / metres ahead; 0 is nothing there |
+| `lit` | `rgba16float` | Linear light in the sun's units; a: share that is not direct sun or moon; from `sea` on, how much of the point glass and ponds cover |
+| `dry`, `bed` | as `lit`, `depth` | The same without the sea, once it is drawn |
+
+The first six come to 32 bytes a point by WebGPU's reckoning, which is what every machine has: numbers of 32 bits packed by hand (`keep()`, `kept()`) cost half of `rgba8unorm`. A test asks a device with bare limits.
+
+## Step 0: what there is
+
+Counted on 30 December 2026 in the running game, Ultra, a minute after the start (everything in the scene, also what is hidden just then):
+
+| | |
+|---|---|
+| Meshes | 8,183, of them 5,259 instanced |
+| Shapes | 4,968, 856 MB |
+| Triangles | 33.1 million, instances counted |
+| Materials | 398; three of them carry 63 % of the triangles |
+| Textures | 167 |
+
+The owner's Mac (Apple, `metal-3`): 10 storage buffers a stage, 4 GB a buffer, 48 textures a stage, 128 bytes a sample, all optional features the design wishes for, `atomic-vec2u-min-max` too. The floor for all machines is far below: 8 buffers, 128 MB a binding, 16 textures, 32 bytes. 856 MB is too much for a machine with 4 GB of shared memory: packing (section 2) and a budget per setting belong to the core from the start.
+
+## The renderer of our own: design
+
+Written 30 December 2026 from reading the code and current WebGPU documents. Nothing was built or run. What is a guess or still has to be measured says so.
+
+**In one paragraph.** The graphics card holds the world in a few large buffers, cut into clusters of up to 128 triangles. Compute passes choose what each view sees. About 25 kinds of surface write a thin G-buffer, and heavy kinds are shaded only where they are really seen. One compute shader lights everything, instead of 47 patched copies of Three's lighting. Sea, air, blending of frames and tone follow as passes. Builders go on making `THREE.Mesh` and `InstancedMesh`; an adapter translates them. WebGL stays behind a switch until nothing is missing.
+
+### 1. Inventory
+
+By grep: 47 places set `onBeforeCompile`, 23 make a `ShaderMaterial`, 17 call `pooled`, and 18 files in `src` use the renderer. Three's own shader text is changed in `sunShadow.ts:23-59` and `post.ts:16-27`, and cut apart in `textures.ts:380`, `plants.ts:37`, `person.ts:400` and `bikeModel.ts:106`.
+
+**L** = line by line, **R** = redesign, **X** = nobody would miss it.
+
+#### Ground
+| What | Needs | |
+|---|---|---|
+| Ground material, `surfaces.ts:97-399` | Position, normal, `aClass`, `aBed`; colour, relief and lump arrays; noise; ground map; tracks; screen derivatives. The dearest shader: `skin()` runs up to 4 times a pixel | L for `skin`, `blocks`, `repairs`; its light R |
+| Surface textures, `textures.ts:232-300` | 1024² arrays, drawn once through a float draft, with mipmaps | L, as compute |
+| Ground map, `groundMap.ts:9, 92-152` | Classes drawn from above, then jump flooding; 2 × 2048² for 128 and 640 m | L; flooding as compute |
+| Tracks, `tracks.ts:7, 26-114` | 4096² half floats for 32 m, up to 256 stamps, fading in stripes | L |
+| Sports mats, turf, platforms, skate places, ruts (`mats.ts:75`, `north/kentta.ts:53-110`, `platformDraw.ts:36`, `skateDraw.ts:64`, `north/lot.ts:32`) | Small hooks on the standard material | L, as branches of two kinds |
+| Boulders, `boulders.ts:195-240` | 4 finenesses, lists refilled by the processor, count changed per shadow ring | Shapes L; choosing R (GPU) |
+
+#### Houses
+| What | Needs | |
+|---|---|---|
+| Facades with weather, `buildings.ts:615` on | `aWall` (4 floats), `aStyle` (3 floats: kind, texture + 16 × era + 64 × part, seed), colour, surface arrays, noise | L |
+| Rooms behind panes: `room`, `hall`, `gallery`, `venue`, `office` in the same shader | Eye ray in wall space, seed, clock | L. Room colour goes to the glow target, the pane keeps its reflection |
+| Small parts, `smallParts.ts:46` | Same material, made near the viewer | Unchanged |
+
+#### Trees, grass, plants
+| What | Needs | |
+|---|---|---|
+| Near trees, `plants.ts:252-275` | `aSoft`, `aBark`, `aRows`, `aFoot`; table of twig places read in the vertex shader; leaf pictures; bark layers; wind; dissolving by dots | L; choosing (`Batch`, `plants.ts:95-115`) R |
+| Pictures of trees, `plants.ts:277-325, 418-470` | Colour and direction pictures (448 px a cell, 4 sides); march through the crown towards the sun | L |
+| Grass, `grass.ts:103-252` | No list of places: height, walls, ground map and noise are read in the vertex shader. Ultra: some 520,000 tufts, 2.26 million blades (reckoned from `Game.ts:239`) | R: compute writes living blades once; text of kinds and shapes L |
+| Reeds, flowers, hedges from afar (`reeds.ts:59-76`, `flowers.ts:193`, `props.ts:267`) | Instances with wind | L |
+
+#### People, cars, moving things
+| What | Needs | |
+|---|---|---|
+| People, `person.ts:380-470` | 19 bones, `aPart`, `aMoved`, 13 colours and more per person; sheen, soft skin, hair light through changed Three chunks | Paint L; skin, hair and cloth become lighting models |
+| Rider and bike, `bikeModel.ts:60-121`, `head.ts:237-257`, `body.ts:279` | Skinned meshes, cloth, skin, hair | L |
+| Driver, passengers, birds (`driver.ts:39`, `passengers.ts:55`, `waterfowl.ts:131`, `life.ts:593`) | Instances with a few numbers each | L |
+| Cars, `cars.ts:33-160` | Paint with clear coat, array of panel lines, turning wheels (`aRoll`), glass, shade beneath | L; room per fineness (`cars.ts:121`) X |
+| Trams, boats, signals, parked bikes (`trams.ts:113`, `sailing.ts:125`, `signals.ts:227`, `parkedBikes.ts:48`) | Small hooks, glow | L |
+
+#### Water, sky, light, air
+| What | Needs | |
+|---|---|---|
+| Sea, in `COMPOSE` (`post.ts:227-484`) | Depth, colour, waves, shelter map, mirror view, sky, wakes, birds | L, but a pass of its own |
+| Waves, `waves.ts:10-40` | 26 trains a square, 256² each with mipmaps | L, as compute |
+| Mirror, `waterMirror.ts:74-116` | Second drawing of the scene from below | R: one more view of the same machinery |
+| Ponds, brook, pools (`ponds.ts:9-36`, `brook.ts:35`, `north/didrichsen.ts:236`) | Clear coat, `STILL_WATER` branches in `skyView.ts:113-155` | R: one water shader |
+| Sky, `sky.ts:10, 41-180` | 6144 × 2048 half floats, noise block 128³, up to 520 steps, painted in 96 strips | March L; strips as compute tiles |
+| Blurred sky for reflections, `sky.ts:226, 334-377` | Three's PMREM | X: own small chain |
+| Aurora, `aurora.ts:7-92` | 1536 × 768 in strips | L |
+| Sun shadows, `sunShadow.ts` | 3 rings of 4096² in one 8192² map, soft by distance, light through leaves | Looks L; machinery R |
+| Sky view, `skyView.ts:12-60, 190-240` | 4 m grid, 6 heights, 32 rays a point | L, as compute |
+| Bounced light, `bounce.ts:18-160` | 128 × 128 × 6 points, 20 rays each, part by part | L first, then R (section 2) |
+| Lamplight and underpasses, `lamplight.ts:20-134` | Map of lamps made by the processor, list of bores | L, once, in the lighting pass |
+| Mirror in glass, `skyView.ts:75-102` | Frame before, 18 steps | L |
+| Air, `air.ts:8-83` | 160 × 90 × 64 cells packed into a flat picture | L, into a real 3D texture |
+
+#### Picture and the rest
+| What | |
+|---|---|
+| Occlusion, screen bounce, blur (`post.ts:46-131, 215`) | L; screen bounce X once probes stand |
+| `STEADY`, `post.ts:133-213` | R: real motion replaces the boxes round bike and cars (`post.ts:680-690`) |
+| `METER`, `FINISH`, bloom, `LENS` (`post.ts:487-565`) | L, constants untouched |
+| Thin wires and nets, `thin.ts:8-72` | L, a late pass |
+| Contact shade (`contact.ts:12`), light cones and halos (`beams.ts:28-41`) | Contact becomes a decal in the G-buffer; cones L |
+| Rough world, `sketchDraw.ts:50-140` | L; its dissolve becomes a number per 200 m square |
+| Far shore, `farShore.ts:159-163` | L |
+| Signs and prints on canvas (`signs.ts:88-125`, `platformDraw.ts:114-134`, `pyrkka.ts:59`, `trams.ts:142`) | One shared array of pictures |
+| Overview map, `mapImage.ts` | Canvas 2D only: stays as it is |
+| Hardware antialiasing on Low, all `ALPHA_TO_COVERAGE` branches | X: Low gets the blending of frames too |
+| `slim.ts:33-41` (drawing one triangle to upload), provoking vertex (`Game.ts:128`), `gate.ts` | X: WebGPU's flat values come from the first corner by default |
+
+#### Traps in going from GLSL to WGSL
+- `dpdy` runs down the picture, `dFdy` up. Widths do not mind, but whatever works out a direction from it does (`cross(dpdx, dpdy)`, which way is up on a wall): there it must be `-dpdy`. Colours look right all the same, only relief and rooms are turned round, so compare directions.
+- Pictures start at the top, not the bottom. Every `gl_FragCoord`, `vUv` and `uv * 2 - 1` pair must be checked once, in shared helpers. Depth runs 0 to 1; ours stays reversed.
+- `texture2D` with implicit derivatives is only allowed where control flow is uniform. Take derivatives at the top and use `textureSampleGrad`, as `readSurface` already does.
+- `mod` of negative numbers differs from `%`; `a ? b : c` becomes `select`, which works out both sides, so dear branches need `if`.
+- Lists of three numbers take four places in buffers.
+- `a || dFdx(b) < c` leaves the derivative to chance wherever a neighbouring point stops at `a`. In `photograph` (plants.ts) it thins the crowns of far trees on the owner's Mac, and `EVEN` was measured so; `paint/trees.wgsl` does the same by a rule, alike on every card.
+
+### 2. Architecture
+
+#### The choice: thin G-buffer with depth laid first
+| Way | Why (not) |
+|---|---|
+| **G-buffer (chosen)** | Materials keep `fwidth` and `dFdx`, on which ground, facades, bark and props lean everywhere, so 3,100 lines carry over. Light is written once |
+| Forward | Every kind carries all light code; leaves over ground pay for both. This is today's trouble |
+| Visibility buffer | Best with tiny triangles, but wind, skinning and grass must be worked out again for each pixel, and all derivatives by hand. Kept as a later step for ground and houses |
+
+**Order within the G-buffer.** (1) Depth alone for ground and houses. (2) Trees, grass, props, people and cars with depth writes: their own shaders are cheap. (3) Ground and houses again with depth `equal`, so a dear pixel is shaded only where neither leaf nor wall hides it. Positions are marked `@invariant`.
+
+| Target | Format | Holds |
+|---|---|---|
+| Colour | `rgba8unorm-srgb` | Base colour; a: hollow (`gOpen`) |
+| Direction | `rgb10a2unorm` | Normal packed in two numbers; third: thickness of leaf or sheen |
+| Matter | `rgba8unorm` | Roughness, metal, clear coat, own shade (`gLit`) |
+| Glow | `rg11b10ufloat` | Rooms, lamps, lit signs |
+| Number | `r32uint` | Lighting model (4 bits), flags, thing (24 bits) |
+| Motion | `rg16float` | Where the point was in the frame before, wind and bones included |
+| Depth | `depth32float` | Reversed |
+
+By the spec's reckoning that is 40 bytes a sample. The default limit is 32; 99% of Macs and all Windows machines in the survey allow 64 [3], so 64 is asked for. If refused, motion is worked out from depth for still things.
+
+#### Frame graph
+1. **Upload**: finished pages of blocks, changed instances, bones, frame data.
+2. **Fields**, only when due: ground map, tracks, waves, sky tiles, sky view, probes, lamp map.
+3. **Skin**: compute writes bent corners of people and riders, now and one frame ago.
+4. **Choose** for each view: things, then clusters. **Grass** writes its blades.
+5. **Shadows**: 4 rings, depth only.
+6. **G-buffer**, first half: what was seen last frame. Then the depth pyramid; the rest is tested against it; second half.
+7. **Decals**: contact shade, puddles, ruts.
+8. **Mirror view**: steps 4, 6 and 9 at lower size, only when water is in view.
+9. **Light**, compute, into `rgba16float`: sun, moon, helmet lamp, street lamps, underpasses, sky view, probes, occlusion, reflections.
+10. **Water**: sea, ponds and brook in one pass.
+11. **Air**, then **transparent** things, back to front, forward.
+12. **Blending of frames and enlarging** to full size, then thin wires at full size.
+13. **Lens** (menu), bloom, meter, film curve, to the canvas.
+
+The graph is a plain list in `src/gpu/frame.ts`: each pass names what it reads and writes, and textures whose lives do not overlap share memory. No general graph library.
+
+#### Choosing and drawing
+- **WebGPU in Chrome has no multi-draw without a flag**: `chromium-experimental-multi-draw-indirect` needs "Unsafe WebGPU" [4], and 0.13% of surveyed browsers have it [2]. So one draw must cover many clusters.
+- **Cluster as instance**: each kind is one `drawIndirect` with 384 corners an instance. `instance_index` leads to a visible cluster and the vertex shader fetches corners from the heap; spare corners collapse. That makes about kinds × heaps × 2 draws a view, some 100 to 200 a frame, whatever the world holds. The price: corners shared by triangles are worked out more than once. House walls share none today anyway (`Mesher.quad`, `buildings.ts:72-74`).
+- Alternative: compute writes a fresh index list. It saves corners but costs 12 bytes for each visible triangle. The trial measures both.
+- **Tests**: view, depth pyramid of the last frame and then of this one, size on screen. No test for clusters that look away: ground and house materials show both sides (AGENTS.md:289).
+- **Fineness**: trees and stones keep their own steps and cross-fade by dots, chosen on the card. Built blocks get one coarser version, made in a worker with borders locked, for the time when blocks reach 2-3 km. No tree of clusters as in Nanite until the numbers ask for it.
+- **Shadow rings** have lists of their own; `userData.small` becomes a flag.
+
+#### Memory and streaming
+- **Heaps**: 1 to 3 storage buffers of up to 1 GB, in pages of 64 kB. The default binding limit is 128 MB [1]; 96% of Macs and all Windows machines allow 1 GB [3]. The adapter's real limit decides the heap size.
+- **Corner format**: position as 3 × 16 bits within the cluster, normal in 2 bytes, then per kind. A house corner falls from 52 bytes (after `packed()`, `slim.ts:61`) to about 24.
+- **Things**: 64 bytes each: place, turn, scale, tint, seed, kind, first cluster, block. Matrices of three rows for what leans.
+- **No jerks**: `slim.ts:1-3` already treats still arrays as the card's alone, so builders' arrays are *transferred* to a packing worker, which cuts clusters and returns finished pages. The page thread only calls `writeBuffer`, at most 4 MB a frame (to be tuned). A block is shown when all its pages are in: one flag in the table of blocks.
+- **Freeing** returns pages after two frames. No compaction: pages of one size do not fragment.
+- **Pictures**: arrays instead of single textures, as bindless is still a proposal [5]. One array for surfaces, one for leaves, one 2048² array for signs.
+
+Reckoned for a MacBook at 3024 × 1964, drawn at three quarters: G-buffer 80 MB with depth, full-size history 95 MB, shadows 268 MB (as today), sky about 330 MB (as today). Blocks within 1 km: **not known**, since triangles per block have not been counted. That is the first number to measure.
+
+#### Materials: a table, and few pipelines
+- **Kind** = one pipeline: ground, facade, prop, bark and leaf, tree picture, grass, reed and flower, cloth and skin, hair, bird, car paint, car parts, tram, sign, mat and turf, platform, rough land, rough houses, far shore, rail and plain, decal, glass, water, wire, cone and halo. About 25, times up to three uses (depth, G-buffer, shadow).
+- **Row** in the material table (64 bytes) = what differs within a kind: colour, roughness, picture layer, flags.
+- A `pooled` key maps to kind + row: `prop true false` → prop with flag "world heights"; `mat <colour> …` → mat with colour and floodlights; `padel glass` and `shelter glass` → two rows of glass.
+- **Lighting models** in the light pass: plain, leaf (light through it), cloth, skin, hair, coated, water bed.
+- One pipeline for everything with a `switch` was rejected: long compile, and every wave pays for the largest branch.
+
+#### Shadows
+Four rings of 4096² in a depth array. Ends at 14 and 70 m stay; the third at about 300 m, the last at 1,000 m, later further. The two near rings are drawn every frame. The outer two keep still things in a stored layer, redrawn when the sun or the ring moves or a block comes; movers are drawn over a copy. Softness (`gSoft`), light through leaves (`sunThrough`) and shade of clouds carry over as functions, called from one place. Virtual shadow maps: rejected for now, as grass and leaves in wind void their pages every frame.
+
+#### Reflected light
+- **First**: today's block of points as it is, in compute, so pictures can be compared.
+- **Aim**: probes round the viewer in four nested blocks (spacing 1, 2, 4, 8 m), traced in compute through a **voxel copy of the world**: 128 × 64 × 128 cells at 0.5, 1, 2, 4 and 8 m, 8 bytes each (colour, direction, glow, cover), about 42 MB. Blocks are entered when they come; movers are left out. The picture itself answers the last metres.
+- **Reflections**: screen first, then voxels, then sky. The sea keeps its mirror view, since voxels are too coarse for a still pond.
+- WebGPU has no ray tracing hardware: it is not among the spec's features [1]. Triangle trees in software: only later, and only for mirrors.
+
+#### Blending of frames
+`STEADY` as compute, with motion from the G-buffer. Its rules stay: dropping the past where something nearer stood, and clamping to neighbours. Leaves keep their moving dots. The size drawn still varies (`Game.pixels`).
+
+#### Transparent things
+Car, shelter and court glass, the orange net, cones and halos: sorted on the page thread (few), lit forward with the same WGSL light functions, reading probes and one shadow lookup. Wires go last, as today.
+
+#### Compilation without stalls
+All pipelines are known at start; none depends on a block. `createRenderPipelineAsync` for all, in this order: rough world and sky, ground, houses, trees, the rest. The menu waits for the first two only. `Town.compiled` (`town.ts:145`) goes away. Quality settings are numbers in a buffer or fixed variants compiled ahead.
+
+#### Low and Medium
+Same passes, smaller numbers: no mirror, probes or relief (`uDeep`), two shadow rings, less grass, half-size light on Low.
+
+#### Limits that matter
+| Limit or feature | Default or spread | What we do |
+|---|---|---|
+| Bind groups | 4 [1] | 0 frame, 1 pass, 2 kind, 3 heap |
+| Sampled textures a stage | 16 [1] | The light pass wants about 17: put the three probe textures into one, and ask for more |
+| Storage buffers a stage | 8; Mac ≥10: 94%, ≥16: 28% [3] | Never more than 8 |
+| Storage textures a stage | 4 [1] | Passes split accordingly |
+| Largest buffer | 256 MB [1] | Ask for the adapter's limit |
+| Small values per draw ("immediates") | 64 bytes, since Chrome 149-150 [6] | View and heap number |
+
+**Ask for if present**: `timestamp-query` (98%), `indirect-first-instance` (99.97%), `rg11b10ufloat-renderable` (99.98%), `float32-filterable` (91%), `shader-f16` (93%), `subgroups` (71%), `primitive-index` (88%) [2]. Only `rg11b10ufloat-renderable` is required; the glow target falls back to `rgba16float`.
+**Do without**: multi-draw, bindless, ray tracing, mesh shaders, `subgroups` for anything but speed.
+**New and worth watching**: `atomic-vec2u-min-max`, announced 15 December 2026 [7], allows drawing tiny triangles in compute. By a commit in Dawn, Metal has it from Apple 8 on Mac, so an M3 should. Not in the first version.
+
+#### Finding faults and timing
+- Timestamps round every pass, shown by `?gpu=1&times`. Chrome rounds them to 0.1 ms unless "WebGPU Developer Features" is on [8].
+- `uncapturederror` and compile messages go to `console.error` beginning with "Shader Error", so `tools/look.mjs` fails on them as it does now.
+- `?show=normal|matter|glow|motion|cluster|kind|probes|ring`. An unknown material is drawn magenta and named once in the console.
+- WGSL lives in `.wgsl` files joined by a small `#include`. A test checks each joined text in headless Chrome: today neither types nor tests see shader faults (AGENTS.md:100).
+
+### 3. The seam
+
+Builders keep returning `THREE.Object3D`. Two new files know neither WebGL nor WebGPU.
+
+```ts
+// src/draw/kinds.ts: what a material is, by name. Called where the material is made, one line each.
+export interface Row { colour?: string; rough?: number; metal?: number; layer?: number; flags?: number; own?: Float32Array }
+export function named<M extends THREE.Material>(m: M, kind: Kind, row?: Row): M;
+export function kindOf(m: THREE.Material): { kind: Kind; row: Row } | null;
+
+// src/draw/drawing.ts
+export interface Held { readonly bytes: number }                   // still things, on the card
+export interface Live { stale(): void }                            // things whose places, count or bones change
+export interface Drawing {
+  readonly name: 'webgl' | 'webgpu';
+  ready(): Promise<void>;                                          // enough for a first picture
+  /** Take a still tree of shapes. Its arrays are empty afterwards. */
+  take(root: THREE.Object3D, o: { at: [number, number]; block?: string; mirrored: boolean; small: boolean }): Parts<Held>;
+  show(h: Held, on: boolean): void;
+  drop(h: Held): void;
+  live(root: THREE.Object3D, o: { mirrored: boolean; small: boolean }): Live;
+  fields: Fields;
+  quality(q: Detail & { shadow: number; reach: number }): void;
+  resize(w: number, h: number, outW: number, outH: number): void;
+  frame(f: Frame): void;
+  picture(): Promise<ImageBitmap>;                                 // for reports
+  times(): Record<string, number>;
+  dispose(): void;
+}
+/** Maps drawn or worked out from the world. */
+export interface Fields {
+  ground(classes: THREE.Object3D, on: boolean): void;              // GroundMap
+  land(d: MapData, mid: [number, number]): Parts<() => void>;      // SkyView, Bounce, heights for grass
+  roofs(o: THREE.Object3D, on: boolean): void;
+  lamps(spots: readonly Spot[], half: number, mid: [number, number]): void;
+  bores(list: readonly Bore4[]): void;
+  shore(s: Shelter): void;
+  press(stamps: Float32Array, count: number): void;                // Tracks
+}
+/** All that changes from frame to frame; today it is spread over Post, Sky, Town and Game. */
+export interface Frame {
+  camera: THREE.PerspectiveCamera; cut: boolean; time: number; dt: number;
+  look: Look; weather: Weather; sun: THREE.Vector3; aurora: number;
+  waterLevel: number | null; wakes: readonly Wake[]; paddlers: readonly (readonly number[])[];
+  headlight: { at: THREE.Vector3; to: THREE.Vector3; power: number };
+  focus: { at: number; blur: number }; dark: number; bank: number; bike: THREE.Object3D | null; rollers: readonly Roller[];
+}
+```
+
+**As built (30 December 2026).** What stands in the code goes before the sketch above.
+- `src/draw/frame.ts` has `Frame`, `Fields`, `Press`, `Wake` and `Roller`; `drawing.ts` passes the first two on. `Game.picture` is the only place that fills a `Frame`, right before it is drawn; `Post.render(stage, frame)` and `Drawing.frame(frame)` get the same one. It is good for that picture only: copy what has to last.
+- More than planned: `hour`, since the whole sky depends on it alone; `relit`, for when the clock jumps; `scene` and `plants`.
+- WebGL takes from elsewhere only what it made itself: its painted sky, the rings of shadow, its waves, and the maps in `Maps`.
+- `src/world/maps.ts` (`Maps`) is WebGL's side of `Fields`. `Town.tell` lets every listener know: `Maps` first, then `drawing.fields` where there is one, so both can run side by side. `land` is worked out by each in turn, and all put theirs in place in the same frame.
+- `Tracks.update` only works out what is to be pressed (`Press`); drawing it is the listener's part, once a frame.
+
+Still pushed past the seam, and so to be taken from `Frame` by a kind that needs it:
+
+| Number | Set by | From `Frame` |
+|---|---|---|
+| Time of water, plants, grass, reeds, moored boats (`uTime`, `uAfloat`) | `Town.follow` | `time` |
+| Street lamps `uLampOn`, lit windows (`facade.emissive`), bulbs, beacons | `Town.light` | `look.lamps`, `look.windows` |
+| Lamps of cars, trams, boats; halos in mist | `Game.light`, `Life`, `Trams`, `Sailing` | `look.lamps`, `weather.mist` |
+| Traffic lights by day and night (`uGlow`) | `Town.light` | `look.lamps`, or `row.live` |
+| Sun for relief (`uSun`) | shares the vector of `Sky` | `sun` |
+| Swap of trees and pictures, room before the camera (`swap`, `close`, `half`, `shade`, `room`) | `Town.show`, `Game.step` | `plants` |
+| Relief and sharpness (`uDeep`, `uFine`) | `Game.apply` | not in it: by quality |
+| Where the rough world dissolves | `RoughLand.update` | `row.live` |
+| Reflected light, sky view | `Bounce`, `SkyView` | worked out from `Fields` |
+
+**How today's pieces map**
+
+| Today | Through the seam |
+|---|---|
+| `sending`, `reach`, `compiled` in `Town.build` (`town.ts:98-101`) | `yield* drawing.take(scene.group, …)` |
+| `Town.unveil` and `gone` (`town.ts:156-163`) | `show`, and `drop` in `Quarter.dispose` |
+| `Builder.mesh` (`ground.ts:427`), `Mesher.geometry` (`buildings.ts:86`) | Unchanged; the adapter knows their attribute names |
+| `Nearby.onAdd` and its `drop` argument (`smallParts.ts:17-19`) | `take` and `drop`, no other change |
+| `Batch.hold` (`plants.ts:106`), `Boulders`, `CarSet.end` | First `live`; later the whole list goes to the card and these fall away |
+| `Life`, `Trams`, `Sailing`, bike, people | `live`; the adapter reads `matrixWorld`, `count`, bones and marked attributes each frame |
+| `BlockScene.classes` and `roofs` (`blockDraw.ts:56`) | `fields.ground`, `fields.roofs` |
+| `post.*` set by `Game` (`Game.ts:526-542`) | Fields of `Frame` |
+
+**Rules of the adapter.** `LOD` becomes a distance on the thing. `layers` become flags (mirrored, thin). `customDepthMaterial` is ignored, as the kind has its own shadow shader. Attributes not known to a kind are an error with the kind's name.
+
+**The switch.** `?gpu=1`, read in `Game.create` (`which.ts`). A canvas can have only one kind of context, so changing means a new canvas (a new `round` in `App.tsx`). `src/draw/webgl.ts` wraps today's classes without changing them. It is loaded with `import()`, as is `src/gpu/`, so that WebGL's changes to `ShaderChunk` never run in the other. If there is no adapter, the game stays on WebGL and says so.
+
+**Three.** `three.core.js` is there but is not among the package's exports, so at the end an alias in `vite.config.ts` points `three` to `build/three.core.js`. Until then the import stays.
+
+**Comparing pictures.** `GAME='http://localhost:5173/?gpu=1' node tools/look.mjs …` already works, since the address is taken whole (`look.mjs:13, 24`). New: `tools/both.mjs` takes a fixed list of places with both, holds the clock still, and writes left, right and difference side by side. It prints, per picture, mean brightness, mean colour and contrast in a grid of 8 × 6 fields. Not pixel by pixel: grain and leaves never match. Proposed bounds: 4% in brightness overall, 8% in a field. A person or agent still looks at each pair at full size.
+
+### Kinds
+
+`src/draw/kinds.ts` has the list, with names for flags (`FLAG`) and layers (`LAYER`). Every material of the world is given its kind where it is made. `tools/look.mjs` fails when it meets one without; `KINDS=1 node tools/look.mjs …` prints what stands in the world, with the lists of corners each kind really gets. `kinds.test.ts` counts the places in the source.
+
+**The row.** `kindOf(m).row` reads colour, roughness, metal, glow (linear, times its strength), varnish, nap, opacity, sidedness and picture from the material when asked, so they need no telling. `moves` marks those whose colour or glow changes while the game runs: ask again for each picture. `live` has the holders of numbers and pictures others change: read `.value` for each picture, never keep it. `own` is fixed.
+
+**Corners.** `position` and `normal` always. `*` is one value for each piece (instance). A mesh with `instanceColor` gives its colour times that of the material. Lists a kind does not read may still hang on a shape, left over from joining: `aStuff` on `glass`, `uv` on `cloth`, `skin`, `plain`; leave them alone. `color` without a word below is the linear base colour. Skinned shapes have `skinIndex` and `skinWeight`.
+
+**Code.** File and first to last line of the hook, as of 30 December 2026; look for the name if they have moved. All but `sky`, `cone`, `halo`, `decal` 0 and the unlit ones are Three's standard or physical material underneath, and go through the shared code below the table.
+
+| Kind | Corners it reads | `flags`, `layer`, `own`, `live` | Code that makes its look | Pictures and lists it reads |
+|---|---|---|---|---|
+| `plain` | `skin…` on people | flags `light`: colour × instance colour is light, unlit, without the film curve's shoulder; `night`: `own` = light it gives [r, g, b] at full street lamps, × `uLampOn`; `film`: `own` = [strength, refraction, thickest in nm] | None, but `padelDraw.ts:57`, `platformDraw.ts:134` (glow × `uLampOn`) | None |
+| `ground` | `aClass` (surface, `SURFACES` in `surfaces.ts`), `aBed` (three shares of 1; missing means 0. Walls of class 18: which stone, its shade, then 64 stone, 90 mortar or 115 gap of 255. Third = 1: bottom of the sea, with the shares of sand and rock, the rest gravel. On the sea's own meshes it has 4 numbers, the last unused). As instances: loose stones, which take no map | None | `surfaces.ts:98` to the end of the function: `blocks`, `lot`, `lots`, `repairs`, `green`, `greenColour`; `BUMP` `:69`, `GREEN_GLSL` `:79`; `EDGE_GLSL` (`around`, `border`, `broad`, `frayed`, `mapped`; `groundMap.ts:18`); `TRACKS_GLSL` (`tracks`, `dentAt`; `tracks.ts:13`); `SURFACE_GLSL`, `LUMP_GLSL`, `SHADED` (`textures.ts:334-385`) | `uColour`, `uRelief` (arrays), `uLumps`, `uNoise`, `uGroundMap` (array), `uTracks`, `uColours[21]` |
+| `facade` | `color`, `aWall` (metres along, metres up from the floor, width of a bay, height of a storey), `aStyle` (`STYLE`, then texture + 16 × era + 64 × part, then a seed; read flat) | `moves`: `glow` is how many windows are lit | `buildings.ts:615` to the end of the function: `weather`, `drips`, `office`, `venue`, `gallery`, `hall`, `room`, `somebody`, `sunIn`, `rect`, `rnd`; `SURFACE_GLSL`, `BUMP`, `SHADED` | `uColour`, `uRelief`, `uNoise`, `MIRROR` |
+| `prop` | `color`, `aStuff` (roughness, metal, how it ages: 1 to 3 wood along x, y, z, 4 zinc, 5 paint, 6 hull, 7 cloth, else plain); `aThin` (from the middle of the bar to here) with `bars` and `veil`; `aHome` with `home` | flags `world`: no splashes from the ground; `afloat`: sways, phase from the instance's place; `bars`, `veil`: see `thin` below; `home`: gone where nearer than `live.uEye.z` to `live.uEye.xy` | `propKit.ts:40-90` (`grit`, `cloud` in `NOISE_GLSL` `:34`); `thin.ts:15-41`; `parkedBikes.ts:128` | `veil`: `uSeen` |
+| `rail` | `aThin` | flags `bars`, `veil` as for `prop` | `thin.ts:15-41` | `veil`: `uSeen` |
+| `leaf` | `color`, `uv`, `aSoft` (1 leaf, 0 wood), `aBark` (round, up, bark of `BARK` or length of the spray, radius, below 0 on trunks); with `twigs` also `aRows`* (first row in the table, number of rows), `aFoot` (foot of the leaf, how much it grows as others go) | flags `fine`: near model, else it fades out for it; `twigs`: `position` is one twig, its place comes from `uTable` | `plants.ts:54-86` (`dots`, `MELT`, `UNDER`, `SHADE`, `ROOM`, `GRAINY`), `:228-247` (`hook`), `:253-358`; `asFine`, `asPicture`, `shades`; `THROUGH_LEAVES` (`sunShadow.ts:65`) | Leaf atlas `map`, `uFacing`, `uTable`, `uColour`, `uRelief`, `uLumps` |
+| `bark` | Not used: wood is the half of `leaf` with `aSoft` 0 | | As `leaf` | |
+| `treePicture` | `uv`, `aModel`* (which model), instance colour | None | `plants.ts:360-412` (`spot`, `ownWay`), `hook` `:225` | `map` (8 views a model), `uDirection`, `uBack` |
+| `grass` | `position` (side, height along the blade, which blade of the tuft), `aSquare`* (first cell). No other places: a blade is `gl_InstanceID` | `own`: step, from, to, step of the first ring, cells across the ring, cells across a square | `grass.ts:104` to the end of the function (`byMouth`, `fineAt`, `groundAt`, `h1`), `GREEN_GLSL`, `EDGE_GLSL` | `uHeights`, `uFine`, `uCutAt`, `uCuts`, `uNoise`, `uGroundMap`: square of 2 km round `uMid` |
+| `reed` | `color`, `aSide` (sideways, so that far stalks stay visible) | None | `reeds.ts:70-90` | None |
+| `cloth` | `uv` on `bib` and `tape` | layers `jersey` (moves: dyed anew), `bib`, `tape` | `bikeModel.ts:58-92`, `SHEEN` above it | None |
+| `skin` | `skin…` | `own`: colour of the hair [r, g, b], beard | `bikeModel.ts:101-122`; `head.ts:186-243` (`paintSkin`, `paintFace`, `hairline`, `scalp`, `crease`, `SOFT_SKIN`) | None |
+| `hair` | | None | `head.ts:249-258`, `HAIR_LIGHT` `:244` | None |
+| `person` | `aPart` (part of the body, share along it), `aMoved` (from the pose it was sculpted in), `skin…` | `live`: `uCol` 13 colours by part, `uKind` (pattern, top, bottom, gloves), `uFace` (beard, woman, age, hair back), `uSeam` (seam of the sleeve), `uEye` (shut, where they look) | `person.ts:380-472`; all of `head.ts:186-248` | None |
+| `figure` | `color`, `aPart` (0 skin, 1 hair, 2 clothes, 3 shoes), `aSkin`*, `aHair`*; passengers also `aLegs`*, `aWho`* (long hair, a number of their own) | flag `passenger`: `own` = [leaning], `live`: `uLamps` light in the tram, `uIdle` clock | `driver.ts:38-41`; `passengers.ts:54-79` | None |
+| `unseen` | | Casts shadows only: the rider's own head, bags of walkers | None | None |
+| `bird` | `color`, `aLook` (roughness, metal). Gull: `aFlap`*. Others: `aPart`, `aPose`*, `aMove`*, `aMark` (`waterfowl.ts:105, 130`) | flag `gull`. Others `own`: pivot of the head [3], of the neck [3], length of the inner wing, rows of feathers to a metre and round the body | `life.ts:598-601`; `waterfowl.ts:130-158` (`nod`) over `cars.ts:110-118` | None |
+| `carPaint` | `aPlain` (0 paint, else bare parts), instance colour | `layer`: first of four pictures of lines. `own`: grip [4 numbers of `grip`], axles (3), radius of a wheel | `cars.ts:30-78` (`nearLine`, `speck`) | `uLines` (array), clear coat with `MIRROR` |
+| `carPart` | `color`, `aLook` (roughness, metal; third: light, or 1 paint, 2 saddle on bicycles); `rolls`: `aHub` (middle of the wheel z, y; or stroke of a letter, -1), `aRoll`* (turn, lamps, plate, steering); `painted`: `aPaint`*, `aSeat`* | flags `rolls`, `painted`, `worn` (rain streaks and verdigris) | `cars.ts:81-97` (`rolled`, `stroke`), `:110-118`; `parkedBikes.ts:47-53`; `monuments.ts:170-190` (`hash3`, `soft3`) | None |
+| `tram` | `aPart` (`tramInside.ts:46`), `aDoor`, `aTram`* (`trams.ts:116`) | flags `end`: the part with a cab; `pane`: glass only, premultiplied. `live.uTramNight` | `trams.ts:60-135` (`tramLook`, `tramGrain`) | None |
+| `sign` | `uv`; `lit`: `aGlow` | flags `plate`: cut at 0.5, aluminium behind; `lit`: picture × `aGlow` × `uLampOn`; `on`: `glow` × picture, always | `signs.ts:119-126`; `platformDraw.ts:135`; none for the rest | `picture` |
+| `signal` | `color` (the lit lens) | `live.uGlow`: how bright | `signals.ts:226-229` | None |
+| `boat` | `color`, `aMore` (1 sailcloth, 1 lit window) | `live`: `uGlow` of the windows; `uSunAt`, `uSunIs`: sun through the sails | `sailing.ts:123-141` | None |
+| `mat` | | layers `line`, `turf`, `dyed`, `rubber`, `pitch`. `own` of the first three: height and power of masts, then x, z of each. `pitch`: height, power, then x, z of its four masts, then its lines | `mats.ts:73-96` (`TURF`, `PILE`, `DYED`); `north/kentta.ts:50-97` | None |
+| `platform` | `aAt` on `paving` (`platformDraw.ts:20`), `color` on `concrete` and `wood` | layers `paving`, `concrete`, `wood`, `poolside` | `platformDraw.ts:35-56`; `skateDraw.ts:62-75`; `ponds.ts:28-38` | None |
+| `decal` | `contact`: `uv` (metres from the middle), `aEdge` (half its size); `ruts`: `aRut` | layers `contact` (`own`: how dark, how soft; flag `instanced`), `ruts` | `contact.ts:11-18`; `north/lot.ts:31-42` | None |
+| `glass` | `tinted`: `color` with 4 numbers | flag `tinted`: colour is the tint, mirror added (premultiplied). Else `alpha` and `colour` | `cars.ts:100-105`; none for the rest | `MIRROR` |
+| `water` | `brook`, `tiled`: `aRun` (metres along the flow or the pool, across) | layers `pond`, `pool`, `brook`, `tiled` (`own`: axis x, z; width, depth, length) | `ponds.ts:9-25`; `brook.ts:35-50`; `north/didrichsen.ts:235-253` (`net`, `ripple`) | `STILL_WATER`, `STILL` (`waterMirror.ts:24`): `uStill`, `uStillDepth` |
+| `wire` | `uv` in metres | layers `welded` (`own`: spacing [2], thickness [2] of wires), `net`, `orange` (`own`: mesh [2] in metres, half a cord [2] in shares of a mesh) | `thin.ts:52-73`; `north/kentta.ts:104-111`; `north/lot.ts:63-70` | None |
+| `cone` | `uv`, `aPower` | None. In the world's places, added to the picture | `beams.ts:28-36` | None |
+| `halo` | `aSpot`* (place, size), `aTint`*. `position` is a card that faces the eye | None. Added to the picture | `beams.ts:39-46` | None |
+| `hedge` | | `own`: how strongly it is speckled | `props.ts:531-543` | `uNoise` |
+| `flower` | `color`, instance colour | None. Sways by its height | `flowers.ts:190-200` | None |
+| `farShore` | `color`, `aYard` (1 among houses), `aKin` (green above 0 or paved below, strongest at the edge of the world's own ground) | None | `farShore.ts:158-185` | `uNoise` |
+| `roughLand` | `beyond`: `color` | layers `map`, `beyond`, `bridge`. `live`: `uSkGone`, `uSkGrid`, `uSkFrame`: where it dissolves for real blocks; `map` also `uSkMap`, `uSkBox` | `sketchDraw.ts:45-78` (`going`: `skGone`), `:85-92` | `uSkGone`, `uSkMap`, `uSkNoise` |
+| `roughHouse` | `color`, `aRow` (metres along, metres up; below 0 on roofs) | `live` as above | `sketchDraw.ts:45-78`, `:126-132` | `uSkGone` |
+| `roughTree` | `uv`, instance colour | `live` as above | `sketchDraw.ts:45-78`, `leafy` (`tufts`, `tuftAt`) | `uSkGone` |
+| `sky` | | None. A ball round the eye | `sky.ts:235-279`, `SKY_LOOKUP` `:20` | `uSky`, `uAurora`, moon, stars |
+
+**Under all of them** (all but unlit ones), put in by `Lamplight.reach` or as changes to Three's own pieces:
+
+| What | Where | Reads |
+|---|---|---|
+| Street lamps, light in underpasses | `lamplight.ts:16-56`, `inBore` | `uLampMap`, `uLampOn`, `uBoreAt`, `uBoreSize` |
+| Sky view, bounced light, mirrors of the frame before | `skyView.ts:19` (`SHUT`), `:53-187` (`PARS`, `MIRROR`, `LIGHT`) | `uSkyView` (array), `uSkyLand`, `uFlowR/G/B`, `uLast` |
+| Shadows of the sun in rings, of clouds and leaves | `sunShadow.ts:18-150` | Three rings, `uPlaceAt` |
+| How much of the light is the sun's, in alpha (`notSun`), and the helmet's lamp | `post.ts:16-29` | None |
+
+**Inside `ground`** (`skin()` and what follows it in `surfaces.ts`; numbers of `SURFACES`). Each point is painted once by its own class, and again by its neighbour's within a ragged border.
+
+| Surface | Lines | What is special |
+|---|---|---|
+| All | 121-146, 147-160, 278-289 | `repairs`, `lots`, `blocks`; layer by `LOOK`, relief larger than stones (`lump`); axes: from above, east or south, two of them blended |
+| 1 road, 13 yardAsphalt | 161-171, 330-337 | Oil, new asphalt, patches, cracks; wheel tracks, damp hollows |
+| 16 paint, 17 rubber | 172-177 | Paint worn off the stones |
+| 0 yard, 6 lawn, 7 meadow, 11 plants, 14 reed | 178-184 | The shared green (`uColours`) over the blades of the picture |
+| 8 forest | 185-186 | Litter and needles |
+| 9 rock | 187-208, 361-376 | Granite, crystals, black streaks, algae, lichen, moss; then broken faces, only with `uDeep` |
+| 12 kerb | 209-223 | Rain streaks; upright: granite courses at sea level, cast concrete above |
+| 18 fieldstone | 224-238 | By `vBed`: stone, mortar or gap |
+| 19 rendered, 20 brickwork | 239 | |
+| 3 cobble, 5 gravel, 10 sand | 240, 241-249, 250-271 | Shore pebbles; wet line, weed, prints and tyre tracks (`uTracks`) |
+| Sea bed (`vBed.z` 1) | 290-305 | The two commonest of sand, rock, gravel |
+| Borders | 306-360 | `around`, `border`, `frayed`: earth, grit, leaves, trodden middle of gravel |
+| Waterline | 378-388 | Lichen and weed on stone, damp ground |
+
+**Inside `facade`** (`buildings.ts`; `kind` is `aStyle.x` as in `STYLE`, `tex` and `part` come from `aStyle.y`).
+
+| Style | Lines | What is special |
+|---|---|---|
+| All | 842-876 | Axes on the wall, layer of `textures.ts` by `kind` and `tex`, shade of single bricks, undersides boarded |
+| 4 roof, 5 tile, 9 sheet | 877, 934 | |
+| 6 balcony | 878-888 | Water marks; glazing in panes, some lit |
+| 7 metal | 889 | `tex` 1 is a lamp |
+| 10 timber | 890-898 | Grain, cracks, knots; `tex` 1 new boards |
+| 8 glazed | 899-933 | `tex` 1, 2: gallery (`hall`, `gallery`); 3: coated office glass (`office`); 4 and up: furnished rooms (`venue`); else glass between posts |
+| 1 home, 2 work, 3 shop: the wall | 935-971 | Panels, cast concrete, `weather`, cellar windows |
+| The same: windows | 972-1031 | Opening by `era`, reveal, frame, sash, `room` or `venue`, curtains, nets, plants, glow |
+| The same: round the window | 1032-1048 | Sill and its marks, bricks on end, painted surround |
+| Light | 1051-1058 | Roughness of glass, tilt of panes, tint of coated panes, `gGlow` |
+
+**Not kinds.** These paint pictures for the others or change the finished one, and do not stand in the world: `textures.ts`, `groundMap.ts`, `tracks.ts`, `aurora.ts`, `bounce.ts`, `air.ts`, `skyView.ts`, `waves.ts`, `waterMirror.ts`, `post.ts`, all but the ball in `sky.ts`, and the painting of trees in `plants.ts:415-450`. `customDepthMaterial` (trees, rough world) belongs to its kind. `slim.ts`, `treesAhead.ts` and `block.worker.ts` make one each that is never drawn.
+
+### 4. Order of work
+
+| Step | Content | Check |
+|---|---|---|
+| 0 | Count triangles, bytes and materials per block today; read the M3 Pro's limits and features | Table in this file |
+| 1 | Seam: `src/draw/`, `named()` on every material, WebGL behind it | Same pictures as before; all tests pass |
+| 2 | Core: device, heaps, packing worker, adapter, cluster drawing, frame list, times, `both.mjs` | A block in plain grey, right shape, no page fault over 10 min of streaming |
+| 3 | **Trial block** (below) | Its numbers; choices fixed here |
+| 4 | Parts side by side (below) | Each by `both.mjs` at its own places |
+| 5 | Whole world: streaming, jumps, memory, Low to Ultra | Ride across the world; memory back to where it was |
+| 6 | Nothing missing: every row of section 1 ticked | Eight hours of the day named in AGENTS.md:80, all sights |
+| 7 | WebGPU is the standard: `STANDARD` in `src/draw/which.ts`. WebGL stays as it is for machines without a full adapter, and takes over by itself where WebGPU cannot start or loses the card twice (if the graphics process has crashed, Chrome first wants the page loaded again by its own reload button, and the game says so); it gets no new looks, and may fall out of step | `?webgl` asks for the old one; `__tests__/which.test.ts`; a start without WebGPU, one that fails and two lost cards all end in a game that runs |
+| 8 | Looks: voxel light, blocks to 2-3 km, denser woods, "Maximum" | Owner |
+
+**Step 6: the sweep.** `node tools/sweep.mjs folder` starts each renderer once and goes with both through some 480 places of the whole world, about 1300 pictures each, then writes `index.html` with all pairs, the worst first. `tools/places.ts` finds the places by rule: all sights and starts, and a few of every kind of thing. About three hours for all; it goes on where it broke off, and `ONLY=` and `FIRST=` take a part.
+Numbers only sort the pairs. Look at the worst, and at some taken evenly from the rest. `node tools/film.mjs folder` films a ride, a wood, a walk and jumps with both, for what no still shows. The hour and the drawing size are held (`HOUR`, `QUALITY`, `FLOOR`, `RATE`): with a running clock, or a picture made smaller on a busy machine, the two cannot be compared.
+Open on Low: the blending works at the small drawing size there, so near trees smear and thin rails half vanish while riding. Blended at the page's full size (`out`) the picture keeps about 1.5 times as much detail in motion; what that costs a weak card is not measured.
+What it found lives on in the code: panes keep the colour behind them and the colour they mirror apart (`glazed()` in `src/gpu/lib/surface.wgsl`); what reads the depth of the picture is drawn with the glass (`behind` in `kinds/table.ts`); rails, girders and padel cages take shadow in WebGL too; panes of trams count as the nearest thing for small shadows (`pane` in `kinds/table.ts`), or the inside is darkened twice; `smooth_` wraps round, so a picture that ends at its rim must be clamped (`inside()` in `roughLand.wgsl`).
+Not mended: car windows in WebGL hide small shadows in the cabin, bowls of hanging lamps show only a sliver there, and a few edges are lit as if seen from behind. The rider's glasses are purple all over in WebGPU and dark below in WebGL, which leaves the film out of the light it mirrors from the ground: WebGPU is right. Drawing calls on whole sheets that lay two colours in one plane are many, most of them inside walls; nobody has gone through them by eye.
+
+**Step 4: who owns what.** All may read `src/gpu/core/` and `src/gpu/lib/*.wgsl`; only the core's owner changes them.
+
+| Agent | Files | After |
+|---|---|---|
+| A core | `src/gpu/core/`, `src/draw/`, `frame.ts` | 1 |
+| B ground | `ground.wgsl`, `surfaces.ts`, `groundMap.ts`, `tracks.ts`, mats | 2 |
+| C houses | `facade.wgsl`, `rooms.wgsl`, signs, props, glass | 2 |
+| D plants | `leaf.wgsl`, `treePicture.wgsl`, `grass.wgsl`, reeds, stones | 2 |
+| E light | `light.wgsl`, shadows, sky view, probes, lamps | 2 |
+| F sky and air | `sky.wgsl`, aurora, air, blurred sky | 2 |
+| G picture | blending, bloom, meter, film, lens, wires | 2 |
+| H water | sea, waves, ponds, mirror view | E, F |
+| I who moves | skinning, people, bike, cars, trams, birds, boats | E |
+| J afar | rough world, far shore | B, E |
+
+B to G can run at once after the trial. H to J follow. The names `ground.wgsl` and so on lie in `src/gpu/kinds/`, passes in `src/gpu/passes/`.
+
+**Trial block: contents.** One 200 m block of a finished sheet with a street, houses with home windows and at least one glazed front, a wood, lawn and bare rock, plus its eight neighbours so that shadows and hidden parts are real. Sky, one shadow ring set, light with today's sky view and bounced light, blending of frames, film curve. One walking person and one car, for motion. No water.
+
+**Trial: numbers to measure**, each beside WebGL, on the M3 Pro and if possible on a strong Windows card, at 6 fixed places, 13.6 h and 20.7 h:
+
+| Question | Measure | Decides |
+|---|---|---|
+| Cluster instances or written index lists? | G-buffer and shadow time, corners worked out | The cheaper one; under 10% apart: instances |
+| Is laying depth first worth it? | G-buffer time with and without, in the wood and on the street | Kept if it saves on either without losing over 5% on the other |
+| Is the G-buffer enough? | Share of pixels shaded for nothing (small triangles) in ground and houses | Over 40% wasted: visibility buffer for these two |
+| Does streaming jerk? | Longest page-thread piece while 9 blocks load; upload MB a frame | Must stay under 8 ms (today's bar is 30) |
+| Memory | Bytes a block, packed; total for 1 km; reckoned for 2 and 3 km | Page size, coarse version of blocks |
+| Compile time | From empty cache and from warm | First picture must not come later than today's 1.7 s |
+| Page-thread time a frame | Against today | Expected far lower; if not, the adapter is at fault |
+| Do they look alike? | `both.mjs` | Light functions right before parts begin |
+
+### 5. Risks, largest first
+
+| Risk | Sign | What we would change |
+|---|---|---|
+| **The look drifts**: 3,100 lines and years of tuning by eye, with Three's own light formulas underneath | Field differences over 8% that nobody can explain | Copy Three's BRDF functions first, test them by numbers against WebGL on spheres, and only then port materials |
+| **Tiny triangles**: leaves, grass and spokes make small quads dear, worst on the M3 | Wood takes over half the frame | Fewer leaves via pictures sooner; then visibility buffer; then drawing in compute with 64-bit atomics |
+| **Memory at 2-3 km**: 3 km has nine times the blocks of 1 km | Packed blocks over 2 GB at 1 km | Coarse version of blocks beyond 600 m, made in the map build instead of the worker |
+| **Two renderers for a long time**: new things must be drawn twice | Parts fall out of step | No new WebGL looks (already decided); new kinds only in `src/gpu/` |
+| **Limits differ by machine** (storage buffers, attachments, buffer size) | Device request refused | Every ask has a fallback; step 0 lists the real ones |
+| **Leaking light and lag** in probes and voxels | Glow through walls, slow change at a jump | Stay with today's block of points, which is good enough to ship |
+| **Compile stalls** of ground and facade on Windows | Seconds without houses | Split by class: rock, walls and rest as pipelines of their own |
+| **Skinning, wind and `equal` depth disagree** | Flickering holes | Lay depth first only for what stands still, as designed |
+| **Lost device** | Black picture | Start once more in the same page, then WebGL after the player has loaded it again |
+
+**What would change the design as a whole**: multi-draw in Chrome without a flag (then real clusters with index lists), bindless textures (then a layer per material and larger pictures), or ray tracing in WebGPU (then it replaces the voxels).
+
+### Sources
+1. Limits and features: https://www.w3.org/TR/webgpu/
+2. Spread of features: https://web3dsurvey.com/webgpu
+3. Spread of limits: https://web3dsurvey.com/webgpu/limits/maxStorageBufferBindingSize, and the pages `maxStorageBuffersPerShaderStage` and `maxColorAttachmentBytesPerSample` beside it
+4. Multi-draw, experimental: https://developer.chrome.com/blog/new-in-webgpu-131. The release list up to Chrome 157-160 names no later change: https://developer.chrome.com/docs/web-platform/webgpu/news
+5. Bindless still discussed: https://www.w3.org/groups/cg/gpu/activity/2026/
+6. Immediates: https://developer.chrome.com/blog/new-in-webgpu-149-150; the 64 bytes are from [1]
+7. 64-bit atomics: https://developer.chrome.com/blog/new-in-webgpu-157-160; on Metal: https://dawn.googlesource.com/dawn/+/b620b2fe514a5ee2e6a2d924fd998c514019da87
+8. Rounding of times: https://developer.chrome.com/blog/new-in-webgpu-120
+
+**Not checked**: the M3 Pro's own limits; triangles and bytes per block; Metal's cost of many indirect draws (no source found). The bytes per sample of the G-buffer are reckoned from memory of the spec's format table: check them in step 2.

@@ -1,5 +1,5 @@
 // Full-screen menus over the 3D scene.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useBike } from '../bike/BikeContext';
 import type { Game, Snapshot } from '../game/Game';
 import { JERSEYS, type Settings } from '../game/settings';
@@ -40,13 +40,13 @@ const MODES = [
 ] as const;
 const TIMES: [Settings['daylight'], string][] = [['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night'], ['cycle', 'Day to night']];
 
-/** From west to east. */
-const PLACES = [...STARTS].sort((a, b) => a.x - b.x);
+/** From west to east, those that the world has. */
+const placesOf = (game: Game) => STARTS.filter((s) => game.has(s.x, s.z)).sort((a, b) => a.x - b.x);
 type Sub = 'settings' | 'bike' | 'controls' | 'map' | 'credits';
 
 /** `last` is the screen just come back from, whose button is chosen again. */
 export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { game: Game; last: string | null; settings: Settings; update: (p: Partial<Settings>) => void; onRide: (start: string) => void; onOpen: (s: Sub) => void }) {
-  const nav = useMenuNav(), chosen = startBy(s.start), row = useRef<HTMLDivElement>(null), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
+  const nav = useMenuNav(), places = useMemo(() => placesOf(game), [game]), chosen = startBy(s.start), row = useRef<HTMLDivElement>(null), mode = MODES.find(([id]) => id === s.mode)!, wait = useRef(0);
   // The view follows the place that is pointed at, once the pointer rests on it.
   useEffect(() => { game.preview(chosen.id); }, [game, chosen.id]);
   // The strip opens at the chosen place, and a wheel moves along it.
@@ -82,7 +82,7 @@ export function MainMenu({ game, last, settings: s, update, onRide, onOpen }: { 
           </div>
         </div>
         <div className="places" ref={row} role="group" aria-label="Start from" onMouseLeave={() => clearTimeout(wait.current)}>
-          {PLACES.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
+          {places.map((q) => <button key={q.id} aria-current={q.id === chosen.id} onMouseEnter={() => point(q.id)} onFocus={() => point(q.id)} onClick={() => onRide(q.id)}><strong>{q.name}</strong><small>{q.about}</small></button>)}
         </div>
         <CreditLine><button data-first={last === 'credits' || undefined} onClick={() => onOpen('credits')}>Credits and licences</button></CreditLine>
       </div>
@@ -164,7 +164,7 @@ export function SettingsScreen({ settings: s, update, onBack }: { settings: Sett
       <Choice label="How to ride" value={s.mode} onChange={(mode) => update({ mode })} options={[['free', 'Free ride'], ['road', 'Follow roads']]} />
       <Choice label="Camera" value={s.camera} onChange={(camera) => update({ camera })} options={[['behind', 'Behind'], ['far', 'Far'], ['saddle', 'Saddle'], ['side', 'Side']]} />
       <Choice label="Time of day" value={s.daylight} onChange={(daylight) => update({ daylight })} options={[['cycle', 'Day to night'], ['morning', 'Dawn'], ['day', 'Day'], ['evening', 'Sunset'], ['night', 'Night']]} />
-      <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
+      <Choice label="Graphics" value={s.quality} onChange={(quality) => update({ quality, fitted: true })} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]} />
       <Choice label="Northern lights, when it is dark" value={s.aurora ? 'on' : 'off'} onChange={(v) => update({ aurora: v === 'on' })} options={[['off', 'Off'], ['on', 'On']]} />
       <Choice label="Traffic, people and birds" value={s.life ? 'on' : 'off'} onChange={(v) => update({ life: v === 'on' })} options={[['on', 'On'], ['off', 'Off']]} />
       <label className="slider">Sound <output>{s.sound ? `${Math.round(s.sound * 100)}%` : 'Off'}</output>
@@ -189,7 +189,7 @@ const CONTROLS: [string, string, string][] = [
   ['Pedal', 'W or ↑', 'Pedal'], ['Sprint', 'Shift', 'Pedal harder'], ['Keep pedalling', 'Q', ''], ['Brake, or back up from a standstill', 'S or ↓', 'Down'],
   ['Turn or steer', 'A D or ← →', 'Left, Right'], ['Turn back', 'X', 'B'], ['Free ride or follow roads', 'F', 'Y'], ['Back to the nearest road', 'R', 'In the pause menu'], ['Change camera', 'C', 'Up'], ['Helmet lamp on or off', 'L', 'Z'], ['Look around', 'Drag with the mouse', ''],
   ['Get off and on the bike', 'E', 'Power-up button'], ['On foot: walk', 'W A S D', 'Up, Down'], ['On foot: look around', 'Mouse or arrows', 'Left, Right, Y, B'], ['On foot: run', 'Shift', ''],
-  ['Map', 'M', 'In the pause menu'], ['Report a spot that looks wrong', 'B', 'In the pause menu'], ['Reported spots, to add a note', 'N', ''], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
+  ['Map', 'M', 'In the pause menu'], ['On the map: move, zoom, ride from its middle', 'Arrows, + −, Enter', 'Arrow pad, Power-up buttons, A'], ['On the map: to the sights', 'Tab', 'Y'], ['Report a spot that looks wrong', 'B', 'In the pause menu'], ['Reported spots, to add a note', 'N', ''], ['Pause', 'Esc', 'A'], ['Change gear', '', 'Shift levers'],
 ];
 export function ControlsScreen({ onBack }: { onBack: () => void }) {
   return (

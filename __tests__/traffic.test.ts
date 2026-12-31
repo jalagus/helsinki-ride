@@ -14,6 +14,9 @@ import { Terrain } from '../src/world/terrain';
 import { Trams } from '../src/world/trams';
 import { Walker } from '../src/game/walker';
 import { BUILT, mapOf, TRAMMED } from './maps';
+import { carStock } from '../src/world/carStock';
+
+carStock(); // three seconds of work, once: before the tests, or the first of them pays for it
 
 const at = (x: number, z: number, h = 0) => ({ x, z, dx: Math.sin(h), dz: Math.cos(h) });
 describe('outlines', () => {

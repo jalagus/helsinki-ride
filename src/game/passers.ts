@@ -23,6 +23,8 @@ export function passer(k: number): [Look, Manner] {
 
 /** The rider off the bike, still in their kit. */
 export const kit = (jersey: string): Look => ({ f: 0, top: 'kit', bottom: 'bibs', style: null, gloves: true, skin: '#c29c8a', hair: '#3a281b', eyes: '#4a3424', topColour: jersey, second: '#ffffff', bottomColour: '#17191d', sock: '#e9e9e6', shoe: '#dcdcd8', soleColour: '#1a1c20', pattern: 4, beard: 0.45, limb: 1.02 });
+/** And without the helmet, out for a stroll. */
+export const strolling: Look = { ...kit('#1f6feb'), style: 'crop', gloves: false };
 
 const RIDERS: Rides[] = [
   { helmet: '#23272d', hair: '#4a3120', beard: 0.2, bike: '#7d1f22' }, { skin: '#d9a98a', hair: '#8a5a33', helmet: '#c94f3d', tail: true, beard: 0, bike: '#e4e2da', socks: '#23262b' },
@@ -39,3 +41,6 @@ const TOWN: Townie[] = [
 /** Those who cycle in turn: 0 and 3 race, the rest just go somewhere. */
 export const townie = (k: number): Townie | null => [null, TOWN[0], TOWN[1], null, TOWN[2]][k % 5];
 export const TOWNIES = TOWN.map((t) => t.look);
+/** The share of everybody who is about on Low. The rest are not even made there, until the quality is raised. */
+export const FEW = 0.5;
+export const some = (n: number, few: boolean) => (few ? Math.ceil(n * FEW) : n);

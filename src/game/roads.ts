@@ -1,5 +1,6 @@
 // The road network, and the route a rider follows along it.
 import type { Edge, World } from '../world/data';
+import { nearWays } from '../world/nearWays';
 import { about, bearings, swing, wrapDeg } from './swing';
 
 export type Turn = 'left' | 'right' | null;
@@ -13,8 +14,9 @@ const KINDS: Record<string, string> = { cycleway: 'Cycle path', path: 'Path', fo
 const RIM = 60; // metres from the edge of the map where ways are cut: they lead nowhere
 const SHORE = 65, CELL = 10; // metres from the water that make a path a shore path, and the squares they are counted in: the middles of all sheets lie on whole ones, so that it comes out the same wherever one counts from
 const STALE = 15000, WORN = 2000; // metres ridden since, after which a way may be ridden again, and the detour that a wholly new one is worth instead
-/** Where someone has been: when each edge was last ridden, by the metres ridden until then, and how often of late; and how far each node is from the nearest way worth riding that is still new. */
-export interface Past { ridden: Map<number, { at: number; often: number }>; odometer: number; far: Float64Array | null }
+/** Where someone has been: when each edge was last ridden, by the metres ridden until then, and how often of late; and, for nodes that were asked about since the last way was ridden, how far each is from the nearest way worth riding that is still new. */
+export interface Past { ridden: Map<number, { at: number; often: number }>; odometer: number; far: Map<number, number> | null }
+const AWAY = 12000; // metres beyond which it does not matter how far off a new way is: `choose` counts no more
 const REACH = 28, LEAD = 26; // metres past a junction by which a turn is judged as a whole, and before it that count with it
 const SWAY = 50, ROUND_ABOUT = 175; // degrees one way and then back, or in all, that no way through a junction may turn within a few metres (see `swing.ts`)
 const BACK = 150, WRONG = 35; // degrees from which a turn leads back, and that it may swing the wrong way first
@@ -31,6 +33,7 @@ const FULL = 180, ALREADY = 40, WITHIN = 32, WIDELY = 40, BENT = 88, LOOP = 1200
 const ACROSS = 15; // metres of a link that would have saved the way round over two sides of a triangle
 const AGAINST = 100000; // metres of detour that a one-way street the wrong way counts for: nobody takes it who has another way, whatever else speaks against that one
 const SIGNED = 1500, POINTS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']; // metres within which a sign names the next street, and what it says otherwise
+const FIRST = 35; // the letter for nothing at all in `known`
 const WORLD = 800; // metres of ways that must lead on from a turn, round and round without turning back, for it to be more than a dead end
 const ASIDE = 12; // metres further off that the right carriageway may be than the wrong one
 
@@ -49,7 +52,7 @@ export class RoadGraph {
   readonly rails: NonNullable<World['rails']>; readonly cars: World['cars'];
   /** Paths along the water. */
   private shore: boolean[];
-  constructor(world: Pick<World, 'nodes' | 'edges'> & Partial<Pick<World, 'half' | 'shore' | 'area' | 'rails' | 'cars'>>, /** Metres of ways that a part one can ride round in must have to count as somewhere to go. A network drawn for a test has none so long. */ least = world.half || 'sheets' in world ? WORLD : 0) {
+  constructor(world: Pick<World, 'nodes' | 'edges'> & Partial<Pick<World, 'half' | 'shore' | 'area' | 'rails' | 'cars'>>, /** Metres of ways that a part one can ride round in must have to count as somewhere to go. A network drawn for a test has none so long. */ least = world.half || 'sheets' in world ? WORLD : 0, /** What is found below about every way, if it was worked out before (`known`). */ known?: string) {
     this.edges = world.edges; this.rails = world.rails ?? []; this.cars = world.cars ?? [];
     this.at = this.edges.map((e) => {
       let s = 0;
@@ -61,6 +64,7 @@ export class RoadGraph {
       this.near[e.a].push({ edge: i, dir: 1 });
       this.near[e.b].push({ edge: i, dir: -1 });
     });
+    if (known?.length === this.edges.length) { this.loops = []; this.shore = []; this.onward = []; for (let i = 0; i < known.length; i++) { const b = known.charCodeAt(i) - FIRST; this.loops.push(!!(b & 1)); if (b & 2) this.ring.add(i); if (b & 4) this.into.add(`${i},1`); if (b & 8) this.into.add(`${i},-1`); this.onward.push(!!(b & 16), !!(b & 32)); this.shore.push(!!(b & 64)); } return; }
     this.loops = this.edges.map(() => true);
     const degree = this.near.map((l) => l.length), cut = (world.half ?? Infinity) - RIM;
     // A way that the edge of the map cuts is a dead end, even where two of them meet there.
@@ -78,14 +82,17 @@ export class RoadGraph {
     this.pockets();
     this.onward = this.circuits(least);
     for (const i of this.ring) this.loops[i] = false; // no place to look for new ways
-    const cell = (x: number, z: number) => Math.round(x / CELL) * 4096 + Math.round(z / CELL), wash = new Set<number>(), wide = new Set<number>(), wet = new Set<number>(), reach = Math.floor(SHORE / CELL);
+    const cell = (x: number, z: number) => Math.round(x / CELL) * 65536 + Math.round(z / CELL), wash = new Set<number>(), wide = new Set<number>(), wet = new Set<number>(), reach = Math.floor(SHORE / CELL);
     for (const line of world.shore ?? []) line.forEach(([x, z], i) => {
       const [u, w] = line[Math.max(0, i - 1)], n = Math.ceil(Math.hypot(x - u, z - w) / 20) || 1;
       for (let k = 1; k <= n; k++) { const px = u + ((x - u) * k) / n, pz = w + ((z - w) * k) / n; if (Math.max(Math.abs(px), Math.abs(pz)) < cut) wash.add(cell(px, pz)); }
     });
-    for (const c of wash) for (let k = -reach; k <= reach; k++) wide.add(c + k); for (const c of wide) for (let k = -reach; k <= reach; k++) wet.add(c + k * 4096);
+    for (const c of wash) for (let k = -reach; k <= reach; k++) wide.add(c + k); for (const c of wide) for (let k = -reach; k <= reach; k++) wet.add(c + k * 65536);
     this.shore = this.edges.map((e) => !ROADS.has(e.k) && e.k !== 'service' && e.p.filter(([x, z]) => wet.has(cell(x, z))).length > e.p.length * 0.6);
   }
+
+  /** What it took long to find out about the ways, a letter for each: facts of the world that the game reads instead. */
+  get known(): string { return this.edges.map((_, i) => String.fromCharCode(FIRST + (this.loops[i] ? 1 : 0) + (this.ring.has(i) ? 2 : 0) + (this.into.has(`${i},1`) ? 4 : 0) + (this.into.has(`${i},-1`) ? 8 : 0) + (this.onward[2 * i] ? 16 : 0) + (this.onward[2 * i + 1] ? 32 : 0) + (this.shore[i] ? 64 : 0))).join(''); }
 
   /** Is this the wrong way along a one-way street? */
   against(l: Leg) { const e = this.edges[l.edge]; return !!e.o && !e.c && l.dir === -1; }
@@ -144,8 +151,8 @@ export class RoadGraph {
   pose(l: Leg, s: number): Pose {
     const e = this.edges[l.edge], at = this.at[l.edge];
     const d = Math.max(0, Math.min(this.length[l.edge], l.dir === 1 ? s : this.length[l.edge] - s));
-    let i = 1;
-    while (i < at.length - 1 && at[i] < d) i++;
+    // The first corner at or beyond it, by halves: a long way has hundreds of them.
+    let i = 1, hi = at.length - 1; while (i < hi) { const m = (i + hi) >> 1; if (at[m] < d) i = m + 1; else hi = m; }
     const span = at[i] - at[i - 1] || 1, t = (d - at[i - 1]) / span;
     const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i];
     return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, dx: ((bx - ax) / span) * l.dir, dz: ((bz - az) / span) * l.dir };
@@ -210,22 +217,24 @@ export class RoadGraph {
   /** How worn a way is, in metres of detour: 0 for a new one, less than infinite for one ridden long ago. */
   private worn(edge: number, past: Past) { const r = past.ridden.get(edge); return !r ? 0 : past.odometer - r.at > STALE ? WORN : Infinity; }
 
-  /** Metres from every node to the nearest way worth a visit that is still new. */
-  frontier(past: Past): Float64Array {
-    const far = new Float64Array(this.near.length).fill(Infinity), queue: [number, number][] = [];
+  /** Metres from a node to the nearest way worth a visit that is still new; Infinity if it is further than AWAY. New ways are nearly everywhere, so the search is soon over. */
+  frontier(node: number, past: Past): number {
+    const known = (past.far ??= new Map()), was = known.get(node); if (was !== undefined) return was;
+    const far = new Map<number, number>([[node, 0]]), queue: [number, number][] = [[0, node]]; let best = Infinity;
     const push = (d: number, n: number) => { let i = queue.push([d, n]) - 1; while (i) { const up = (i - 1) >> 1; if (queue[up][0] <= d) break; queue[i] = queue[up]; i = up; } queue[i] = [d, n]; };
     const pop = () => {
       const top = queue[0], last = queue.pop()!; if (!queue.length) return top;
       let i = 0; for (;;) { let k = 2 * i + 1; if (k >= queue.length) break; if (k + 1 < queue.length && queue[k + 1][0] < queue[k][0]) k++; if (queue[k][0] >= last[0]) break; queue[i] = queue[k]; i = k; }
       queue[i] = last; return top;
     };
-    this.edges.forEach((e, i) => { const d = this.loops[i] && e.k !== 'service' && this.length[i] > 30 ? this.worn(i, past) : Infinity; for (const n of e.o && !e.c ? [e.a] : [e.a, e.b]) if (d < far[n]) { far[n] = d; push(d, n); } });
     while (queue.length) {
-      const [d, n] = pop(); if (d > far[n]) continue;
-      // Backwards: from where the new way is to those who would ride to it.
-      for (const l of this.near[n]) { const m = this.end(l), e = this.edges[l.edge]; if (!this.loops[l.edge] || (e.o && !e.c && l.dir === 1)) continue; const to = d + this.length[l.edge] * (e.k === 'service' ? 1.5 : 1); if (to < far[m]) { far[m] = to; push(to, m); } }
+      const [d, n] = pop(); if (d >= best || d > AWAY) break; if (d > far.get(n)!) continue;
+      for (const l of this.near[n]) {
+        const e = this.edges[l.edge], long = this.length[l.edge]; if (!this.loops[l.edge] || this.against(l)) continue; if (e.k !== 'service' && long > 30) best = Math.min(best, d + this.worn(l.edge, past));
+        const m = this.end(l), to = d + long * (e.k === 'service' ? 1.5 : 1); if (to < Math.min(best, far.get(m) ?? Infinity)) { far.set(m, to); push(to, m); }
+      }
     }
-    return far;
+    if (best > AWAY) best = Infinity; known.set(node, best); return best;
   }
 
   /** Does this edge meet another at a place where `test` holds for both? */
@@ -253,7 +262,7 @@ export class RoadGraph {
       }
       if (!this.goes(last) || t.legs.some((l) => this.into.has(`${l.edge},${l.dir}`))) c += asked ? 80 : t.round && this.lasts(last) ? 0 : DEAD;
       // Where one has been, on towards the nearest place that is new.
-      if (past && this.worn(main.edge, past)) c += 60 + Math.min(6000, this.length[main.edge] + (past.far ??= this.frontier(past))[this.end(last)]) * 0.5 + (past.ridden.get(main.edge)?.often ?? 0) * 70;
+      if (past && this.worn(main.edge, past)) c += 60 + Math.min(6000, this.length[main.edge] + this.frontier(this.end(last), past)) * 0.5 + (past.ridden.get(main.edge)?.often ?? 0) * 70;
       return c;
     };
     // Whatever looks good from here must not end where nothing but folly is left.
@@ -320,15 +329,15 @@ export class RoadGraph {
   /** The way nearest to a point. With a `heading`, a street that is one-way against it counts as ASIDE metres further off, so that the other carriageway or a cycle path beside it is taken. */
   nearest(x: number, z: number, accept: (e: Edge) => boolean = () => true, heading?: number): { edge: number; s: number; distance: number } {
     let best = { edge: 0, s: 0, distance: Infinity }, least = Infinity; const hx = heading == null ? 0 : Math.sin(heading), hz = heading == null ? 0 : Math.cos(heading);
-    this.edges.forEach((e, i) => {
-      if (!accept(e)) return;
+    nearWays(this.edges).outwards(x, z, (ways) => { for (const i of ways) {
+      const e = this.edges[i]; if (!accept(e)) continue;
       for (let k = 1; k < e.p.length; k++) {
         const [ax, az] = e.p[k - 1], [bx, bz] = e.p[k], dx = bx - ax, dz = bz - az;
         const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
         const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
         const cost = d + (e.o && !e.c && dx * hx + dz * hz < 0 ? ASIDE : 0); if (cost < least) { least = cost; best = { edge: i, s: this.at[i][k - 1] + t * Math.hypot(dx, dz), distance: d }; }
       }
-    });
+    } return least; });
     return best;
   }
 }

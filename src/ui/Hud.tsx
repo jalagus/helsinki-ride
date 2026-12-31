@@ -5,9 +5,10 @@ import { lostText } from '../bike/problems';
 import type { Game, Snapshot } from '../game/Game';
 import { drawMap, mapImage, SEA } from '../game/mapImage';
 import type { Offer } from '../game/roads';
-import { type Sight, SIGHTS } from '../areas';
+import type { Sight } from '../areas';
 import type { Said } from './Reports';
 import type { Edge } from '../world/data';
+import { nearWays } from '../world/nearWays';
 
 /** Is someone here on a street or path of the map? For those without a name. */
 export const onWay = (edges: Pick<Edge, 'p' | 'w'>[], x: number, z: number) => edges.some(({ p, w }) => p.some(([bx, bz], i) => {
@@ -20,6 +21,8 @@ export const clock = (s: number) => {
   const t = Math.floor(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, p = (v: number) => String(v).padStart(2, '0');
   return h ? `${h}:${p(m)}:${p(t % 60)}` : `${m}:${p(t % 60)}`;
 };
+
+const waysAt = (edges: Edge[], x: number, z: number) => nearWays(edges).in(x, z, x, z).map((e) => edges[e]);
 
 /** `said`: how reporting a spot went. */
 export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) | null }) {
@@ -36,7 +39,7 @@ export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) |
   }, [game]);
   const real = bike.trainer.status === 'connected', lost = lostText(bike.trainer, bike.controllers);
   const cx = Math.round(s.x / 3), cz = Math.round(s.z / 3), bare = !s.street && !s.walking && !s.follow;
-  const path = bare && onWay(game.world.edges, cx * 3, cz * 3);
+  const path = bare && onWay(waysAt(game.world.edges, cx * 3, cz * 3), cx * 3, cz * 3);
 
   return (
     <div className="hud">
@@ -72,7 +75,7 @@ export function Hud({ game, said }: { game: Game; said: (Said & { n: number }) |
       {s.stuck && <p className="lost" role="status">The map is slow to download. Check the connection.</p>}
       {lost && !s.stuck && <p className="lost" role="status">{lost}</p>}
       {said && <p className="said" key={said.n} role="status">{said.text}{said.ok && <> · <kbd>N</kbd> add a note</>}</p>}
-      <SightCard sight={s.sight} all={SIGHTS} />
+      <SightCard sight={s.sight} all={game.sights} />
       {/* It says so once, not again after every jump. */}
       {!s.walking && <p className={s.arriving ? 'mode off' : 'mode'} key={String(s.follow)} role="status">{s.follow ? 'Following roads' : 'Free ride'}</p>}
 
@@ -121,6 +124,7 @@ function Cell({ value, unit, big }: { value: string; unit: string; big?: boolean
   return <div className={big ? 'cell big' : 'cell'}><strong>{value}</strong><span>{unit}</span></div>;
 }
 
+const AROUND = 260; // metres that the small map shows at most
 /** Map turned so that the way ahead is up. */
 function drawMini(c: HTMLCanvasElement, game: Game, s: Snapshot) {
   const g = c.getContext('2d')!, n = c.width, zoom = 1.25; // canvas pixels per metre
@@ -131,7 +135,7 @@ function drawMini(c: HTMLCanvasElement, game: Game, s: Snapshot) {
   g.rotate(s.heading - Math.PI);
   g.scale(zoom, zoom);
   g.translate(-s.x, -s.z);
-  drawMap(g, mapImage(game.sketch));
+  drawMap(g, mapImage(game.sketch), [...game.sketch.near.values()].filter((t) => s.x > t.x - AROUND && s.z > t.z - AROUND && s.x < t.x + t.wide + AROUND && s.z < t.z + t.high + AROUND));
   if (s.walking) {
     // The parked bike.
     g.beginPath(); g.arc(s.bike.x, s.bike.z, 9 / zoom, 0, 7);

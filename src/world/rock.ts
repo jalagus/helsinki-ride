@@ -116,6 +116,17 @@ const split = (list: Poly[], at: (x: number, z: number) => number) => {
   return done;
 };
 
+/** Cut large triangles along the coarse grid and its diagonals, so that each piece lies within one half of a cell. A side two triangles share is cut at the same points in both. */
+export function gridded(xz: number[], idx: number[], half: number, grid: number): { xz: number[]; idx: number[] } {
+  const points: number[] = [], out: number[] = [], known = new Map<number, number>();
+  const point = (x: number, z: number) => { const key = Math.round((x + half) * 1000) * 67108864 + Math.round((z + half) * 1000); let k = known.get(key); if (k == null) { k = points.length / 2; points.push(x, z); known.set(key, k); } return k; };
+  for (let t = 0; t < idx.length; t += 3) {
+    const list = split(split(split([[0, 1, 2].flatMap((e) => [xz[idx[t + e] * 2], xz[idx[t + e] * 2 + 1]])], (x) => (x + half) / grid), (_, z) => (z + half) / grid), (x, z) => (x - z) / grid);
+    for (const p of list) { const f = point(p[0], p[1]); for (let i = 2; i + 3 < p.length; i += 2) { const g = point(p[i], p[i + 1]), h = point(p[i + 2], p[i + 3]); if (f !== g && g !== h && f !== h) out.push(f, g, h); } }
+  }
+  return { xz: points, idx: out };
+}
+
 /**
  * Cut the triangles in cells of the coarse grid for which `rough` holds along the triangles of the 1 m grid,
  * so that corners lie on every bend of the fine ground. Every triangle lies within one coarse cell.
@@ -124,7 +135,7 @@ const split = (list: Poly[], at: (x: number, z: number) => number) => {
 export function cutFine(xz: number[], idx: number[], rough: (x: number, z: number) => boolean, half: number, grid: number, wall: (x: number, z: number) => Line | undefined = () => undefined): { xz: number[]; idx: number[]; at: number[] } {
   const out: number[] = [], sides = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>()], at = [...xz];
   const point = (x: number, z: number, cut?: Line, s = 0) => {
-    const key = Math.round((x + half) * 1000) * 4194304 + Math.round((z + half) * 1000);
+    const key = Math.round((x + half) * 1000) * 67108864 + Math.round((z + half) * 1000);
     let nx = 0, nz = 0; if (cut && s) { const l = Math.hypot(cut.bx - cut.ax, cut.bz - cut.az) || 1; nx = -(cut.bz - cut.az) / l; nz = (cut.bx - cut.ax) / l; if (Math.abs((x - cut.ax) * nx + (z - cut.az) * nz) > 1e-4) s = 0; } else s = 0;
     const known = sides[s + 1]; let k = known.get(key);
     if (k == null) { k = xz.length / 2; xz.push(x, z); at.push(x + nx * s * ASIDE, z + nz * s * ASIDE); known.set(key, k); }

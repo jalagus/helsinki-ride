@@ -1,5 +1,6 @@
 // Nobody can drive or walk off paving that a wall holds up: a rail, a fence, a hedge or the wall's own top stands along the edge.
 import { areaBy } from '../src/areas';
+import { platformLines } from '../src/world/platforms';
 import { Terrain } from '../src/world/terrain';
 import { SURFACES } from '../src/world/surfaces';
 import { BUILT, isNew, mapOf } from './maps';
@@ -15,7 +16,7 @@ describe.each(BUILT.map((a) => a.id))('edges of %s', (id) => {
     const seg = (l: P2[]) => l.slice(1).map((q, i) => [l[i], q] as const), off = (x: number, z: number, [a, b]: readonly [P2, P2]) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); };
     const holds = world.barriers.filter((b) => b.k !== 'wall' && b.k !== 'gate' || b.k === 'wall' && parapet(b.h) > 0.85).flatMap((b) => seg(b.p));
     // Places modelled by hand bring their own rails and walls.
-    const { hand } = areaBy(id); holds.push(...[...(hand.lines ?? []), ...(hand.rails?.(terrain) ?? []), ...(world.block ?? [])].flatMap(seg));
+    const { hand } = areaBy(id); holds.push(...[...(hand.lines ?? []), ...(hand.rails?.(terrain) ?? []), ...(world.block ?? []), ...platformLines(world)].flatMap(seg));
     for (const line of [...world.barriers.filter((b) => b.k === 'wall').map((b) => b.p), ...(world.drops ?? [])]) {
       let run = 0, from: P2 = line[0];
       for (const [a, b] of seg(line)) {

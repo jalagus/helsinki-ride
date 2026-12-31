@@ -2,9 +2,12 @@
 // A ride and a jump to the other end of the world are the same thing here: only the place changes.
 import { BLOCK, type Blocks, type BlockData, type Place } from './blocks';
 import type { Parts } from './parts';
+import { Squares } from './squares';
 
 /** How far out blocks are wanted, and how far one must be to be let go of, in metres from its nearest edge. */
 export const REACH = 1000, SPARE = 1300;
+/** With little memory for shapes (`tight`): blocks go when it is fuller than the first share, and come back below the second. What lies this near, or this far straight ahead, always stays, in metres. */
+const FULL = 0.95, EASY = 0.8, KEEP = 200, AHEAD = 400;
 const AT_ONCE = 6, AGAIN = [2, 5, 15, 30]; // downloads side by side, and seconds until one that failed is tried again
 
 /** What is made of a block: it is worked on in parts, and freed with the block. */
@@ -23,28 +26,52 @@ export type Spot = Place & { mx: number; mz: number; name: string };
 
 export class Stream<T extends Built> {
   readonly built = new Map<string, { p: Spot; t: T }>();
-  private all: Spot[]; private byName: Map<string, Spot>; private coming = new Set<string>(); private failed = new Map<string, { times: number; at: number }>(); private going: { p: Spot; work: Parts<T> } | null = null;
+  private all: Squares<Spot>; private byName: Map<string, Spot>; private coming = new Set<string>(); private failed = new Map<string, { times: number; at: number }>(); private going: { p: Spot; work: Parts<T> } | null = null;
   private x = 0; private z = 0; private now = 0;
+  /** How full the memory for shapes is, 1 being all of it; whoever draws sets it, if there is a limit. The furthest blocks then go before their time, and those behind the traveller count as further. */
+  tight?: () => number;
+  /** How far out blocks are wanted while memory is short, counted as `weight` does; and the way one has travelled over the last few dozen metres, so a turn of the head changes nothing. */
+  private reach = Infinity; private dx = 0; private dz = 0; private told = false;
+  /** `REACH` and `SPARE`, or less where a light picture is wanted: the rough world then begins sooner. */ private out = REACH; private gone = SPARE;
+  spread(out: number, most: number) { this.out = Math.min(REACH, out); this.gone = this.out + SPARE - REACH; this.most = most; }
   /** `most` built blocks may stay beyond SPARE, for whoever turns round. */
-  constructor(private blocks: Blocks, private make: Makers<T>, public most = 60) { this.all = [...blocks.all()].map((p) => ({ ...p, name: nameOf(p) })); this.byName = new Map(this.all.map((p) => [p.name, p])); }
+  constructor(private blocks: Blocks, private make: Makers<T>, public most = 60) { this.all = new Squares([...blocks.all()].map((p) => ({ ...p, name: nameOf(p) })), ({ mx, mz }) => ({ x0: mx - BLOCK / 2, z0: mz - BLOCK / 2, x1: mx + BLOCK / 2, z1: mz + BLOCK / 2 }), 400); this.byName = new Map(this.all.all.map((p) => [p.name, p])); }
 
+  private within(x: number, z: number, r: number) { return this.all.in({ x0: x - r, z0: z - r, x1: x + r, z1: z + r }); }
   /** Metres from the viewer to the nearest edge of a block. */
   private far(p: Spot) { return Math.hypot(Math.max(0, Math.abs(p.mx - this.x) - BLOCK / 2), Math.max(0, Math.abs(p.mz - this.z) - BLOCK / 2)); }
+
+  /** Metres to a block, half as much again if it lies straight behind. */
+  private weight(p: Spot) { const x = p.mx - this.x, z = p.mz - this.z, l = Math.hypot(x, z) || 1; return this.far(p) * (1 + 0.5 * Math.max(0, -(x * this.dx + z * this.dz) / l)); }
+  private kept(p: Spot) { const d = this.far(p), x = p.mx - this.x, z = p.mz - this.z; return d < KEEP || (d < AHEAD && x * this.dx + z * this.dz > 0.7 * Math.hypot(x, z)); }
+  private wanted(p: Spot) { return this.reach === Infinity || this.weight(p) < this.reach || this.kept(p); }
+  private travel(x: number, z: number) {
+    const mx = x - this.x, mz = z - this.z, l = Math.hypot(mx, mz); if (l > BLOCK) { this.dx = this.dz = 0; this.reach = Infinity; return; } // a jump
+    if (l > 0) { const k = Math.min(1, l / 40); this.dx += (mx / l - this.dx) * k; this.dz += (mz / l - this.dz) * k; }
+  }
+  /** One block at a time goes, and the reach with it; it grows again, slowly, only once all within it is there. */
+  private squeeze(full: number, dt: number, near: readonly { p: Spot }[]) {
+    if (full >= FULL) {
+      let worst: Spot | null = null, w = 0; for (const { p } of this.built.values()) if (!this.kept(p)) { const v = this.weight(p); if (v > w) { w = v; worst = p; } }
+      if (worst) { this.reach = Math.min(this.reach, w); this.let(worst.name); } else if (!this.told) { this.told = true; console.warn('There is not enough memory even for what lies close by: the limit is passed.'); }
+    } else if (full < EASY && this.reach < Infinity && !this.going && near.every(({ p }) => this.built.has(p.name))) { this.reach += 20 * dt; if (this.reach > this.out * 1.5) this.reach = Infinity; }
+  }
+  private let(name: string) { const { p, t } = this.built.get(name)!; this.built.delete(name); this.make.onGo?.(p, t); t.dispose(); }
 
   /** Before each picture: where the viewer is, the seconds on the clock, and how many milliseconds may be spent. */
   update(x: number, z: number, now: number, budget: number) {
     if (this.over) return;
-    this.x = x; this.z = z; this.now = now; const near = this.all.map((p) => ({ p, d: this.far(p) })).filter((q) => q.d < REACH).sort((a, b) => a.d - b.d);
+    if (this.tight) this.travel(x, z); const dt = now - this.now; this.x = x; this.z = z; this.now = now; const near = this.within(x, z, this.out).map((p) => ({ p, d: this.far(p) })).filter((q) => q.d < this.out && this.wanted(q.p)).sort((a, b) => a.d - b.d);
     this.load(near.map((q) => q.p)); this.make.ahead?.(near.filter((q) => !this.built.has(q.p.name) && this.going?.p !== q.p).map((q) => q.p));
     // What is being built for a place that was left behind is given up.
-    if (this.going && this.far(this.going.p) > SPARE) this.going = null;
+    if (this.going && this.far(this.going.p) > this.gone) this.going = null;
     const until = performance.now() + budget;
     do {
       this.going ??= this.next(near.map((q) => q.p)); if (!this.going) break;
       const { p, work } = this.going, s = work.next(); if (!s.done) continue;
       this.going = null; this.built.set(p.name, { p, t: s.value }); this.make.onCome?.(p, s.value);
     } while (performance.now() < until);
-    this.drop();
+    this.drop(); if (this.tight) this.squeeze(this.tight(), dt, near);
   }
   private next(near: Spot[]) { const p = near.find((q) => !this.built.has(q.name) && this.blocks.ready(q) && (this.make.ready?.(q) ?? true)); return p ? { p, work: this.make.build(p) } : null; }
 
@@ -58,22 +85,22 @@ export class Stream<T extends Built> {
     this.make.fetch(p).then((d) => { this.failed.delete(name); this.blocks.add(p, d); }, () => { const times = (bad?.times ?? 0) + 1; this.failed.set(name, { times, at: this.now + AGAIN[Math.min(times, AGAIN.length) - 1] }); }).finally(() => this.coming.delete(name));
   }
   private drop() {
-    const left = [...this.built].map(([name, q]) => ({ name, ...q, d: this.far(q.p) })).filter((q) => q.d > SPARE).sort((a, b) => b.d - a.d);
+    const left = [...this.built].map(([name, q]) => ({ name, ...q, d: this.far(q.p) })).filter((q) => q.d > this.gone).sort((a, b) => b.d - a.d);
     // One at a time: the graphics card takes a while to forget a block.
-    for (const { name, p, t } of left.slice(0, Math.min(1, Math.max(0, left.length - this.most)))) { this.built.delete(name); this.make.onGo?.(p, t); t.dispose(); }
+    for (const { name } of left.slice(0, Math.min(1, Math.max(0, left.length - this.most)))) this.let(name);
     // Numbers nobody needs any more.
     if (left.length <= this.most) return; const need = new Set([...this.built.values()].flatMap(({ p }) => this.blocks.needs(p).map(nameOf)));
-    for (const p of this.all) if (this.blocks.isHere(p) && !need.has(p.name) && this.far(p) > SPARE) this.blocks.remove(p);
+    for (const q of [...this.blocks.here()]) { const p = this.byName.get(nameOf(q))!; if (!need.has(p.name) && this.far(p) > this.gone) this.blocks.remove(p); }
   }
 
   /** Nothing more is wanted. */
   dismiss() { this.over = true; }
   private over = false;
-  /** Is all there within so many metres? */
-  settled(within = REACH) { return this.all.every((p) => this.built.has(p.name) || this.far(p) >= within); }
+  /** Is all there within so many metres? What memory has no room for is not waited for. */
+  settled(within = this.out) { return this.within(this.x, this.z, within).every((p) => this.built.has(p.name) || this.far(p) >= within || !this.wanted(p)); }
   /** The same for another place than the viewer's. */
-  settledAt(x: number, z: number, within: number) { return this.all.every((p) => this.built.has(p.name) || Math.hypot(Math.max(0, Math.abs(p.mx - x) - BLOCK / 2), Math.max(0, Math.abs(p.mz - z) - BLOCK / 2)) >= within); }
+  settledAt(x: number, z: number, within: number) { return this.within(x, z, within).every((p) => this.built.has(p.name) || Math.hypot(Math.max(0, Math.abs(p.mx - x) - BLOCK / 2), Math.max(0, Math.abs(p.mz - z) - BLOCK / 2)) >= within || !this.wanted(p)); }
   /** Something near keeps failing to come, so the player should know. */
-  get stuck() { return [...this.failed].some(([name, f]) => f.times >= 2 && this.far(this.byName.get(name)!) < REACH); }
+  get stuck() { return [...this.failed].some(([name, f]) => f.times >= 2 && this.far(this.byName.get(name)!) < this.out); }
 }
 export const nameOf = (p: Place) => `${p.sheet.head.area}_${p.key}`;

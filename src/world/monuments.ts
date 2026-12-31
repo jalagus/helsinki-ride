@@ -1,5 +1,6 @@
 // Memorials and public art: the anti-aircraft guns, the soldiers' graves, the bear, and the sculptures by the bridge.
 // Works of living and recent artists are impressions of their outline and material, not copies.
+import { FLAG, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stone } from './boulders';
@@ -7,7 +8,8 @@ import { box, Mesher } from './buildings';
 import { signalMast } from './civic';
 import { coalPier, PIER_LINES } from './coalPier';
 import { beam, C, cap, chance, clockwise, FLAT, lump, METAL, type P2, side } from './shapes';
-import { ball, carve, melt, rod, sculpt, type Vec } from '../game/sculpt';
+import { ball, carve, melt, rod, sculpting, type Vec } from '../game/sculpt';
+import { begin, type Later, type Parts } from './parts';
 import { STYLE, TEXTURE } from './styles';
 import type { Terrain } from './terrain';
 
@@ -66,7 +68,7 @@ export function gun(calibre: number, length: number, up: number, paintwork: stri
 }
 
 /** A trunk whose branches and roots have been sawn through. */
-function cutTree(seed: number): THREE.BufferGeometry {
+function cutTree(seed: number): Parts<THREE.BufferGeometry> {
   const r = (k: number) => { const v = Math.sin(seed * 17.3 + k * 5.71) * 43758.5; return v - Math.floor(v); }, stubs: [Vec, Vec, number, number][] = [];
   const n = 5; for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2 + r(k) * 0.7, y = 0.78 + 0.24 * r(k + 9), out = 0.5 + 0.18 * r(k + 20); stubs.push([[0, 0.78, 0], [Math.cos(a) * out, y, Math.sin(a) * out], 0.17, 0.21 + 0.05 * r(k + 30)]); }
   for (let k = 0; k < 2; k++) { const a = r(k + 40) * 6.3 + k * 2.9; stubs.push([[0, 0.8, 0], [Math.cos(a) * 0.2, 1.36 + 0.1 * r(k + 50), Math.sin(a) * 0.2], 0.2, 0.2]); }
@@ -76,11 +78,11 @@ function cutTree(seed: number): THREE.BufferGeometry {
     for (const [a, b, ra, rb] of stubs) { const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), end = ((x - b[0]) * (b[0] - a[0]) + (y - b[1]) * (b[1] - a[1]) + (z - b[2]) * (b[2] - a[2])) / l; d = melt(d, Math.max(rod(x, y, z, a, b, ra, rb), end), 0.09); }
     return Math.max(d, -y);
   };
-  return sculpt(f, [-0.95, 0, -0.95], [0.95, 1.55, 0.95], 0.035);
+  return sculpting(f, [-0.95, 0, -0.95], [0.95, 1.55, 0.95], 0.035);
 }
 
 /** Love of the Tree on Sisä-Hattu, 2015: a man and a woman asleep, carved out of the upper side of a thick log (after the photo at lauttasaari.fi). An impression, not a copy. The log lies along x, the heads towards +x. */
-function sleepers(): THREE.BufferGeometry {
+function sleepers(): Parts<THREE.BufferGeometry> {
   const f = (x: number, y: number, z: number) => {
     const grain = Math.sin(z * 31 + x * 1.3) * Math.sin(y * 37 + x * 0.9) * 0.006, end = 0.05 * Math.sin(y * 9 + z * 4);
     let d = Math.max(rod(x, y, z, [-1.5, 0.45, 0], [1.2, 0.47, 0.02], 0.45, 0.39) + grain, -1.38 + end - x);
@@ -103,7 +105,7 @@ function sleepers(): THREE.BufferGeometry {
     arm([0.62, 0.9, -0.12], [0.36, 0.95, 0.12], [0.72, 0.86, 0.33]); arm([0.55, 0.78, 0.3], [0.05, 0.83, 0.33], [-0.34, 0.85, 0.12]); arm([0.45, 0.88, -0.27], [0.1, 0.93, -0.2], [-0.1, 0.93, -0.02]);
     return Math.max(d, -y);
   };
-  return sculpt(f, [-1.5, 0, -0.55], [1.7, 1.2, 0.55], 0.018);
+  return sculpting(f, [-1.5, 0, -0.55], [1.7, 1.2, 0.55], 0.018);
 }
 
 /** Weathered wood: grey streaks along the log, dark in the cracks and at the sawn end. */
@@ -118,7 +120,7 @@ function weathered(g: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 /** The bear, sitting with its head bowed; it looks along +z. */
-function bear(): THREE.BufferGeometry {
+function bear(): Parts<THREE.BufferGeometry> {
   const f = (x0: number, y: number, z: number) => {
     const x = Math.abs(x0);
     let d = ball(x0, y, z, [0, 0.34, -0.10], [0.27, 0.34, 0.27]);
@@ -131,7 +133,7 @@ function bear(): THREE.BufferGeometry {
     d = melt(d, ball(x, y, z, [0.105, 0.895, 0.2], [0.045, 0.05, 0.03]), 0.02); // ears
     return Math.max(d, -y);
   };
-  return sculpt(f, [-0.42, 0, -0.45], [0.42, 1, 0.6], 0.016);
+  return sculpting(f, [-0.42, 0, -0.45], [0.42, 1, 0.6], 0.016);
 }
 
 /** Flames, curls and limbs cut out of thick black plate, fanned round one middle. */
@@ -166,8 +168,11 @@ export class Monuments {
   readonly group = new THREE.Group();
   private parts: { x: number; z: number; far: number; o: THREE.Object3D }[] = [];
 
-  constructor(private t: Terrain, facade: THREE.Material, boulders: THREE.Material) {
-    const metal = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  /** `later` gets the work, one monument after the other: together they take a tenth of a second. */
+  constructor(private t: Terrain, facade: THREE.Material, boulders: THREE.Material, later?: Later) { begin(this.raise(facade, boulders), later); }
+  private *raise(facade: THREE.Material, boulders: THREE.Material): Parts {
+    const { t } = this;
+    const metal = named(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'carPart', { flags: FLAG.carPart.worn });
     metal.onBeforeCompile = (s) => {
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLook; varying vec2 vLook; varying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLook = aLook; vAt = position;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -182,29 +187,29 @@ export class Monuments {
     metal.customProgramCacheKey = () => 'monument';
     /** Nothing is made that stands far from the ground at hand: a block of the map asks for its own things only. */
     const here = ([x, z]: readonly number[]) => [[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30]].some(([u, v]) => t.holds(x + u, z + v));
-    const add = ([x, z]: P2, make: () => THREE.BufferGeometry[], turn = 0, y = t.ground(x, z), far = 700, scale = 1) => { if (!here([x, z])) return; const parts = make(); const mesh = new THREE.Mesh(mergeGeometries(parts)!, metal); mesh.position.set(x, y, z); mesh.rotation.y = turn; mesh.scale.setScalar(scale); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far, o: mesh }); };
+    const add = function* (this: Monuments, [x, z]: P2, make: () => THREE.BufferGeometry[] | Parts<THREE.BufferGeometry[]>, turn = 0, y = t.ground(x, z), far = 700, scale = 1): Parts { if (!here([x, z])) return; yield; const made = make(), parts = 'next' in made ? yield* made : made; const mesh = new THREE.Mesh(mergeGeometries(parts)!, metal); mesh.position.set(x, y, z); mesh.rotation.y = turn; mesh.scale.setScalar(scale); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far, o: mesh }); }.bind(this);
 
-    add(PLACES.gun76, () => gun(76, 3.9, 0.98, '#3f4a38'), 0.72); add(PLACES.gun88, () => gun(88, 4.9, 0.7, '#48503f'), 2.6);
-    add(PLACES.bear, () => [paint(bear(), '#6f6156', 0.95)], 1.5, t.ground(...PLACES.bear) + 0.98, 260);
-    add(PLACES.love, () => [weathered(paint(sleepers(), '#9a9185', 0.95))], -0.12, t.ground(...PLACES.love) + 0.1, 260);
-    add(PLACES.rumba, rumba, 0.5, t.ground(...PLACES.rumba) - 0.26, 2000); add(PLACES.vooki, vooki, 0.3, undefined, 2000);
-    [[0, -3.2, 1.35], [-0.6, 1.5, 1.45], [0.8, 3.1, 1.3]].forEach(([u, v, s], k) => add(graves(u, v), () => [paint(cutTree(k + 1), '#3d3a31', 0.4, 0.75)], k * 1.7, this.top(), 420, s));
+    yield* add(PLACES.gun76, () => gun(76, 3.9, 0.98, '#3f4a38'), 0.72); yield* add(PLACES.gun88, () => gun(88, 4.9, 0.7, '#48503f'), 2.6);
+    yield* add(PLACES.bear, function* () { return [paint(yield* bear(), '#6f6156', 0.95)]; }, 1.5, t.ground(...PLACES.bear) + 0.98, 260);
+    yield* add(PLACES.love, function* () { return [weathered(paint(yield* sleepers(), '#9a9185', 0.95))]; }, -0.12, t.ground(...PLACES.love) + 0.1, 260);
+    yield* add(PLACES.rumba, rumba, 0.5, t.ground(...PLACES.rumba) - 0.26, 2000); yield* add(PLACES.vooki, vooki, 0.3, undefined, 2000);
+    for (const [k, [u, v, s]] of [[0, -3.2, 1.35], [-0.6, 1.5, 1.45], [0.8, 3.1, 1.3]].entries()) yield* add(graves(u, v), function* () { return [paint(yield* cutTree(k + 1), '#3d3a31', 0.4, 0.75)]; }, k * 1.7, this.top(), 420, s);
 
     // Boulders on boulders, each head on a short iron neck and with a chain of red iron.
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c), up = v(0, 1, 0);
-    GUESTS.forEach(([x, z, turn, s], k) => {
-      if (!here([x, z])) return;
+    for (const [k, [x, z, turn, s]] of GUESTS.entries()) {
+      if (!here([x, z])) continue; yield;
       const y = t.ground(x, z), body = new THREE.InstancedMesh(stone(6 + (k % 5), 4), boulders, 1), head = new THREE.InstancedMesh(stone(6 + ((k + 2) % 5), 4), boulders, 1), tint = new THREE.Color();
       body.setMatrixAt(0, m4.compose(v(x, y + 0.72 * s, z), q.setFromAxisAngle(up, turn), v(0.95 * s, 1.75 * s, 1.25 * s))); head.setMatrixAt(0, m4.compose(v(x, y + 2.42 * s, z), q.setFromAxisAngle(up, turn + 0.8), v(0.72 * s, 0.95 * s, 0.92 * s)));
       body.setColorAt(0, tint.setRGB(0.8, 0.72, 0.64)); head.setColorAt(0, tint.setRGB(0.62, 0.62, 0.62));
       for (const o of [body, head]) { o.castShadow = o.receiveShadow = true; o.computeBoundingSphere(); this.group.add(o); this.parts.push({ x, z, far: 900, o }); }
-      add([x, z], () => [paint(tube([0, 1.5 * s, 0], [0, 2.1 * s, 0], 0.2 * s), '#2a211d', 0.8, 0.3), ...Array.from({ length: 7 }, (_, i) => paint(new THREE.TorusGeometry(0.085, 0.022, 8, 14).scale(1, 1.4, 1).rotateY(i % 2 ? 1.57 : 0).translate(0.62 * s, 2.75 * s - i * 0.17, 0.5 * s), '#8a231c', 0.55, 0.3))], turn, undefined, 500);
-    });
+      yield* add([x, z], () => [paint(tube([0, 1.5 * s, 0], [0, 2.1 * s, 0], 0.2 * s), '#2a211d', 0.8, 0.3), ...Array.from({ length: 7 }, (_, i) => paint(new THREE.TorusGeometry(0.085, 0.022, 8, 14).scale(1, 1.4, 1).rotateY(i % 2 ? 1.57 : 0).translate(0.62 * s, 2.75 * s - i * 0.17, 0.5 * s), '#8a231c', 0.55, 0.3))], turn, undefined, 500);
+    }
 
     // Loose stones one by one, a mesh for each wall.
-    for (const w of HEAPED) { if (!w.line.some(here)) continue; const near = new Mesher(), [x, z] = w.line[1]; this.heap(near, w); const mesh = new THREE.Mesh(near.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far: 420, o: mesh }); }
+    for (const w of HEAPED) { if (!w.line.some(here)) continue; yield; const near = new Mesher(), [x, z] = w.line[1]; this.heap(near, w); const mesh = new THREE.Mesh(near.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; this.group.add(mesh); this.parts.push({ x, z, far: 420, o: mesh }); }
 
-    const m = new Mesher(); this.masonry(m);
+    yield; const m = new Mesher(); this.masonry(m); yield;
     signalMast(m, 700, 655, t); coalPier(m, t);
     const mesh = new THREE.Mesh(m.geometry(), facade); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; this.group.add(mesh);
   }

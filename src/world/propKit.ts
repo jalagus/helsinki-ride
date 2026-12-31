@@ -1,4 +1,5 @@
 // What street furniture is made of: shapes that carry colour, shine and kind of stuff, and one material that ages them.
+import { FLAG, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -40,7 +41,7 @@ export const propMaterial = (world = false, afloat?: { value: number }) => poole
 
 /** Ages what it covers: grain and grey in wood, bloom on zinc, chipped paint and rust, grime from the ground up. Heights are the model's own unless `world`. */
 export function freshProp(world = false, afloat?: { value: number }) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const m = named(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'prop', { flags: (world ? FLAG.prop.world : 0) | (afloat ? FLAG.prop.afloat : 0) });
   m.onBeforeCompile = (s) => {
     if (afloat) s.uniforms.uAfloat = afloat;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uAfloat; attribute vec3 aStuff; varying vec3 vStuff, vOwn; varying float vSeed;')

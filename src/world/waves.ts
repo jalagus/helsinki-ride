@@ -7,9 +7,10 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 /** Where the wind blows to, x and z: from the south-west, as it mostly does in Helsinki. Boats, gusts and waves all go by it. */
 export const WIND: readonly [number, number] = [0.62, -0.7846];
-const TRAINS = 26, SIZE = 256;
+/** Waves in each square, and points along its side. */
+export const TRAINS = 26, SIZE = 256;
 /** Side of each square in metres, shortest and longest wave in it, how far trains stray from the wind (radians), and the mean square of the slopes. */
-const SQUARES = [
+export const SQUARES = [
   { side: 83, from: 3.6, to: 23, spread: 0.48, steep: 0.0042 },
   { side: 21, from: 0.95, to: 4.4, spread: 0.55, steep: 0.0105 },
   { side: 5.3, from: 0.24, to: 1.2, spread: 0.8, steep: 0.017 },
@@ -17,7 +18,7 @@ const SQUARES = [
 /** The widest square is laid out twice, turned and stretched, so that no pattern comes back: turn, metres. */
 export const LAID = [[-0.17, 83], [0.23, 121]] as const;
 
-interface Train { nx: number; nz: number; k: number; high: number; speed: number; phase: number }
+export interface Train { nx: number; nz: number; k: number; high: number; speed: number; phase: number }
 /** Whole numbers of waves across the square, so that its sides meet. */
 function trains({ side, from, to, spread, steep }: (typeof SQUARES)[number], seed: number): Train[] {
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }, main = Math.atan2(WIND[1], WIND[0]), out: Train[] = [], used = new Set<string>();
@@ -30,7 +31,7 @@ function trains({ side, from, to, spread, steep }: (typeof SQUARES)[number], see
   // Each train's slopes have a mean square of half its steepness squared, a little more with sharpened crests.
   const sum = out.reduce((s, t) => s + (t.high * t.k) ** 2 * 0.58, 0), fit = Math.sqrt(steep / sum); for (const t of out) t.high *= fit; return out;
 }
-const ALL = SQUARES.map((s, i) => trains(s, 11 + i * 71));
+export const ALL: readonly (readonly Train[])[] = SQUARES.map((s, i) => trains(s, 11 + i * 71));
 
 const DRAW = `varying vec2 vUv; uniform vec4 uTrain[${TRAINS}]; uniform float uSide;
   void main() {
@@ -44,7 +45,7 @@ const DRAW = `varying vec2 vUv; uniform vec4 uTrain[${TRAINS}]; uniform float uS
   }`;
 
 /** How the sea lies at a place: metres to land, below zero on land, and metres of open water upwind. */
-export interface Shelter { data: Float32Array; n: number; step: number; half: number; /** Where its middle lies, if not at 0, 0. */ mid?: readonly [number, number] }
+export interface Shelter { data: Float32Array; n: number; step: number; half: number; /** The same as numbers of 16 bits, as the graphics card wants them, if they are made already. */ texels?: Uint16Array; /** Where its middle lies, if not at 0, 0. */ mid?: readonly [number, number] }
 
 /** Work out `Shelter` for the whole map. */
 export const shelter = (...all: Parameters<typeof shelterParts>) => finish(shelterParts(...all));
@@ -57,39 +58,40 @@ export function* shelterParts(surface: Uint8Array, half: number, water: number):
 export function* sheltered(land: Uint8Array, n: number, step: number): Parts<Shelter> {
   const wide = n * step, half = wide / 2, data = new Float32Array(n * n * 2);
   yield; const spread = function* (from: number): Parts<Float32Array> {
-    const d = new Float32Array(n * n); for (let k = 0; k < d.length; k++) d[k] = land[k] === from ? 0 : 400; yield;
+    const d = new Float32Array(n * n); for (let k = 0; k < d.length; k++) { if (!(k & 0x3ffff)) yield; d[k] = land[k] === from ? 0 : 400; } yield;
     const near = (k: number, o: number, c: number) => { if (d[o] + c < d[k]) d[k] = d[o] + c; }, a = 0.96 * step, b = 1.36 * step;
-    for (let j = 1; j < n; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i; near(k, k - 1, a); near(k, k - n, a); near(k, k - n - 1, b); near(k, k - n + 1, b); }
-    yield; for (let j = n - 2; j >= 0; j--) for (let i = n - 2; i > 0; i--) { const k = j * n + i; near(k, k + 1, a); near(k, k + n, a); near(k, k + n + 1, b); near(k, k + n - 1, b); }
+    for (let j = 1; j < n; j++) { if (!(j & 15)) yield; for (let i = 1; i < n - 1; i++) { const k = j * n + i; near(k, k - 1, a); near(k, k - n, a); near(k, k - n - 1, b); near(k, k - n + 1, b); } }
+    yield; for (let j = n - 2; j >= 0; j--) { if (!(j & 15)) yield; for (let i = n - 2; i > 0; i--) { const k = j * n + i; near(k, k + 1, a); near(k, k + n, a); near(k, k + n + 1, b); near(k, k + n - 1, b); } }
     return d;
   };
-  const out = yield* spread(1); yield; const in_ = yield* spread(0); yield; for (let k = 0; k < out.length; k++) out[k] = land[k] ? 0.5 * step - in_[k] : out[k] - 0.5 * step;
+  const out = yield* spread(1); yield; const in_ = yield* spread(0); yield; for (let k = 0; k < out.length; k++) { if (!(k & 0x3ffff)) yield; out[k] = land[k] ? 0.5 * step - in_[k] : out[k] - 0.5 * step; }
   // Open water upwind, looked for in a fan of directions on a coarser grid; the sea goes on outside the map.
   const c = 8, m = wide / c, f = c / step, wet = new Uint8Array(m * m), far = new Float32Array(m * m), fan = [-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75], OPEN = 7000;
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) { let k = 0; for (let v = 0; v < f; v++) for (let u = 0; u < f; u++) k += land[(j * f + v) * n + i * f + u]; wet[j * m + i] = k * 2 <= f * f ? 1 : 0; }
+  for (let j = 0; j < m; j++) { if (!(j & 15)) yield; for (let i = 0; i < m; i++) { let k = 0; for (let v = 0; v < f; v++) for (let u = 0; u < f; u++) k += land[(j * f + v) * n + i * f + u]; wet[j * m + i] = k * 2 <= f * f ? 1 : 0; } }
   yield; const run = new Float32Array(m * m), all = fan.reduce((s, a) => s + Math.cos(a) ** 2, 0);
   for (const turn of fan) {
+    yield;
     const a = Math.atan2(WIND[1], WIND[0]) + turn, dx = Math.cos(a), dz = Math.sin(a), l = Math.max(Math.abs(dx), Math.abs(dz)), ux = dx / l, uz = dz / l, by = Math.abs(ux) > 0.999 ? 0 : 1, w = Math.cos(turn) ** 2 / all;
     // One row (or column) after another, each from the one upwind of it.
-    for (let q = 0; q < m; q++) for (let r = 0; r < m; r++) {
+    for (let q = 0; q < m; q++) { if (!(q & 63)) yield; for (let r = 0; r < m; r++) {
       const i = by ? r : ux > 0 ? q : m - 1 - q, j = by ? (uz > 0 ? q : m - 1 - q) : r, k = j * m + i; if (!wet[k]) { run[k] = 0; continue; }
       const x = i - ux, z = j - uz, s = by ? x : z, s0 = Math.floor(s), t = s - s0, at = (e: number) => { const p = by ? e : Math.round(x), o = by ? Math.round(z) : e; return p < 0 || o < 0 || p >= m || o >= m ? OPEN : run[o * m + p]; };
       run[k] = Math.min(OPEN, at(s0) * (1 - t) + at(s0 + 1) * t + c / l);
-    }
-    for (let k = 0; k < far.length; k++) far[k] += run[k] * w;
+    } }
+    yield; for (let k = 0; k < far.length; k++) far[k] += run[k] * w;
   }
-  const soft = (v: Float32Array, n: number) => { const o = v.slice(); for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i; o[k] = (v[k] * 4 + (v[k - 1] + v[k + 1] + v[k - n] + v[k + n]) * 2 + v[k - n - 1] + v[k - n + 1] + v[k + n - 1] + v[k + n + 1]) / 16; } return o; };
-  yield; const once = soft(out, n); yield; const d = soft(once, n), e = soft(soft(far, m), m); yield;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+  const soft = function* (v: Float32Array, n: number): Parts<Float32Array> { const o = v.slice(); for (let j = 1; j < n - 1; j++) { if (!(j & 15)) yield; for (let i = 1; i < n - 1; i++) { const k = j * n + i; o[k] = (v[k] * 4 + (v[k - 1] + v[k + 1] + v[k - n] + v[k + n]) * 2 + v[k - n - 1] + v[k - n + 1] + v[k + n - 1] + v[k + n + 1]) / 16; } } return o; };
+  yield; const d = yield* soft(yield* soft(out, n), n), e = yield* soft(yield* soft(far, m), m); yield;
+  for (let j = 0; j < n; j++) { if (!(j & 15)) yield; for (let i = 0; i < n; i++) {
     const u = Math.max(0, Math.min(m - 1.001, (i + 0.5) / f - 0.5)), v = Math.max(0, Math.min(m - 1.001, (j + 0.5) / f - 0.5)), p = Math.floor(u), q = Math.floor(v), s = u - p, t = v - q, k = q * m + p, o = (j * n + i) * 2;
     data[o] = Math.max(-100, Math.min(400, d[j * n + i])); data[o + 1] = (e[k] * (1 - s) + e[k + 1] * s) * (1 - t) + (e[k + m] * (1 - s) + e[k + m + 1] * s) * t;
-  }
+  } }
   return { data, n, step, half };
 }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-/** Share of their full height that the long waves have; the same as in the shader. */
-const swell = (land: number, open: number) => smooth(1, 40, land) * (0.10 + 0.90 * smooth(150, 4500, open));
+/** Share of their full height that the long waves have; the same as in the shaders. */
+export const swell = (land: number, open: number) => smooth(1, 40, land) * (0.10 + 0.90 * smooth(150, 4500, open));
 export const SWELL = 'float swell(float land, float open) { return smoothstep(1.0, 40.0, land) * (0.10 + 0.90 * smoothstep(150.0, 4500.0, open)); }';
 
 export const SHORES = `
@@ -107,9 +109,9 @@ export class Waves {
   map!: THREE.DataTexture;
   readonly squares: THREE.WebGLRenderTarget[];
   readonly sides = SQUARES.map((s) => s.side);
-  private quad: FullScreenQuad; private u: Record<string, THREE.IUniform>; private time = 0;
+  private quad: FullScreenQuad; private u: Record<string, THREE.IUniform>; /** The moment that whatever floats goes by. */ time = 0;
 
-  private around!: Shelter;
+  /** As numbers of 16 bits only: over the whole sea round the player the others are 32 MB. */ private around!: Omit<Shelter, 'data' | 'texels'> & { texels: Uint16Array };
 
   constructor() {
     sea.lift = (x, z) => this.lift(x, z);
@@ -120,8 +122,8 @@ export class Waves {
 
   /** Go by these shores. */
   enter(around: Shelter) {
-    const half = new Uint16Array(around.data.length); for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(around.data[i]);
-    this.map?.dispose(); this.around = around; this.map = new THREE.DataTexture(half, around.n, around.n, THREE.RGFormat, THREE.HalfFloatType); this.map.minFilter = this.map.magFilter = THREE.LinearFilter; this.map.needsUpdate = true;
+    const half = around.texels ?? Uint16Array.from(around.data, (v) => THREE.DataUtils.toHalfFloat(v));
+    this.map?.dispose(); this.around = { n: around.n, step: around.step, half: around.half, mid: around.mid, texels: half }; this.map = new THREE.DataTexture(half, around.n, around.n, THREE.RGFormat, THREE.HalfFloatType); this.map.minFilter = this.map.magFilter = THREE.LinearFilter; this.map.needsUpdate = true;
   }
   get middle(): readonly [number, number] { return this.around.mid ?? [0, 0]; }
 
@@ -136,8 +138,8 @@ export class Waves {
 
   /** Metres to land and of open water upwind. */
   at(x: number, z: number): [number, number] {
-    const { data, n, step, half } = this.around, [mx, mz] = this.middle, u = x - mx, v = z - mz, at = (p: number) => Math.max(0, Math.min(n - 1, Math.floor((p + half) / step))), k = (at(v) * n + at(u)) * 2, o = Math.max(0, Math.max(Math.abs(u), Math.abs(v)) - half), t = smooth(0, 900, o);
-    return [data[k] + o, data[k + 1] * (1 - t) + 7000 * t];
+    const { texels, n, step, half } = this.around, [mx, mz] = this.middle, u = x - mx, v = z - mz, at = (p: number) => Math.max(0, Math.min(n - 1, Math.floor((p + half) / step))), k = (at(v) * n + at(u)) * 2, o = Math.max(0, Math.max(Math.abs(u), Math.abs(v)) - half), t = smooth(0, 900, o);
+    return [THREE.DataUtils.fromHalfFloat(texels[k]) + o, THREE.DataUtils.fromHalfFloat(texels[k + 1]) * (1 - t) + 7000 * t];
   }
 
   /** Height of the long waves at a place, for what floats on them. */

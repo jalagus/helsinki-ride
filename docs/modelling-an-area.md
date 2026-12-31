@@ -195,6 +195,26 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 - Fix positions first: nobody can start on models before the middle of the map is decided, and everybody can right after.
 - Every report says what was looked at in pictures, what was only tested, and what is left.
 
+### Keeping long work moving
+
+Work over hours stalls quietly: an agent waits for a run that has died, a run works on data that has been replaced, everybody waits for one slow build, or all is done and nobody has started the next thing. So look every half hour, not only when somebody reports:
+
+```bash
+python3 tools/watch.py <folder with the agents' transcripts> <folders with logs …>    # 20 s; reads only
+```
+
+It shows how much processor each run uses just now, how long each agent has been quiet, the last line of the newest logs, memory and disk, and what deserves a look. Then ask, in this order:
+
+1. Is anything stuck: a run without processor time, an agent quiet for over 15 min with no run of its own, a log that ends with an error? Ask the agent what it waits for; stop only runs that are your own.
+2. Is each long run still wanted? A test on a world that is about to be replaced, or a build with old code, takes the machine from the others. A run several times slower than usual has a cause: too much beside it, or a step that compares everything with everything.
+3. Is there free room (memory, cores) and work that could start now? Start the next thing on the list in `docs/areas.md` and `docs/espoo.md`. Is it overbooked instead (load over twice the cores)? Put something off.
+4. Has anything finished that nobody has looked at?
+5. Do the numbers of a new build beat those of the last one in every respect? A mend often breaks something else: compare each count, not only the ones it was meant for.
+
+Give every step a time beyond which it counts as a fault (placing the furniture of a sheet takes 10 s: after 60 s something hangs), and judge a run by its log and its files, never by "finished" or an exit code of 0.
+
+Say something to the owner only when there is news.
+
 ## Rules
 
 *In the build* means it happens by itself in a new area. *Check* means someone must look.
@@ -597,6 +617,52 @@ Give each agent a part of the map, or a kind of work, with files only it writes.
 | Different fences on the two sides of one ramp | Fences look alike within 80 m, but for those round gardens | `ALIKE` in `props.ts` |
 | A wall drawn in the middle of a pavement stayed there since it holds up ground | It is moved aside like the others, by 2.5 m at most | `clear()` in `kerbside.py` |
 | The check for kerbs in the way listed every underpass | It measured the street above. Ask on the rider's own floor | `strayKerbs()`, `riding.ts` |
+| Hectares of "stone banks" and one huge "drive" where a sheet reaches over the city's border | The photo is white beyond the border and white reads as paving; the base map ends there, so all the rest was one face. Read a city's data inside its own border only, and take the photo from the neighbour | `border()` in `espoo.py`, `blank()` and `beyond()` in `plots.py` |
+| A build stopped over the outline of one house in six hundred | Outlines from a register cross themselves. Make every one valid, and polygons only, where it is read or cut, not where it fails | `sound()` in `espoo.py`, `clean()` in `nearby.py` |
+| Cutting patches took most of a build | Each small shape was cut against one outline of the whole map. Cut that outline to squares once and ask only the piece nearby | `Near` in `nearby.py` |
+| Underpasses had to be listed by hand for each sheet | Find them by rule: a short straight way in a tunnel with a road or railway above it and open ways at both ends. With `BORES = None` the build does, and prints what it left out and why: read that list | `find()` in `underpass.py` |
+| The road above an underpass dipped into a trench | The national model has no bridges, so the way below is cut through whatever crosses it. Carry the ground on over the bore from both sides | `carry_over()` in `underpass.py` |
+| Fetching stopped west of a line through Espoo | Helsinki's elevation tiles end there, and the server answers with an error, not with an empty tile. Ask only for tiles that touch the survey | `SURVEY` in `fetch.py` |
+| Paths in a shopping centre climbed to its roof | The city measures roof gardens too, and their paths lie where the map has those of the storeys below. Points inside a house and more than 2.5 m above the national model are no ground. Ask both the register and OpenStreetMap for the outline: each lacks some houses | `_on_roofs()` in `espoo.py` |
+| A path kept the slope of a bank that is gone | Few points were measured on the way itself, too sparse for the rule of the ways. Three in a row that agree with each other and not with the model are enough | `_few()` in `espoo.py` |
+| A road dipped a metre just where its bridge began | The coarse model has the bank below the bridge, and the deck's end followed it. No road dips and climbs again within 16 m there; where nobody measured the deck, the road before it tells | `level_joints()` in `build.py` |
+| Paths fell into a pit above a tunnel | The ground was flown while the tunnel was dug. What crosses the tunnel close to its mouth goes on level over its roof. Paths that end or turn within the pit are not mended | `over_tunnels()` in `underpass.py` |
+| An underpass came out metres too deep | Its roof was read at the mouths, where the ground falls away. Read it over the middle half | `carve()` in `underpass.py` |
+| Rails climbed a wall and came down again | The step beside them was no wall in the data (a bridge's end, a steep bank). Count hops the way the posts are drawn, and lay the rail along the brink | `on_brink()` in `guards.py`; `rails.test.ts` |
+| Streets below the centre of Tapiola | Merituulentie, the bus terminal and the garages run beneath shopping centres and squares. The game has one ground and straight, level bores, so what lies beneath houses is left out, and the squares above are the ground. Nobody may cycle on Merituulentie anyway | `tapiola.py` |
+| A finished map was thrown away by its last step | Whatever is made after the map itself (the far land, platforms, bicycle racks) runs in `attempt()`: the map is written without it, the log says FAILED, and the build ends with an error | `attempt()` in `build.py` |
+| An hour's build stopped at a step nobody had tried | First run every step on the middle of the sheet (`half` 400 in a copy of `area.py`), ten minutes, down to the written files. Edges, open sea and few points are where new rules fail | A copy of `tools/map` |
+| The far shore had houses 5 m off | A copy of the tools had no finished maps beside it, and only the log said so. The build now looks beside its cache too and stops without them | `FINISHED` in `neighbours.py` |
+| Whole blocks of streets could not be reached from the sheet's edge | A way that crossed the edge was left out as a whole, 268 of them on one sheet, and what hung on it was dropped as an island. Cut such ways 8 m inside the edge and keep every net that touches it. An underpass within 20 m of the edge is left to the sheet next door | `within_edge()` and `graph()` in `build.py` |
+| A drive climbed 3 m beside a terrace and fell again | Points on the terrace and its wall had moved the drive, which had only a few of its own. What is measured on the way itself comes before what lies beside it: where its few points agree with the national model, the model holds between them | `_agreed()` and `_few()` in `espoo.py` |
+| A sheet in a new part of the city came out flat at 0.2 m, and the build ended without a word | `national.py` listed only the model's sheets round the first areas. It now takes the city's list for a square they do not cover, and the build stops when a square has no ground at all | `sheets()` in `national.py`, `heights()` in `espoo.py` |
+| A street over a tunnel mouth rose 3 to 5 m, though the city had measured it level | The build read only ground codes: streets and paths on something built (8041015, 8041013) have codes of their own. Over a covered road they are the ground, on a bridge the deck. Tapiola's measured deck grew from 7,500 to 14,000 m2 with them | `OVER` and `lids` in `espoo.py` |
+| Heaps of the works were left standing on finished streets | A measured point was dropped when its distance from the national model differed from its neighbours', which over a heap it always does. Points that agree with each other in height are now believed against the model | `firm` in `heights()` in `espoo.py` |
+| The ground dipped before a bridge or in a gap between two measured stretches | The model has the old ground there. The way is carried on evenly from the deck's height, or between the two stretches (45 m at most) | `_bridged()` in `espoo.py` |
+| A strip of a deck stood on the way below | The city's own survey has bridges in it and the drawn deck lay a few metres beside them. Such strips are put back to the national model | `BELOW` in `build.py` |
+| Steps of several metres where a bridge began | A piece of a street named after its bridge was taken for a part of it. It counts only where it crosses a carriageway without meeting it, lies between two bridges, or lies on the bridge's drawn outline | `named_bridges()` in `build.py` |
+| A street tilted on its bridge | A ramp climbed to it from the side and both were read as one deck. Ways that neither carry on from each other nor run side by side are decks of their own | `apart_decks()`, `longest_through()` in `build.py` |
+| A hill stood on a street that runs through a house | The city had measured the terrace above it. Ways one storey up without the tag of a bridge are sorted by the city's heights into bridges and ways in houses, and what was measured up there is no ground | `storeys_up()` in `build.py` |
+| A junction beside an underpass sank or rose by a metre and more | What the street is above the cutting was carried on to the ground beside it. Heights over a cutting lay only the street itself; between measured places the lesser of two readings counts, against the model and against the ground as moved | `cut` and `was` in `espoo.py` |
+| An upper walk sagged beside a retaining wall | Points at the wall's foot were nearer than its own. What lies across a mapped retaining wall is not asked | `walls` in `_along()` in `espoo.py` |
+| Streets sloped at the edge of a covered road | The lid's heights went through the correction of the ground, which spreads. They are laid straight on the lid, before the ways | `heights()` in `espoo.py` |
+| One measured height made a hump in a motorway | A point with none other within 14 m only agrees with itself: more than 1 m off the model it is left out. Tops of railings on decks likewise | `alone`, `rail` in `espoo.py` |
+| A motorway had a step of 8 m across it | The national model was flown over a bank of the works. No rule tells which survey is the later one, as heights of 2011 and 2021 agreed with each other: outline such places by hand after looking at the photo | `STALE` in an area's module |
+| Paths fell into pits that are gone | The city's own survey was flown over works. Where a way runs evenly in the national model but over an edge in the city's, the national model counts | `pits_of_works()` in `build.py` |
+| Water lay at two levels in one pond | City and map each draw a part of it. Touching pieces nearly level with each other are one pond, others get a bank between them | `joined()` in `ponds.py` |
+| A slip of a path climbed 70 % at the end of a bridge | It came out on another bridge, but its end was laid on the ground beneath both | `bridges()` in `build.py` |
+| Two carriageways on one deck met it with a lip of 50 cm | Joined at one end they make a hairpin, and the deck's heights were read along that. A line whose ends lie close together gives way to the longest way across | `bridges()` in `build.py` |
+| A bridge into the upper floor of a house dived to the street at its end | Its end was read from the ground beneath. A deck that has a step in it climbs one in ten at most towards what is high | `deck_profile()` in `build.py` |
+| A street climbed over a footbridge that crosses it | The map has the bridge's name (Sammonsilta, Tuulikinsilta) but does not say it is one. A way called a bridge that crosses a carriageway without meeting it is a bridge | `named_bridges()` in `build.py` |
+| A pitched roof hung 2 m in the air at the corner of a long block | A cut-off corner is a small share of a long outline. The corner itself is now looked at | `eaves()` in `build.py` |
+| Trams climbed 1.3 m in a metre | The line is newer than the survey, so its cuttings are missing. The bed is evened over a longer way until nothing is steeper than 6.5 in 100 | `rideable()` in `build.py` |
+| Fences hopped down a wall and up again | On the very line of a wall a centimetre decides which side a post is on, and the game decided otherwise than the build. Such posts count as doubtful: the fence is laid along the brink, or ends on either side of the step | `on_brink()` in `guards.py` |
+| Ditches had a shore with teeth | Water narrower than 3 m has no room for its bed on the 1 m grid, so it is widened until it has | `roomy()` in `ponds.py` |
+| Tram platforms lay across the cycle path behind them | The register draws all paving round a stop. A platform for one track is narrowed to 2.2 m at least | `behind()` in `stops.py` |
+| Cars drove over a walkway | The map's street runs on where the ground has none for more than 25 m: it is closed to cars | the gap rule in `lanes.py` |
+| Parked cars stood in the lane | They were placed before the lanes were known, and are now looked through afterwards | `clear_of()` in `lanes.py` |
+| A roof stood within another | The register and the open map both have it: the smaller goes when seven tenths of it lie within the larger | `once()` in `roofs.py` |
+| A wall in the sun lay in shade | Its faces were wound the wrong way round: the normals pointed into it, and the shadow is asked for a step along them | `beam()` and others in `shapes.ts`, `kit.ts`, `manor.ts`; `outward.test.ts` |
 
 ### What makes it look real
 
@@ -629,6 +695,7 @@ or the other source brings it back. Take a picture of the place after the build:
 - A way through a building is opened only where something shows how high it is: a tag, a facade picture or a photo. The others are listed by the build and stay closed.
 - `empty.py` counts things, not whether they are right.
 - Heights are from 2021 and the aerial photo from 2026, so a place may have changed between them.
+- An underpass is straight and level across its length. Passages that bend or climb under a railway, as the one at Leppävaara station (5 m up in its length), are left out; the build lists them.
 
 ## Adding a rule
 

@@ -41,10 +41,12 @@ export function useMenuNav(onBack?: () => void) {
       if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); }
       else if (dy) now.closest('.panel')?.scrollBy({ top: dy * 140 }); // nothing more to choose, but maybe more to read
     };
+    // The map moves by itself with arrows and pad while it is chosen: only going back is left to the menu.
+    const steered = () => (document.activeElement as HTMLElement | null)?.dataset?.steered !== undefined;
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { if (back.current) { e.preventDefault(); back.current(); } return; }
       const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
-      if (!d || ((isRange(e.target as Element) || isText(e.target as Element)) && d[0])) return;
+      if (!d || steered() || ((isRange(e.target as Element) || isText(e.target as Element)) && d[0])) return;
       e.preventDefault();
       move(d[0], d[1]);
     };
@@ -55,7 +57,7 @@ export function useMenuNav(onBack?: () => void) {
     const off = onPad((b, down) => {
       if (b === 'left' || b === 'right') clearTimeout(held);
       if (!down) return;
-      const now = document.activeElement;
+      const now = document.activeElement; if (steered() && b !== 'b') { mark(true); return; }
       if ((b === 'left' || b === 'right') && isRange(now) && ref.current?.contains(now)) { mark(true); slide(now, b === 'right' ? 1 : -1, HOLD_MS); }
       else if (b === 'up') move(0, -1); else if (b === 'down') move(0, 1); else if (b === 'left') move(-1, 0); else if (b === 'right') move(1, 0);
       else if (b === 'a') (document.activeElement as HTMLElement | null)?.click();

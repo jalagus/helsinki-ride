@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { box, type Mesher } from '../buildings';
 import { front, type Look, type Plan, type Win } from '../kit';
-import { beam, C, clockwise, FLAT, ledge, METAL, type P2, type Side, side, sidesOf } from '../shapes';
+import { beam, C, clockwise, FLAT, grow, ledge, METAL, type P2, type Side, side, sidesOf } from '../shapes';
 import { STYLE } from '../styles';
 
 /** Everything small, drawn near by only. */
@@ -42,7 +42,8 @@ export function mass(m: Mesher, ring: P2[], y0: number, y1: number, o: Mass) {
   });
   roofOver(m, r, y1 - (o.rim ?? 0.12), o.holes, o.roof);
   for (const h of o.holes ?? []) { const c = clockwise(h), mid = c.reduce(([a, b], [x, z]) => [a + x / c.length, b + z / c.length], [0, 0]) as P2; c.forEach((p, i) => { const q = c[(i + 1) % c.length], back: P2 = [p[0] * 2 - mid[0] + (q[0] - p[0]) / 2, p[1] * 2 - mid[1] + (q[1] - p[1]) / 2]; front(m, side(p, q, back), y0, y1, [], o.look); }); }
-  if (o.edge) { ledge(m, r, 0.07, y1 - 0.2, y1 + 0.05, o.edge, STYLE.metal); for (const s of sides) beam(m, s, 0, s.len, -0.22, 0, y1 - 0.3, y1 + 0.05, o.edge, METAL); for (const h of o.holes ?? []) for (const s of sidesOf(h)) beam(m, s, -0.05, s.len + 0.05, -0.05, 0.22, y1 - 0.18, y1 + 0.05, o.edge, METAL); }
+  // The metal behind the edge reaches below it, so it keeps a centimetre behind the wall: in the wall's own plane the two flicker.
+  if (o.edge) { ledge(m, grow(r, -0.01), 0.08, y1 - 0.2, y1 + 0.05, o.edge, STYLE.metal); for (const s of sides) beam(m, s, 0.01, s.len - 0.01, -0.22, -0.01, y1 - 0.3, y1 + 0.05, o.edge, METAL); for (const h of o.holes ?? []) for (const s of sidesOf(h)) beam(m, s, -0.05, s.len + 0.05, -0.05, 0.22, y1 - 0.18, y1 + 0.05, o.edge, METAL); }
 }
 
 /** Pipes and hatches on a flat roof, at places in the plan of the house: u, v, half length, half width, height. */

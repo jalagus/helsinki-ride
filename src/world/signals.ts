@@ -1,5 +1,6 @@
 // Traffic lights. The map says where there are any (tools/map/signals.py); the stop lines, the masts and the turns each junction takes are worked out here.
 // Everyone in the life of the town asks `hold()`; the player rides as they like.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 import type { World } from './data';
@@ -225,7 +226,7 @@ export class Signals {
     if (!stuff) return;
     const shine = pooled('signal lamps', () => { const shine = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
     shine.onBeforeCompile = (s) => { s.uniforms.uGlow = this.glow; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGlow;').replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 0.4; reflectedLight.directSpecular *= 0.08; // a lens swallows the light of the helmet lamp, or red and green would both turn white').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * uGlow * smoothstep(0.2, 0.5, max(vColor.r, vColor.g));'); };
-    shine.customProgramCacheKey = () => 'traffic light'; return shine; });
+    shine.customProgramCacheKey = () => 'traffic light'; return named(shine, 'signal', { live: { uGlow: this.glow } }); });
     this.list.forEach((j) => {
       const pos: number[] = [], nor: number[] = [], own: Signals['lamps'][number] = [];
       for (const p of j.posts) for (const h of p.heads) { const s = Math.sin(h.a), c = Math.cos(h.a); for (const [up, shape, hue, on] of LAMPS[h.look]) { own.push({ from: pos.length / 3, count: shape.length, disc: h.look === 'car', hue, on, turn: h.turn }); for (const [u, v] of shape) { pos.push(h.x - j.x + c * u + s * 0.074, h.y + up + v, h.z - j.z - s * u + c * 0.074); nor.push(s, 0, c); } } }

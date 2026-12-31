@@ -10,6 +10,9 @@ vi.mock('../src/world/cars', async (real) => ({ ...(await real<object>()), CarSe
 import { Life } from '../src/game/life';
 import type { Facts } from '../src/world/facts';
 import { whole } from '../tools/riding';
+import { carStock } from '../src/world/carStock';
+
+carStock(); // three seconds of work, once: before the tests, or the first of them pays for it
 
 const folder = process.env.WORLD ?? new URL('../public/world', import.meta.url).pathname;
 it('go round houses, trees and shelters', () => {
@@ -25,4 +28,4 @@ it('go round houses, trees and shelters', () => {
   expect(hit).toEqual([]); expect(left, `${left} of ${ends}, waiting: ${wait.join(' | ')}`).toBe(ends); expect(ends).toBeGreaterThan(5); expect(w.list.length).toBeGreaterThan(1500);
   // In the middle of the world nobody sets off across country.
   m.x = m.z = 0; expect(inner.onward(m)).toBeNull();
-});
+}, 120_000); // reads the blocks at every end of a road

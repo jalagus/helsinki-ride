@@ -35,7 +35,11 @@ describe('the streets beyond the world', () => {
     // Drawn as if one could ride everywhere, so that every one of them is made as it is seen from close by.
     const nodes = far.spans.filter((s) => !s[1]).flatMap(([, , ...q]): [number, number][] => q.flatMap((v, k) => (k % 2 ? [] : [[v, q[k + 1]] as [number, number]]))), group = new FarShore(far, edge, nodes, none, { beyond: () => new THREE.InstancedMesh(new THREE.PlaneGeometry(), none as THREE.Material, 1) }, new THREE.Texture()).group;
     const p = (group.children[group.children.length - 1] as THREE.Mesh).geometry.getAttribute('position'), n = (group.children[group.children.length - 1] as THREE.Mesh).geometry.getAttribute('normal'); let all = 0; const high: number[][] = [], under: number[][] = [];
-    const road = far.spans.filter((s) => !s[1]).map(([w, , ...q]) => ({ w, q })), near = (x: number, z: number) => road.some(({ w, q }) => { for (let k = 2; k < q.length; k += 2) { const dx = q[k] - q[k - 2], dz = q[k + 1] - q[k - 1], t = Math.max(0, Math.min(1, ((x - q[k - 2]) * dx + (z - q[k - 1]) * dz) / (dx * dx + dz * dz || 1))); if (Math.hypot(x - q[k - 2] - dx * t, z - q[k - 1] - dz * t) < w / 2 + 0.1) return true; } return false; });
+    // Pieces of street by squares of 50 m: all of them for every point would take a third of a minute.
+    const by = new Map<string, number[][]>(), SQ = 50; for (const [w, no, ...q] of far.spans) if (!no) for (let k = 2; k < q.length; k += 2) {
+      const [ax, az, bx, bz] = q.slice(k - 2, k + 2), r = w / 2 + 0.1; for (let i = Math.floor((Math.min(ax, bx) - r) / SQ); i <= (Math.max(ax, bx) + r) / SQ; i++) for (let j = Math.floor((Math.min(az, bz) - r) / SQ); j <= (Math.max(az, bz) + r) / SQ; j++) { const at = `${i},${j}`; (by.get(at) ?? by.set(at, []).get(at)!).push([ax, az, bx - ax, bz - az, r]); }
+    }
+    const near = (x: number, z: number) => (by.get(`${Math.floor(x / SQ)},${Math.floor(z / SQ)}`) ?? []).some(([ax, az, dx, dz, r]) => { const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - ax - dx * t, z - az - dz * t) < r; });
     for (let k = 0; k + 2 < p.count; k += 3) {
       if (n.getY(k) < 0.8) continue;
       for (const [a, b, c] of [[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]]) {

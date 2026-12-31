@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import shapely
 from shapely import STRtree, affinity
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
@@ -16,13 +17,17 @@ import seen
 from area import AREAS, E0, ID, N0, OUT
 
 ROOT = Path(__file__).parents[2]
+# Where the finished maps are: beside these tools, or, for a copy of them made for a build, beside the ones its cache is linked to.
+FINISHED = [d for d in dict.fromkeys((ROOT / "public" / "map", (Path(__file__).parent / "cache").resolve().parents[2] / "public" / "map")) if d.is_dir()]
 FAR_MATERIALS = {"plaster", "brick", "concrete", "wood", "metal", "stone", "glass", "render"}  # those farShore.ts can draw
 
 
 def built(area):
     """The finished map of an area: beside the one being built, or else the one in use."""
+    if not FINISHED:  # without them the far shore would be made of houses from the open map, metres off, and only a line in the log would say so
+        raise RuntimeError(f"no public/map beside {ROOT} or its cache: the houses of the maps next door are read from there")
     sub = "" if area == "lauttasaari" else area
-    for d in ((OUT if ID == "lauttasaari" else OUT.parent) / sub, ROOT / "public" / "map" / sub):
+    for d in ((OUT if ID == "lauttasaari" else OUT.parent) / sub, *(d / sub for d in FINISHED)):
         if (d / "world.json.gz").exists() and (d / "ground.bin.gz").exists():
             return d
     return None
@@ -65,7 +70,7 @@ def houses(home):
                 continue
             look = next((tuple(more) for at, *more in known if p.contains(at)), None)
             name = b.get("n", "")
-            foot = lambda q: float(np.median([heights[min(n - 1, max(0, round((z + a.half) / 4))), min(n - 1, max(0, round((x + a.half) / 4)))] for x, z in q.exterior.coords]))
+            foot = lambda q: float(np.median([heights[min(n - 1, max(0, round((z + a.half) / 4))), min(n - 1, max(0, round((x + a.half) / 4)))] for x, z in shapely.get_coordinates(q)]))
             if name in seen.PARTS or name in roofs:
                 if name in done:
                     continue
@@ -77,7 +82,8 @@ def houses(home):
             kind = 2 if b["u"] in ("house", "cabin") and p.area < 420 else 0 if b["u"] == "home" else 1
             if not look and b["m"] in FAR_MATERIALS:  # without a colour farShore.ts takes one that goes with the material
                 look = (b["m"], b["c"] if re.fullmatch(r"#[0-9a-f]{6}", b.get("c") or "") else "")
-            for q, tall in pieces:
+            # An outline that crosses itself falls into several when it is mended.
+            for q, tall in ((q, tall) for g, tall in pieces for q in shapely.get_parts(g)):
                 if q.area > 40 and tall > 2:
                     out.append((affinity.translate(q, dx, dz), tall, kind, name, look))
     return region, out

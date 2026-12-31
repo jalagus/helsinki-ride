@@ -1,16 +1,16 @@
 // The one world and all that stands in it. It is loaded block by block round the player (`Stream`); beyond the blocks there is the rough world, which gives way where they come.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { areaBy } from '../areas';
+import type { Fields } from '../draw/frame';
 import { around, HALF, middleFor, STRAY } from '../world/around';
 import { BLOCK, Blocks, type Everywhere, type Place } from '../world/blocks';
 import { BlockScene, type Stuff } from '../world/blockDraw';
 import { Boulders } from '../world/boulders';
-import { Bounce } from '../world/bounce';
 import { facadeMaterial } from '../world/buildings';
-import { Grass } from '../world/grass';
-import { GroundMap } from '../world/groundMap';
-import { hangAs } from '../world/hung';
-import { type Bore4, Lamplight } from '../world/lamplight';
+import type { Grass } from '../world/grass';
+import type { Bore4 } from '../world/lamplight';
+import { Maps } from '../world/maps';
 import { Walls } from '../world/obstacles';
 import type { Parts } from '../world/parts';
 import { GroundCrew, unpackAll } from '../world/groundCrew';
@@ -18,16 +18,16 @@ import type { Packed } from '../world/packed';
 import { loadBlock } from '../world/worldFiles';
 import { emptyPool } from '../world/pool';
 import { type Flora, Plants } from '../world/plants';
-import type { Sketch } from '../world/sketch';
-import { RoughWorld } from '../world/sketchDraw';
+import { type Sketch, TILE } from '../world/sketch';
+import { RoughLand } from '../world/sketchDraw';
 import type { Sky } from '../world/sky';
-import { SkyView } from '../world/skyView';
 import { sending, slim } from '../world/slim';
 import { obstaclesOf } from '../world/standing';
 import { nameOf, type Spot, Stream } from '../world/stream';
 import { groundMaterial, type SurfaceUniforms } from '../world/surfaces';
 import type { Terrain } from '../world/terrain';
 import { Tracks } from '../world/tracks';
+import type { Waves } from '../world/waves';
 import { MIRRORED } from '../world/waterMirror';
 import type { World } from '../world/data';
 import { type Crown, crowns } from './cinema';
@@ -39,10 +39,12 @@ import { type Facts } from '../world/facts';
 import { FarShore, knownEdge } from '../world/farShore';
 import type { Signals } from '../world/signals';
 
+/** Metres of real blocks round the viewer, and how many may stay beyond that: a large part of the page's memory. Only with the renderer of our own; WebGL keeps to `REACH`. */
+const SPREAD: Record<Settings['quality'], [out: number, most: number]> = { low: [600, 10], medium: [800, 20], high: [1000, 30], ultra: [1000, 30] };
 /** Where things are drawn finely and how far they show, by the quality of the picture. */
 export interface Detail { quality: Settings['quality']; life: boolean; near: number; far: number; grass: Parameters<Grass['setRings']>[0]; post: PostQuality }
 
-export interface Kit { renderer: THREE.WebGLRenderer; sky: Sky; noise: THREE.Texture; surfaces: SurfaceUniforms }
+export interface Kit { renderer: THREE.WebGLRenderer; sky: Sky; noise: THREE.Texture; surfaces: SurfaceUniforms; waves: Waves; /** Whoever draws the world besides WebGL, and needs maps of its own. */ fields?: Fields; /** It is told of each block before that is shown. */ ahead?: (o: THREE.Object3D) => Promise<void>; /** Does it draw alone, without a WebGL beside it? */ alone?: boolean }
 
 /** One block with its trees, its stones and what stops people there. */
 class Quarter {
@@ -51,38 +53,42 @@ class Quarter {
   /** Its trees, in the world's metres, and their crowns once somebody has asked for them. */
   crowns: Crown[] | null = null;
   constructor(readonly scene: BlockScene, private town: Town, private name: string, readonly trees: World['trees']) {}
-  dispose() { const { town, name } = this; town.plants?.remove(name); town.boulders.remove(name); town.walls.remove(name); this.scene.classes.removeFromParent(); this.scene.roofs.removeFromParent(); this.scene.dispose(); }
+  dispose() { const { town, name } = this; town.plants?.remove(name); town.boulders.remove(name); town.walls.remove(name); town.tell((f) => { f.ground(this.scene.classes, false); f.roofs(this.scene.roofs, false); }); this.scene.dispose(); }
 }
 
 export class Town {
   readonly scene = new THREE.Scene();
-  readonly blocks: Blocks; readonly terrain: Terrain; readonly walls = new Walls(); readonly rough: RoughWorld; readonly stream: Stream<Quarter>;
-  readonly tracks: Tracks; readonly around: GroundMap; readonly facade: THREE.MeshStandardMaterial; readonly boulders: Boulders; readonly open: SkyView; readonly time = { value: 0 };
-  plants: Plants | null = null; grass!: Grass; lamplight!: Lamplight; bounce!: Bounce;
-  private stuff: Stuff; private classes = new THREE.Group(); private roofs = new THREE.Group(); private roofScene = new THREE.Scene(); private detail?: Detail; private sky: Sky;
+  readonly blocks: Blocks; readonly terrain: Terrain; readonly walls = new Walls(); readonly rough: RoughLand; readonly stream: Stream<Quarter>;
+  readonly tracks: Tracks; readonly facade: THREE.MeshStandardMaterial; readonly boulders: Boulders; readonly time = { value: 0 };
+  plants: Plants | null = null;
+  /** What WebGL knows of the world round the viewer. */
+  readonly maps: Maps; private heard: Fields[];
+  get open() { return this.maps.open; } get lamplight() { return this.maps.lamplight; } get bounce() { return this.maps.bounce; } get grass(): Grass { return this.maps.grass; }
+  /** Let everyone who keeps maps of the world know. */
+  tell(what: (f: Fields) => void) { this.heard.forEach(what); }
+  private stuff: Stuff; private detail?: Detail; private sky: Sky;
 
   constructor(readonly head: Everywhere, readonly sketch: Sketch, private facts: Facts, private kit: Kit) {
-    emptyPool(); const { noise, surfaces, sky } = kit; this.sky = sky; this.blocks = new Blocks(head, sketch); this.terrain = this.blocks.ground; this.rough = new RoughWorld(sketch, noise);
-    this.tracks = new Tracks(this.terrain); this.around = new GroundMap(this.classes); this.roofScene.add(this.roofs);
-    const ground = groundMaterial(noise, surfaces, this.around.uniforms, this.tracks.uniforms); this.facade = facadeMaterial(noise, surfaces);
-    this.stuff = { ground, facade: this.facade, rail: new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }), noise, time: this.time };
-    this.boulders = new Boulders([], this.terrain, ground); this.open = new SkyView(kit.renderer, { world: { half: HALF } } as never, this.roofs, () => 0, {});
+    emptyPool(); const { noise, surfaces, sky } = kit; this.sky = sky; this.blocks = new Blocks(head, sketch); this.terrain = this.blocks.ground; this.rough = new RoughLand(sketch, noise, (x, z) => { const q = this.blocks.placeOf(x, z); return !!q && !!this.stream?.built.get(nameOf(q))?.t.shown; }); this.rough.onCome = (g, x, z) => { if (!this.lamplight) return; this.lamplight.reach(g); if (Math.max(Math.abs(x - this.mid[0]), Math.abs(z - this.mid[1])) < HALF + TILE / 2) this.stale = true; };
+    this.tracks = new Tracks(this.terrain); this.maps = new Maps(kit.renderer, sky, this.tracks, kit.waves, kit.alone); this.heard = kit.fields ? [this.maps, kit.fields] : [this.maps];
+    const ground = groundMaterial(noise, surfaces, this.maps.around.uniforms, this.tracks.uniforms); this.facade = facadeMaterial(noise, surfaces);
+    this.stuff = { ground, facade: this.facade, rail: named(new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }), 'rail'), noise, time: this.time };
+    this.boulders = new Boulders([], this.terrain, ground);
     this.stream = new Stream<Quarter>(this.blocks, { fetch: (p) => loadBlock(p, head.stamp), ahead: (l) => this.ahead(l), ready: (p) => this.land.has(nameOf(p)), build: (p) => this.build(p), onCome: (p, q) => { this.waiting.push({ p, q }); }, onGo: (p, q) => this.gone(p, q) });
     this.scene.add(this.rough.group, this.boulders.group);
   }
   /** The light and the grass for a first picture; until then nothing of `scene` can be drawn. */
   *begin(x: number, z: number): Parts {
-    const { renderer, noise } = this.kit, mid = middleFor(x, z), a = yield* around(this.blocks, this.sketch, mid), world = { ...a.data.world, lamps: [] } as unknown as World; hangAs(world, []);
-    (yield* this.open.renew(renderer, a.data, this.roofs, (u, v) => this.terrain.ground(u, v), mid))(); yield; this.lamplight = new Lamplight(world, a.ground, this.open); this.lamplight.renew([], HALF, mid);
-    this.bounce = new Bounce(renderer, a.data, this.sky, this.open); this.bounce.lamps = this.lamplight.map; yield;
-    this.grass = new Grass({ ...a.data, world }, a.ground, this.around.uniforms, noise, this.terrain); this.grass.renew(a.data, a.ground, mid); this.mid = mid; this.scene.add(this.grass.group);
+    const mid = middleFor(x, z), a = yield* around(this.blocks, this.sketch, mid); yield* this.maps.begin(a, this.height, this.kit.noise, this.terrain);
+    const f = this.kit.fields; if (f) { (yield* f.land(a, this.height, mid))(); f.lamps([], HALF, mid); } this.mid = mid; this.scene.add(this.grass.group);
   }
+  private height = (x: number, z: number) => this.terrain.ground(x, z);
   /** The trees need models and pictures of all kinds first, which take a while: they come when those are there. */
   set flora(f: Flora) {
     this.plants = new Plants(null, this.terrain, this.kit.surfaces, f); this.scene.add(this.plants.group); if (this.detail) this.show(this.detail);
     for (const { p } of this.stream.built.values()) this.planting.push(p);
   }
-  private planting: Place[] = [];
+  private planting: Place[] = []; private growing: { p: Place; work: Parts } | null = null;
 
   /** Ground that workers have made for blocks still to be built. */
   private land = new Map<string, Packed[] | null>(); private crew = new GroundCrew();
@@ -98,7 +104,7 @@ export class Town {
     const scene = yield* BlockScene.build(this.blocks, p, hand, this.stuff, made && unpackAll(made, this.stuff.ground)); yield* sending(renderer, scene.group); slim(scene.classes);
     yield* this.boulders.add(name, (p.sheet.blocks.get(p.key)!.things.stones ?? []).map(([x, z, r, turn, shape]) => ({ x, z, r, turn, shape })), this.blocks.of(p), dx, dz);
     if (this.plants) yield* this.plant(p);
-    this.lamplight.reach(scene.group); this.reached(scene); yield; const q = new Quarter(scene, this, name, this.treesOf(p)); void (yield* this.compiled(scene.group)).then(() => { q.ready = true; }); return q;
+    this.lamplight.reach(scene.group); this.reached(scene); yield; const q = new Quarter(scene, this, name, this.treesOf(p)); void (yield* this.compiled(scene.group)).then(() => { q.ready = true; }); this.blocks.of(p).forget(); return q;
   }
   private treesOf(p: Place) { const [dx, dz] = p.sheet.head.at; return (p.sheet.blocks.get(p.key)?.things.trees ?? []).map((t) => [t[0] + dx, t[1] + dz, ...t.slice(2)] as unknown as World['trees'][number]); }
   /** The far shore with its woods and houses, which takes the place of a rough one. */
@@ -150,7 +156,7 @@ export class Town {
       const was = renderer.getRenderTarget(), hung = m.parent, own = m.children; renderer.setRenderTarget(this.nowhere); m.children = []; try { jobs.push(renderer.compileAsync(m, this.eye, this.scene)); } finally { m.children = own; m.parent = hung; renderer.setRenderTarget(was); }
       if (performance.now() - from > 4) { yield; from = performance.now(); }
     }
-    return Promise.all(jobs).catch(() => {}); // what cannot be made ready ahead is made with the picture
+    return Promise.all(jobs).then(() => this.kit.ahead?.(group)).catch(() => {}); // what cannot be made ready ahead is made with the picture
   }
   private waiting: { p: Spot; q: Quarter }[] = []; private moved = new THREE.Vector3();
   private unveil(p: Spot, q: Quarter) {
@@ -158,26 +164,26 @@ export class Town {
     for (const s of scene.scenes) if (s.small) s.group.traverse((o) => { o.userData.small = true; });
     const reach = new THREE.Box3().setFromCenterAndSize(this.moved.set(p.mx, 50, p.mz), new THREE.Vector3(BLOCK + 80, 160, BLOCK + 80)), part = new THREE.Box3(), ball = new THREE.Sphere();
     group.traverse((o) => { const m = o as THREE.InstancedMesh, s = m.boundingSphere ?? m.geometry?.boundingSphere; if (s && s.radius > 0) reach.union(ball.copy(s).applyMatrix4(o.matrixWorld).getBoundingBox(part)); }); gated(group, () => reach);
-    group.updateMatrixWorld = () => {}; this.classes.add(scene.classes); this.roofs.add(scene.roofs); this.scene.add(group); scene.props.light(this.sky.look.lamps); this.count(q, 1); this.swap(p);
+    group.updateMatrixWorld = () => {}; this.tell((f) => { f.ground(scene.classes, true); f.roofs(scene.roofs, true); }); this.scene.add(group); scene.props.light(this.sky.look.lamps); this.count(q, 1); this.swap(p);
   }
   private gone(p: Spot, q: Quarter) { this.waiting = this.waiting.filter((w) => w.q !== q); if (q.shown) { q.shown = false; this.count(q, -1); this.swap(p); } }
   /** Another stretch of ground is real, or is not any more. */
   private swap(p: Spot) {
-    const x = p.x + p.sheet.head.at[0], z = p.z + p.sheet.head.at[1]; this.around.changed(x, z, BLOCK); this.stale = true; if (Math.max(Math.abs(p.mx - this.at.x), Math.abs(p.mz - this.at.z)) < 400) this.staleHere = true;
-    this.rough.changed((u, v) => { const q = this.blocks.placeOf(u, v); return !!q && !!this.stream.built.get(nameOf(q))?.t.shown; }, x, z, x + BLOCK, z + BLOCK); this.onGround?.();
+    const x = p.x + p.sheet.head.at[0], z = p.z + p.sheet.head.at[1]; this.tell((f) => f.changed(x, z, BLOCK)); this.stale = true; if (Math.max(Math.abs(p.mx - this.at.x), Math.abs(p.mz - this.at.z)) < 400) this.staleHere = true;
+    this.rough.changed(x, z, x + BLOCK, z + BLOCK); this.onGround?.();
   }
 
   private mid: [number, number] = [0, 0]; private stale = false; private staleHere = false; private at = { x: 0, z: 0 }; private renewing: Parts | null = null; private rested = 0;
   /** Make light, lamps and grass ground anew for where the viewer is now; all of it changes in one frame. */
   private *renew(x: number, z: number): Parts {
-    this.stale = this.staleHere = false; const mid = middleFor(x, z), a = yield* around(this.blocks, this.sketch, mid), put = yield* this.open.renew(this.kit.renderer, a.data, this.roofs, (u, v) => this.terrain.ground(u, v), mid); yield;
+    this.stale = this.staleHere = false; const mid = middleFor(x, z), a = yield* around(this.blocks, this.sketch, mid), put: (() => void)[] = []; for (const f of this.heard) { put.push(yield* f.land(a, this.height, mid)); yield; }
     const all = [...this.stream.built.values()].map((q) => q.t.scene), near = (b: Bore4) => Math.hypot(b[0].x - x, b[0].y - z), bores = all.flatMap((s) => s.bores).sort((p, q) => near(p) - near(q));
-    put(); this.lamplight.renew(all.flatMap((s) => s.lamps), HALF, mid); this.lamplight.bores(bores); this.bounce.renew(a.data); this.bounce.lamps = this.lamplight.map; this.grass.renew(a.data, a.ground, mid); this.grass.bores(bores); this.mid = mid;
+    const lamps = all.flatMap((s) => s.lamps); for (const p of put) p(); this.tell((f) => { f.lamps(lamps, HALF, mid); f.bores(bores); }); this.mid = mid;
   }
 
   /** How much of it is drawn, and how finely. */
   show(d: Detail) {
-    this.detail = d; const { plants, boulders } = this, low = d.quality === 'low';
+    this.detail = d; const { plants, boulders } = this, low = d.quality === 'low'; if (this.kit.ahead) this.stream.spread(...SPREAD[d.quality]);
     if (plants) { plants.grain = d.post.samples === 0; plants.nearDistance = d.near; plants.farDistance = d.far; } boulders.reach = Math.min(420, d.far * 0.18);
     if (this.far) this.far.share = low ? 0.4 : d.quality === 'medium' ? 0.7 : 1; this.grass.setRings(d.grass, d.near >= 70); for (const q of this.stream.built.values()) this.reached(q.t.scene); this.lamplight.reach(this.scene); this.bounce.on = !low;
   }
@@ -188,7 +194,7 @@ export class Town {
   /** Before each picture: `budget` milliseconds may go into what is still to be made. */
   follow(eye: THREE.Vector3, clock: number, dt: number, budget: number) {
     const { renderer } = this.kit, { x, z } = eye, from = performance.now(); this.at = { x, z }; this.time.value = this.grass.time.value = clock;
-    if (this.plants) { this.plants.time.value = clock; if (this.planting.length) { const p = this.planting.shift()!; if (this.stream.built.has(nameOf(p))) for (const w = this.plant(p); !w.next().done;); } }
+    if (this.plants) { this.plants.time.value = clock; const until = from + budget / 2; do { if (!this.growing) { const p = this.planting.shift(); if (!p) break; this.growing = { p, work: this.plant(p) }; } if (!this.stream.built.has(nameOf(this.growing.p)) || this.growing.work.next().done) this.growing = null; } while (performance.now() < until); }
     this.stream.update(x, z, clock, budget); { const i = this.waiting.findIndex((w) => w.q.ready); if (i >= 0) { const [{ p, q }] = this.waiting.splice(i, 1); this.unveil(p, q); } } let busy = !!this.plants?.woods.update(x, z);
     for (const { t: { scene } } of this.stream.built.values()) { scene.props.time.value = scene.reeds.time.value = clock; if (Math.hypot(scene.group.position.x + scene.place.x + BLOCK / 2 - x, scene.group.position.z + scene.place.z + BLOCK / 2 - z) < 700) busy = scene.update(x, z, busy ? undefined : renderer) || busy; }
     this.calm = !busy;
@@ -196,7 +202,7 @@ export class Town {
     const settled = this.stream.settled(), strayed = Math.max(Math.abs(x - this.mid[0]), Math.abs(z - this.mid[1])) > STRAY;
     if (!this.renewing && (strayed || (this.stale && (settled || clock - this.rested > (this.staleHere ? 3 : 15))))) { this.renewing = this.renew(x, z); this.rested = clock; }
     while (this.renewing && performance.now() - from < budget * 1.5) if (this.renewing.next().done) this.renewing = null;
-    this.plants?.update(eye); this.around.update(eye, renderer); this.grass.update(eye); this.boulders.update(x, z); this.rough.update(dt);
+    this.plants?.update(eye); this.maps.around.update(eye, renderer); this.grass.update(eye); this.boulders.update(x, z); this.rough.update(dt, x, z, clock, budget / 3);
   }
   dispose() { this.crew.dispose(); this.stream.dismiss(); this.rough.group.removeFromParent(); }
   settled(x: number, z: number, within = 300) { return this.stream.settledAt(x, z, within) && !this.waiting.length && !this.renewing && !this.stale; }

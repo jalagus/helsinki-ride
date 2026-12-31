@@ -1,4 +1,5 @@
 // Everyone else: traffic, cyclists, people walking and gulls; the birds on the water are in `waterfowl.ts`. Only those around the viewer exist.
+import { FLAG, named } from '../draw/kinds';
 import { begin, type Later, type Parts } from '../world/parts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -14,7 +15,7 @@ import type { Tracks } from '../world/tracks';
 import type { Terrain } from '../world/terrain';
 import { BikeModel } from './bikeModel';
 import { Drivers } from './driver';
-import { cyclist, passer, townie } from './passers';
+import { cyclist, FEW, passer, townie } from './passers';
 import { TownBike } from './townBike';
 import { Pedestrian } from './pedestrian';
 import { ball, melt, sculpt } from './sculpt';
@@ -28,21 +29,26 @@ interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z
 export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean; /** Where the picture is taken from and which way it looks, if not from just behind. */ eye?: { x: number; y: number; z: number }; look?: number; /** The bike that the player has left standing. */ bike?: { x: number; z: number; heading: number } | null; /** Where a rider will be, every STEP seconds from now. */ path?: { x: number; z: number }[]; }
 export const STEP = 0.4;
 
-const COUNT = { car: 16, bike: 5, foot: 9 } as const;
+export const COUNT = { car: 16, bike: 5, foot: 9 } as const;
 /**
  * The speed to drive at so as not to meet the rider: `top` if that keeps clear, or else a slower or faster one that does.
  * `way` is the driver's own line, `d` metres on; `size` half the vehicle's length and width, `fast` how fast it may go to clear the way.
- * `other` is half the length and width of what comes along `path`, if its points say which way it looks; `need` the metres to keep between.
+ * `other` is half the length and width of what comes along `path`, if its points say which way it looks; `need` the metres to keep between. `held`: somebody ahead sets the speed.
  */
-export function yieldTo(v: number, top: number, way: (d: number) => { x: number; z: number; dx: number; dz: number }, path: { x: number; z: number; dx?: number; dz?: number }[], size: [number, number], fast = 8, other: [number, number] = [0, 0], need = 0.9): number {
+export function yieldTo(v: number, top: number, way: (d: number) => { x: number; z: number; dx: number; dz: number }, path: { x: number; z: number; dx?: number; dz?: number }[], size: [number, number], fast = 8, other: [number, number] = [0, 0], need = 0.9, held = false): number {
   let best = top, most = -1;
-  for (const want of [top, top * 0.6, 0, Math.max(top, fast)]) {
+  const roomAt = (want: number) => {
     let now = v, d = 0, room = 9;
     for (let k = 0; k < path.length && room > 0; k++) {
       if (k) { const next = want > now ? Math.min(want, now + 2 * STEP) : Math.max(want, now - 4.5 * STEP); d += ((now + next) / 2) * STEP; now = next; }
       const q = path[k], p = way(d), x = q.x - p.x, z = q.z - p.z, c = q.dx == null ? 0 : Math.abs(q.dx * p.dx + q.dz! * p.dz), s = q.dx == null ? 0 : Math.abs(q.dx * p.dz - q.dz! * p.dx);
       room = Math.min(room, Math.hypot(Math.max(0, Math.abs(x * p.dx + z * p.dz) - size[0] - other[0] * c - other[1] * s), Math.max(0, Math.abs(x * p.dz - z * p.dx) - size[1] - other[0] * s - other[1] * c)));
     }
+    return room;
+  };
+  for (const want of [top, top * 0.6, 0, Math.max(top, fast)]) {
+    // Behind somebody who slows down one is slower halfway than one thought, and ends up standing across the way: go only if there is room then too.
+    const room = held && want > 0 ? Math.min(roomAt(want), roomAt(want * 0.5)) : roomAt(want);
     if (room > need) return want;
     if (room > most + 0.05) { most = room; best = want; }
   }
@@ -88,7 +94,7 @@ export function blocked(walls: Pick<Obstacles, 'push'>, terrain: Pick<Terrain, '
   return (e: Edge) => { if (e.d != null) return false; for (let i = 1; i < e.p.length; i++) { const [ax, az] = e.p[i - 1], [bx, bz] = e.p[i], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8); for (let k = 0; k <= n; k++) { const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n; if (walls.push(x, z, 0.3, out, terrain.ground(x, z))) return true; } } return false; };
 }
 /** What was worked out about the whole world; without `car` the ways that lead cars nowhere are looked for. */
-export interface Known { shut: Partial<Facts['shut']> & Pick<Facts['shut'], 'bike' | 'foot'>; far: Far; rim?: Facts['rim'] }
+export interface Known { /** Make only those who are about on Low. */ few?: boolean; shut: Partial<Facts['shut']> & Pick<Facts['shut'], 'bike' | 'foot'>; far: Far; rim?: Facts['rim'] }
 const AROUND = Array.from({ length: 12 }, (_, k) => [Math.sin((k * Math.PI) / 6), Math.cos((k * Math.PI) / 6)]);
 /** What cars need to know of the land beyond the world, on which they drive away. */
 export function edgeOf(data: Far, known?: Facts['rim']) {
@@ -133,15 +139,33 @@ export class Life {
     const barred = known ? { bike: new Set(known.shut.bike.map((i) => world.edges[i])), foot: new Set(known.shut.foot.map((i) => world.edges[i])) } : null, shut = blocked(walls, terrain);
     this.ways = { car: new Ways([...world.edges, ...(world.drives ?? [])], 'car', undefined, { rim: this.far?.rim, closed: known?.shut.car }), bike: new Ways(world.edges, 'bike', barred ? (e) => barred.bike.has(e) : shut), foot: new Ways(world.edges, 'foot', barred ? (e) => barred.foot.has(e) : shut) }; this.checked = !!known?.shut.car;
     this.cars = new CarSet(terrain, COUNT.car, COUNT.car); this.birds = new Birds(terrain); yield; { const later: Later = {}; this.fowl = new Waterfowl(world, terrain, walls, bays, later); yield* later.rest!; }
-    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), COUNT.car * 4); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color());
+    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), named(new THREE.MeshBasicMaterial({ toneMapped: false }), 'plain', { flags: FLAG.plain.light }), COUNT.car * 4); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.userData.who = new Int32Array(COUNT.car * 4); this.lamps.setColorAt(0, new THREE.Color());
     this.group.add(this.cars.group, this.drivers.mesh, this.birds.group, this.fowl.group, this.lamps, this.beams.mesh, this.beams.halos);
-    const add = (kind: Kind, k: number, extra: Partial<Mover> = {}) => this.movers.push({ kind, trip: null, x: 0, y: 0, z: 0, heading: 0, v: 0, want: 0, aside: 0, number: k * 97 + 13, still: 0, stuck: 0, course: 0, push: 0, slip: 0, jam: 0, back: 0, rest: 0, foe: null, off: 0, beyond: null, yaw: 0, gave: 0, by: null, lean: 0, line: [], ...extra });
-    for (let k = 0; k < COUNT.car; k++) add('car', k);
-    let first: BikeModel | undefined; const shirts = ['#c0392b', '#e0e0da', '#2d6a4f', '#33415c', '#d08a2e', '#5c6f82', '#8c2f53', '#23272d', '#7f9b6b'];
-    for (let k = 0, n = 0; k < COUNT.bike; k++) { if (townie(k)) continue; const bike = new BikeModel(first, 2, cyclist(n++)); first ??= bike; bike.setJersey(shirts[(k * 2 + 1) % shirts.length]); bike.group.visible = false; this.group.add(bike.group); add('bike', k, { bike }); yield; }
-    for (let k = 0; k < COUNT.foot; k++) { yield; const walker = new Pedestrian(...passer(k)); walker.onStep = (x, z, h, side, v) => this.marks?.foot(x, z, h, side, v); this.group.add(walker.group); add('foot', k, { walker }); }
+    for (let k = 0; k < COUNT.car; k++) this.join('car', k);
+    this.few = !!known?.few; yield* this.folk(0, this.few ? FEW : 1);
+  }
+  /** Are those missing who are about only on Medium and above? */
+  few = false; private first?: BikeModel;
+  /** Make them now. Their shapes have to be ready (`redress`). */
+  *fill(): Parts { yield* this.folk(FEW, 1); this.few = false; }
+  private join = (kind: Kind, k: number, extra: Partial<Mover> = {}) => this.movers.push({ kind, trip: null, x: 0, y: 0, z: 0, heading: 0, v: 0, want: 0, aside: 0, number: k * 97 + 13, still: 0, stuck: 0, course: 0, push: 0, slip: 0, jam: 0, back: 0, rest: 0, foe: null, off: 0, beyond: null, yaw: 0, gave: 0, by: null, lean: 0, line: [], ...extra });
+  /** Those on bikes and on foot, from one share of them to another. */
+  private *folk(from: number, to: number): Parts {
+    const add = this.join, ours = (k: number, n: number) => k >= n * from && k < n * to, shirts = ['#c0392b', '#e0e0da', '#2d6a4f', '#33415c', '#d08a2e', '#5c6f82', '#8c2f53', '#23272d', '#7f9b6b'];
+    for (let k = 0, n = 0; k < COUNT.bike; k++) { if (townie(k)) continue; const who = cyclist(n++); if (!ours(k, COUNT.bike)) continue; const bike = new BikeModel(this.first, 2, who); this.first ??= bike; bike.setJersey(shirts[(k * 2 + 1) % shirts.length]); bike.group.visible = false; this.group.add(bike.group); add('bike', k, { bike }); yield; }
+    for (let k = 0; k < COUNT.foot; k++) { if (!ours(k, COUNT.foot)) continue; yield; const walker = new Pedestrian(...passer(k)); walker.onStep = (x, z, h, side, v) => this.marks?.foot(x, z, h, side, v); walker.group.visible = false; this.group.add(walker.group); add('foot', k, { walker }); }
     // After the walkers, whose clothes they share.
-    for (let k = 0; k < COUNT.bike; k++) { const who = townie(k); if (!who) continue; yield; const bike = new TownBike(who, first!.straps); bike.group.visible = false; this.group.add(bike.group); add('bike', k, { bike }); }
+    for (let k = 0; k < COUNT.bike; k++) { const who = townie(k); if (!who || !ours(k, COUNT.bike)) continue; yield; const bike = new TownBike(who, this.first!.straps); bike.group.visible = false; this.group.add(bike.group); add('bike', k, { bike }); }
+  }
+
+  /** The lamps of a car whose middle stands at height `y`, the soft light round them and what they throw on the road; the glowing pieces go in from number `lamps`, and the next free one comes back. */
+  shine(m: Pick<Mover, 'x' | 'y' | 'z' | 'heading' | 'number'>, y: number, v: Viewer, d: number, lamps: number): number {
+    const s = Math.sin(m.heading), c = Math.cos(m.heading), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), size = new THREE.Vector3(0.09, 0.05, 0.06), broad = new THREE.Vector3(), c0 = new THREE.Color();
+    if (this.haloed > 0.05) for (const [u, w, h, red] of CarSet.lamps(m.number).flatMap(([l, o, t], i) => [[l, o, t, i], [l, -o, t, i]])) { const id = m.number * 4 + (red ? 2 : 0) + (w < 0 ? 1 : 0), glare = this.glare(m, v, d, red), wide = Math.max(1, d * 0.012), lx = m.x + s * u + c * w, ly = y + h, lz = m.z + c * u - s * w, facing = (glare - (red ? 3 : 9)) / (red ? 4 : 60);
+      if (facing > 0.02) this.beams.halo(lx, ly, lz, (red ? 0.3 : 0.55) + d * 0.008, !!red, this.haloed * facing * (red ? 0.5 : 2.2));
+      if (this.night <= 0.05) continue; (this.lamps.userData.who as Int32Array)[lamps] = id; this.lamps.setMatrixAt(lamps, m4.compose(new THREE.Vector3(lx, ly, lz), q.setFromAxisAngle(UP, m.heading), broad.copy(size).multiplyScalar(wide))); this.lamps.setColorAt(lamps++, (red ? c0.set('#ff1408') : c0.set('#fff1d8')).multiplyScalar(this.night * glare)); }
+    if (this.night > 0.05 && d < 130) this.beams.put(m.x, m.z, m.heading, m.y, this.night * Math.min(1, (130 - d) / 30), this.terrain);
+    return lamps;
   }
 
   /** Could the player see someone there? Whoever is too far off to notice, behind the picture or behind houses and hills could come or go. */
@@ -188,7 +212,7 @@ export class Life {
     this.check();
     // While time stands still nobody new appears; a jump made then is noticed when it goes on.
     const jumped = dt > 0 && Math.hypot(v.x - this.last.x, v.z - this.last.z) > 60; if (dt > 0) this.last = { x: v.x, z: v.z };
-    this.cars.begin(); this.drivers.begin(); this.beams.begin(); let lamps = 0; const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), size = new THREE.Vector3(0.09, 0.05, 0.06), broad = new THREE.Vector3(), c0 = new THREE.Color();
+    this.cars.begin(); this.drivers.begin(); this.beams.begin(); let lamps = 0;
     for (const m of this.movers) m.line.length = 0;
     this.stood = v.speed > 0.3 || jumped ? 0 : this.stood + dt;
     // Who has the player stuck in front of them for a while backs off.
@@ -206,10 +230,7 @@ export class Life {
       if (m.kind === 'car') {
         const s = Math.sin(m.heading), c = Math.cos(m.heading); let f = this.terrain.ride(m.x + s * 1.35, m.z + c * 1.35, m.y), b = this.terrain.ride(m.x - s * 1.35, m.z - c * 1.35, m.y); if (m.beyond) f = b = m.y;
         this.cars.put(m.x, m.z, m.heading, m.number, d, (f + b) / 2, [-Math.atan((f - b) / 2.7), 0]); if (d < 70) this.drivers.put(m.x, (f + b) / 2, m.z, m.heading, -Math.atan((f - b) / 2.7), m.number);
-        if (this.haloed > 0.05) for (const [u, w, h, red] of CarSet.lamps(m.number).flatMap(([l, o, t], i) => [[l, o, t, i], [l, -o, t, i]])) { const glare = this.glare(m, v, d, red), wide = Math.max(1, d * 0.012), lx = m.x + s * u + c * w, ly = (f + b) / 2 + h, lz = m.z + c * u - s * w, facing = (glare - (red ? 3 : 9)) / (red ? 4 : 60);
-          if (facing > 0.02) this.beams.halo(lx, ly, lz, (red ? 0.3 : 0.55) + d * 0.008, !!red, this.haloed * facing * (red ? 0.5 : 2.2));
-          if (this.night <= 0.05) continue; this.lamps.setMatrixAt(lamps, m4.compose(new THREE.Vector3(lx, ly, lz), q.setFromAxisAngle(UP, m.heading), broad.copy(size).multiplyScalar(wide))); this.lamps.setColorAt(lamps++, (red ? c0.set('#ff1408') : c0.set('#fff1d8')).multiplyScalar(this.night * glare)); }
-        if (this.night > 0.05 && d < 130) this.beams.put(m.x, m.z, m.heading, m.y, this.night * Math.min(1, (130 - d) / 30), this.terrain);
+        lamps = this.shine(m, (f + b) / 2, v, d, lamps);
       }
     }
     // The lamps of trams: two on the nose, two red ones at the other end.
@@ -236,7 +257,7 @@ export class Life {
   bodies(): { x: number; z: number; r: number; heading: number; half: readonly [number, number] }[] { return this.movers.filter((m) => m.trip).map((m) => ({ x: m.x, z: m.z, r: BODY[m.kind][0], heading: m.heading, half: BODY[m.kind] })); }
 
   /** How strong a lamp looks: headlamps throw most of their light straight ahead, so they dazzle when a car comes towards you. */
-  private glare(m: Mover, v: Viewer, d: number, red: number): number {
+  private glare(m: Pick<Mover, 'x' | 'z' | 'heading'>, v: Viewer, d: number, red: number): number {
     const facing = (((v.x - m.x) * Math.sin(m.heading) + (v.z - m.z) * Math.cos(m.heading)) / Math.max(d, 1)) * (red ? -1 : 1);
     return red ? 3 + 4 * Math.max(0, facing) ** 4 : 9 + 60 * Math.max(0, facing) ** 10;
   }
@@ -482,7 +503,7 @@ export class Life {
     }
     if (m.kind !== 'foot' && !v.walking && v.speed > 0.5 && Math.hypot(v.x - m.x, v.z - m.z) < 60) {
       const path = v.path ?? Array.from({ length: 11 }, (_, k) => ({ x: v.x + Math.sin(v.heading) * v.speed * k * STEP, z: v.z + Math.cos(v.heading) * v.speed * k * STEP }));
-      const want = yieldTo(m.v, top, (d) => this.way(m, d), path, m.kind === 'car' ? [3, 1.2] : [1.6, 0.5], top < alone ? 0 : 8); if (want < top) brake = Math.max(brake, 4.5); top = want;
+      const want = yieldTo(m.v, top, (d) => this.way(m, d), path, m.kind === 'car' ? [3, 1.2] : [1.6, 0.5], top < alone ? 0 : 8, [0, 0], 0.9, top < alone); if (want < top) brake = Math.max(brake, 4.5); top = want;
     }
     // Two who stand in each other's way for good: one backs off to the side and waits until the other is past, whoever is behind them first of all.
     if (drive) {
@@ -590,7 +611,7 @@ class Birds {
     const rib = (u: number) => { const x = 0.04 + u * 0.62, lead = 0.07 + 0.09 * Math.sin(Math.min(1, u * 2.2) * Math.PI * 0.5) - 0.24 * Math.max(0, u - 0.42) ** 1.2 * 1.6, wide = (0.17 * (1 - u ** 2.6) + 0.012) * (u > 0.5 && Math.round(u * 24) % 2 ? 0.8 : 1); return [[x, 0.03, lead], [x, 0.03, lead - wide]]; };
     for (const e of [-1, 1]) for (let i = 0; i < 24; i++) { const [a, b] = rib(i / 24), [c, d] = rib((i + 1) / 24), f = (v: number[]) => [v[0] * e, v[1], v[2]]; p.push(...(e > 0 ? [a, c, b, b, c, d] : [a, b, c, b, d, c]).flatMap(f)); }
     const wings = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); wings.computeVertexNormals();
-    const gull = partsMaterial('gull'), make = gull.onBeforeCompile; gull.side = THREE.DoubleSide;
+    const gull = named(partsMaterial('gull'), 'bird', { flags: FLAG.bird.gull }), make = gull.onBeforeCompile; gull.side = THREE.DoubleSide;
     gull.onBeforeCompile = (s, r) => { make.call(gull, s, r); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFlap;').replace('vLook = aLook;', 'vLook = aLook; { float out_ = max(0.0, abs(position.x) - 0.04), far = max(0.0, out_ - 0.26); transformed.y += out_ * 0.95 * aFlap - far * (0.55 + 0.75 * aFlap); }');
       // White below, lit by what comes through the thin feathers from above.
       s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.34, 0.35, 0.36) + 0.2 * diffuseColor.rgb;').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nif (!gl_FrontFacing) normal = -normal;'); };

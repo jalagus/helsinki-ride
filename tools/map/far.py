@@ -43,8 +43,9 @@ CANOPY = {"2_10m": 7, "10_15m": 12.5, "15_20m": 17.5, "yli20m": 22}
 JOBS = [(DIR / "osm.json", "https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": OSM}).encode())]
 JOBS += [(DIR / f"canopy_{c}.png", "https://kartta.hsy.fi/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&styles=&format=image/png&transparent=true&srs=EPSG:3879"
           f"&bbox={_box}&width={NX * 2}&height={NZ * 2}&layers=asuminen_ja_maankaytto:latvuspeitto_puusto_{c}_2024", None) for c in CANOPY]
-JOBS += [(DIR / "dem.tif", "https://kartta.hel.fi/ws/geoserver/avoindata/wcs?service=WCS&version=2.0.1&request=GetCoverage&coverageId=avoindata__Korkeusmalli_2021_1m"
-          f"&format=image/tiff&subset=E({WEST},{E0 + X1})&subset=N({N0 - Z1},{N0 - Z0})&scalefactor=0.05", None)]
+if E0 + X1 > WEST + 40:  # further west there is none of it to be had, and the server answers with an error
+    JOBS += [(DIR / "dem.tif", "https://kartta.hel.fi/ws/geoserver/avoindata/wcs?service=WCS&version=2.0.1&request=GetCoverage&coverageId=avoindata__Korkeusmalli_2021_1m"
+              f"&format=image/tiff&subset=E({WEST},{E0 + X1})&subset=N({N0 - Z1},{N0 - Z0})&scalefactor=0.05", None)]
 
 
 # Towers known by sight whose height the map lacks: id in OpenStreetMap -> metres. Heights from https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Finland
@@ -81,7 +82,7 @@ def dry_land(things, local, frame):
     from shapely.geometry import LineString
     from shapely.ops import polygonize, unary_union
     # Land lies to the left of a coastline as it is drawn. z points south here, so left of (dx, dz) is (dz, -dx).
-    coast = [LineString(local(e["geometry"])) for e in things if e.get("tags", {}).get("natural") == "coastline"]
+    coast = [LineString(local(e["geometry"])) for e in things if e.get("tags", {}).get("natural") == "coastline" and e.get("geometry")]
     votes = []
     for l in coast:
         for (ax, az), (bx, bz) in zip(l.coords[:-1], l.coords[1:]):
@@ -123,7 +124,7 @@ def build(say=print, drawn=()):
     dry = shapely.contains(land, points)
     away = shapely.distance(shapely.boundary(land), points)
 
-    dem = tifffile.imread(DIR / "dem.tif")
+    dem = tifffile.imread(DIR / "dem.tif") if (DIR / "dem.tif").exists() else np.full((2, 2), -99.0)
     e, n = (E0 + x - WEST) / 20 - 0.5, (N0 - Z0 - (N0 - z)) / 20 - 0.5
     known = ndimage.map_coordinates((dem > -50).astype(float), [n, e], order=0, cval=0) > 0.5
     h = ndimage.map_coordinates(np.where(dem > -50, dem, 0), [n, e], order=1, cval=0)
@@ -255,7 +256,7 @@ def build(say=print, drawn=()):
     spans, sea = [], frame.difference(land).difference(home)
     for e in things:
         t = tags(e)
-        if "highway" not in t:
+        if "highway" not in t or e["type"] != "way":  # a square may be a relation, without a line of its own
             continue
         l = LineString(local(e["geometry"])).intersection(frame).difference(home)
         for q in getattr(l, "geoms", [l]):
@@ -276,6 +277,11 @@ def build(say=print, drawn=()):
                     spans.append([w, 0, *[round(v, 1) for c in q.simplify(0.6).coords for v in c]])
     say(f"far shore: {len(out)} of {len(houses)} houses, {int(wooded.sum())} wooded squares, {len(stacks)} towers, {len(spans)} bridges and roads")
     return {"x": X0, "z": Z0, "step": STEP, "w": NX, "h": NZ, "ground": text(code.ravel()), "cover": text(cover.ravel()), "houses": out, "looks": known_by, "towers": stacks, "spans": spans}
+
+
+def nothing():
+    """In place of the far land where it could not be worked out: open sea."""
+    return {"x": X0, "z": Z0, "step": STEP, "w": NX, "h": NZ, "ground": text(np.full((NZ + 1) * (NX + 1), -20)), "cover": text(np.full(NZ * NX, -1)), "houses": [], "looks": [], "towers": [], "spans": []}
 
 
 if __name__ == "__main__":

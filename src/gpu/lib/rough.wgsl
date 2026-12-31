@@ -1,0 +1,2 @@
+/** How far each square of the rough world has gone where real blocks stand: whoever includes this declares `gone`. */
+fn left(p: Point) -> bool { if ((looks[p.look].flags & ROUGH) == 0u) { return true; } let grid = looks[p.look].own[0]; let q = (p.place.xz - grid.xy) / grid.zw; if (any(q < vec2f(0.0)) || any(q >= vec2f(1.0))) { return true; } let g = textureLoad(gone, vec2u(q * vec2f(textureDimensions(gone))), 0).r; return g <= 0.0 || g <= dots(p.at.xy) * 0.996; }

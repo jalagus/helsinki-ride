@@ -1,4 +1,5 @@
 // The stream at Kasinonranta: its water, and the wooden footbridge over it (after the owner's photo). tools/map/brook.py has the course, the bed and the deck.
+import { LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import type { World } from './data';
 import type { Boulder } from './boulders';
@@ -46,7 +47,7 @@ function waterMaterial(time: { value: number }) {
       .replace('#include <clearcoat_normal_fragment_begin>', 'vec3 clearcoatNormal = normal;');
   };
   m.customProgramCacheKey = () => 'brook';
-  return m;
+  return named(m, 'water', { layer: LAYER.water.brook });
 }
 
 /** The footbridge in its own axes: across in x, along in z. */

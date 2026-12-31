@@ -1,6 +1,8 @@
-// A rough drawing of the whole world: one small file (`tools/sketch.mjs` makes it from the finished sheets) that is here long before any block is.
+// A rough drawing of the world, here long before any block is (`tools/sketch.mjs` makes it from the blocks). One small file has all of it, coarsely: what is seen from kilometres away. Squares of 1200 m, a file each, have it finely
+// round the player: `loadTile` puts them into `Sketch.near`, and whoever asks for a place gets the best there is.
 // The map screen is painted from it, and `sketchDraw.ts` makes of it what one sees until the real ground, houses and trees of a place have been built. All in the world's metres (`plane.ts`).
 import { BASE } from './base';
+import { squareOf } from './nearWays';
 import { unpacked } from './tileFile';
 
 /** Classes of ground as in surfaces.ts, WATER and SOLID included; and beyond all maps: */
@@ -9,26 +11,34 @@ export const BEYOND = 254;
 type Part = [from: number, count: number];
 export interface SketchHead {
   /** Goes up when the format changes. */
-  v: 1;
+  v: 2;
+  /** Which world it belongs to. */
+  stamp?: string;
   /** North-west corner of the world, and metres each way. */
   x: number; z: number; wide: number; high: number;
   /** Metres between two classes of ground, and between two heights. */
   fine: number; coarse: number;
-  /** The land round about: north-west corner, metres between points, points each way. */
+  /** Steps to a metre in the places of houses and trees, which are kept in 16 bits and counted from `MARGIN` beyond the north-west corner. */
+  steps: number;
+  /** The fine squares there are, by their number eastwards and southwards. Only the whole knows of them. */
+  tiles?: [number, number][];
+  /** The land round about: north-west corner, metres between points, points each way; no points in a fine square. */
   far: { x: number; z: number; step: number; w: number; h: number };
   /** Bridges: the outline of the deck and its middle line with heights. */
   bridges: { o: [number, number][]; p: [number, number, number][] }[];
-  streets: { n: string; big: 0 | 1; p: [number, number][] }[];
-  places: { n: string; k: string; x: number; z: number }[];
   /** Colours of houses. */
   paints: string[];
-  parts: Record<'ground' | 'heights' | 'far' | 'cover' | 'houses' | 'corners' | 'trees', Part>;
+  parts: Record<'ground' | 'heights' | 'canopy' | 'far' | 'cover' | 'houses' | 'corners' | 'trees', Part>;
 }
 export interface Sketch extends Omit<SketchHead, 'parts' | 'v'> {
+  /** The fine squares that are here, by `squareOf` their numbers. */
+  near: Map<number, Sketch>;
   /** Class of ground every `fine` metres, row by row from the north-west. */
   ground: Uint8Array; gw: number; gh: number;
   /** Tenths of a metre every `coarse` metres, points on both edges; under 0 in the sea. */
   heights: Int16Array; hw: number; hh: number;
+  /** Metres of wood that stand on each of those points, where single trees are not told. */
+  canopy: Uint8Array;
   /** Land beyond the maps: metres above the sea (0 is sea) and what grows there, as in farShore.ts. */
   farHeights: Uint8Array; cover: Uint8Array;
   /** Six numbers a house: foot and eaves in tenths of a metre, colour of the walls, twice the colour of the roof and 1 more for a pitched one, first corner, corners. The corners are in steps from the north-west, `STEPS` to a metre. */
@@ -38,19 +48,22 @@ export interface Sketch extends Omit<SketchHead, 'parts' | 'v'> {
 }
 
 export const HOUSE = 6, TREE = 4;
-/** Steps to a metre in the places of houses and trees. They are kept in 16 bits: five to a metre reach 13 km, ten only 6.5 km, which is less than the world is long. */
-export const STEPS = 5;
+/** Metres in a fine square, and how far houses may stand out over the edge of what is drawn. */
+export const TILE = 1200, MARGIN = 400;
+/** A place in numbers of 16 bits, and back. */
+export const stepped = (s: Pick<Sketch, 'x' | 'z' | 'steps'>, x: number, z: number): [number, number] => [Math.round((x - s.x + MARGIN) * s.steps), Math.round((z - s.z + MARGIN) * s.steps)];
+export const placeAt = (s: Pick<Sketch, 'x' | 'z' | 'steps'>, a: number, b: number): [number, number] => [s.x - MARGIN + a / s.steps, s.z - MARGIN + b / s.steps];
 /** Numbers for 16 bits. One that does not fit would come back somewhere else without a word, so it stops the build. */
-export function short(a: readonly number[]): Uint16Array { for (const v of a) if (!(v >= 0 && v <= 65535)) throw new Error(`${v} does not fit into 16 bits: the world has outgrown STEPS`); return Uint16Array.from(a); }
+export function short(a: readonly number[]): Uint16Array { for (const v of a) if (!(v >= 0 && v <= 65535)) throw new Error(`${v} does not fit into 16 bits: the world has outgrown the steps of the sketch`); return Uint16Array.from(a); }
 
 /** Pack as a list of heads and numbers. Numbers of 16 bits are kept as differences from one to the next, low bytes first: that halves the file. */
 export function writeSketch(s: Sketch): Uint8Array {
-  const { ground, heights, farHeights, cover, houses, corners, trees, ...more } = s, blocks: Uint8Array[] = [], parts = {} as SketchHead['parts']; let at = 0;
-  const rest: Partial<typeof more> = { ...more }; delete rest.gw; delete rest.gh; delete rest.hw; delete rest.hh; // they follow from the others
+  const { ground, heights, canopy, farHeights, cover, houses, corners, trees, ...more } = s, blocks: Uint8Array[] = [], parts = {} as SketchHead['parts']; let at = 0;
+  const rest: Partial<typeof more> = { ...more }; delete rest.near; delete rest.gw; delete rest.gh; delete rest.hw; delete rest.hh; // they follow from the others
   const put = (name: keyof SketchHead['parts'], b: Uint8Array, count: number) => { parts[name] = [at, count]; blocks.push(b); at += b.length; };
-  put('ground', ground, ground.length); put('heights', packed(heights, 1), heights.length); put('far', farHeights, farHeights.length); put('cover', cover, cover.length);
+  put('ground', ground, ground.length); put('heights', packed(heights, 1), heights.length); put('canopy', canopy, canopy.length); put('far', farHeights, farHeights.length); put('cover', cover, cover.length);
   put('houses', new Uint8Array(houses.buffer, houses.byteOffset, houses.byteLength), houses.length); put('corners', packed(corners, 2), corners.length); put('trees', packed(trees, TREE), trees.length);
-  const head: SketchHead = { v: 1, ...(rest as Omit<SketchHead, 'v' | 'parts'>), parts }, text = new TextEncoder().encode(JSON.stringify(head)), out = new Uint8Array(4 + text.length + at);
+  const head: SketchHead = { v: 2, ...(rest as Omit<SketchHead, 'v' | 'parts'>), parts }, text = new TextEncoder().encode(JSON.stringify(head)), out = new Uint8Array(4 + text.length + at);
   new DataView(out.buffer).setUint32(0, text.length, true); out.set(text, 4); let to = 4 + text.length; for (const b of blocks) { out.set(b, to); to += b.length; }
   return out;
 }
@@ -63,29 +76,43 @@ function unpack<T extends Int16Array | Uint16Array>(b: Uint8Array, n: number, la
 }
 
 export function readSketch(file: ArrayBuffer): Sketch {
-  const size = new DataView(file).getUint32(0, true), { v, parts, ...rest } = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, size))) as SketchHead; if (v !== 1) throw new Error('Could not load the sketch: another version');
+  const size = new DataView(file).getUint32(0, true), { v, parts, ...rest } = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, size))) as SketchHead; if (v !== 2) throw new Error('Could not load the sketch: another version');
   const bytes = (name: keyof typeof parts, each: number) => new Uint8Array(file, 4 + size + parts[name][0], parts[name][1] * each), n = (name: keyof typeof parts) => parts[name][1];
   return {
-    ...rest, gw: rest.wide / rest.fine, gh: rest.high / rest.fine, hw: rest.wide / rest.coarse + 1, hh: rest.high / rest.coarse + 1, ground: bytes('ground', 1), farHeights: bytes('far', 1), cover: bytes('cover', 1),
+    ...rest, gw: rest.wide / rest.fine, gh: rest.high / rest.fine, hw: rest.wide / rest.coarse + 1, hh: rest.high / rest.coarse + 1, near: new Map(), ground: bytes('ground', 1), canopy: bytes('canopy', 1), farHeights: bytes('far', 1), cover: bytes('cover', 1),
     heights: unpack(bytes('heights', 2), n('heights'), 1, new Int16Array(n('heights'))), corners: unpack(bytes('corners', 2), n('corners'), 2, new Uint16Array(n('corners'))), trees: unpack(bytes('trees', 2), n('trees'), TREE, new Uint16Array(n('trees'))),
     houses: new Uint32Array(bytes('houses', 4).slice().buffer),
   };
 }
 
+const FOLDER = `${BASE}world/`;
+const get = async (file: string, cache: RequestCache = 'default') => { const res = await fetch(`${FOLDER}${file}`, { cache }); if (!res.ok) throw new Error(`Could not load the sketch (${res.status})`); return readSketch(await unpacked(await res.blob())); };
 let coming: Promise<Sketch> | null = null;
-/** The same file for everyone who asks. After a failure the next one to ask tries again. */
-export function loadSketch(): Promise<Sketch> {
-  return (coming ??= fetch(`${BASE}map/sketch.bin.gz`).then(async (res) => { if (!res.ok) throw new Error(`Could not load the sketch (${res.status})`); return readSketch(await unpacked(await res.blob())); }).catch((e) => { coming = null; throw e; }));
+/** The whole, the same for everyone who asks. After a failure the next one to ask tries again. */
+export function loadSketch(): Promise<Sketch> { return (coming ??= get('sketch.bin.gz').catch((e) => { coming = null; throw e; })); }
+export const tileName = (i: number, j: number) => `${i * TILE}_${j * TILE}`;
+/** One fine square, for whoever only wants to look at it. */
+export const fetchTile = (s: Sketch, i: number, j: number): Promise<Sketch> => get(`sketch/${tileName(i, j)}.bin.gz?v=${s.stamp}`);
+/** One fine square. It counts for `classAt` and `heightAt` as soon as it is here. */
+export async function loadTile(s: Sketch, i: number, j: number): Promise<Sketch> { const t = await fetchTile(s, i, j); s.near.set(squareOf(i, j), t); return t; }
+const lists = new WeakMap<Sketch, Map<number, [number, number]>>();
+const listed = (s: Sketch) => { let l = lists.get(s); if (!l) lists.set(s, (l = new Map((s.tiles ?? []).map((t) => [squareOf(...t), t])))); return l; };
+/** The fine squares there are within so many metres of a place, the nearest first. */
+export function tilesRound(s: Sketch, x: number, z: number, r: number): { i: number; j: number; d: number }[] {
+  const all = listed(s), out: { i: number; j: number; d: number }[] = [], f = (v: number) => Math.floor(v / TILE), over = (v: number, i: number) => Math.max(0, i * TILE - v, v - (i + 1) * TILE);
+  for (let i = f(x - r); i <= f(x + r); i++) for (let j = f(z - r); j <= f(z + r); j++) { const d = Math.hypot(over(x, i), over(z, j)); if (d < r && all.has(squareOf(i, j))) out.push({ i, j, d }); } return out.sort((a, b) => a.d - b.d);
 }
+/** The best drawing there is of a place. */
+const bestAt = (s: Sketch, x: number, z: number): Sketch => s.near.get(squareOf(Math.floor(x / TILE), Math.floor(z / TILE))) ?? s;
 
 /** Class of the ground at a place, or BEYOND. */
-export function classAt(s: Sketch, x: number, z: number): number {
-  const i = Math.floor((x - s.x) / s.fine), j = Math.floor((z - s.z) / s.fine); return i < 0 || j < 0 || i >= s.gw || j >= s.gh ? BEYOND : s.ground[j * s.gw + i];
+export function classAt(whole: Sketch, x: number, z: number): number {
+  const s = whole.near.size ? bestAt(whole, x, z) : whole, i = Math.floor((x - s.x) / s.fine), j = Math.floor((z - s.z) / s.fine); return i < 0 || j < 0 || i >= s.gw || j >= s.gh ? BEYOND : s.ground[j * s.gw + i];
 }
-/** Height of the ground in metres; beyond the maps that of the land round about. */
-export function heightAt(s: Sketch, x: number, z: number): number {
-  const u = (x - s.x) / s.coarse, v = (z - s.z) / s.coarse, i = Math.floor(u), j = Math.floor(v);
-  if (i < 0 || j < 0 || i >= s.hw - 1 || j >= s.hh - 1) return farAt(s, x, z);
+/** Height of the ground in metres; beyond the world that of the land round about. */
+export function heightAt(whole: Sketch, x: number, z: number): number {
+  const s = whole.near.size ? bestAt(whole, x, z) : whole, u = (x - s.x) / s.coarse, v = (z - s.z) / s.coarse, i = Math.floor(u), j = Math.floor(v);
+  if (i < 0 || j < 0 || i >= s.hw - 1 || j >= s.hh - 1) return farAt(whole, x, z);
   const f = u - i, g = v - j, h = (a: number, b: number) => s.heights[b * s.hw + a]; return ((h(i, j) * (1 - f) + h(i + 1, j) * f) * (1 - g) + (h(i, j + 1) * (1 - f) + h(i + 1, j + 1) * f) * g) / 10;
 }
 export function farAt({ far, farHeights }: Pick<Sketch, 'far' | 'farHeights'>, x: number, z: number): number {

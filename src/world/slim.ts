@@ -1,5 +1,5 @@
 // Shapes that never change live on the graphics card. Their second copy in the page's own memory goes as soon as they have been sent there:
-// in Lauttasaari that is over a gigabyte. After a lost graphics context the page is loaded again, so nothing has to be sent twice.
+// in Lauttasaari that is over a gigabyte. After a lost graphics context the game is made anew, so nothing has to be sent twice.
 import type { Parts } from './parts';
 import * as THREE from 'three';
 
@@ -50,7 +50,11 @@ export function* sending(renderer: THREE.WebGLRenderer, ...roots: THREE.Object3D
     for (const o of all) { const g = (o as THREE.Mesh).geometry; if (seen.has(g)) continue; seen.add(g); batch.push(o); bytes += sizeOf(g); if (bytes > PART) { send(renderer, ...batch); batch = []; bytes = 0; yield; } } }
   if (batch.length) send(renderer, ...batch); yield;
 }
-const PART = 3e6, sizeOf = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, g.index?.array.byteLength ?? 0);
+/** The same for bodies with bones, which `slim` leaves alone: only for those that belong to one game. Their other lists go with the shape. */
+export function* sendingBodies(renderer: THREE.WebGLRenderer, ...roots: THREE.Object3D[]): Parts {
+  const all = new THREE.Group(); for (const root of roots) root.traverse((o) => { if (o instanceof THREE.SkinnedMesh) all.add(new THREE.Mesh(o.geometry)); }); yield* sending(renderer, all);
+}
+const PART = 1.5e6, sizeOf = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, g.index?.array.byteLength ?? 0);
 
 function drop(this: Held) { this.array = EMPTY; }
 

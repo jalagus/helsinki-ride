@@ -1,6 +1,8 @@
 // Birds of the shore: mallards in most sheltered corners, now and then goldeneyes further out, barnacle geese on a few
 // lawns, and mute swans at a handful of bays, where they are always the same ones. Only those near the viewer exist.
+import { named } from '../draw/kinds';
 import { likewise, share } from '../world/shared';
+import { slim } from '../world/slim';
 import { begin, type Later, type Parts } from '../world/parts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -154,7 +156,7 @@ function material(b: Build, look: Look) {
         else if (mark == 4.0) { float g = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0); diffuseColor.rgb = mix(vec3(0.010, 0.035, 0.085), diffuseColor.rgb * 1.5, smoothstep(0.15, 0.75, g)); }
         else if (mark == 5.0) diffuseColor.rgb *= 1.0 - (0.05 * seen * smoothstep(0.40, 0.60, d) + 0.03 * own * seen) * smoothstep(0.10, 0.18, u.y) * smoothstep(0.12, 0.0, u.z) * step(u.y, 0.36); }`);
   };
-  m.customProgramCacheKey = () => `fowl ${look} 1`; return m;
+  m.customProgramCacheKey = () => `fowl ${look} 1`; return named(m, 'bird', { own: [...b.head, ...b.neck, b.span * 0.42, look === 'swan' ? 13 : look === 'goose' ? 26 : 46, look === 'swan' ? 6 : 13] });
 }
 
 // ---- where they live ----------------------------------------------------------------
@@ -207,12 +209,15 @@ const MOST: Record<Look, [number, number]> = { drake: [16, 40], duck: [16, 40], 
 const PACE: Record<Fowl, number> = { mallard: 0.34, swan: 0.36, goose: 0.4, goldeneye: 0.42 };
 
 /** The same birds everywhere: sculpted once. */
-const cast = new WeakMap<Build, THREE.BufferGeometry[]>();
+let cast = new WeakMap<Build, THREE.BufferGeometry[]>();
 const bodiesOf = (b: Build) => { let g = cast.get(b); if (!g) cast.set(b, g = b.cell.map((c) => sculpt(b.f, b.lo, b.hi, c))); return g; };
 
 /** The shapes of the birds, by kind and fineness: the same everywhere. */
 const flock = new Map<Look, THREE.BufferGeometry[]>();
-function birdsOf(b: Build, looks: Look[]) { if (looks.some((l) => !flock.has(l))) { const bodies = bodiesOf(b); for (const l of looks) flock.set(l, bodies.map((g, k) => share(model(l, b, g, !k)))); } return flock; }
+function birdsOf(b: Build, looks: Look[]) { if (looks.some((l) => !flock.has(l))) { const bodies = bodiesOf(b); for (const l of looks) { const all = bodies.map((g, k) => share(model(l, b, g, !k))); slim(...all.map((g) => new THREE.Mesh(g))); flock.set(l, all); } } return flock; }
+/** Every shape once, to send to the card; the page then lets go of them, so the next game has them made again (`dropBirds`). */
+export function birdModels(): THREE.Object3D { const all = new THREE.Group(); for (const l of flock.values()) for (const g of l) all.add(new THREE.Mesh(g)); return all; }
+export function dropBirds() { flock.clear(); cast = new WeakMap(); }
 
 export class Waterfowl {
   readonly group = new THREE.Group();

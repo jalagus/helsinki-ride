@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { box, type Mesher } from './buildings';
 import { type Hole, pierced } from './manor';
-import { beam, C, FLAT, glass, METAL, type P2, pane, type Side, side } from './shapes';
+import { away, beam, C, FLAT, glass, METAL, type P2, pane, type Side, side } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 
 /** Middle, width, bottom, top, panes across, panes up. */
@@ -18,19 +18,20 @@ export const row = (n: number, from: number, to: number, w: number, lo: number, 
 export function front(m: Mesher, s: Side, y0: number, y1: number, windows: Win[], l: Look, doors: Win[] = [], leaf = C('#5b3a26')) {
   const deep = l.deep ?? 0.13, open = ([u, w, lo, hi]: Win): Hole => ({ u0: u - w / 2, u1: u + w / 2, y0: lo, y1: hi }), all = [...windows, ...doors];
   pierced(m, s, y0, y1, all.map(open), l.c, l.style, deep);
+  // Nothing here ends in the plane of the glass or of the opening's own sides: there the two would flicker.
   all.forEach((v, k) => {
-    const h = open(v), isDoor = k >= windows.length, w = h.u1 - h.u0, tall = h.y1 - h.y0, across = v[4] ?? 2, up = v[5] ?? 1, e = Math.min(0.07, w * 0.09), bar = Math.max(0.022, 0.05 - 0.006 * Math.max(across, up));
+    const back = -deep - 0.01, h = open(v), isDoor = k >= windows.length, w = h.u1 - h.u0, tall = h.y1 - h.y0, across = v[4] ?? 2, up = v[5] ?? 1, e = Math.min(0.07, w * 0.09), bar = Math.max(0.022, 0.05 - 0.006 * Math.max(across, up));
     glass(m, s, h.u0, h.u1, h.y0, h.y1, -deep, w, tall, 0.12 + ((k * 0.37 + h.y0 * 0.21 + s.len) % 0.8));
-    for (const u of [h.u0, h.u1 - e]) beam(m, s, u, u + e, -deep, -deep + 0.07, h.y0, h.y1, l.frame, METAL);
-    for (const y of [h.y0, h.y1 - e]) beam(m, s, h.u0, h.u1, -deep, -deep + 0.07, y, y + e, l.frame, METAL);
-    for (let i = 1; i < across; i++) beam(m, s, h.u0 + (w * i) / across - bar / 2, h.u0 + (w * i) / across + bar / 2, -deep, -deep + 0.06, h.y0, h.y1, l.frame, METAL);
-    for (let i = 1; i < up; i++) beam(m, s, h.u0, h.u1, -deep, -deep + 0.055, h.y0 + (tall * i) / up - bar / 2, h.y0 + (tall * i) / up + bar / 2, l.frame, METAL);
-    if (isDoor) { beam(m, s, h.u0 + e, h.u1 - e, -deep, -deep + 0.045, h.y0, h.y0 + tall * 0.55, leaf, [STYLE.plain, TEXTURE.wood, 0.4]); beam(m, s, h.u0 - 0.1, h.u1 + 0.1, 0, 0.35, h.y0 - 0.16, h.y0, C('#8d8a83'), FLAT); }
+    for (const u of [h.u0, h.u1 - e]) beam(m, s, u, u + e, back, -deep + 0.07, h.y0, h.y1, l.frame, METAL);
+    for (const y of [h.y0, h.y1 - e]) beam(m, s, h.u0, h.u1, back, -deep + 0.07, y, y + e, l.frame, METAL);
+    for (let i = 1; i < across; i++) beam(m, s, h.u0 + (w * i) / across - bar / 2, h.u0 + (w * i) / across + bar / 2, back, -deep + 0.06, h.y0, h.y1, l.frame, METAL);
+    for (let i = 1; i < up; i++) beam(m, s, h.u0, h.u1, back, -deep + 0.055, h.y0 + (tall * i) / up - bar / 2, h.y0 + (tall * i) / up + bar / 2, l.frame, METAL);
+    if (isDoor) { beam(m, s, h.u0 + e, h.u1 - e, back + 0.004, -deep + 0.045, h.y0 + 0.004, h.y0 + tall * 0.55, leaf, [STYLE.plain, TEXTURE.wood, 0.4]); beam(m, s, h.u0 - 0.1, h.u1 + 0.1, 0, 0.35, h.y0 - 0.16, h.y0 - 0.004, C('#8d8a83'), FLAT); }
     if (l.trim) {
       const t = 0.11;
       for (const u of [h.u0 - t, h.u1]) beam(m, s, u, u + t, 0, 0.03, h.y0 - (isDoor ? 0 : t), h.y1 + t, l.trim, FLAT);
       for (const y of isDoor ? [h.y1] : [h.y0 - t, h.y1]) beam(m, s, h.u0, h.u1, 0, 0.035, y, y + t, l.trim, FLAT);
-    } else if (!isDoor) beam(m, s, h.u0 - 0.05, h.u1 + 0.05, 0, 0.07, h.y0 - 0.045, h.y0, C('#6d7274'), METAL);
+    } else if (!isDoor) beam(m, s, h.u0 - 0.05, h.u1 + 0.05, 0, 0.07, h.y0 - 0.045, h.y0 - 0.004, C('#6d7274'), METAL);
   });
 }
 
@@ -54,28 +55,29 @@ const COVER = { tile: STYLE.tile, sheet: STYLE.sheet, felt: STYLE.roof };
 export function roof(m: Mesher, a: Plan, u0: number, u1: number, v0: number, v1: number, eave: number, r: Roof, top = (v0 + v1) / 2): number {
   const o = r.over ?? 0.5, thick = 0.14, c = C(r.c), s = [COVER[r.cover], 0, 0.3], trim = r.trim ?? SOFFIT, half = Math.max(top - v0, v1 - top), ridge = eave + half * r.pitch, hip = r.hip ?? [0, 0];
   const e0 = u0 - o, e1 = u1 + o, r0 = hip[0] ? u0 + hip[0] : e0, r1 = hip[1] ? u1 - hip[1] : e1;
+  const heart = a.at((u0 + u1) / 2, top, ridge + 0.05); // between the roof and its lining, so above the one and below the other
   for (const [v, k] of [[v0, -1], [v1, 1]]) {
     // Both slopes meet at the ridge, whatever their widths.
     const run = Math.abs(v - top), fall = (ridge - eave) / run, low = eave - o * fall, w = v + k * o, L = Math.hypot(run + o, ridge - low);
     m.face([a.at(e0, w, low + thick), a.at(e1, w, low + thick), a.at(r1, top, ridge + thick), a.at(r0, top, ridge + thick)], c, s, true, [[e0, 0], [e1, 0], [r1, L], [r0, L]]);
-    m.face([a.at(e0, w, low), a.at(e1, w, low), a.at(hip[1] ? u1 : e1, v - k * 0.05, eave), a.at(hip[0] ? u0 : e0, v - k * 0.05, eave)], trim, [STYLE.plain, TEXTURE.wood, 0.3], false, [[e0, 0], [e1, 0], [hip[1] ? u1 : e1, o], [hip[0] ? u0 : e0, o]]);
-    m.face([a.at(e0, w, low + thick), a.at(e1, w, low + thick), a.at(e1, w, low - 0.05), a.at(e0, w, low - 0.05)], trim, METAL, false);
+    away(m, heart, [a.at(e0, w, low), a.at(e1, w, low), a.at(hip[1] ? u1 : e1, v - k * 0.05, eave), a.at(hip[0] ? u0 : e0, v - k * 0.05, eave)], trim, [STYLE.plain, TEXTURE.wood, 0.3], [[e0, 0], [e1, 0], [hip[1] ? u1 : e1, o], [hip[0] ? u0 : e0, o]]);
+    away(m, heart, [a.at(e0, w, low + thick), a.at(e1, w, low + thick), a.at(e1, w, low - 0.05), a.at(e0, w, low - 0.05)], trim, METAL);
     // Gutter.
     const g = [a.p(e0, w + k * 0.06), a.p(e1, w + k * 0.06)] as [P2, P2], [mx, mz] = [(g[0][0] + g[1][0]) / 2, (g[0][1] + g[1][1]) / 2]; box(m, mx, mz, a.ux, a.uz, (e1 - e0) / 2, 0.06, low + 0.02, low + 0.12, C('#8b9092'), 0.3, STYLE.metal);
     for (const [e, h, q, b] of [[e0, hip[0], u0, -1], [e1, hip[1], u1, 1]]) if (!h) {
       // Barge boards and the underside of the verge.
-      m.face([a.at(e, w, low + thick + 0.02), a.at(e, top, ridge + thick + 0.02), a.at(e, top, ridge - 0.06), a.at(e, w, low - 0.06)], trim, FLAT, false);
-      m.face([a.at(e, w, low), a.at(e, top, ridge), a.at(q - b * 0.05, top, ridge), a.at(q - b * 0.05, w, low)], trim, [STYLE.plain, TEXTURE.wood, 0.3], false);
+      away(m, heart, [a.at(e, w, low + thick + 0.02), a.at(e, top, ridge + thick + 0.02), a.at(e, top, ridge - 0.06), a.at(e, w, low - 0.06)], trim, FLAT);
+      away(m, heart, [a.at(e, w, low), a.at(e, top, ridge), a.at(q - b * 0.05, top, ridge), a.at(q - b * 0.05, w, low)], trim, [STYLE.plain, TEXTURE.wood, 0.3]);
     }
   }
   for (const [e, h, rr] of [[e0, hip[0], r0], [e1, hip[1], r1]]) if (h) {
     const low = eave - o * r.pitch;
     m.face([a.at(e, v0 - o, low + thick), a.at(e, v1 + o, low + thick), a.at(rr, top, ridge + thick)], c, s, true, [[v0, 0], [v1, 0], [top, Math.hypot(h, ridge - eave)]]);
-    m.face([a.at(e, v0 - o, low + thick), a.at(e, v1 + o, low + thick), a.at(e, v1 + o, low - 0.05), a.at(e, v0 - o, low - 0.05)], trim, METAL, false);
-    m.face([a.at(e, v0 - o, low), a.at(e, v1 + o, low), a.at(e + (e < rr ? o : -o), v1, eave), a.at(e + (e < rr ? o : -o), v0, eave)], trim, FLAT, false);
+    away(m, heart, [a.at(e, v0 - o, low + thick), a.at(e, v1 + o, low + thick), a.at(e, v1 + o, low - 0.05), a.at(e, v0 - o, low - 0.05)], trim, METAL);
+    away(m, heart, [a.at(e, v0 - o, low), a.at(e, v1 + o, low), a.at(e + (e < rr ? o : -o), v1, eave), a.at(e + (e < rr ? o : -o), v0, eave)], trim, FLAT);
   }
   // Walls up into the gables.
-  if (r.gable) for (const [u, h] of [[u0, hip[0]], [u1, hip[1]]]) if (!h) m.face([a.at(u, v0, eave), a.at(u, v1, eave), a.at(u, top, ridge)], r.gable.c, r.gable.style, false, [[0, 0], [v1 - v0, 0], [top - v0, ridge - eave]]);
+  if (r.gable) for (const [u, h] of [[u0, hip[0]], [u1, hip[1]]]) if (!h) away(m, heart, [a.at(u, v0, eave), a.at(u, v1, eave), a.at(u, top, ridge)], r.gable.c, r.gable.style, [[0, 0], [v1 - v0, 0], [top - v0, ridge - eave]]);
   // Ridge tiles or a folded seam.
   if (r1 > r0) { const [x, z] = a.p((r0 + r1) / 2, top); box(m, x, z, a.ux, a.uz, (r1 - r0) / 2, r.cover === 'tile' ? 0.11 : 0.05, ridge + thick - 0.05, ridge + thick + 0.07, c.clone().multiplyScalar(0.85), 0.3, STYLE.metal); }
   return ridge + thick;

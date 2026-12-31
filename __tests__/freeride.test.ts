@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Rider } from '../src/game/rider';
 import { RoadGraph } from '../src/game/roads';
-import { ball, record, restock, sculpt, stock } from '../src/game/sculpt';
+import { ball, clearStock, record, sculpt, stock } from '../src/game/sculpt';
 import { AREAS } from '../src/areas';
 import type { Edge } from '../src/world/data';
 import type { Terrain } from '../src/world/terrain';
@@ -53,13 +53,13 @@ describe('weather', () => {
 });
 
 describe('shapes made ahead', () => {
-  it('are used once in each game, in the order they were made, and are the same as those made on the spot', () => {
+  it('go to whoever asks for the same shape, whatever the order, and are handed over', () => {
     const make = (r: number) => sculpt((x, y, z) => ball(x, y, z, [0, 0, 0], [r, r, r]), [-0.12, -0.12, -0.12], [0.12, 0.12, 0.12], 0.01), size = (g: ReturnType<typeof make>) => g.attributes.position.count;
-    const big = size(make(0.1)), small = size(make(0.05)); expect(big).toBeGreaterThan(small);
-    stock(record(() => { make(0.1); make(0.05); }));
-    expect([size(make(0.07)), size(make(0.07))]).toEqual([big, small]); expect(size(make(0.05))).toBe(small);
-    // The next game gets the same ones again, and copies: the first may have thrown its own away.
-    restock(); const again = make(0.09); expect(size(again)).toBe(big); again.attributes.position.array.fill(0); restock(); expect(make(0.09).attributes.position.array.some((v) => v !== 0)).toBe(true);
+    const big = size(make(0.1)), small = size(make(0.05)), ahead = record(() => { make(0.1); make(0.05); }); expect(big).toBeGreaterThan(small);
+    // Another shape in the same box is not mistaken for it.
+    stock(ahead); expect(make(0.05).attributes.position.array).toBe(ahead[1][1].pos); expect(size(make(0.07))).toBeLessThan(big); expect(make(0.1).attributes.position.array).toBe(ahead[0][1].pos);
+    // What was handed over is gone from the stock, and so is what nobody took: the next game has its own made.
+    expect(make(0.1).attributes.position.array).not.toBe(ahead[0][1].pos); stock(ahead); clearStock(); expect(make(0.05).attributes.position.array).not.toBe(ahead[1][1].pos);
   });
 });
 

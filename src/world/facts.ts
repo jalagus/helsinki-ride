@@ -9,7 +9,9 @@ import { unpacked } from './tileFile';
 export interface Facts {
   /** Ways, by number in the world's list, where cyclists or walkers would run into something; and for cars the ways and directions that lead nowhere, as twice the number, and one more against the line. */
   shut: { bike: number[]; foot: number[]; car: number[] };
-  /** Where on each street a cyclist rides. */
+  /** What `RoadGraph` found out about each way (`known` there). */
+  ways: string;
+  /** Where on each street a cyclist rides, for the streets that were measured. */
   lanes: KnownLanes;
   /** Where the birds on the water live. */
   homes: Home[];

@@ -6,7 +6,7 @@ import { type Packed, unpack } from './packed';
 
 /** The ground of one block, on the page or in a worker. Its outlines are counted from the block's corner. */
 export function groundOf(blocks: Blocks, p: Place, material: THREE.Material): THREE.Mesh[] {
-  const { parts, mesh } = p.sheet.blocks.get(p.key)!, world = { ...blocks.worldOf(p), tile: BLOCK, tiles: [[p.x, p.z, parts]] };
+  const { parts, mesh, loose } = p.sheet.blocks.get(p.key)!, world = { ...blocks.worldOf(p), loose, tile: BLOCK, tiles: [[p.x, p.z, parts]] };
   return tileMeshes({ mesh, world } as never, blocks.of(p), material, 0, { parts, mesh });
 }
 export interface Wanted { n: number; area: string; key: string }

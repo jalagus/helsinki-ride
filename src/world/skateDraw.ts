@@ -1,10 +1,12 @@
 // Draws the skate places of `skate.ts`: smooth transitions cut exactly along their lips, pipes on them, ledges with steel edges and round rails. Curves are never built of blocks: those read as stairs.
+import { LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
 import type { Cover } from './groundMap';
-import { matOver, ribbon } from './mats';
+import { matParts, ribbon } from './mats';
+import { finish, type Parts } from './parts';
 import { CHROME, dress, join, NOISE_GLSL, painted, propMaterial, rod, soft, type Stuff, ZINC } from './propKit';
 import { heightOf, inside, placeOn, reach, type Park, type Spot } from './skate';
 import { SURFACES } from './surfaces';
@@ -18,7 +20,8 @@ const depth = (r: Spot[], x: number, z: number) => reach([...r, r[0]], x, z)[0] 
 type V = [x: number, z: number, out: number, low: number];
 
 /** The top as triangles, cut along the outline and the lips, and the upright faces round the outside. */
-export function parkShape(p: Park, ground: (x: number, z: number) => number): { pos: number[]; nor: number[]; col: number[] } {
+export const parkShape = (p: Park, ground: (x: number, z: number) => number) => finish(parkParts(p, ground));
+export function* parkParts(p: Park, ground: (x: number, z: number) => number): Parts<{ pos: number[]; nor: number[]; col: number[] }> {
   const parts = [0, 1].map(() => ({ pos: [] as number[], idx: [] as number[], at: new Map<string, number>() }));
   const cut = (t: V[], f: (v: V) => number, keep: 1 | -1): V[] => { const out: V[] = []; t.forEach((a, i) => { const b = t[(i + 1) % t.length], s = f(a) * keep, e = f(b) * keep; if (s >= 0) out.push(a); if (s >= 0 !== e >= 0) { const k = s / (s - e); out.push(a.map((v, q) => v + (b[q] - v) * k) as V); } }); return out; };
   const add = (t: Spot[], low: boolean) => {
@@ -28,8 +31,9 @@ export function parkShape(p: Park, ground: (x: number, z: number) => number): { 
   if (p.flat) for (const f of THREE.ShapeUtils.triangulateShape(p.o.map(([x, z]) => new THREE.Vector2(x, z)), [])) add(f.map((i) => p.o[i]), true);
   else {
     const xs = p.o.map((q) => q[0]), zs = p.o.map((q) => q[1]), x0 = Math.min(...xs) - 0.01, z0 = Math.min(...zs) - 0.01, nx = Math.ceil((Math.max(...xs) - x0) / FINE + 0.01), nz = Math.ceil((Math.max(...zs) - z0) / FINE + 0.01);
-    const grid = Array.from({ length: (nx + 1) * (nz + 1) }, (_, k): V => { const x = x0 + (k % (nx + 1)) * FINE, z = z0 + Math.floor(k / (nx + 1)) * FINE; return [x, z, depth(p.o, x, z), Math.max(...p.low.map((r) => depth(r, x, z)))]; });
+    const grid: V[] = []; for (let j = 0; j <= nz; j++) { if (!(j & 3)) yield; for (let i = 0; i <= nx; i++) { const x = x0 + i * FINE, z = z0 + j * FINE; grid.push([x, z, depth(p.o, x, z), Math.max(...p.low.map((r) => depth(r, x, z)))]); } }
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      if (!i && !(j & 3)) yield;
       const k = j * (nx + 1) + i, [a, b, c, d] = [grid[k], grid[k + 1], grid[k + nx + 2], grid[k + nx + 1]];
       for (const t of [[a, b, c], [a, c, d]]) { const q = cut(t, (v) => v[2], 1); if (q.length < 3) continue; for (const s of [1, -1] as const) { let l = [cut(q, (v) => v[3], s)];
         // Paint ends in a clean line as well.
@@ -40,9 +44,12 @@ export function parkShape(p: Park, ground: (x: number, z: number) => number): { 
   }
   const pos: number[] = [], nor: number[] = [], col: number[] = [], base = new THREE.Color(p.of === 'wood' ? '#a98a63' : '#b9b7ae'), side = base.clone().multiplyScalar(p.of === 'wood' ? 0.55 : 0.86), paints = (p.paint ?? []).map((q) => ({ o: q.o, c: new THREE.Color(q.c) }));
   for (const part of parts) {
-    if (!part.idx.length) continue; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(part.pos, 3)); g.setIndex(part.idx); g.computeVertexNormals(); const n = g.attributes.normal;
+    if (!part.idx.length) continue; yield; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(part.pos, 3)); g.setIndex(part.idx); g.computeVertexNormals(); const n = g.attributes.normal;
     for (let t = 0; t < part.idx.length; t += 3) {
-      const tri = part.idx.slice(t, t + 3), mx = tri.reduce((s, i) => s + part.pos[i * 3], 0) / 3, mz = tri.reduce((s, i) => s + part.pos[i * 3 + 2], 0) / 3, c = paints.find((q) => inside(q.o, mx, mz))?.c ?? base;
+      if (t % 6000 === 0) yield;
+      const tri = part.idx.slice(t, t + 3), mx = tri.reduce((s, i) => s + part.pos[i * 3], 0) / 3, mz = tri.reduce((s, i) => s + part.pos[i * 3 + 2], 0) / 3, c = paints.find((q) => inside(q.o, mx, mz))?.c ?? base, [p0, p1, p2] = tri.map((i) => [part.pos[i * 3], part.pos[i * 3 + 2]]);
+      // Both sides are drawn, but the card takes the way the corners go round for the front: against the normal, light would come from below.
+      if ((p1[1] - p0[1]) * (p2[0] - p0[0]) < (p1[0] - p0[0]) * (p2[1] - p0[1])) tri.reverse();
       for (const i of tri) { pos.push(part.pos[i * 3], part.pos[i * 3 + 1], part.pos[i * 3 + 2]); const s = n.getY(i) < 0 ? -1 : 1; nor.push(n.getX(i) * s, n.getY(i) * s, n.getZ(i) * s); col.push(c.r, c.g, c.b); }
     }
   }
@@ -52,7 +59,7 @@ export function parkShape(p: Park, ground: (x: number, z: number) => number): { 
     const [bx, bz] = p.o[(i + 1) % p.o.length], l = Math.hypot(bx - ax, bz - az), n = p.flat ? 1 : Math.max(1, Math.ceil(l / FINE)), ox = ((bz - az) / l) * turn, oz = (-(bx - ax) / l) * turn;
     for (let k = 0; k < n; k++) {
       const [a, b] = [k / n, (k + 1) / n].map((t) => { const x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = top(x - ox * 0.02, z - oz * 0.02); return { x, z, y, f: Math.min(y, ground(x + ox * 0.3, z + oz * 0.3)) - 0.45 }; });
-      for (const v of [[a.x, a.f, a.z], [b.x, b.f, b.z], [b.x, b.y, b.z], [a.x, a.f, a.z], [b.x, b.y, b.z], [a.x, a.y, a.z]]) { pos.push(...v); nor.push(ox, 0, oz); col.push(side.r, side.g, side.b); }
+      const [c, d] = turn > 0 ? [b, a] : [a, b]; for (const v of [[c.x, c.f, c.z], [d.x, d.f, d.z], [d.x, d.y, d.z], [c.x, c.f, c.z], [d.x, d.y, d.z], [c.x, c.y, c.z]]) { pos.push(...v); nor.push(ox, 0, oz); col.push(side.r, side.g, side.b); }
     }
   });
   return { pos, nor, col };
@@ -71,7 +78,7 @@ function surface(of: 'concrete' | 'wood') {
         c *= 1.0 - 0.16 * smoothstep(0.99, 0.80, up) * (0.4 + 0.6 * cloud(vec3(p.x * 5.0, p.y * 1.2, p.z * 5.0))); // rolled and rubbed
         diffuseColor.rgb = c; }`);
   };
-  m.customProgramCacheKey = () => `skate ${of}`; return m;
+  m.customProgramCacheKey = () => `skate ${of}`; return named(m, 'platform', { layer: LAYER.platform[of] });
 }
 const shape = (pos: number[], nor: number[] | null, col: number[]) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (nor) g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); else g.computeVertexNormals(); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g; };
 
@@ -116,20 +123,20 @@ export function parkCovers(t: Terrain): Cover[] {
 }
 
 /** Every skate place of the area, and the slabs of whatever else is a `Park`, such as padel courts. */
-export function skatePlaces(world: World, t: Terrain): Scene | null {
+export function* skatePlaces(world: World, t: Terrain): Parts<Scene | null> {
   const yards = (world.yards ?? []).filter((y) => y.k === 'skateboard'); if (t.parks.every((p) => p.park.own) && !yards.length) return null;
   const group = new THREE.Group(), slab: Partial<Record<Park['of'], THREE.Material>> = {}, iron = propMaterial(false), far: { x: number; z: number; o: THREE.Object3D }[] = [], g = (x: number, z: number) => t.ground(x, z);
   const small = (parts: THREE.BufferGeometry[], at: Spot) => { if (!parts.length) return; const m = new THREE.Mesh(join(parts), iron); m.position.set(at[0], 0, at[1]); m.castShadow = m.receiveShadow = true; group.add(m); far.push({ x: at[0], z: at[1], o: m }); };
   const lay = (geometry: THREE.BufferGeometry, of: Park['of'], casts: boolean) => { const m = new THREE.Mesh(geometry, (slab[of] ??= pooled(`skate ${of}`, () => surface(of)))); m.castShadow = casts; m.receiveShadow = true; group.add(m); };
   for (const q of t.parks) if (!q.park.own) {
-    const s = parkShape(q.park, (x, z) => t.side(x, z, 0)), at: Spot = [(q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2]; lay(shape(s.pos, s.nor, s.col), q.park.of, true); small(fittings(q.park, at, g), at);
+    const s = yield* parkParts(q.park, (x, z) => t.side(x, z, 0)), at: Spot = [(q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2]; lay(shape(s.pos, s.nor, s.col), q.park.of, true); yield; small(fittings(q.park, at, g), at);
   }
   for (const y of yards) {
-    const s = placeOn(world, y); if (!s || s.park) continue;
+    const s = placeOn(world, y); if (!s || s.park) continue; yield;
     if (s.ledges) small(fittings({ ledges: s.ledges.map((l) => ({ w: l.w, p: l.p.map(([x, z, h]): P3 => [x, z, g(x, z) + h]) })) }, s.at, g), s.at);
     if (!s.paint) continue;
     const coat = (pos: number[], colour: string) => { const c = new THREE.Color(colour); lay(shape(pos, null, pos.map((_, i) => [c.r, c.g, c.b][i % 3])), 'concrete', false); };
-    coat(matOver(s.paint.o, g, 0.012), s.paint.c); if (s.paint.rings) coat(s.paint.rings.flatMap((r) => { const l = curved(r); return ribbon([...l, l[0]], 0.11, (x, z) => g(x, z) + 0.022); }), s.paint.line ?? '#d8d8d2');
+    coat(yield* matParts(s.paint.o, g, 0.012), s.paint.c); if (s.paint.rings) coat(s.paint.rings.flatMap((r) => { const l = curved(r); return ribbon([...l, l[0]], 0.11, (x, z) => g(x, z) + 0.022); }), s.paint.line ?? '#d8d8d2');
   }
   return { group, update(x, z) { for (const f of far) f.o.visible = Math.hypot(f.x - x, f.z - z) < 260; } };
 }

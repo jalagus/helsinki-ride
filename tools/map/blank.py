@@ -7,6 +7,8 @@ WHOLE = set()     # names of buildings that their model draws whole: the parts o
 OWN_STACKS = []   # towers and chimneys modelled by hand: a point in each
 PITS = []         # buildings in the data that are not: a point in each
 DUG = []          # ground that was a building site when the survey was flown: (outline, [(x, z, height), ...])
+STALE = []        # outlines where the national model was flown over building works: there the ground is spanned between the city's own heights (sheets with Espoo's data)
+BENEATH = set()   # ids of open ways that run beneath a deck close to a covered road, so that the deck is not laid on them as ground
 KETTLE = None
 MAPPED_WALLS = Polygon()  # walls and fences within this are drawn by hand
 OWN_FENCES = set()        # ids of ways in OpenStreetMap that are drawn by hand
@@ -19,7 +21,7 @@ STAIRS = []       # (foot, top, width, steps), laid on the ground as surveyed
 BLOCK = []        # lines that stop people
 REDRAWN = {}      # ways mapped wrong: id -> (points, width)
 MOVED = {}        # streets drawn beside themselves: id -> (x, z, share at the first point, at the last)
-BORES = []
+BORES = None      # underpasses: None finds them by rule (underpass.find); a list ([ids], clear width) replaces what it finds
 TOWER, TOWER_NAME, FEET = Polygon(), None, Polygon()
 
 # These may be left out altogether; what they hold is described where they are read (search the tools for the name).

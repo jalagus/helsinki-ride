@@ -1,14 +1,16 @@
 // Is the picture of a tree as bright and as green as the tree it stands for? Needs `npm run dev` and Chrome; takes some ten minutes.
-//   node tools/alike.mjs [out.json] [kinds…]      kinds as 'leaf 1'; GAME=… and CHROME=… as in look.mjs
+//   node tools/alike.mjs [out.json] [kinds…]      kinds as 'leaf 1'; GAME=… and CHROME=… as in look.mjs, GPU=1 for the renderer of our own
 // The same grove at the same place, drawn as leaves, as the middle model and as pictures: in full sun and in the shade of a cloud, with the sun behind the viewer, beside and behind the trees.
 // Fails when a kind is off by more than KIND, or all together by more than ALL. The remedy is EVEN in src/world/plants.ts. With out.json the cut-outs are kept as well.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { turn } from './turn.mjs';
 
-const KIND = 0.08, ALL = 0.04, URL_ = process.env.GAME ?? 'http://localhost:5173', wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const KIND = 0.08, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
+  await turn();
   const dir = mkdtempSync(join(tmpdir(), 'alike-'));
   const b = spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', `--window-size=${w},${h}`, 'about:blank'], { stdio: 'ignore' });
  process.on('exit', () => b.kill()); // never leave a browser behind, whatever goes wrong
@@ -41,7 +43,7 @@ try { await p.play(); await wait(1500);
     const { InstancedMesh, Matrix4 } = { InstancedMesh: P.near[0].mesh.mesh.constructor, Matrix4: g.camera.matrix.constructor }, MODELS = T.VARIANTS.flatMap(([k, n]) => Array.from({ length: n }, (_, v) => [k, v]));
     const up = (x, z) => window.h(x, z) - 0.05, tint = [0.78, 0.74, 0.62], sunOf = () => { const d = g.sky.dir; return [d.x, d.z]; };
     const frames = async (n) => { for (let i = 0; i < n; i++) { g.step(0.033); g.draw(); if (i % 5 === 0) await new Promise((ok) => setTimeout(ok, 4)); } };
-    const grab = () => { const c = document.createElement('canvas'), s = g.renderer.domElement; c.width = s.width; c.height = s.height; const x = c.getContext('2d', { willReadFrequently: true }); g.step(0.033); g.draw(); x.drawImage(s, 0, 0); return x.getImageData(0, 0, c.width, c.height); };
+    const grab = () => { const c = document.createElement('canvas'), s = g.canvas; c.width = s.width; c.height = s.height; const x = c.getContext('2d', { willReadFrequently: true }); g.step(0.033); g.draw(); x.drawImage(s, 0, 0); return x.getImageData(0, 0, c.width, c.height); };
     const cut = (d, box) => { const c = document.createElement('canvas'); c.width = box[2] - box[0]; c.height = box[3] - box[1]; const f = document.createElement('canvas'); f.width = d.width; f.height = d.height; f.getContext('2d').putImageData(d, 0, 0); c.getContext('2d').drawImage(f, -box[0], -box[1]); return c.toDataURL('image/jpeg', 0.92); };
     // Models stand only round the viewer; their shapes are kept in one stock.
     const F = P.flora, by = P.near.find((t) => t.half), as = (geometry, like, per = 1) => geometry && { mesh: { geometry, material: like.mesh.material, customDepthMaterial: like.mesh.customDepthMaterial, instanceColor: like.mesh.instanceColor, instanceMatrix: { meshPerAttribute: per } } };
@@ -56,7 +58,11 @@ try { await p.play(); await wait(1500);
       return () => { for (const q of made) { g.town.scene.remove(q); q.dispose(); } }; };
     const keep = [P.swap.value, P.shade.value, P.close.value];
     // The second place lies under a cloud.
-    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8]], [-2804, -3115, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0); for (let k = 0; k < 10; k++) window.plain(0.05); const [sx, sz] = sunOf(), l = Math.hypot(sx, sz);
+    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8]], [-2804, -3115, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0);
+      // The game shows a jump from the air first and then fades in from black: neither is to be measured. New blocks go to the card with the frames, so it has to draw.
+      for (let k = 0, from = Date.now(); Date.now() - from < 300000 && (k < 10 || g.arriving || g.veil > 0 || !g.town.settled(X, Z, 300)); k++) { window.plain(0.05); g.draw(); await new Promise((ok) => setTimeout(ok, 10)); }
+      if (g.arriving || g.veil > 0) throw new Error(`The place never came: ${JSON.stringify({ arriving: !!g.arriving, veil: g.veil, plants: !!g.town.plants, there: g.town.arrived(X, Z + 60, 20), calm: g.town.calm, stuck: g.town.stream.stuck })}`);
+      const [sx, sz] = sunOf(), l = Math.hypot(sx, sz);
       for (const [name, turn] of [['front', 0], ['side', Math.PI / 2], ['back', Math.PI]]) { if ((hour > 14 || light === 'cloud') && name === 'side') continue; const a = Math.atan2(sx / l, sz / l) + turn, D = 60, cx = X + Math.sin(a) * D, cz = Z + Math.cos(a) * D; window.view = [cx, cz, 1.7, X, Z, 6, 40];
         const fx = Math.cos(a), fz = -Math.sin(a), bx = -Math.sin(a), bz = -Math.cos(a), grove = []; for (let r = 0; r < 3; r++) for (let q = -2; q <= 2; q++) grove.push([X + fx * (q * 5.2 + (r % 2) * 2.6) + bx * r * 5, Z + fz * (q * 5.2 + (r % 2) * 2.6) + bz * r * 5]);
         await frames(50); const empty = grab();

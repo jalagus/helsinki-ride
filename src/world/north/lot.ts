@@ -1,5 +1,6 @@
 // The cleared site of Lehtisaari's shopping centre as the city's aerial photo of 2026 shows it: ruts of the machines, broken stone strewn over the southern half and an orange net
 // round its south-west corner. Ground, ditch and heights are in tools/map/lehtisaari.py. Just where each rut runs is a guess.
+import { LAYER, named } from '../../draw/kinds';
 import * as THREE from 'three';
 import type { Scene, Site } from '../../areas/area';
 import { stone } from '../boulders';
@@ -38,7 +39,7 @@ export function lot({ terrain: t, ground }: Site): Scene {
         diffuseColor.rgb = mix(diffuseColor.rgb * (0.75 + 0.5 * cleat), vec3(0.36, 0.33, 0.28), lip) * (0.75 + 0.5 * grit);
         diffuseColor.a = vRut.z * max(bed * (0.34 + 0.36 * cleat), lip * 0.55) * smoothstep(0.30, 0.55, hard) * (0.7 + 0.5 * grit); if (diffuseColor.a < 0.01) discard; }`);
   };
-  mud.customProgramCacheKey = () => 'ruts';
+  mud.customProgramCacheKey = () => 'ruts'; named(mud, 'decal', { layer: LAYER.decal.ruts });
   const ruts = new THREE.Mesh(g, mud); ruts.receiveShadow = true; group.add(ruts);
 
   // Broken stone: thick in the south and east, a little by the ditch.
@@ -66,8 +67,8 @@ export function lot({ terrain: t, ground }: Site): Scene {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCell;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCell = uv;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vCell;').replace('#include <alphatest_fragment>', '{ vec2 c = vCell / vec2(0.09, 0.055), px = fwidth(c), d = 0.5 - abs(fract(c) - 0.5); vec2 on = clamp((vec2(0.16, 0.22) + px * 0.5 - d) / px, 0.0, 1.0); on = mix(on, vec2(0.32, 0.44), smoothstep(0.35, 0.9, px)); diffuseColor.a = 1.0 - (1.0 - on.x) * (1.0 - on.y); if (diffuseColor.a < 0.02) discard; }');
   };
-  orange.customProgramCacheKey = () => 'orange net'; group.add(new THREE.Mesh(w, orange));
-  const bar = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.009, 0.009, 1.5, 6), new THREE.MeshStandardMaterial({ color: '#5a4334', roughness: 0.8, metalness: 0.4 }), bars.length); bars.forEach(([x, z], i) => bar.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, t.ground(x, z) + 0.4, z))); bar.castShadow = true; group.add(bar);
+  orange.customProgramCacheKey = () => 'orange net'; named(orange, 'wire', { layer: LAYER.wire.orange, own: [0.09, 0.055, 0.16, 0.22] }); group.add(new THREE.Mesh(w, orange));
+  const bar = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.009, 0.009, 1.5, 6), named(new THREE.MeshStandardMaterial({ color: '#5a4334', roughness: 0.8, metalness: 0.4 }), 'plain'), bars.length); bars.forEach(([x, z], i) => bar.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, t.ground(x, z) + 0.4, z))); bar.castShadow = true; group.add(bar);
   // Too small to be seen from afar.
   return { group, small: true, update: (x, z) => { group.visible = Math.hypot(x + 335, z - 22) < 260; } };
 }

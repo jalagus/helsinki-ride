@@ -1,9 +1,10 @@
 // The bike and its rider, built from tubes and rounded shapes. Faces +z, wheels on y = 0.
+import { FLAG, LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BUMP } from '../world/surfaces';
-import { kit } from './passers';
+import { kit, strolling } from './passers';
 import { Pedestrian } from './pedestrian';
 import { Body, face, leg, OVER, posture, CRANK, CRANK_LEN, type Part } from './body';
 import { CREASE_GLSL, FACE_GLSL, hairField, hairMaterial, locks, NOISE_GLSL, SOFT_SKIN } from './head';
@@ -87,7 +88,7 @@ export function cloth(color: string, part: 'jersey' | 'bib' | 'tape') {
       .replace('#include <normal_fragment_maps>', BUMP('gH', '6.0', '14.0'));
   };
   m.customProgramCacheKey = () => `cloth-${part}`;
-  return m;
+  return named(m, 'cloth', { layer: LAYER.cloth[part], moves: part === 'jersey' }); // the jersey is dyed anew by `setJersey`
 }
 
 /** The sprockets on the back wheel: toothed rings with air between them, smaller outwards, and the lock ring that holds them. */
@@ -118,7 +119,7 @@ function skinMaterial(who: Rides) {
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.75, gHair);')
       .replace('#include <normal_fragment_maps>', BUMP('gH', '2.0', '5.0'));
   };
-  m.customProgramCacheKey = () => 'rider-skin'; return m;
+  m.customProgramCacheKey = () => 'rider-skin'; return named(m, 'skin', { own: [...hair.value.toArray(), beard.value] });
 }
 
 /** A road helmet in one piece: a smooth shell, higher over the ears, cut through by long vents that run from the brow to the back. */
@@ -184,12 +185,12 @@ export class BikeModel {
 
   /** Others on the road share the shapes of the first of them, `like`; `coarse` makes that first one lighter to draw. */
   constructor(like?: BikeModel, coarse = 1, who: Rides = {}) {
-    const mat = (color: string, roughness = 0.6, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-    const paint = new THREE.MeshPhysicalMaterial({ color: who.bike ?? '#15181e', roughness: 0.38, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 });
-    const shell = new THREE.MeshPhysicalMaterial({ color: who.helmet ?? '#f0f0ec', roughness: 0.34, clearcoat: 0.6, clearcoatRoughness: 0.16 });
+    const mat = (color: string, roughness = 0.6, metalness = 0) => named(new THREE.MeshStandardMaterial({ color, roughness, metalness }), 'plain');
+    const paint = named(new THREE.MeshPhysicalMaterial({ color: who.bike ?? '#15181e', roughness: 0.38, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 }), 'plain');
+    const shell = named(new THREE.MeshPhysicalMaterial({ color: who.helmet ?? '#f0f0ec', roughness: 0.34, clearcoat: 0.6, clearcoatRoughness: 0.16 }), 'plain');
     const steel = mat('#4c5054', 0.34, 0.9), black2 = mat('#1d1f23', 0.36, 0.55), rubber = mat('#1b1c1e', 0.88), alloy = mat('#b4b8bc', 0.26, 0.95), carbon = mat('#1a1c20', 0.42, 0.2), black = cloth('#17191d', 'bib'), white = mat('#e9e9e6', 0.38), dark = mat('#101114', 0.25, 0.3), tape = cloth('#1c1e22', 'tape');
     const skin = skinMaterial(who);
-    const shoes = new THREE.MeshPhysicalMaterial({ color: '#dcdcd8', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 });
+    const shoes = named(new THREE.MeshPhysicalMaterial({ color: '#dcdcd8', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 }), 'plain');
     const add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => {
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = mesh.receiveShadow = true;
@@ -208,7 +209,7 @@ export class BikeModel {
     add(loft([[V(0, 0.965, -0.425), 0.03, 0.01], [V(0, 0.972, -0.40), 0.066, 0.018], [V(0, 0.972, -0.33), 0.062, 0.020], [V(0, 0.965, -0.25), 0.028, 0.018], [V(0, 0.962, -0.16), 0.019, 0.014], [V(0, 0.958, -0.145), 0.008, 0.006]]), dark);
     // Seat bag, rear light, brake hoses and the gears.
     add(new THREE.CapsuleGeometry(0.034, 0.06, 6, 14).rotateX(1.25).translate(0, 0.915, -0.345), tape);
-    this.light = add(new THREE.CapsuleGeometry(0.011, 0.022, 4, 10).translate(0, 0.865, -0.287), new THREE.MeshStandardMaterial({ color: '#7a0d0d', emissive: '#ff1a10', emissiveIntensity: 6 }));
+    this.light = add(new THREE.CapsuleGeometry(0.011, 0.022, 4, 10).translate(0, 0.865, -0.287), named(new THREE.MeshStandardMaterial({ color: '#7a0d0d', emissive: '#ff1a10', emissiveIntensity: 6 }), 'plain', { moves: true }));
     add(mergeGeometries([tube(V(0.055, 0.30, -0.52), V(0.055, 0.215, -0.50), 0.008), tube(V(0.058, 0.215, -0.50), V(0.058, 0.17, -0.455), 0.007), new THREE.BoxGeometry(0.02, 0.05, 0.035).translate(0.058, 0.28, -0.53)])!, carbon);
     add(mergeGeometries([tube(REAR.clone().setX(0.045).add(V(0, 0.045, 0)), CRANK.clone().setX(0.045).add(V(0, 0.09, 0)), 0.004), tube(REAR.clone().setX(0.045).add(V(0, -0.045, 0)), CRANK.clone().setX(0.045).add(V(0, -0.09, 0)), 0.004)])!, rubber);
     {
@@ -246,7 +247,7 @@ export class BikeModel {
     for (const front of [false, true]) {
       const w = new THREE.Group();
       add(tyre, rubber, w); add(rim, carbon, w); add(spokes, alloy, w);
-      add(new THREE.RingGeometry(0.052, 0.08, 40).rotateY(-Math.PI / 2).translate(-0.045, 0, 0), new THREE.MeshStandardMaterial({ color: '#5a5e62', roughness: 0.42, metalness: 0.95, side: THREE.DoubleSide }), w);
+      add(new THREE.RingGeometry(0.052, 0.08, 40).rotateY(-Math.PI / 2).translate(-0.045, 0, 0), named(new THREE.MeshStandardMaterial({ color: '#5a5e62', roughness: 0.42, metalness: 0.95, side: THREE.DoubleSide }), 'plain'), w);
       if (!front) add(like?.cogs ?? (this.cogs = sprockets()), mat('#6d7276', 0.42, 0.9), w);
       w.position.copy(front ? rel(FRONT) : REAR);
       (front ? this.fork : this.tilt).add(w);
@@ -279,14 +280,14 @@ export class BikeModel {
     if (coarse === 1) { const l = locks(style, cut, 2600, `rider ${style}`), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(l.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(l.nor, 3)); hairs.push(g.setIndex(new THREE.BufferAttribute(l.idx, 1))); }
     for (const g of hairs) add(g, own, this.upper);
     const [glass, rim_] = glasses();
-    add(glass, new THREE.MeshPhysicalMaterial({ color: '#3a2a22', roughness: 0.06, metalness: 0.85, clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 1, iridescenceIOR: 1.9, iridescenceThicknessMaximum: 420, side: THREE.DoubleSide }), this.upper);
+    add(glass, named(new THREE.MeshPhysicalMaterial({ color: '#3a2a22', roughness: 0.06, metalness: 0.85, clearcoat: 1, clearcoatRoughness: 0.03, iridescence: 1, iridescenceIOR: 1.9, iridescenceThicknessMaximum: 420, side: THREE.DoubleSide }), 'plain', { flags: FLAG.plain.film, own: [1, 1.9, 420] }), this.upper);
     add(rim_, dark, this.upper);
     // Helmet: a shell with real vents between its ribs.
     this.shell = like?.shell ?? sculpt(helmet, [-0.112, 1.58, 0.055], [0.112, 1.745, 0.370], 0.0040 * coarse); add(this.shell, shell, this.upper);
     add(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.47).scale(0.0885, 0.1045, 0.1205).rotateX(-0.17).translate(0, 1.614, 0.222), dark, this.upper);
     // The lamp sits on the brow of the helmet: a small case on a mount, with a lens in front.
     if (!like) {
-      const lamp = new THREE.Group(), glow = this.lampGlow = new THREE.MeshStandardMaterial({ color: '#dfe3e6', roughness: 0.15, emissive: '#fff1d6', emissiveIntensity: 0 });
+      const lamp = new THREE.Group(), glow = this.lampGlow = named(new THREE.MeshStandardMaterial({ color: '#dfe3e6', roughness: 0.15, emissive: '#fff1d6', emissiveIntensity: 0 }), 'plain', { moves: true });
       const part = (g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(g, m); o.castShadow = m !== glow; lamp.add(o); };
       part(new RoundedBoxGeometry(0.052, 0.034, 0.036, 3, 0.009), dark); part(new THREE.BoxGeometry(0.026, 0.016, 0.034).translate(0, -0.017, -0.014), dark); part(new THREE.CylinderGeometry(0.0125, 0.0125, 0.004, 24).rotateX(Math.PI / 2).translate(0, 0.001, 0.0185), glow);
       lamp.position.set(0, 1.692, 0.352); lamp.rotation.x = 0.10; this.upper.add(lamp); this.lamp = lamp;
@@ -301,7 +302,7 @@ export class BikeModel {
   /** The same person off the bike. */
   afoot(): Pedestrian { return (this.walking = new Pedestrian(kit('#1f6feb'), undefined, this.upper)); }
   /** And out for a stroll, helmet left with the bike. */
-  stroller(): Pedestrian { return (this.strolling = new Pedestrian({ ...kit('#1f6feb'), style: 'crop', gloves: false })); }
+  stroller(): Pedestrian { return (this.strolling = new Pedestrian(strolling)); }
   private walking?: Pedestrian; private strolling?: Pedestrian;
 
   /** The lamp on the helmet; the player on foot wears a copy that shines with it. */
@@ -311,7 +312,12 @@ export class BikeModel {
   setJersey(colour: string) { this.jersey.color.set(colour); this.walking?.body.colour('top', colour); this.strolling?.body.colour('top', colour); }
   /** Hide the rider's body for the view from the saddle. */
   park(on: boolean) { this.stand.visible = on; }
-  showRider(on: boolean) { this.rider.forEach((o) => { o.visible = on; }); }
+  showRider(on: boolean) { this.shown = on; this.rider.forEach((o) => { o.visible = on; }); }
+  private shown = true; private below = false;
+  /** Is a hidden rider to be seen in the water all the same? For the renderer of our own, which draws both views at once; `waterMirror.ts` turns the rider on for its own view. */
+  onlyMirrored(on: boolean, layer: number) {
+    for (const o of this.rider) { o.visible = on || this.shown; if (on !== this.below) o.traverse((q) => { if (on) { q.layers.set(layer); q.userData.casts = q.castShadow; q.castShadow = false; } else { q.layers.enable(0); q.castShadow = q.userData.casts as boolean; } }); } this.below = on;
+  }
 
   /** Does the rider stand with a foot on the ground? */
   get resting() { return this.down > 0.6; }

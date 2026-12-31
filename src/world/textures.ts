@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 /** Width and height covered in metres, and depth from the highest to the lowest point. */
-const LAYERS = {
+export const LAYERS = {
   asphalt: [2, 2, 0.0065], cobble: [1.44, 1.44, 0.028], paver: [1.68, 1.68, 0.012], gravel: [1.6, 1.6, 0.018], turf: [1.8, 1.8, 0.022], litter: [2, 2, 0.03],
   rock: [5, 5, 0.17], sand: [4.2, 4.2, 0.052], planks: [2.24, 2.24, 0.016], granite: [1.2, 1.2, 0.004], brick: [2.16, 2.04, 0.012], render: [1.6, 1.6, 0.011],
   barkPine: [0.9, 1.8, 0.034], barkFlake: [0.7, 1.4, 0.0035], barkScale: [0.6, 0.9, 0.012], barkRidge: [0.8, 1.6, 0.026], barkBirch: [0.8, 1.2, 0.0045],

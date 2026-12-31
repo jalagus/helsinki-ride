@@ -1,4 +1,5 @@
 // Things thinner than a point of the picture: wires, the bars of fences and railings, woven wire.
+import { FLAG, flagged, LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 
@@ -37,7 +38,7 @@ function widened(m: THREE.Material, veil: boolean) {
   };
   m.customProgramCacheKey = () => key;
   if (veil) { laid(m); m.side = THREE.FrontSide; } // both sides would count each bar twice
-  return m;
+  return flagged(m, veil ? FLAG.prop.veil : FLAG.prop.bars); // the same bits for props and rails
 }
 
 /**
@@ -69,5 +70,5 @@ function woven({ apart, thick }: { readonly apart: readonly number[]; readonly t
         diffuseColor.a *= 1.0 - (1.0 - c.x) * (1.0 - c.y); if (diffuseColor.a < 0.003) discard;
       }${HIDDEN}`);
   };
-  m.customProgramCacheKey = () => `wire fence ${apart} ${thick}`; return m;
+  m.customProgramCacheKey = () => `wire fence ${apart} ${thick}`; return named(m, 'wire', { layer: LAYER.wire.welded, own: [...apart, ...thick] });
 }

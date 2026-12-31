@@ -52,15 +52,30 @@ const RESOLVE = (sky: string) => `varying vec2 vUv; uniform sampler2D uImage, uD
     gl_FragColor = vec4(c, 1.0);
   }`;
 
-/** The level of the water at a place, null on land. The map of waves is coarse and calls the banks of a pond water too: taken for the sea there, the pond itself lost its mirror and lay black. */
+/** The level of the water at a place, null on land. Ponds are asked for first: the map of waves (`wet`) knows the sea alone and takes lakes for land (worldShore.ts), and asked first it left every pond without a mirror of its own. */
 export const levelAt = (ground: { surface: (x: number, z: number) => number; pond: (x: number, z: number) => number | null }, wet: (x: number, z: number) => boolean) => (x: number, z: number): number | null =>
-  (wet(x, z) && ground.surface(x, z) === WATER ? ground.pond(x, z) ?? 0.02 : null);
+  (ground.surface(x, z) === WATER ? ground.pond(x, z) ?? (wet(x, z) ? 0.02 : null) : null);
 
 /** The level of the nearest water that can be in view, or null. `at` tells the level of the water at a place, null on land. */
 export function waterInView(eye: THREE.Vector3, look: THREE.Vector3, half: number, at: (x: number, z: number) => number | null): number | null {
   const way = Math.atan2(look.x, look.z);
   for (let r = 2; r < 2600; r *= 1.22) for (let i = -6; i <= 6; i++) { const a = way + (i / 6) * half, y = at(eye.x + Math.sin(a) * r, eye.z + Math.cos(a) * r); if (y !== null && eye.y > y + 0.15) return y; }
   return null;
+}
+
+/** Seconds that another water has to be the nearest before the mirror turns to it, and how fast the mirror comes and goes (shares a second). */
+const PATIENCE = 0.6, FADE = 2.5;
+/** Which water the mirror is drawn for. It serves one level at a time, and where two waters lie in view the nearest one changes to and fro as one rides past: so it stays with one until another has been nearest for a while, and fades between them. */
+export class ChosenWater {
+  level: number | null = null; /** How much of the mirror counts, 0 to 1. */ share = 0; private waited = 0;
+  /** `near` is the level of the nearest water in view, null without any, `eye` the height of the eye; after a `cut` all changes at once. */
+  see(near: number | null, eye: number, dt: number, cut: boolean) {
+    const s = Math.max(dt, 1 / 120); // pictures taken with the clock stopped settle too
+    if (cut || this.level === null) { if (cut || near !== null) { this.level = near; this.share = cut && near !== null ? 1 : 0; } this.waited = 0; return this; }
+    if (eye < this.level + 0.12) { this.level = near; this.share = this.waited = 0; return this; } // gone down below that water: from there it has no view
+    this.waited = near === this.level ? 0 : this.waited + s; const stays = this.waited <= PATIENCE; this.share = Math.max(0, Math.min(1, this.share + (stays ? s : -s) * FADE));
+    if (!stays && this.share <= 0) { this.level = near; this.waited = 0; } return this;
+  }
 }
 
 /** Cut a view with reversed depth (1 near, 0 far) at a plane given in the camera's own space: what lies behind it is behind the near plane. Returns the factor that turns depth back into distance. */
@@ -76,7 +91,7 @@ export class WaterMirror {
   around: (on: boolean) => void = () => {};
   private raw = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: true });
   private seen = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 8 });
-  private camera = new THREE.PerspectiveCamera(); private quad: FullScreenQuad; private u; private share = 0; private level = 0; private last = 0;
+  private camera = new THREE.PerspectiveCamera(); private quad: FullScreenQuad; private u; private level = 0;
 
   constructor(sky: { panorama: THREE.WebGLRenderTarget; aurora: { uniforms: Record<string, THREE.IUniform> } }, lookup: string) {
     this.raw.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
@@ -85,13 +100,9 @@ export class WaterMirror {
     this.camera.matrixAutoUpdate = this.camera.matrixWorldAutoUpdate = false; this.camera.layers.set(MIRRORED);
   }
 
-  /** Draw it for this view. `level` is the height of the water, or null where none can be seen. */
-  render(r: THREE.WebGLRenderer, stage: Pick<Stage, 'draw'>, view: THREE.PerspectiveCamera, level: number | null, haze: number, time: number, size: THREE.Vector2) {
-    const dt = Math.min(0.2, Math.abs(time - this.last)); this.last = time; inMirror.uStillAt.value.w = 0;
-    if (!r.capabilities.reversedDepthBuffer) return;
-    // It comes and goes softly, except where the water itself changes.
-    if (level !== null && level !== this.level) { this.level = level; this.share = 1; }
-    this.share = Math.max(0, Math.min(1, this.share + (level === null ? -dt : dt) * 2.5)); if (this.share <= 0) return;
+  /** Draw it for this view. `level` is the height of the water, or null where none can be seen, `share` how much of it counts (`ChosenWater`). */
+  render(r: THREE.WebGLRenderer, stage: Pick<Stage, 'draw'>, view: THREE.PerspectiveCamera, level: number | null, share: number, haze: number, size: THREE.Vector2) {
+    inMirror.uStillAt.value.w = 0; if (!r.capabilities.reversedDepthBuffer || level === null || share <= 0) return; this.level = level;
     const w = Math.max(4, Math.ceil(size.x / 2)), h = Math.max(4, Math.ceil(size.y / 2)), c = this.camera, high = view.position.y - this.level; if (high < 0.1) return;
     if (this.raw.width !== w || this.raw.height !== h) { this.raw.setSize(w, h); this.seen.setSize(w, h); }
 
@@ -109,7 +120,7 @@ export class WaterMirror {
     this.around(false); r.shadowMap.autoUpdate = shade;
     this.u.uToWorld.value.setFromMatrix4(m); this.u.uHow.value.set(high - LOWER, s); this.u.uHaze.value = haze;
     r.setRenderTarget(this.seen); this.quad.render(r); r.autoClear = auto;
-    inMirror.uStill.value = this.seen.texture; inMirror.uStillDepth.value = this.raw.depthTexture; inMirror.uStillView.value.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); inMirror.uStillAt.value.set(this.level, high - LOWER, s, this.share);
+    inMirror.uStill.value = this.seen.texture; inMirror.uStillDepth.value = this.raw.depthTexture; inMirror.uStillView.value.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); inMirror.uStillAt.value.set(this.level, high - LOWER, s, share);
   }
 
   dispose() { this.raw.depthTexture?.dispose(); this.raw.dispose(); this.seen.dispose(); (this.quad.material as THREE.Material).dispose(); this.quad.dispose(); inMirror.uStill.value = inMirror.uStillDepth.value = null; inMirror.uStillAt.value.w = 0; }

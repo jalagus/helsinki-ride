@@ -1,12 +1,14 @@
 // The sheets in which the world is surveyed, each with its origin in its middle. No names of things here, only geometry: see src/areas/.
 import type { World } from './data';
 
-export const AREA_IDS = ['lauttasaari', 'kuusisaari', 'munkkiniemi', 'otaniemi'] as const;
-export type AreaId = (typeof AREA_IDS)[number];
+export const AREA_IDS = ['lauttasaari', 'kuusisaari', 'munkkiniemi', 'otaniemi', 'leppavaara', 'tapiola'] as const;
+/** The sheet that draws the whole of Espoo roughly, from open data alone. Every other sheet goes before it. */
+export const DRAFT = 'espoo';
+export type AreaId = (typeof AREA_IDS)[number] | typeof DRAFT;
 /** What to add to a point of Lauttasaari to have it in this sheet, metres. */
-export const OFFSET: Record<AreaId, readonly [number, number]> = { lauttasaari: [0, 0], kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700] };
+export const OFFSET: Record<AreaId, readonly [number, number]> = { lauttasaari: [0, 0], kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700], leppavaara: [2400, 6800], tapiola: [4800, 2000], espoo: [9600, 8400] };
 /** Which sheet a map is. The first one says nothing about it. */
-export const areaOf = (world: { area?: string }): AreaId => AREA_IDS.find((id) => id === world.area) ?? 'lauttasaari';
+export const areaOf = (world: { area?: string }): AreaId => world.area === DRAFT ? DRAFT : AREA_IDS.find((id) => id === world.area) ?? 'lauttasaari';
 /** A point of one sheet as a point of another. */
 export const carried = (from: AreaId, to: AreaId, x: number, z: number): [number, number] => [x + OFFSET[to][0] - OFFSET[from][0], z + OFFSET[to][1] - OFFSET[from][1]];
 

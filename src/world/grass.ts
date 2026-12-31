@@ -2,24 +2,21 @@
 // are placed on the graphics card: it reads a small map of the ground,
 // redrawn as the rider moves, to know what grows where, and the terrain grid
 // for height.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { THROUGH } from './plants';
 import type { MapData } from './data';
 import { aimBores, BORES, type Bore4, BORE_PARS, boreUniforms } from './lamplight';
-import { inRing, type Terrain } from './terrain';
+import { type Cut, inRing, type Terrain } from './terrain';
 import { EDGE_GLSL, type GroundMap } from './groundMap';
 import { GREEN_GLSL, SURFACE_COLOURS } from './surfaces';
 
-/** The 1 m heights in centimetres, as a texture. Where the ground has two levels (Lauttis, the manor), those of the upper one inside its outline: that is what one sees. */
-function finer(data: MapData, terrain: Terrain) {
+/** The 1 m heights in centimetres, as a texture. Where the ground has two levels (Lauttis, the manor), those of the upper one inside its outline: that is what one sees. The square metres the outline crosses are split by `walls`. */
+export function finer(data: MapData, terrain: Terrain) {
   const n = data.fine ? Math.sqrt(data.fine.length) : 1, h = data.world.half, upper = data.fine ? data.world.upper?.o ?? [] : [], fine = upper.length ? data.fine!.slice() : data.fine;
   for (const o of upper) {
     const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]);
-    for (let z = Math.floor(Math.min(...zs)) - 1; z <= Math.max(...zs) + 1; z++) for (let x = Math.floor(Math.min(...xs)) - 1; x <= Math.max(...xs) + 1; x++) {
-      // Nodes just outside count as well, or blades near the edge would sink.
-      if (![[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([p, q]) => inRing(x + p, z + q, o))) continue;
-      const k = (z + h) * n + x + h; fine![k] = data.fine![k] + Math.round((terrain.side(x, z, 1) - terrain.side(x, z, 0)) * 100);
-    }
+    for (let z = Math.ceil(Math.min(...zs)); z <= Math.max(...zs); z++) for (let x = Math.ceil(Math.min(...xs)); x <= Math.max(...xs); x++) if (inRing(x, z, o)) fine![(z + h) * n + x + h] = data.fine![(z + h) * n + x + h] + step(terrain, x, z);
   }
   const t = new THREE.DataTexture(fine ?? new Int16Array(1), n, n, THREE.RedIntegerFormat, THREE.ShortType);
   t.internalFormat = 'R16I'; t.unpackAlignment = 2;
@@ -27,15 +24,35 @@ function finer(data: MapData, terrain: Terrain) {
   return t;
 }
 
+/** How far the upper of two levels lies above the lower one, cm. */
+const step = (t: Terrain, x: number, z: number) => Math.round((t.side(x, z, 1) - t.side(x, z, 0)) * 100);
+/** The edge of the upper level in the square metres it crosses, as walls: without it the ground rises from the one level to the other over a metre, and blades stand on the face of the wall. */
+function edges(data: MapData, terrain: Terrain): Map<number, Pick<Cut, 'ax' | 'az' | 'bx' | 'bz' | 'far'>> {
+  const h = data.world.half, wide = 2 * h + 1, out = new Map<number, Pick<Cut, 'ax' | 'az' | 'bx' | 'bz' | 'far'>>(); if (!data.fine) return out;
+  for (const o of data.world.upper?.o ?? []) o.forEach(([ax, az], q) => {
+    const [bx, bz] = o[(q + 1) % o.length], dx = bx - ax, dz = bz - az, at = [0, 1];
+    for (const [a, d] of [[ax, dx], [az, dz]]) for (let k = Math.ceil(Math.min(a, a + d)); d && k <= Math.max(a, a + d); k++) at.push((k - a) / d);
+    at.sort((a, b) => a - b);
+    for (let i = 1; i < at.length; i++) {
+      if (at[i] - at[i - 1] < 1e-6) continue; const t = (at[i] + at[i - 1]) / 2, x = Math.floor(ax + dx * t), z = Math.floor(az + dz * t), k = (z + h) * wide + x + h, from = [ax + dx * at[i - 1], az + dz * at[i - 1]], to = [ax + dx * at[i], az + dz * at[i]], was = out.get(k);
+      // Where the edge turns within a square metre, a straight line from where it comes in to where it leaves will do.
+      if (was) { if (Math.hypot(was.bx - from[0], was.bz - from[1]) < 1e-6) { was.bx = to[0]; was.bz = to[1]; } else if (Math.hypot(was.ax - to[0], was.az - to[1]) < 1e-6) { was.ax = from[0]; was.az = from[1]; } continue; }
+      const corners = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]], far = corners.map(([u, v]) => data.fine![(v + h) * wide + u + h] + (inRing(u, v, o) ? 0 : step(terrain, u, v))) as Cut['far'];
+      out.set(k, { ax: from[0], az: from[1], bx: to[0], bz: to[1], far });
+    }
+  });
+  return out;
+}
+
 /**
  * Retaining walls for the blades, so that they stand on the ground of their own side. `at` has for every coarse cell the number, from 1, of its block of square metres in `cuts`;
  * each of those takes two points there: the line in 1/1024 m from the corner of the coarse cell, and the heights of the corners as seen from beyond it.
  */
-function walls(data: MapData, terrain: Terrain) {
-  const { world: { grid, half }, size } = data, n = size - 1, wide = n * grid + 1, at = new Uint16Array(n * n), blocks = new Map<number, number>(), WIDE = 1024;
-  for (const k of terrain.cuts.keys()) { const c = Math.floor(Math.floor(k / wide) / grid) * n + Math.floor((k % wide) / grid); if (!blocks.has(c)) { blocks.set(c, blocks.size); at[c] = blocks.size; } }
+export function walls(data: MapData, terrain: Terrain) {
+  const { world: { grid, half }, size } = data, n = size - 1, wide = n * grid + 1, at = new Uint16Array(n * n), blocks = new Map<number, number>(), WIDE = 1024, all = new Map([...edges(data, terrain), ...terrain.cuts]);
+  for (const k of all.keys()) { const c = Math.floor(Math.floor(k / wide) / grid) * n + Math.floor((k % wide) / grid); if (!blocks.has(c)) { blocks.set(c, blocks.size); at[c] = blocks.size; } }
   const size_ = grid * grid * 2, rows = Math.max(1, Math.ceil((blocks.size * size_) / WIDE)), cuts = new Int16Array(rows * WIDE * 4);
-  for (const [k, w] of terrain.cuts) {
+  for (const [k, w] of all) {
     const i = k % wide, j = Math.floor(k / wide), ci = Math.floor(i / grid), cj = Math.floor(j / grid), x = ci * grid - half, z = cj * grid - half, o = (blocks.get(cj * n + ci)! * size_ + ((j % grid) * grid + (i % grid)) * 2) * 4;
     cuts.set([(w.ax - x) * 1024, (w.az - z) * 1024, (w.bx - x) * 1024, (w.bz - z) * 1024].map(Math.round), o); cuts.set(w.far, o + 4);
   }
@@ -71,6 +88,9 @@ export class Grass {
     u.uHeights.value = heights; u.uFine.value = finer(data, terrain); u.uCutAt.value = wall.at; u.uCuts.value = wall.cuts; u.uHalf.value = data.world.half; u.uSize.value = data.size; u.uMid.value.set(...mid);
   }
 
+  /** Let go of the numbers: nobody draws with them. */
+  empty() { const u = this.uniforms; for (const { value: q } of [u.uHeights, u.uFine, u.uCutAt, u.uCuts]) q.image = { ...q.image, data: null! }; }
+
   /** Rings of blades: spacing in metres and reach. Closer rings are denser. */
   setRings(rings: { step: number; from: number; to: number; blades: number }[], round = false) {
     for (const m of [...this.group.children] as THREE.Mesh[]) { this.group.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
@@ -101,7 +121,7 @@ export class Grass {
   }
 
   private material(n: number, side: number, ring: { step: number; from: number; to: number; first: number }) {
-    const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.7 });
+    const m = named(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.7 }), 'grass', { own: [ring.step, ring.from, ring.to, ring.first, n, side] });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.uniforms, { uStep: { value: ring.step }, uFrom: { value: ring.from }, uTo: { value: ring.to }, uFirst: { value: ring.first } });
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>

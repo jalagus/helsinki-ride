@@ -23,7 +23,7 @@ const ACROSS = 14, LEVEL = 0.5; // metres to a way beside a one-way street that 
 const SEEK = 150, SEEKING = 4.5; // metres to ride on for such a place, and how fast
 const SWING = 2.3, SLOW = 1.3; // seconds and speed of a turn on the road
 const ROOM = 6.6; // metres before a dead end where the bike turns, before its rounded line does
-const HEAD = 2.3, LOW = 2; // metres of room under a deck without which nobody rides there: at the end of the bridge, and anywhere
+const LOW = 2; // metres of room under a deck without which nobody rides there
 const CHANGE = 8; // percent of slope that the felt gradient may change in a second
 const SIDE = 0.24, VEER = 0.12; // metres to the side for each metre ridden, at most, and the change of that in a metre
 const AHEAD = [0, 1.2, 2.4, 3.6, 4.8, 6, 7.5], NEAR = 5, HOLD = 4; // metres at which something in the way is looked for, how many of them also ask for kerbs and steps, and metres for which a line round something is kept
@@ -115,13 +115,15 @@ export class Rider {
 
   /** Height of the road the route is on: a bridge, or the floor of an underpass, also just inside its mouth where the map no longer calls the way a tunnel. */
   private level(p: { x: number; z: number }) {
-    const e = this.route.edge, d = e.d != null ? this.terrain.deck(p.x, p.z) : null;
+    const e = this.route.edge, d = e.d != null ? this.terrain.ownDeck(p.x, p.z, e.d) ?? this.terrain.deck(p.x, p.z) : null;
     if (e.t || this.graph.joins(e, (o, x, z) => !!o.t && !!this.terrain.bore(x, z, -9))) { const y = this.terrain.ride(p.x, p.z, -9); if (e.t || this.terrain.bore(p.x, p.z, -9)) return y; }
     if (d != null) return d;
+    const land = this.terrain.street(p.x, p.z); if (this.terrain.deck(p.x, p.z) == null) return land;
     // The outline of a deck reaches past the way that is called a bridge: whoever is on that road is on the deck, not in the gap below it.
-    const land = this.terrain.street(p.x, p.z), over = this.terrain.deck(p.x, p.z);
-    if (over != null && over > land && this.graph.joins(e, (o, x, z) => o.d != null && Math.hypot(x - p.x, z - p.z) < 5)) return over;
-    return over != null && over > land && over - land < (this.graph.joins(e, (o) => o.d != null) ? HEAD : LOW) ? over : land;
+    let next: number | null = null; this.graph.joins(e, (o, x, z) => { if (o.d == null || Math.hypot(x - p.x, z - p.z) >= 5) return false; next = this.terrain.ownDeck(p.x, p.z, o.d); return next != null; });
+    if (next != null && next > land) return next;
+    // Where a way passes beneath with room to spare it stays below, even if it climbs up to that bridge further on.
+    const low = this.terrain.deck(p.x, p.z, land + LOW - 1.5); return low != null && low > land && low - land < LOW ? low : land;
   }
 
   /** Stand the bike here, off the roads. False if there is no room for it. */

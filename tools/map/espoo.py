@@ -13,16 +13,19 @@ import math
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 import shapely
 from scipy import ndimage
+from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 
 import kinds
 import national
 from area import CACHE, E0, HALF, KNOWN, N0
+from nearby import Near
 
 DIR = CACHE / "espoo"
 WFS = "https://kartat.espoo.fi/teklaogcweb/wfs.ashx?service=WFS&version=1.1.0&request=GetFeature&typeName={}&bbox={}"
@@ -41,7 +44,7 @@ def photo_url(e, n, size, px, year="2024"):
 
 
 def jobs():
-    return [(DIR / f"{l.replace(':', '_')}.xml", WFS.format(l, _box), None) for l in LAYERS] + [(DIR / f"{k}.tif", f"{national.URL}{k[:2]}/{k[:3]}/{k}.tif", None) for k in national.sheets(4600)]
+    return [(DIR / f"{l.replace(':', '_')}.xml", WFS.format(l, _box), None) for l in LAYERS] + [(DIR / f"{k}.tif", f"{national.URL}{k[:2]}/{k[:3]}/{k}.tif", None) for k in national.sheets(4600) if k in national.KNOWN_SHEETS]  # national.sheet() gets the others itself, once for all areas
 
 
 # ---- reading GML ---------------------------------------------------------------
@@ -134,6 +137,13 @@ def polygon(rings):
     return g if g.is_valid else g.buffer(0)
 
 
+def sound(g):
+    """Polygons only, and valid: cutting one roof out of another can leave an outline that touches itself, and the next cut fails on that."""
+    if g.is_valid and g.geom_type in ("Polygon", "MultiPolygon"):
+        return g
+    return unary_union([p.buffer(0) for p in shapely.get_parts(shapely.make_valid(g)) for p in shapely.get_parts(p) if p.geom_type == "Polygon"])
+
+
 def areas(layer):
     for t, g in read(layer):
         parts = [polygon(r) for k, r in g if k == "area"]
@@ -155,35 +165,343 @@ GROUND = {"Liikennevayla": ("8041299", "8041009", "80410061", "8041001", "804100
           "MuuMaa-alue": ("101000", "101120", "101165", "101110", "101190"), "Lehtipuu": ("152120", "1521201"), "Polku": ("103111", "103112", "103113")}
 
 
-def surveyed():
-    """Points on the ground whose height the city has measured (within 15 to 20 cm), every 2 m along lines: x, z, height, and which feature each is of."""
+OVER = {"Liikennevayla": ("8041015",), "Kevyenliikenteenvayla": ("8041013",)}  # streets and paths on something built: a bridge, or the lid over a road in a cutting
+
+
+def surveyed(codes_=None):
+    """Points on the ground whose height the city has measured (within 15 to 20 cm), every 2 m along lines: x, z, height, which feature each is of and the year."""
     out, n = [], 0
-    for layer, codes in GROUND.items():
+    for layer, codes in (codes_ or GROUND).items():
         for t, g in read(f"kanta:{layer}"):
             if t.get("kplkoodi") not in codes or float(t.get("sijaintiepavarmuus", 1)) > 0.3:
                 continue
             n += 1
+            year = int(str(t.get("alkuPvm") or 0)[:4])
             for _, p in g:
                 p = [q for q in p if q[2] == q[2] and q[2] != 0]
                 for a, b in zip(p, p[1:]):
                     m = max(1, int(math.dist(a[:2], b[:2]) / 2))
-                    out += [(*(a[i] + (b[i] - a[i]) * k / m for i in range(3)), n) for k in range(m)]
-                out += [(*p[-1], n)] if p else []
+                    out += [(*(a[i] + (b[i] - a[i]) * k / m for i in range(3)), n, year) for k in range(m)]
+                out += [(*p[-1][:3], n, year)] if p else []
     return np.array(out)
 
 
-def heights(dem, decks, say=print):
-    """Fill what Helsinki's survey leaves unknown (below -50): the national model of 2 m, moved to the heights the city has measured on streets, paths and yards. `decks` are bridges: heights on them are no ground."""
+def _marked(p, n):
+    out = np.zeros((n, n), bool)
+    out[np.clip((p[:, 1] + HALF).astype(int), 0, n - 1), np.clip((p[:, 0] + HALF).astype(int), 0, n - 1)] = True
+    return out
+
+
+def _look(g, x, z):
+    return ndimage.map_coordinates(g, [z + HALF - 0.5, x + HALF - 0.5], order=1)
+
+
+def _few(l, at, z, s, model):
+    """Heights along a way with only a few points on it, one here and there: taken where the national `model` is wrong at most of them and they climb evenly. Between two of them the way runs straight."""
+    order = np.argsort(at)
+    at, z = at[order], z[order]
+    new = np.flatnonzero(np.r_[True, np.diff(at) > 4])  # those close together are one place
+    groups = list(zip(new, np.r_[new[1:], len(at)]))
+    if len(groups) < 3 or max(np.ptp(z[i:j]) for i, j in groups) > 0.5:
+        return None
+    t, y = (np.array([np.median(v[i:j]) for i, j in groups]) for v in (at, z))
+    q = shapely.get_coordinates(shapely.line_interpolate_point(l, t))
+    if np.mean(np.abs(y - _look(model, q[:, 0], q[:, 1])) > 0.6) < 0.6 or np.diff(t).max() > 45 or (np.abs(np.diff(y)) / np.diff(t)).max() > 0.13:
+        return None
+    return np.where((s >= t[0] - 18) & (s <= t[-1] + 18), np.interp(s, t, y), np.nan)  # and on level for a little at both ends
+
+
+def _agreed(l, at, z, s, model):
+    """Where the few points on a way say what the national `model` says, that is what it is between them, whatever a terrace beside it has done to the ground."""
+    a = shapely.get_coordinates(shapely.line_interpolate_point(l, at))
+    off = z - _look(model, a[:, 0], a[:, 1])
+    ok = np.abs(off) < 0.4
+    if ok.sum() < 2 or ok.mean() < 0.7:
+        return None
+    order = np.argsort(at[ok])
+    t, d = at[ok][order], off[ok][order]
+    if t[-1] - t[0] < 6:
+        return None
+    k = np.searchsorted(t, s)
+    gap = np.where((k > 0) & (k < len(t)), t[np.minimum(k, len(t) - 1)] - t[np.maximum(k - 1, 0)], 0)
+    q = shapely.get_coordinates(shapely.line_interpolate_point(l, s))
+    return np.where((s >= t[0] - 4) & (s <= t[-1] + 4) & (gap <= 45), _look(model, q[:, 0], q[:, 1]) + np.interp(s, t, d), np.nan)
+
+
+def _along(ways, p, land, model, cut=None, walls=()):
+    """What each way itself was measured at, every 2 m: place, how far the ground is off there, how sure, half its width. The model is not asked: where it was flown over a building pit, good points would lose to the pit."""
+    from scipy.spatial import cKDTree
+    tree, out, walls = cKDTree(p[:, :2]), [], shapely.STRtree([LineString(c) for c in walls if len(c) > 1])
+    for c, wide in ways:
+        l = LineString(c)
+        if l.length < 6:
+            continue
+        s = np.linspace(0, l.length, max(4, int(l.length / 2) + 1))
+        a = shapely.get_coordinates(shapely.line_interpolate_point(l, s))
+        inside = (np.abs(a) < HALF - 2).all(1)
+        s, a = s[inside], a[inside]
+        near = tree.query_ball_point(a, wide / 2 + 1.2) if len(a) > 3 else []
+        ids = np.unique(np.concatenate([np.array(q, int) for q in near])) if any(near) else []
+        if len(ids) and len(walls) and len(walls.query(l, predicate="dwithin", distance=wide / 2 + 1.2)):
+            # What lies on the other side of a retaining wall was measured one floor down.
+            across = walls.query(shapely.shortest_line(shapely.points(p[ids, :2]), l), predicate="intersects")[0]
+            ids = np.delete(ids, np.unique(across))
+        if len(ids) < 2:
+            continue
+        at, z, y = shapely.line_locate_point(l, shapely.points(p[ids, :2])), p[ids, 2], np.full(len(s), np.nan)
+        for i, v in enumerate(s):
+            q = np.sort(z[np.abs(at - v) < 3.5])
+            if len(q) < 2:
+                continue
+            many = np.searchsorted(q, q + 0.35) - np.arange(len(q))  # of several levels, a terrace beside the street for one, that of most points
+            b = many.argmax()
+            if q[-1] - q[0] < 0.6:
+                y[i] = np.median(q)
+            elif many[b] > 0.65 * len(q):
+                y[i] = np.median(q[b:b + many[b]])
+        on = shapely.distance(l, shapely.points(p[ids, :2])) < wide / 2 + 0.3
+        few = _few(l, at[on], z[on], s, model) if on.sum() > 2 else None
+        if few is not None:
+            y = np.where(np.isfinite(y), y, few)
+        elif on.sum() > 1 and (same := _agreed(l, at[on], z[on], s, model)) is not None:
+            y = np.where(np.isfinite(y) & ~(np.abs(y - same) > 0.6), y, same)  # what is measured on the way itself comes before what is beside it
+        k = np.flatnonzero(np.isfinite(y))
+        k = k[np.abs(y[k] - [np.median(y[k[max(0, i - 4):i + 5]]) for i in range(len(k))]) < 0.8] if len(k) else k
+        if len(k) < 4:
+            continue
+        off = np.interp(s, s[k], (y - _look(land, a[:, 0], a[:, 1]))[k])
+        sure = np.clip((24 - np.abs(s[:, None] - s[k][None]).min(1)) / 12, 0, 1)
+        if cut is not None and (over := _look(cut, a[k, 0], a[k, 1]) > 0.01).any():
+            # What a way is above a cutting it crosses says nothing about the ground it comes from: there the last place on firm ground counts, if any.
+            own, firm = np.zeros(len(s), bool), k[~over]
+            own[k] = True
+            if len(firm):
+                off = np.where(own, off, np.interp(s, s[firm], (y - _look(land, a[:, 0], a[:, 1]))[firm]))
+                sure = np.where(own, sure, np.clip((24 - np.abs(s[:, None] - s[firm][None]).min(1)) / 12, 0, 1))
+            else:
+                sure = np.where(own, sure, 0)
+        # Between measured places the ground may have been moved by what lies beside the way. Only what holds against the model as well is carried there, and the lesser of the two.
+        was = np.full(len(s), np.nan) if cut is None else np.interp(s, s[k], (y - _look(model, a[:, 0], a[:, 1]))[k]) + _look(model, a[:, 0], a[:, 1]) - _look(land, a[:, 0], a[:, 1])
+        off = np.where(np.isfinite(y) | ~np.isfinite(was), off, np.where(off * was > 0, np.sign(off) * np.minimum(np.abs(off), np.abs(was)), 0))
+        # Small differences are the fall across the street: they stay as they are.
+        sure = sure * ndimage.uniform_filter1d(np.clip((ndimage.maximum_filter1d(np.abs(off), 7) - 0.2) / 0.2, 0, 1), 5)
+        out.append(np.column_stack([a, off, sure, np.full(len(s), wide / 2)]))
+    return np.concatenate(out) if out else np.zeros((0, 5))
+
+
+def _bridged(ways, p, up, land, model, decks):
+    """Corrections like those of `_along`, for stretches of a way that nobody has measured between places that somebody has. `up` are points on bridges.
+
+    Before a bridge: the ground there is as high as the deck begins, and falls from it evenly to where the way was measured last, or as a bank does.
+    Between two places that lie well above the model, or well below, it is no hill or pit that the ground falls back to the model there, but want of points."""
+    from scipy.spatial import cKDTree
+    out, tree, deck = [], cKDTree(p[:, :2]), cKDTree(up[:, :2]) if len(up) else None
+    for c, wide in ways:
+        l = LineString(c)
+        if l.length < 8:
+            continue
+        s = np.linspace(0, l.length, max(4, int(l.length / 2) + 1))
+        a = shapely.get_coordinates(shapely.line_interpolate_point(l, s))
+        if (np.abs(a) > HALF - 3).any():
+            ok = (np.abs(a) < HALF - 3).all(1)
+            s, a = s[ok], a[ok]
+            if len(s) < 4:
+                continue
+        y, m = _look(land, a[:, 0], a[:, 1]), _look(model, a[:, 0], a[:, 1])
+        ids = np.unique(np.concatenate([np.array(q, int) for q in tree.query_ball_point(a, wide / 2 + 0.3)]))
+        at = shapely.line_locate_point(l, shapely.points(p[ids.astype(int), :2])) if len(ids) else np.zeros(0)
+        held = np.abs(s[:, None] - at[None]).min(1) < 3 if len(at) else np.zeros(len(s), bool)
+        new = y.copy()
+        for flip in (False, True):
+            t, h, k = (s[-1] - s[::-1], y[::-1], held[::-1]) if flip else (s, y, held)
+            end = l.coords[-1 if flip else 0]
+            if shapely.distance(decks, shapely.points(end)) > 1.5:
+                continue
+            q = deck.query_ball_point(end, 7) if deck is not None else []
+            last = int(np.argmax(k)) if k.any() and t[int(np.argmax(k))] < 45 else None
+            if len(q) and np.ptp(up[q, 2]) <= 1.2:
+                top = float(np.median(up[q, 2]))
+            elif not len(q) and last is not None and t[last] < 25:
+                top = h[last]  # nobody has measured the deck either, but no road dips just before its bridge
+            else:
+                continue
+            if not 0.4 < top - h[0] < 6 or k[0]:
+                continue
+            if last is not None and abs(top - h[last]) / t[last] < 0.13:
+                line = np.interp(t, [0, t[last]], [top, h[last]])
+                n = last
+            else:
+                line = top - 0.08 * t
+                under = np.flatnonzero(line <= h)
+                if not len(under) or t[under[0]] > 60 or k[:under[0]].any():
+                    continue
+                n = int(under[0])
+            put = np.where(np.arange(len(t)) < n, np.maximum(line, h), h)
+            new = np.where(flip, np.maximum(new, put[::-1]), np.maximum(new, put))
+        off = y - m
+        for sign in (1, -1):
+            far = sign * off > 1.2
+            i = 0
+            while i < len(s):
+                if far[i] or not i or not far[i - 1]:
+                    i += 1
+                    continue
+                j = i + int(np.argmax(far[i:])) if far[i:].any() else 0
+                if not j:
+                    break
+                b, e = i - 1, j
+                # Its full height is reached a little further on: a correction fades out over some metres.
+                b, e = max(0, b - 3) + int(np.argmax(sign * off[max(0, b - 3):b + 1])), e + int(np.argmax(sign * off[e:e + 4]))
+                run = s[e] - s[b]
+                line = np.interp(s, [s[b], s[e]], [y[b], y[e]])
+                between = (s > s[b]) & (s < s[e])
+                steep = np.abs(np.diff(y[b:e + 1])).max() / 2
+                if run < 45 and abs(y[e] - y[b]) / run < 0.1 and steep > 0.15 and not (held & between & (np.abs(y - line) > 0.5)).any():
+                    new[between] = line[between]
+                i = j + 1
+        sure = np.clip(np.abs(new - y) / 0.1, 0, 1)
+        if (sure > 0).any():
+            out.append(np.column_stack([a, new - y, sure, np.full(len(s), wide / 2)]))
+    return np.concatenate(out) if out else np.zeros((0, 5))
+
+
+def _laid(land, along, over=2.5):
+    """The ground moved to the ways' own heights, over their width and a little more."""
+    n = 2 * HALF
+    much, weight, sure = (np.zeros((n, n), np.float32) for _ in range(3))
+    for x, z, off, t, half in along[along[:, 3] > 0]:
+        r, j, i = int(half + over + 1.5), int(z + HALF), int(x + HALF)
+        part = np.s_[max(0, j - r):j + r + 1, max(0, i - r):i + r + 1]
+        zz, xx = np.ogrid[part]
+        d = np.hypot(xx + 0.5 - HALF - x, zz + 0.5 - HALF - z)[:n, :n]
+        d = d[:much[part].shape[0], :much[part].shape[1]]
+        on = np.clip((half + over - d) / over, 0, 1) * t
+        w = on * (np.exp(-d * d / 8) + 1e-9)
+        much[part] += w * off
+        weight[part] += w
+        sure[part] = np.maximum(sure[part], on)
+    return land + np.where(weight > 0, much / np.maximum(weight, 1e-12), 0) * sure
+
+
+def with_decks(flown, decks, say=print, fresh=True):
+    """The survey with the bridges in it, as Helsinki's is: the national model has none, so the city's points on them are laid over it. What was measured below a bridge is left out."""
+    p = np.vstack([surveyed(), surveyed(OVER)])
+    p = p[(np.abs(p[:, 0]) < HALF - 3) & (np.abs(p[:, 1]) < HALF - 3)]
+    shapely.prepare(decks)
+    p = p[shapely.contains_xy(decks, p[:, 0], p[:, 1])]
+    from scipy.spatial import cKDTree
+    up = p[:, 2] - _look(flown, p[:, 0], p[:, 1])
+    p, up = p[up > 0.45], up[up > 0.45]
+    if not len(p):
+        return flown
+    # Where a bridge begins the model is nearly as high as its deck. But a little above the model may also be the road below, where a higher point is close by.
+    near = cKDTree(p[:, :2]).query_ball_point(p[:, :2], 6)
+    p = p[[u > 1.2 or p[q, 2].max() < h + 1.2 for u, h, q in zip(up, p[:, 2], near)]]
+    # The top of a railing is measured too: about a metre above what lies round it on the same deck. Left in, it lifts the street where bridges meet.
+    near = cKDTree(p[:, :2]).query_ball_point(p[:, :2], 5)
+    rail = np.array([(low := p[q, 2] < h - 0.8).sum() >= max(4, 0.3 * len(q)) and h - np.median(p[q, 2][low]) < 1.7 for h, q in zip(p[:, 2], near)], bool)
+    rail &= fresh
+    p = p[~rail]
+    k = np.arange(2 * HALF) - HALF + 0.5
+    x, z = np.meshgrid(k, k)
+    on = shapely.contains_xy(decks, x, z)
+    d, i = cKDTree(p[:, :2]).query(np.column_stack([x[on], z[on]]), k=np.arange(1, min(4, len(p)) + 1), distance_upper_bound=4)
+    known = np.isfinite(d[:, 0])
+    w = np.where(np.isfinite(d), 1 / (np.where(np.isfinite(d), d, 1) + 0.3), 0)
+    y = (w * np.append(p[:, 2], 0)[i]).sum(1) / np.maximum(w.sum(1), 1e-9)
+    out = flown.copy()
+    out[on] = np.where(known, np.maximum(y, flown[on]), flown[on])
+    say("espoo: heights measured on bridges", len(p), "tops of railings left out", int(rail.sum()), "m2 of deck", int(known.sum()))
+    return out
+
+
+def _on_roofs(p, land, houses, up=2.5):
+    """Which points were measured on a house: a garden on the roof of a shopping centre has paths of its own, which lie where the map has those of the storeys below."""
+    high = np.flatnonzero(p[:, 2] - _look(land, p[:, 0], p[:, 1]) > up)
+    on, tree = np.zeros(len(p), bool), shapely.STRtree([*(g for _, g in areas("GIS:Rakennukset")), *houses])
+    if len(high) and len(tree):
+        on[high[np.unique(tree.query(shapely.points(p[high, :2]), predicate="intersects")[0])]] = True
+    return on
+
+
+def _without_heaps(land, p, say):
+    """Where an area's module says that the national model was flown over a heap or a pit of building works (STALE: outlines), the ground is spanned between what the city has measured there and the model round it."""
+    from scipy.interpolate import LinearNDInterpolator
+    from scipy.spatial import cKDTree
+    from hand import given
+    for ring in given("STALE"):
+        g = shapely.Polygon(ring).intersection(shapely.box(3 - HALF, 3 - HALF, HALF - 3, HALF - 3))
+        if g.geom_type != "Polygon" or g.is_empty:  # a smaller square, for a rehearsal
+            continue
+        rim = shapely.get_coordinates(shapely.line_interpolate_point(g.exterior, np.arange(0, g.exterior.length, 3.0)))
+        q = p[shapely.contains_xy(g, p[:, 0], p[:, 1])]
+        near = cKDTree(q[:, :2]).query_ball_point(q[:, :2], 25)
+        q = q[[abs(np.median(q[k, 2]) - h) < 1.5 for h, k in zip(q[:, 2], near)]]  # some were measured on the heap itself
+        x0, z0, x1, z1 = (int(math.floor(v)) for v in g.bounds)
+        x, z = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(z0, z1 + 1) + 0.5)
+        part = land[z0 + HALF:z1 + HALF + 1, x0 + HALF:x1 + HALF + 1]
+        put = LinearNDInterpolator(np.vstack([q[:, :2], rim]), np.r_[q[:, 2], _look(land, rim[:, 0], rim[:, 1])])(x, z)
+        on = shapely.contains_xy(g, x, z) & np.isfinite(put)
+        say("espoo: building works in the model, spanned between heights", len(q), "m2", int(on.sum()), "most", round(float(np.nanmax(np.abs(put - part)[on])), 1))
+        part[on] = put[on]
+    return land
+
+
+def heights(dem, decks, say=print, ways=(), houses=(), lids=None, walls=(), fresh=True):
+    """Fill what Helsinki's survey leaves unknown (below -50): the national model of 2 m, moved to the heights the city has measured on streets, paths and yards. `decks` are bridges: heights on them are no ground.
+    `lids` are places about a covered road and the covered road itself: what was measured on top is the ground there, what was measured inside is not.
+    `houses` are outlines the register of buildings may lack; `ways` (points, width) get their own heights first, whatever lies beside them: a yard on top of a garage says nothing about the street at its foot.
+    `fresh` is False for sheets made before 30 December 2026 (underpass.FOUND): they keep the ground they were checked with."""
     n = 2 * HALF
     unknown, land = dem < -50, national.ground()
+    if (none := (unknown & np.isnan(land)).sum() / (n * n)) > 0.02:  # no odd data but no ground at all: whatever is built on it is worth nothing
+        raise RuntimeError(f"neither Helsinki's survey nor the national model has {none:.0%} of this square: does national.py list the sheets there?")
+    model = land
     p = surveyed()
     p = p[(np.abs(p[:, 0]) < HALF - 1) & (np.abs(p[:, 1]) < HALF - 1)]
+    land = _without_heaps(land, p, say)
+    model = land
     shapely.prepare(decks)
-    p = p[~shapely.contains_xy(decks, p[:, 0], p[:, 1])]
+    top = p[:0]
+    if lids and not lids[0].is_empty and len(top := surveyed(OVER)):
+        shapely.prepare(lids)
+        top = top[(np.abs(top[:, :2]).max(1) < HALF - 1) & shapely.contains_xy(lids[0], top[:, 0], top[:, 1]) & ~shapely.contains_xy(decks.buffer(3), top[:, 0], top[:, 1])]
+        if len(top):
+            from scipy.spatial import cKDTree
+            d, i = cKDTree(top[:, :2]).query(p[:, :2], distance_upper_bound=12)
+            inside = np.isfinite(d) & (np.append(top[:, 2], 0)[i] - p[:, 2] > 2.2) & shapely.contains_xy(lids[1], p[:, 0], p[:, 1])
+            # An open way with heights of its own far below a walkway leads beneath it: there the walkway is a roof, not the ground. (A street over a ramp stays: the ramp's mouth is drawn out to its edge.)
+            walk = surveyed({"Kevyenliikenteenvayla": OVER["Kevyenliikenteenvayla"]})[:, :2]
+            walk = cKDTree(walk).query(top[:, :2])[0] < 0.01 if len(walk) else np.zeros(len(top), bool)
+            below = p[np.isfinite(d) & (np.append(top[:, 2], 0)[i] - p[:, 2] > 2.2) & (d < 8) & np.append(walk, False)[i] & ~shapely.contains_xy(lids[1], p[:, 0], p[:, 1])]
+            if fresh and len(below) and len(ways):
+                lines, at = [LineString(c) for c, _ in ways], shapely.points(below[:, :2])
+                a, b = shapely.STRtree(at).query(lines, predicate="dwithin", distance=[w / 2 + 1.2 for _, w in ways])
+                under = [lines[k].intersection(unary_union(shapely.buffer(at[b[a == k]], 14))).buffer(ways[k][1] / 2 + 1.5, cap_style="flat") for k in np.unique(a)]
+                under = unary_union([g for g in under if not g.is_empty] or [Point()])
+                shapely.prepare(under)
+                roof = walk & shapely.contains_xy(under, top[:, 0], top[:, 1])
+                say("espoo: open ways beneath decks", len(under.geoms) if hasattr(under, "geoms") else int(not under.is_empty), "heights of the decks left out", int(roof.sum()), top[roof, :2].round(-1).astype(int).tolist()[::5][:20])
+                top, lids = top[~roof], [lids[0].difference(under), lids[1]]
+                shapely.prepare(lids)
+            top[:, 3] += p[:, 3].max() + 1
+            p = p[~inside]
+            if not fresh:
+                p, top = np.vstack([p, top]), top[:0]
+            say("espoo: heights measured on lids over covered roads", len(top), "left out beneath them", int(inside.sum()))
+    on_deck = shapely.contains_xy(decks, p[:, 0], p[:, 1])
+    up = p[on_deck & (p[:, 2] - _look(land, p[:, 0], p[:, 1]) > 0.45)]
+    p = p[~on_deck]
+    roofs_ = _on_roofs(p, land, houses)
+    p = p[~roofs_]
+    say("espoo: heights measured on roofs left out", int(roofs_.sum()))
+    if len(p) < 16:  # out at sea or deep in the woods the city has measured nothing
+        say("espoo: no heights measured here, so the national model is taken as it is")
+        return np.where(unknown & np.isfinite(land), land, dem).astype(np.float32)
     off = p[:, 2] - ndimage.map_coordinates(land, [p[:, 1] + HALF - 0.5, p[:, 0] + HALF - 0.5], order=1)
     # One point that disagrees with those round it is on a wall, a stair or a mistake.
     from scipy.spatial import cKDTree
-    _, near = cKDTree(p[:, :2]).query(p[:, :2], k=16, distance_upper_bound=14)
+    apart, near = cKDTree(p[:, :2]).query(p[:, :2], k=16, distance_upper_bound=14)
     around = np.where(near < len(p), np.append(off, np.nan)[near], np.nan)
     usual = np.nanmedian(around, 1)
     ok = (np.abs(off - usual) < 0.45) & (off > -4) & (off < 6)
@@ -196,7 +514,29 @@ def heights(dem, decks, say=print):
         if len(k) >= 8 and length > 12 and slope.max() < 0.15 and (~ok[k]).mean() > 0.3 and np.abs(off[k]).max() < 12:
             ok[k], agreed = True, agreed + 1
     say("espoo: measured lines trusted against the model", agreed)
+    # So was a place whose measured heights agree with each other whatever the model says: a heap of the works is gone. Beside a wall or on a stair they do not.
+    level = np.abs(np.append(p[:, 2], np.nan)[near] - p[:, 2:3]) <= 0.12 + 0.05 * np.where(near < len(p), apart, 0)
+    there = near < len(p)
+    firm = ~ok & (level.sum(1) >= 10) & (level.sum(1) >= 0.85 * there.sum(1)) & (np.abs(off) < 12)
+    say("espoo: heights that agree with each other trusted against the model", int(firm.sum()), p[firm][:: max(1, int(firm.sum()) // 40), :2].round().astype(int).tolist())
+    ok |= firm
+    # One point with no other within 14 m only ever agrees with itself: where it is far from the model there is nothing to tell which of them is old.
+    alone = fresh & ok & (there.sum(1) < 2) & (np.abs(off) > 1)
+    ok &= ~alone
+    say("espoo: lone heights far from the model left out", int(alone.sum()), p[alone, :2].round().astype(int).tolist()[:30])
     say("espoo: heights measured", len(p), "used", int(ok.sum()), "moved the ground by more than 0.3 m at", int((np.abs(off[ok]) > 0.3).sum()))
+    # A street over an underpass is level with the ground on both sides of the cutting that the model shows: such heights lay the street itself, but do not raise the ground round it.
+    cut = np.zeros((n, n), np.float32)
+    if fresh and (not decks.is_empty or lids and not lids[0].is_empty):
+        about = unary_union([decks.buffer(6), *(lids[:1] if lids else [])])
+        shapely.prepare(about)
+        level = ndimage.grey_closing(np.nan_to_num(model, nan=-50.0), size=(25, 25))
+        across = ok & (off > 1) & (np.abs(_look(level, p[:, 0], p[:, 1]) - p[:, 2]) < 0.7)
+        across[across] = shapely.contains_xy(about, p[across, 0], p[across, 1])
+        cut[_marked(p[across], n)] = 1
+        cut = ndimage.maximum_filter(cut, 7)
+        ok &= ~across
+        say("espoo: heights over cuttings that do not move the ground beside them", int(across.sum()))
     row, col = (p[ok, 1] + HALF).astype(int), (p[ok, 0] + HALF).astype(int)
     much, weight = np.zeros((n, n), np.float32), np.zeros((n, n), np.float32)
     np.add.at(much, (row, col), off[ok])
@@ -207,9 +547,27 @@ def heights(dem, decks, say=print):
     for size in (1.5, 4, 9):  # what is measured close by counts first
         w = ndimage.gaussian_filter(weight_, size)
         near_ = ndimage.gaussian_filter(much, size) / np.maximum(w, 1e-6)
-        trust = np.clip(w * 2 * math.pi * size * size / 1.2, 0, 1) * (1 - sure)
+        trust = np.clip(w * 2 * math.pi * size * size / 1.2, 0, 1)
+        if size > 2:  # a large difference with points on one side only stops there: it is a bank or a wall
+            down, right = np.gradient(np.log(np.maximum(w, 1e-9)))
+            trust *= 1 - np.clip((size * np.hypot(down, right) - 0.5) / 0.7, 0, 1) * np.clip((np.abs(near_) - 0.4) / 0.6, 0, 1)
+        trust *= 1 - sure
         move, sure = move + near_ * trust, sure + trust
     land = land + move
+    if len(top):  # laid down as they are, before the ways are: as a correction of the model, 6 m at the edge of a lid would spread into the street beside it
+        k = np.arange(n) - HALF + 0.5
+        near = ndimage.distance_transform_edt(~_marked(top, n)) < 6
+        z, x = (k[q] for q in np.nonzero(near))
+        d, i = cKDTree(top[:, :2]).query(np.column_stack([x, z]), k=np.arange(1, min(5, len(top)) + 1), distance_upper_bound=5)
+        w = np.where(np.isfinite(d), 1 / (np.where(np.isfinite(d), d, 1) + 0.3) ** 2, 0)
+        y = (w * np.append(top[:, 2], 0)[i]).sum(1) / np.maximum(w.sum(1), 1e-9)
+        # Only where the model has the covered road instead: up on the lid it is right already.
+        low = np.isfinite(d[:, 0]) & (y - land[near] > 0.45) & shapely.contains_xy(lids[0], x, z)
+        land[near] = np.where(low, y, land[near])
+    land = _laid(land, _along(ways, np.vstack([p, top]), land, model, cut if fresh else None, walls))
+    gaps = _bridged(ways, np.vstack([p, top]), up, land, model, decks)
+    say("espoo: ways carried on where nobody measured, metres", 2 * int((gaps[:, 3] > 0).sum()))
+    land = _laid(land, gaps)
     # Where the two surveys meet they pass into each other over 12 m.
     if (~unknown).any():
         far = ndimage.distance_transform_edt(unknown)
@@ -226,9 +584,10 @@ def far(x, z):
     e, n = Transformer.from_crs(3879, 3067, always_xy=True).transform(E0 + x, N0 - z)
     out = np.full(x.shape, np.nan)
     for name, (w, t) in national.sheets(4600).items():
-        if not (DIR / f"{name}.tif").exists():
+        own = DIR / f"{name}.tif"
+        if not own.exists() and name in national.KNOWN_SHEETS:
             continue
-        a = tifffile.imread(DIR / f"{name}.tif")
+        a = tifffile.imread(own if own.exists() else national.sheet(name))
         a = np.where(a[:3000, :3000] < -50, 0, a[:3000, :3000]).reshape(300, 10, 300, 10).mean((1, 3))
         c, r = (e - w) / 20 - 0.5, (t - n) / 20 - 0.5
         here = (c > -0.51) & (c < 299.51) & (r > -0.51) & (r < 299.51)
@@ -278,6 +637,13 @@ MADE = {"asphalt": ("Kevyt liikenne", "Kevyt liikenne", "Asfalttibetoni"), "driv
 
 
 @lru_cache(None)
+def border():
+    """The city's outline (areas.json) in the map's metres. Beyond it, and in Kauniainen, the base map has no lines: all of Helsinki's part would be one patch, and whatever mark lies in it, a yard's for one, would pave it."""
+    rings = [r for a in json.loads((Path(__file__).parent / "areas.json").read_text())["areas"] if a["town"] == "Espoo" for r in a["outline"]]
+    return unary_union([affinity.translate(polygon(r), 25_493_300 - E0, N0 - 6_671_600) for r in rings]).buffer(1).buffer(-1)
+
+
+@lru_cache(None)
 def patches():
     """The ground by the base map's marks: [(kind, area)]. Between closed lines the mark inside says what it is. Where a line has a gap, each place goes with the mark one reaches first without crossing a line."""
     drawn = [LineString([q[:2] for q in p]) for layer, codes in EDGES.items() for _, p in lines(f"kanta:{layer}", *codes)]
@@ -288,11 +654,13 @@ def patches():
         a, b = c[0] - c[1], c[-1] - c[-2]
         return LineString([c[0] + a / (np.hypot(*a) or 1) * by, *c[1:-1], c[-1] + b / (np.hypot(*b) or 1) * by]) if not l.is_closed and l.length > 0.02 else l
     drawn = [longer(l) for l in drawn if l.length > 0.02]
-    here = box(_x0, -HALF, _x1, HALF)
+    here = box(_x0, -HALF, _x1, HALF).intersection(border())
     faces = [f for f in polygonize(unary_union(drawn + [g.boundary for g in houses] + [here.boundary])) if f.area > 0.5]
     solid = unary_union(houses + [g for _, g in areas("GIS:Vesialueet")]).buffer(0.05)
     shapely.prepare(solid)
-    faces = [f for f in faces if not solid.contains(f)]
+    inside = here.buffer(0.5)
+    shapely.prepare(inside)
+    faces = [f for f in faces if inside.contains(f) and not solid.contains(f)]
     tree = shapely.STRtree(faces)
     votes, seeds = defaultdict(lambda: defaultdict(int)), []
     for (layer, code), kind in MARKS.items():
@@ -388,7 +756,7 @@ def spread(faces, seeds, drawn, solid, reach=45):
         grown = ndimage.grey_dilation(who, footprint=cross)
         new = (who == 0) & whole & (grown > 0)
         who[new] = grown[new]
-    out, all_ = [], unary_union(faces)
+    out, all_, solid = [], Near(unary_union(faces)), Near(solid)
     x, z = x0 + (np.arange(w) + 0.5) / 2, z0 + (np.arange(n) + 0.5) / 2
     for k, name in enumerate(names):
         field = ndimage.gaussian_filter((who == k + 1).astype(np.float32), 0.8)
@@ -397,7 +765,8 @@ def spread(faces, seeds, drawn, solid, reach=45):
             rings = [p[a:b] for a, b in zip(o, o[1:]) if b - a > 3]
             if rings:
                 g = Polygon(rings[0], rings[1:]).buffer(0).simplify(0.2)
-                out += [(name, q) for q in shapely.get_parts(g.buffer(0.3).intersection(all_).difference(solid)) if q.geom_type == "Polygon" and q.area > 4]
+                g = g.buffer(0.3)
+                out += [(name, q) for q in shapely.get_parts(g.intersection(all_.to(g)).difference(solid.to(g))) if q.geom_type == "Polygon" and q.area > 4]
     return out
 
 
@@ -419,17 +788,16 @@ def driven():
 @lru_cache(None)
 def surfaces():
     """Streets and parks by the register, and where it says nothing the yards of the base map."""
-    drives = driven()
+    drives = Near(driven())
     own = list(register())
-    taken = unary_union([g.buffer(0) for _, g in own])
-    shapely.prepare(taken)
+    taken = Near(unary_union([g.buffer(0) for _, g in own]))
     for kind, g in patches():
         if kind not in MADE:
             continue
-        g = (g if g.is_valid else g.buffer(0)).difference(taken)
+        g = (g if g.is_valid else g.buffer(0)).difference(taken.to(g))
         g = g.buffer(-0.15).buffer(0.15)
         pieces = [(kind, g)]
-        if kind == "asphalt" and drives.intersection(g).area > min(12, 0.2 * g.area):
+        if kind == "asphalt" and drives.to(g).intersection(g).area > min(12, 0.2 * g.area):
             # Where a service vehicle may use a garden path, the path is still a path: only what is wide enough is a drive with kerbs.
             wide = g.buffer(-1.75, join_style="mitre").buffer(1.8, join_style="mitre").intersection(g)
             pieces = [("drive", wide), ("asphalt", g.difference(wide))]
@@ -471,10 +839,10 @@ def storeys(faces, outline, base):
     """The parts of a building that differ in height, from the faces of its roof: [(outline, height of the roof above `base`)]. What is lower than a person is a terrace and left out."""
     faces, taken, seen = sorted(((g, (a + b) / 2) for g, a, b in faces if g.intersects(outline)), key=lambda f: -f[1]), [], Polygon()
     for g, y in faces:  # the highest at each place is what one sees
-        g = g.intersection(outline).difference(seen)
+        g = sound(sound(g.intersection(outline)).difference(seen))
         if g.area > 0.05:
             taken.append((y - base, g))
-            seen = seen.union(g.buffer(0.02))
+            seen = sound(seen.union(g.buffer(0.02)))
     # Heights that lie close together are one roof.
     levels = []
     for y, g in taken:
@@ -485,6 +853,7 @@ def storeys(faces, outline, base):
     parts = []
     for l in levels:
         for q in shapely.get_parts(unary_union([g.buffer(0.12, join_style="mitre") for _, g in l]).buffer(-0.12, join_style="mitre")):
+            q = sound(q)
             mine = [(y, g.intersection(q).area) for y, g in l if g.intersects(q)]
             if q.geom_type == "Polygon" and sum(a for _, a in mine) > 0.05:
                 parts.append([q, sum(y * a for y, a in mine) / sum(a for _, a in mine)])

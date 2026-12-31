@@ -1,6 +1,8 @@
 // From the lit scene to the picture: ambient occlusion, sun shafts, the sea
 // with reflections, haze, bloom, and film-like tone and colour.
 import * as THREE from 'three';
+import type { Frame, Roller } from '../draw/frame';
+import type { Lamplight } from './lamplight';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { placeAt, type RingShadow } from './sunShadow';
 import { SKY_LOOKUP, type Sky } from './sky';
@@ -564,6 +566,8 @@ const FINISH = `varying vec2 vUv; uniform sampler2D uImage, uBloom, uWide, uMete
     gl_FragColor = vec4((c + n * 0.009) * (1.0 - uDark), 1.0);
   }`;
 
+/** Before there is anyone to follow. */
+const NOBODY = new THREE.Object3D();
 type Uniforms = Record<string, THREE.IUniform>;
 const pass = (fragmentShader: string, uniforms: Uniforms) => {
   const m = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
@@ -571,19 +575,14 @@ const pass = (fragmentShader: string, uniforms: Uniforms) => {
 };
 const target = (options: THREE.RenderTargetOptions = {}) => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, ...options });
 
-/** A boat's wake: place and direction; speed in m/s, half its length and half its width, where the path behind it lies (metres to the right: lean × distance + bend × distance²), and the colour and height of the lamp seen from here. */
-export interface Wake { x: number; z: number; dx: number; dz: number; speed: number; long: number; wide: number; bend: number; lean: number; light: [number, number, number]; high: number }
 export interface PostQuality { samples: number; occlusion: boolean; reflections: boolean; bounce: boolean; steady: boolean; /** water shows a view of its own of what stands round it */ mirror: boolean }
-
-/** Something large that moves in one piece: its middle, the height it stands at, where it looks, and half its length and width. */
-export interface Roller { x: number; y: number; z: number; heading: number; half: readonly [number, number]; tall: number }
 
 export class Post {
   private scene = target({ depthBuffer: true, samples: 4 });
   private open = [target({ type: THREE.HalfFloatType }), target({ type: THREE.HalfFloatType })];
   private bounced = [target(), target()]; readonly air: Air;
-  /** Street lamps from above, and how brightly they burn; set by the game. */
-  lamps: { map: THREE.Texture | null; power: number; /** Half the width and the middle of what the map shows. */ half?: number; mid?: THREE.Vector2 } = { map: null, power: 0 };
+  /** Street lamps from above, and how brightly they burn. */
+  private lamps: Pick<Lamplight, 'uniforms'> | null = null;
   private lit = target();
   /** The one of the frame before, for how far away things were then. */
   private litWas = target();
@@ -605,23 +604,11 @@ export class Post {
   private up = pass(UP, { uImage: { value: null }, uTexel: { value: new THREE.Vector2() } });
   private finish = pass(FINISH, { uImage: { value: null }, uBloom: { value: null }, uTexel: { value: new THREE.Vector2() }, uWide: { value: null }, uMeter: { value: null }, uTime: { value: 0 }, uExposure: { value: 1 }, uDark: { value: 0 } });
   private glass = pass(LENS, { ...this.lens, uImage: { value: null }, uTexel: { value: new THREE.Vector2() }, uFocus: { value: 5 }, uBlur: { value: 0 }, uAspect: { value: 1 } }); private soft = target();
-  /** Film shots only: metres to what is sharp, and how strongly the rest blurs. */
-  focus = { at: 5, blur: 0 };
-  /** Boats under way near the viewer, nearest first; set by the game. */
-  wakes: Wake[] = [];
-  /** How dense the bank of fog round the viewer is, per metre; 0 for none. */
-  bank = 0;
-  /** Birds on the water: place, velocity, size, how much they splash. At most 14. */
-  paddlers: readonly (readonly number[])[] = [];
-  /** What drives about: with it the blending of frames can follow cars and trams. Set by the game. */
-  rollers: readonly Roller[] = [];
-  /** Draws what the water mirrors, and tells the height of the water in view, if there is any; set by the game. */
-  water: { mirror: WaterMirror; level: () => number | null } | null = null;
-  /** 0 shows the picture, 1 is black. */
-  dark = 0;
+  /** Draws what the water mirrors; set by the game. */
+  water: WaterMirror | null = null;
   private meter = pass(METER, { uImage: { value: null }, uBefore: { value: null }, uExposure: { value: 1 }, uShare: { value: 1 } });
   private metered = [target(), target()]; private clock = 0;
-  /** What shiny materials need to find their mirror image in the frame before; set by the game. */
+  /** What shiny materials need to find their mirror image in the frame before. */
   mirror: { uLast: THREE.IUniform; uLastView: THREE.IUniform; uLastEye: THREE.IUniform; uLastOn: THREE.IUniform } | null = null;
   private quality: PostQuality = { samples: 4, occlusion: true, reflections: true, bounce: true, steady: true, mirror: true };
   private size = new THREE.Vector2(); private out = new THREE.Vector2();
@@ -642,8 +629,8 @@ export class Post {
   }
 
   /** What the world gives the picture: half its width, where numbers count from, the mirror and the lamps. */
-  enter(half: number, at: readonly [number, number], mirror: NonNullable<Post['mirror']>, lamps: THREE.Texture) {
-    this.compose.u.uHalf.value = half; this.compose.u.uShore.value = this.waves.map; this.compose.u.uShoreMid.value.set(...(this.waves.middle)); placeAt.uPlaceAt.value.set(...at); this.lamps.map = lamps; this.mirror = mirror;
+  enter(half: number, at: readonly [number, number], mirror: NonNullable<Post['mirror']>, lamps: Pick<Lamplight, 'uniforms'>) {
+    this.compose.u.uHalf.value = half; this.compose.u.uShore.value = this.waves.map; this.compose.u.uShoreMid.value.set(...(this.waves.middle)); placeAt.uPlaceAt.value.set(...at); this.lamps = lamps; this.mirror = mirror;
   }
 
   private attachDepth() {
@@ -678,8 +665,8 @@ export class Post {
   }
 
   /** Find each car and tram part in the frame before: the one nearest to where it is now, of the same size. */
-  private roll(eye: THREE.Vector3) {
-    const u = this.steady.u, was = this.rolled, near = (this.rollers as Roller[]).filter((r) => Math.hypot(r.x - eye.x, r.z - eye.z) < 140).sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z)).slice(0, ROLLERS); let n = 0;
+  private roll(eye: THREE.Vector3, rollers: readonly Roller[]) {
+    const u = this.steady.u, was = this.rolled, near = rollers.filter((r) => Math.hypot(r.x - eye.x, r.z - eye.z) < 140).sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z)).slice(0, ROLLERS); let n = 0;
     for (const r of near) {
       let last: Roller | null = null, best = 2; for (const q of was) { const d = Math.hypot(q.x - r.x, q.z - r.z); if (d < best && q.half[0] === r.half[0]) { best = d; last = q; } }
       if (!last) continue;
@@ -700,9 +687,9 @@ export class Post {
   private copy = pass(COPY, { uImage: { value: null } });
 
   /** Wires, bars and woven wire too thin for the picture itself, laid over it with their true transparency. */
-  private veils(stage: Stage, camera: THREE.PerspectiveCamera) {
+  private veils(stage: Stage, { camera, look, weather, bank }: Frame) {
     const { renderer: r } = this, shade = r.shadowMap.autoUpdate, mask = camera.layers.mask;
-    over.uSeen.value = this.scene.depthTexture; over.uClip.value.copy(this.lens.uClip.value); over.uThick.value.set(this.sky.look.haze, this.sky.weather.mist, this.bank);
+    over.uSeen.value = this.scene.depthTexture; over.uClip.value.copy(this.lens.uClip.value); over.uThick.value.set(look.haze, weather.mist, bank);
     r.shadowMap.autoUpdate = false; camera.layers.set(THIN);
     r.setRenderTarget(this.lit); stage.draw(r, camera, false);
     camera.layers.mask = mask; r.shadowMap.autoUpdate = shade; over.uFine.value = 0; over.uSeen.value = null;
@@ -714,8 +701,9 @@ export class Post {
     p.quad.render(this.renderer);
   }
 
-  render(stage: Stage, camera: THREE.PerspectiveCamera, time: number, bike: THREE.Object3D) {
-    const { renderer: r, sky, size, quality: q } = this, { look } = sky;
+  /** Draw what the frame says. Only what WebGL itself made (its sky, maps and waves) is asked for elsewhere. */
+  render(stage: Stage, frame: Frame) {
+    const { renderer: r, sky, size, quality: q } = this, { camera, time, look, weather, sun, focus } = frame, bike = frame.bike ?? NOBODY; if (frame.relit) this.air.restart();
     const clean = camera.projectionMatrix.clone();
     if (q.steady) {
       // Look from a slightly different place inside each pixel every frame.
@@ -724,8 +712,8 @@ export class Post {
       camera.projectionMatrix.elements[8] += (j.x * 2) / size.x; camera.projectionMatrix.elements[9] += (j.y * 2) / size.y;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     }
-    (sky.sun.shadow as RingShadow).begin(sky.dir, camera, r.capabilities.reversedDepthBuffer);
-    const cut = this.fresh || this.eyeWas.distanceTo(camera.position) > 6;
+    (sky.sun.shadow as RingShadow).begin(sun, camera, r.capabilities.reversedDepthBuffer);
+    const cut = this.fresh || frame.cut;
     if (this.mirror) { const m = this.mirror; m.uLast.value = this.lit.texture; m.uLastOn.value = q.steady && q.reflections && !cut ? 1 + this.lens.uFrame.value : 0; }
     over.uFine.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / size.y;
     r.setRenderTarget(this.scene);
@@ -734,7 +722,7 @@ export class Post {
     camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
     if (this.water && q.mirror) {
       const last = this.mirror?.uLastOn.value; if (this.mirror) this.mirror.uLastOn.value = 0;
-      this.water.mirror.render(r, stage, camera, this.water.level(), look.haze, time, size); if (this.mirror) this.mirror.uLastOn.value = last;
+      this.water.render(r, stage, camera, frame.waterLevel, frame.waterShare, look.haze, size); if (this.mirror) this.mirror.uLastOn.value = last;
     } else inMirror.uStillAt.value.w = 0;
     // Each pass covers its whole target, so clearing between them would be wasted work.
     const auto = r.autoClear;
@@ -749,7 +737,7 @@ export class Post {
       const u = this.occlusion.u, [a, b] = this.open;
       u.uTexel.value.set(1 / size.x, 1 / size.y);
       // Neither the sun nor the moon shines while one takes over from the other: no shadows of them then either.
-      u.uDirect.value = Math.min(1, look.power / 0.12); u.uLens.value.copy(camera.projectionMatrix); u.uSunView.value.copy(sky.dir).transformDirection(camera.matrixWorldInverse);
+      u.uDirect.value = Math.min(1, look.power / 0.12); u.uLens.value.copy(camera.projectionMatrix); u.uSunView.value.copy(sun).transformDirection(camera.matrixWorldInverse);
       this.run(this.occlusion, a);
       this.blur.u.uImage.value = a.texture; this.blur.u.uStep.value.set(1 / a.width, 0); this.run(this.blur, b);
       this.blur.u.uImage.value = b.texture; this.blur.u.uStep.value.set(0, 1 / a.height); this.run(this.blur, a);
@@ -764,11 +752,11 @@ export class Post {
     }
 
     const sunColour = this.compose.u.uSunColour.value.copy(sky.sun.color).multiplyScalar(look.power);
-    const air = q.occlusion ? this.air.update(r, { camera, tan: this.lens.uTan.value, time, cut, sunColour, lamps: this.lamps, half: this.compose.u.uHalf.value }) : null;
+    const air = q.occlusion ? this.air.update(r, { camera, tan: this.lens.uTan.value, time, cut, sunColour, lamps: this.lamps?.uniforms ?? null }) : null;
 
     const c = this.compose.u; this.waves.update(r, time);  c.uSeaFine.value = q.reflections ? 1 : 0;
-    c.uFowls.value = Math.min(14, this.paddlers.length); this.paddlers.slice(0, 14).forEach((b, i) => { c.uFowl.value[i].set(b[0], b[1], b[2], b[3]); c.uFowlIs.value[i].set(b[4], b[5]); });
-    c.uBoats.value = Math.min(WAKES, this.wakes.length); this.wakes.slice(0, WAKES).forEach((b, i) => { c.uBoatAt.value[i].set(b.x, b.z, b.dx, b.dz); c.uBoatIs.value[i].set(b.speed, b.long, b.wide, b.bend); c.uBoatLamp.value[i].set(...b.light, b.high); c.uBoatLean.value[i] = b.lean; });
+    c.uFowls.value = Math.min(14, frame.paddlers.length); frame.paddlers.slice(0, 14).forEach((b, i) => { c.uFowl.value[i].set(b[0], b[1], b[2], b[3]); c.uFowlIs.value[i].set(b[4], b[5]); });
+    c.uBoats.value = Math.min(WAKES, frame.wakes.length); frame.wakes.slice(0, WAKES).forEach((b, i) => { c.uBoatAt.value[i].set(b.x, b.z, b.dx, b.dz); c.uBoatIs.value[i].set(b.speed, b.long, b.wide, b.bend); c.uBoatLamp.value[i].set(...b.light, b.high); c.uBoatLean.value[i] = b.lean; });
     c.uAir.value = air ?? this.black; c.uAirOn.value = air ? 1 : 0; c.uTexel.value.set(1 / size.x, 1 / size.y);
     c.uColour.value = this.scene.texture;
     c.uOpen.value = q.occlusion ? this.open[0].texture : this.white;
@@ -777,9 +765,9 @@ export class Post {
     c.uToWorld.value.setFromMatrix4(camera.matrixWorld);
     c.uEye.value.copy(camera.position);
     // The lower the sun, the longer the exposure: a low one means calm water.
-    c.uTime.value = time; c.uHaze.value = look.haze; c.uCalm.value = THREE.MathUtils.smoothstep(look.exposure, 0.95, 1.3); c.uMist.value = sky.weather.mist; c.uBank.value = this.bank; c.uReflect.value = q.reflections ? 1 : 0;
+    c.uTime.value = time; c.uHaze.value = look.haze; c.uCalm.value = THREE.MathUtils.smoothstep(look.exposure, 0.95, 1.3); c.uMist.value = weather.mist; c.uBank.value = frame.bank; c.uReflect.value = q.reflections ? 1 : 0;
     [this.lit, this.litWas] = [this.litWas, this.lit]; this.run(this.compose, this.lit);
-    camera.projectionMatrix.copy(shaken); camera.projectionMatrixInverse.copy(shaken).invert(); this.veils(stage, camera); camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
+    camera.projectionMatrix.copy(shaken); camera.projectionMatrixInverse.copy(shaken).invert(); this.veils(stage, frame); camera.projectionMatrix.copy(clean); camera.projectionMatrixInverse.copy(clean).invert();
 
     let picture = this.lit;
     if (q.steady) {
@@ -789,7 +777,7 @@ export class Post {
       u.uInBike.value.copy(inBike); u.uBikeStep.value.multiplyMatrices(this.bikeWas, inBike); u.uWasInBike.value.copy(this.bikeWas).invert(); u.uEyeWas.value.copy(this.eyeWas);
       // The legs come to rest a moment after the wheels.
       const e = bike.matrixWorld.elements, f = this.bikeWas.elements; let step = 0; for (let i = 0; i < 16; i++) step = Math.max(step, Math.abs(e[i] - f[i])); this.busy = step > 2e-5 ? 1 : this.busy < 0.02 ? 0 : this.busy * 0.94; u.uBusy.value = this.busy;
-      this.roll(camera.position);
+      this.roll(camera.position, frame.rollers);
       u.uExposure.value = look.exposure;
       u.uKeep.value = cut ? 0 : 5;
       this.run(this.steady, now);
@@ -801,9 +789,9 @@ export class Post {
     if (this.mirror) { this.mirror.uLastView.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.mirror.uLastEye.value.copy(camera.position); }
     this.eyeWas.copy(camera.position); this.fresh = false;
 
-    if (this.focus.blur > 0.01) {
+    if (focus.blur > 0.01) {
       this.soft.setSize(picture.width, picture.height);
-      const u = this.glass.u; u.uTexel.value.set(1 / size.x, 1 / size.y); u.uImage.value = picture.texture; u.uFocus.value = this.focus.at; u.uBlur.value = this.focus.blur; u.uAspect.value = camera.aspect;
+      const u = this.glass.u; u.uTexel.value.set(1 / size.x, 1 / size.y); u.uImage.value = picture.texture; u.uFocus.value = focus.at; u.uBlur.value = focus.blur; u.uAspect.value = camera.aspect;
       this.run(this.glass, this.soft); picture = this.soft;
     }
     let from: THREE.WebGLRenderTarget = picture;
@@ -827,10 +815,10 @@ export class Post {
     const f = this.finish.u;
     f.uWide.value = this.bloom[2].texture; f.uMeter.value = this.metered[1].texture;
     f.uImage.value = picture.texture; f.uBloom.value = this.bloom[0].texture; f.uTexel.value.set(1 / picture.width, 1 / picture.height);
-    f.uTime.value = time; f.uExposure.value = look.exposure; f.uDark.value = this.dark;
+    f.uTime.value = time; f.uExposure.value = look.exposure; f.uDark.value = frame.dark;
     this.run(this.finish, null);
     r.autoClear = auto;
   }
 
-  dispose() { this.waves.dispose(); this.water?.mirror.dispose(); this.air.dispose(); [this.scene, this.lit, this.litWas, this.soft, ...this.past, ...this.bounced, ...this.open, ...this.bloom, ...this.metered].forEach((t) => t.dispose()); }
+  dispose() { this.waves.dispose(); this.water?.dispose(); this.air.dispose(); [this.scene, this.lit, this.litWas, this.soft, ...this.past, ...this.bounced, ...this.open, ...this.bloom, ...this.metered].forEach((t) => t.dispose()); }
 }

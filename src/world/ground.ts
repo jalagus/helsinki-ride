@@ -1,11 +1,11 @@
 // Terrain mesh, shoreline walls and bridges.
-import type { Parts } from './parts';
+import { finish, type Parts } from './parts';
 import * as THREE from 'three';
 import type { Bridge, Level, MapData, TilePart } from './data';
 import type { Outline } from './tileFile';
 import { REACH, spanOf } from './north/spans';
 import { joined, Pile } from './pile';
-import { cutFine, noise2, refine } from './rock';
+import { cutFine, gridded, noise2, refine } from './rock';
 import { QUAY, SeaBed, WALL } from './seabed';
 import { SOLID, WATER } from './surfaces';
 import { thinMeshes } from './thin';
@@ -18,7 +18,7 @@ const ROAD = 1, PATH = 2, YARD_ASPHALT = 13, ROCK = 9, PAVER = 4, GRAVEL = 5, SA
 const slender = (idx: ArrayLike<number>, points: number) => (points < 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx));
 
 /** The ground of one tile, so that tiles out of view can be skipped.  `exact` has the outlines for a fine one, where they come in a file of their own. */
-export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid' | 'stamp'> }, terrain: Terrain, material: THREE.Material, index: number, exact?: Outline): THREE.Mesh[] {
+export function tileMeshes(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'tiles' | 'half' | 'grid' | 'stamp'> & Loose }, terrain: Terrain, material: THREE.Material, index: number, exact?: Outline): THREE.Mesh[] {
   const group: THREE.Mesh[] = [], n = { x: 0, y: 0, z: 0 }, { tile } = data.world, [x0, z0, own] = data.world.tiles[index], parts = exact?.parts ?? own;
   if (exact) data = { mesh: exact.mesh, world: data.world }; else if (data.world.stamp) throw new Error('the exact outlines of this tile are in its own file');
   for (const r of rocks(data, x0, z0, parts, terrain, material)) group.push(r);
@@ -215,13 +215,16 @@ function bores(terrain: Terrain, material: THREE.Material): THREE.Mesh {
   return m;
 }
 
+/** `loose`: the outlines are large triangles, not yet cut along the grid of the heights. */
+type Loose = { loose?: boolean };
 /** Points and triangles of one surface in a tile, cut along the fine grid where that matters. */
-function finer(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid' | 'stamp'> }, x0: number, z0: number, [, nv, ni, at, big]: TilePart, terrain: Terrain) {
+function finer(data: Pick<MapData, 'mesh'> & { world: Pick<MapData['world'], 'tile' | 'half' | 'grid' | 'stamp'> & Loose }, x0: number, z0: number, [, nv, ni, at, big]: TilePart, terrain: Terrain) {
   const { tile, half, grid } = data.world;
   // Corners on the grid come back exactly on it.
   const snap = (v: number) => (Math.abs(v - Math.round(v)) < 0.003 ? Math.round(v) : v);
-  const xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => snap((i % 2 ? z0 : x0) + (v / 65535) * tile));
-  const idx = Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni));
+  let xz = Array.from(new Uint16Array(data.mesh, at, nv * 2), (v, i) => snap((i % 2 ? z0 : x0) + (v / 65535) * tile));
+  let idx = Array.from(big ? new Uint32Array(data.mesh, at + nv * 4, ni) : new Uint16Array(data.mesh, at + nv * 4, ni));
+  if (data.world.loose) ({ xz, idx } = gridded(xz, idx, half, grid));
   return cutFine(xz, idx, (x, z) => terrain.isRough(x, z), half, grid, (x, z) => terrain.cut(x, z));
 }
 
@@ -529,18 +532,21 @@ export function kerbTops(br: Bridge, terrain: Pick<Terrain, 'surface'>): (x: num
   return (x, z) => bare.reduce((h, q) => Math.min(h, 0.004 + (KERB_UP / KERB_RAMP) * Math.hypot(x - q[0], z - q[1])), KERB_UP);
 }
 
-export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Material, metal: THREE.Material): THREE.Group {
+export const buildBridges = (data: MapData, terrain: Terrain, material: THREE.Material, metal: THREE.Material): THREE.Group => finish(raiseBridges(data, terrain, material, metal));
+/** The same with pauses: a long bridge over a crossing takes some hundred milliseconds. */
+export function* raiseBridges(data: MapData, terrain: Terrain, material: THREE.Material, metal: THREE.Material): Parts<THREE.Group> {
   const group = new THREE.Group();
   const b = new Builder();
   const rails: number[] = [], thin: number[] = [];
   const axis = (from: number, p: number[], q: number[]) => axes(rails, thin, from, p, q);
   for (const br of data.world.bridges) {
-    if (br.own) continue;
+    if (br.own) continue; yield;
     const y = (x: number, z: number) => deckHeight(br, x, z, (u, v) => terrain.street(u, v)), span = spanOf(br, data.world), ends = [br.p[0], br.p[br.p.length - 1]];
     // A bridge with a model of its own (north/bridges.ts) only gets its ends on land from here, or its surface.
     const onLand = (m: number[], i: number) => ends.some(([ex, ez], k) => { if (Math.max(Math.abs(ex), Math.abs(ez)) > data.world.half) return false; const [ux, uz] = k ? [br.p[0][0] - ex, br.p[0][1] - ez] : [ends[1][0] - ex, ends[1][1] - ez], l = Math.hypot(ux, uz); return (((m[i] + m[i + 2] + m[i + 4]) / 3 - ex) * ux + ((m[i + 1] + m[i + 3] + m[i + 5]) / 3 - ez) * uz) / l < REACH; });
-    const kerbTop = kerbTops(br, terrain);
+    const kerbTop = kerbTops(br, terrain); yield;
     for (const [k, m] of Object.entries(br.m)) for (let i = 0; i < m.length; i += 6) {
+      if (i % 24 === 0) yield;
       if (span && (span.whole || k === '15') && !onLand(m, i)) continue; // boards are laid along the bridge there
       const up = ([x, z]: number[]) => [x, y(x, z) + (k === '16' ? 0.004 : k === '12' ? kerbTop(x, z) : 0), z];
       // The ends bend down to the road: finer there, or the ground comes through between the corners.
@@ -558,7 +564,8 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
     for (let i = 0; kerb && i < kerb.length; i += 6) for (const [p, q, r] of [[0, 2, 4], [2, 4, 0], [4, 0, 2]]) {
       const a = kerb.slice(i + p, i + p + 2), c = kerb.slice(i + q, i + q + 2), key = [a.join(), c.join()].sort().join(' '); once.set(key, once.has(key) ? null : [...a, ...c, kerb[i + r], kerb[i + r + 1]]);
     }
-    for (const e of once.values()) if (e) {
+    let sides = 0; for (const e of once.values()) if (e) {
+      if (!(++sides & 7)) yield;
       const [ax, az, cx, cz, ox, oz] = e, l = Math.hypot(cx - ax, cz - az) || 1; let nx = (cz - az) / l, nz = -(cx - ax) / l; if (nx * (ox - ax) + nz * (oz - az) > 0) { nx = -nx; nz = -nz; }
       const n = Math.min(kerbTop(ax, az), kerbTop(cx, cz)) < KERB_UP ? Math.ceil(l / 0.6) : 1;
       for (let s = 0; s < n; s++) {
@@ -571,7 +578,7 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
     for (let i = 0; i < br.o.length; i++) {
       const [ax, az] = br.o[i], [bx, bz] = br.o[(i + 1) % br.o.length];
       const len = Math.hypot(bx - ax, bz - az);
-      if (len < 0.05) continue;
+      if (len < 0.05) continue; if (!(i & 7)) yield;
       const steps = Math.ceil(len / 3), out = [(bz - az) / len, -(bx - ax) / len];
       // Where the deck runs on into the road there is no side to be seen: drawn there, it is a bar across the way.
       const meets = ([x, h, z]: number[]) => h - terrain.street(x + out[0] * 0.1, z + out[1] * 0.1) < 0.05;
@@ -582,8 +589,9 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
       }
     }
     // Past the edge of the map a deck is a stub over land drawn from afar: nobody gets there, so it needs no rails.
-    const pieces = span ? [] : railings(br, y, (x, z) => terrain.drop(x, z)).filter((q) => q.every(([x, , z]) => Math.max(Math.abs(x), Math.abs(z)) < data.world.half));
-    for (const [p, r] of pieces) {
+    yield; const pieces = span ? [] : railings(br, y, (x, z) => terrain.drop(x, z)).filter((q) => q.every(([x, , z]) => Math.max(Math.abs(x), Math.abs(z)) < data.world.half));
+    yield; for (const [n, [p, r]] of pieces.entries()) {
+      if (!(n & 7)) yield;
       for (const [h, w] of [[1.1, 0.035], [0.75, 0.015], [br.big ? 0.12 : 0.4, 0.015]]) { const from = rails.length; bar(rails, p, r, h, w); axis(from, [p[0], p[1] + h, p[2]], [r[0], r[1] + h, r[2]]); }
       // One at the start of each piece, and at the end where no other goes on.
       for (const q of pieces.some(([s]) => Math.hypot(s[0] - r[0], s[2] - r[2]) < 0.1) ? [p] : [p, r]) { const from = rails.length; post(rails, q, 1.1); axis(from, q, [q[0], q[1] + 1.1, q[2]]); }
@@ -592,21 +600,22 @@ export function buildBridges(data: MapData, terrain: Terrain, material: THREE.Ma
     // Underside, then piers under the longer spans.
     const top = Object.values(br.m).flat();
     for (let i = 0; i < top.length; i += 6) {
+      if (i % 192 === 0) yield;
       const p = [4, 2, 0].map((o) => [top[i + o], y(top[i + o], top[i + o + 1]) - depth, top[i + o + 1]]);
       b.tri(p[0], p[1], p[2], [0, -1, 0], PAVER);
     }
-    const piers = addPiers(b, br, terrain, br.big ? depth + 2.1 : depth);
+    yield; const piers = addPiers(b, br, terrain, br.big ? depth + 2.1 : depth); yield;
     if (br.big) girders(rails, br, y, piers, depth, terrain);
   }
-  const deck = b.mesh(material);
+  yield; const deck = b.mesh(material); yield;
   deck.castShadow = deck.receiveShadow = true;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(rails, 3));
   while (thin.length < rails.length) thin.push(0);
   g.setAttribute('aThin', new THREE.Float32BufferAttribute(thin, 3));
-  g.computeVertexNormals();
+  yield; g.computeVertexNormals(); yield;
   const rail = thinMeshes(() => metal.clone(), 'rails of bridges')(g);
-  rail.castShadow = true;
+  rail.castShadow = rail.receiveShadow = true;
   group.add(deck, rail);
   return group;
 }

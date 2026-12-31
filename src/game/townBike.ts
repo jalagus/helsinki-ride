@@ -1,4 +1,5 @@
 // People who cycle in their everyday clothes: an upright bike, and the same bodies as those who walk.
+import { named } from '../draw/kinds';
 import { share } from '../world/shared';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -61,16 +62,16 @@ export class TownBike {
 
   /** `straps` are those of a helmet, from another cyclist. */
   constructor(who: Townie, straps: BikeModel['straps']) {
-    const s = shapes(), mat = (color: string, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness }), add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
-    const paint = new THREE.MeshPhysicalMaterial({ color: who.bike, roughness: 0.4, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12 }), dark = mat('#17181b', 0.5, 0.2), metal = mat('#b4b8bc', 0.3, 0.9), rubber = mat('#1b1c1e', 0.88), leather = mat(who.saddle ?? '#5b3a22', 0.62);
+    const s = shapes(), mat = (color: string, roughness: number, metalness = 0) => named(new THREE.MeshStandardMaterial({ color, roughness, metalness }), 'plain'), add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
+    const paint = named(new THREE.MeshPhysicalMaterial({ color: who.bike, roughness: 0.4, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12 }), 'plain'), dark = mat('#17181b', 0.5, 0.2), metal = mat('#b4b8bc', 0.3, 0.9), rubber = mat('#1b1c1e', 0.88), leather = mat(who.saddle ?? '#5b3a22', 0.62);
     this.group.add(this.tilt, underTyres(FRONT.z, REAR.z)); this.fork.position.copy(HEAD); this.crank.position.copy(CRANK); this.tilt.add(this.fork, this.crank);
     add(s.frame, paint); add(s.dark, dark); add(s.metal, metal); add(s.saddle, leather); add(s.fork, paint, this.fork); add(s.bars, metal, this.fork); add(s.grips, leather, this.fork); add(s.crank, metal, this.crank);
     add(s.light, metal, this.fork); if (who.basket) add(s.basket, dark, this.fork);
-    this.lamps = new THREE.MeshStandardMaterial({ color: '#7a0d0d', emissive: '#ff1a10', emissiveIntensity: 4 }); add(new THREE.BoxGeometry(0.06, 0.03, 0.015).translate(0, 0.70, -0.715), this.lamps);
+    this.lamps = named(new THREE.MeshStandardMaterial({ color: '#7a0d0d', emissive: '#ff1a10', emissiveIntensity: 4 }), 'plain'); add(new THREE.BoxGeometry(0.06, 0.03, 0.015).translate(0, 0.70, -0.715), this.lamps);
     for (const front of [false, true]) { const w = new THREE.Group(); add(s.tyre, rubber, w); add(s.rim, metal, w); w.position.copy(front ? FRONT.clone().sub(HEAD) : REAR); (front ? this.fork : this.tilt).add(w); this.wheels.push(w); }
     for (const k of [1, -1]) { const p = add(s.pedal, dark); if (k < 0) p.scale.x = -1; this.pedals.push(p); }
     this.person = new Person(who.look); this.tilt.add(this.person.group);
-    if (who.helmet) { const gear = new THREE.Group(); add(s.helmet, new THREE.MeshPhysicalMaterial({ color: who.helmet, roughness: 0.55, clearcoat: 0.3, side: THREE.DoubleSide }), gear); add(straps, dark, gear); this.person.wear(gear); }
+    if (who.helmet) { const gear = new THREE.Group(); add(s.helmet, named(new THREE.MeshPhysicalMaterial({ color: who.helmet, roughness: 0.55, clearcoat: 0.3, side: THREE.DoubleSide }), 'plain'), gear); add(straps, dark, gear); this.person.wear(gear); }
   }
 
   distance(d: number) { this.person.distance(d); }

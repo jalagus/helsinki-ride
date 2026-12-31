@@ -3,15 +3,19 @@
 // Places are in the world's metres. `area` is the id of a map in src/areas/index.ts: with it (or AREA=…) they are in the metres of that map. GAME=http://localhost:5191 takes another server, CHROME=… another browser.
 // A ninth number of 1 puts a tram there, where there are tracks. BARE=1 leaves out the trees, to judge buildings.
 // Heights are above the ground. Saves name0.png, name1.png, …
+// Every run also fails when a material in the world has not said what it is (`named` in src/draw/kinds.ts); KINDS=1 lists all kinds there with their numbers and lists of corners.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { turn } from './turn.mjs';
 
 const [, , name, list, quality = 'ultra', area = process.env.AREA ?? ''] = process.argv; if (!list) { console.error("use: node tools/look.mjs name '[[x,z,h,tx,tz,th,hour,fov]]' [quality] [area]"); process.exit(1); }
-const OFF = { kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700] }[area] ?? [0, 0]; // as in src/world/crossings.ts
+const OFF = { kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700], leppavaara: [2400, 6800], tapiola: [4800, 2000], espoo: [9600, 8400] }[area] ?? [0, 0]; // as in src/world/crossings.ts
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', url = process.env.GAME ?? 'http://localhost:5173', dir = mkdtempSync(join(tmpdir(), 'look-')), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+await turn();
 const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1000,570', 'about:blank'], { stdio: 'ignore' });
+process.once('exit', () => browser.kill()); // never leave a browser behind
 let failed = 1, bad = false; // a shader that does not compile leaves things out of the picture without a word: such a run fails
 try {
   const port = join(dir, 'DevToolsActivePort'); for (let i = 0; i < 100 && !existsSync(port); i++) await wait(100);
@@ -43,6 +47,14 @@ try {
         await wait(1500); for (let k = 0; k < 600 && !(await run((v) => window.game.town.settled(v[0], v[1], 600) && window.game.town.calm && !(window.game.veil > 0), v)); k++) await wait(100); await wait(1200);
         const png = (await send('Page.captureScreenshot', { format: 'png' })).data;
         if (!(await ready())) throw new Error('the page was reloaded');
+        // Whoever draws the world knows a material by its kind alone.
+        const kinds = await run(() => {
+          const g = window.game, all = new Map(), bare = new Set(); for (const root of [g.town.scene, g.sky.backdrop]) root.traverse((o) => { if (o.geometry && o.material) for (const m of [o.material].flat()) {
+            const { kind, row } = m.userData; if (!kind) { bare.add(`${m.type} ${m.customProgramCacheKey().slice(0, 60)} on ${o.name || o.parent?.name || o.type}`); continue; }
+            const k = `${kind} ${row.layer ?? '-'} ${row.flags ?? 0}`, l = all.get(k) ?? { of: new Set(), meshes: 0, reads: new Set() }; all.set(k, l); l.of.add(m.uuid); l.meshes++; for (const [n, a] of Object.entries(o.geometry.attributes)) l.reads.add(`${n}${a.isInstancedBufferAttribute ? '*' : ''}:${a.itemSize}`); if (o.isInstancedMesh) l.reads.add(o.instanceColor ? 'instance+colour' : 'instance'); if (o.isSkinnedMesh) l.reads.add('bones');
+          } }); return { bare: [...bare], all: [...all].map(([k, l]) => [k, l.of.size, l.meshes, [...l.reads].sort().join(' ')]).sort() };
+        });
+        for (const k of kinds.bare) { bad = true; console.error(`a material without a kind: ${k}`); } if (process.env.KINDS) for (const l of kinds.all) console.log(l.join(' | '));
         writeFileSync(`${name}${i}.png`, Buffer.from(png, 'base64')); console.log(`${name}${i}.png`); break;
       } catch (e) { if (tries > 3) throw e; await wait(1500); }
     }

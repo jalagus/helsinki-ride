@@ -1,5 +1,6 @@
 // The planting of the rock garden at Villa Bjerges, and the stones laid there by hand.
 // Every flower is built leaf by leaf from what grows in the real garden, as it looks in early June.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { onPatio, onTerrace, PATHS, POND, POTS, shoreOf, stonework, waterLevel } from './bjerges';
 import { stone } from './boulders';
@@ -196,7 +197,7 @@ export class Garden {
         transformed.xz += (vec2(sin(uTime * 1.3 + ph), cos(uTime * 1.1 + ph)) * 0.030 + vec2(sin(uTime * 3.1 + ph * 2.0), cos(uTime * 2.7 + ph)) * 0.008) * k; }`);
       s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.35; material.specularColorBlended *= 0.35;').replace('#include <lights_fragment_begin>', THROUGH('0.7').replace('vec3(1.15, 1.25, 0.45)', 'vec3(1.05, 1.0, 0.75)'));
     };
-    look.customProgramCacheKey = () => 'garden';
+    look.customProgramCacheKey = () => 'garden'; named(look, 'flower');
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), tint = new THREE.Color(), list = planting(terrain);
     (Object.keys(KINDS) as Name[]).forEach((kind, i) => {
       const here = list.filter((p) => p.kind === kind); if (!here.length) return;

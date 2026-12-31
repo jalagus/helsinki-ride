@@ -18,13 +18,27 @@ from area import CACHE, E0, HALF, HERE, N0
 
 PER = 4  # pixels to the metre
 SPAN = 600 if HALF % 300 == 0 else 400  # metres across one picture
-URL = ("https://kartta.hel.fi/ws/geoserver/avoindata/wms?service=WMS&version=1.3.0&request=GetMap&layers=avoindata:Ortoilmakuva_2026_5cm&styles=&format=image/jpeg"
-       "&crs=EPSG:3879&bbox={},{},{},{}&width={}&height={}")
+PHOTO = URL = ("https://kartta.hel.fi/ws/geoserver/avoindata/wms?service=WMS&version=1.3.0&request=GetMap&layers=avoindata:Ortoilmakuva_2026_5cm&styles=&format=image/jpeg"
+               "&crs=EPSG:3879&bbox={},{},{},{}&width={}&height={}")
 SQUARES = [(x, z, CACHE / "photo" / f"{x}_{z}.jpg") for x in range(-HALF, HALF, SPAN) for z in range(-HALF, HALF, SPAN) if x + SPAN <= HALF and z + SPAN <= HALF]
 if "espoo" in HERE.sources:  # Helsinki's photo ends at the border
     import espoo
     URL = None
 JOBS = [(path, espoo.photo_url(E0 + x, N0 - z - SPAN, SPAN, SPAN * PER) if URL is None else URL.format(N0 - z - SPAN, E0 + x, N0 - z, E0 + x + SPAN, SPAN * PER, SPAN * PER), None) for x, z, path in SQUARES]
+
+
+def blank(a):
+    """Where a city's photo is white beyond its border."""
+    return ndimage.binary_dilation(ndimage.binary_opening(a.min(-1) > 245, iterations=6), iterations=9)
+
+
+def beyond():
+    """What is still to be fetched: where a neighbour's photo ends inside a picture, Helsinki's own. White would pass for bright paving. Asked once the others are there."""
+    from PIL import Image
+    if URL is not None:
+        return []
+    white = lambda path: (np.asarray(Image.open(path).convert("RGB").reduce(8)).min(-1) > 245).mean() > 0.002
+    return [(path.parent / "helsinki" / path.name, PHOTO.format(N0 - z - SPAN, E0 + x, N0 - z, E0 + x + SPAN, SPAN * PER, SPAN * PER), None) for x, z, path in SQUARES if path.exists() and white(path)]
 
 
 def photo():
@@ -35,7 +49,10 @@ def photo():
     out = np.zeros((2 * HALF * PER, 2 * HALF * PER, 3), np.uint8)
     for x, z, path in SQUARES:
         i, j = (x + HALF) * PER, (z + HALF) * PER
-        out[j:j + SPAN * PER, i:i + SPAN * PER] = np.asarray(Image.open(io.BytesIO(path.read_bytes())).convert("RGB"))
+        a = np.asarray(Image.open(io.BytesIO(path.read_bytes())).convert("RGB"))
+        if (other := path.parent / "helsinki" / path.name).exists():
+            a = np.where(blank(a)[..., None], np.asarray(Image.open(other).convert("RGB")), a)
+        out[j:j + SPAN * PER, i:i + SPAN * PER] = a
     return out
 
 
@@ -390,7 +407,7 @@ def frontage(register, villas, known, ways, taken, image, keep, walls=0):
     their widths, `taken` what nothing may stand in, `keep` places that are drawn by hand. The first `walls` of `known` may be cut open: the last result says where."""
     street = unary_union([g.buffer(0.05) for _, g in register]).buffer(-0.05)
     drives = [g for p, g in register if p["alatyyppi"] == "Tonttiliittymä"]
-    drive_tree, known_tree = shapely.STRtree(drives), shapely.STRtree(known)
+    drive_tree, known_tree, way_tree = shapely.STRtree(drives), shapely.STRtree(known), shapely.STRtree([line for line, _ in ways])
     rims = [LineString(r.coords) for p in shapely.get_parts(street) if p.geom_type == "Polygon" for r in [p.exterior, *p.interiors] if r.length > 12]
     shapely.prepare(street)
     out, gates, holes, report = [], [], [], {"evergreen": 0, "leafy": 0, "stone": 0, "open": 0}
@@ -398,7 +415,7 @@ def frontage(register, villas, known, ways, taken, image, keep, walls=0):
         rim = shapely.simplify(rim, 0.12)
         near = drive_tree.query(rim, predicate="dwithin", distance=0.6)
         mouths = unary_union([rim.intersection(drives[k].buffer(0.6)) for k in near]) if len(near) else LineString()
-        cross = unary_union([p.buffer(w / 2 + 0.5) for line, w in ways if line.dwithin(rim, 0.1) for p in shapely.get_parts(line.intersection(rim))] or [Point()])
+        cross = unary_union([p.buffer(w / 2 + 0.5) for line, w in (ways[k] for k in sorted(way_tree.query(rim, predicate="dwithin", distance=0.1))) for p in shapely.get_parts(line.intersection(rim))] or [Point()])
         rest = rim.difference(mouths.buffer(0.25)).difference(cross).difference(taken).difference(keep)
         for m in lines_of(shapely.line_merge(mouths) if mouths.geom_type == "MultiLineString" else mouths):
             c = m.interpolate(0.5, normalized=True)

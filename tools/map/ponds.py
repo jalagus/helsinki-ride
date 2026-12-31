@@ -8,6 +8,8 @@ import numpy as np
 import shapely
 from shapely.ops import unary_union
 
+from nearby import clean, clipped
+
 SEA = 0.45      # metres: water whose level is no higher than this belongs to the sea, as the survey sees it
 LEAST = 25      # square metres
 FLAT = 0.5      # metres between the quarters of what the survey has inside: more than this is no water, or water that came after the survey
@@ -76,12 +78,41 @@ def split(sea, areas, dem, solid, area, half, say=print):
     return unary_union(salt), fresh
 
 
-def clear(ponds, ways):
-    """Without what runs over them on the ground: there is a pipe below."""
+def roomy(g, least=3.2):
+    """A ditch or an arm so narrow that the 1 m grid has no room for its bed between the banks is widened until there is; the rest keeps its outline."""
+    for _ in range(6):
+        thin = [p for p in parts(g.difference(g.buffer(-least / 2).buffer(least / 2 + 0.05))) if p.area > 0.8]
+        if not thin:
+            break
+        g = max(parts(unary_union([g, *(p.buffer(0.22) for p in thin)])), key=lambda p: p.area)
+    return g
+
+
+def joined(ponds):
+    """The city and the map each draw a part of the same water, so pieces overlap or touch. Those nearly level with each other are one pond, no higher than the lowest of them;
+    of others the higher ends where there is room for a bank between the two."""
+    out = []
+    for g, level, kind, name in sorted(ponds, key=lambda p: p[1]):
+        for k, (q, low, kind_, name_) in enumerate(out):
+            if "pool" in (kind, kind_) or q.distance(g) > 1.2:
+                continue
+            if level - low < 0.35 and len(one := parts(q.union(g).buffer(0.7).buffer(-0.7))) == 1:
+                out[k], g = (one[0], low, kind_ if q.area > g.area else kind, name_ or name), None
+                break
+            g = g.difference(q.buffer(2.4))
+        out += [(p, level, kind, name) for p in parts(g)] if g is not None else []
+    return out
+
+
+def clear(ponds, ways, within=None):
+    """Without what runs over them on the ground: there is a pipe below. `within` is the sheet: with it narrow water is given room, and pieces of one water are joined."""
     near = shapely.STRtree(ways)
     out = []
+    if within is not None:
+        ponds = joined([(p, *rest) for g, *rest in ponds for p in parts((roomy(g) if rest[1] != "pool" else g).intersection(within))])
     for g, *rest in ponds:
-        over = [ways[i] for i in near.query(g, predicate="dwithin", distance=1)]
+        here = shapely.box(*g.buffer(3).bounds)  # the paving of a whole district is one outline
+        over = [clean(clipped(ways[i], here)) for i in near.query(g, predicate="dwithin", distance=1)]
         out += [(p.simplify(0.1), *rest) for p in parts(g.difference(unary_union(over).buffer(0.6)) if over else g) if p.area >= LEAST]
     return out
 

@@ -2,6 +2,7 @@
 measured on the carriageway itself. The lines are drawn by eye and lie up to three metres off it here and there."""
 
 import math
+from itertools import groupby
 
 import numpy as np
 import shapely
@@ -178,9 +179,11 @@ def lay(edges, road, painted, stand, say=print):
         length = LineString(e["p"]).length
         if not HOME:
             # Paving measured too far from the line belongs to something else, a yard or the street beside it. Where the line has no carriageway under it for most of its length, the line is all there is.
-            under = np.mean([any(q[0] - 0.4 < 0 < q[1] + 0.4 for q in c) for c in measured[i][0]])
+            on = [any(q[0] - 0.4 < 0 < q[1] + 0.4 for q in c) for c in measured[i][0]]
+            under = np.mean(on)
             most = e["w"] / 2 + 1
-            if under < 0.25 and length > 25:  # drawn as a walkway or a yard from end to end: cars would drive on that
+            gap = max((len(list(v)) for k, v in groupby(on) if not k), default=0) * length / len(on)
+            if length > 25 and (under < 0.25 or gap > 25 and gap > 0.4 * length):  # drawn as a walkway or a yard, or cut in two by one: cars would drive on that
                 e["x"] = 1
             ways = [np.where(np.isnan(w), w, 0.0 if under < 0.5 else np.clip(w, -most, most)) for w in ways]
         bare = np.isnan(ways[0]).mean()
@@ -198,3 +201,24 @@ def lay(edges, road, painted, stand, say=print):
             off.append((round(float(np.nanmean(middle)), 1), e.get("n"), round(length), [round(v) for v in e["p"][0]]))
     say("streets with measured lanes", sum("l" in e for e in edges), "closed to cars", len(shut), sorted({e.get("n", "-") for e in shut}))
     say("lines beside their street", off)
+
+
+def clear_of(parked, edges, box, wide=0.95):
+    """Parked cars without those that stand in a lane as it is driven: on a narrow street the measured lane has nowhere to swerve to."""
+    lines = []
+    for e in edges:
+        if e.get("x") or "l" not in e or "d" in e or e.get("t"):
+            continue
+        l = LineString(e["p"])
+        n = len(e["l"][0])
+        s = np.linspace(0, l.length, max(n, 2))
+        q, a, b = (shapely.get_coordinates(shapely.line_interpolate_point(l, v)) for v in (s, np.maximum(s - 1, 0), np.minimum(s + 1, l.length)))
+        d = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-6)[:, None]
+        right = np.column_stack([-d[:, 1], d[:, 0]])
+        for k, way in ((0, 1), (1, -1)):
+            if k and e.get("o"):
+                continue
+            o = np.array(e["l"][k], float) / 100
+            lines.append(LineString(q + right * way * (o if len(o) == len(s) else np.full(len(s), o.mean()))[:, None]))
+    tree = STRtree(lines)
+    return [c for c in parked if not len(tree.query(box(*c[:3]), predicate="dwithin", distance=wide))]

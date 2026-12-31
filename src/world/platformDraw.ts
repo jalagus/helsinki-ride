@@ -1,4 +1,5 @@
 // Draws the platforms of `platforms.ts` after photographs of the stops of line 15: granite kerb, a dark strip to feel with the feet, slabs in mixed greys, and long shelters of dark steel and glass with lit posters. The prints are made up.
+import { FLAG, LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 import type { Scene } from '../areas/area';
@@ -52,7 +53,7 @@ function paving() {
         }
         diffuseColor.rgb = c; }`);
   };
-  m.customProgramCacheKey = () => 'platform'; return m;
+  m.customProgramCacheKey = () => 'platform'; return named(m, 'platform', { layer: LAYER.platform.paving });
 }
 
 type Box = readonly [w: number, h: number, d: number, x: number, y: number, z: number];
@@ -127,11 +128,11 @@ class Prints {
 
 export function tramStops(world: World, t: Terrain): Scene | null {
   const list = world.platforms ?? []; if (!list.length) return null;
-  const group = new THREE.Group(), slab = pooled('platform', paving), steel = propMaterial(true), thin = thinMeshes(() => freshProp(true), 'props'), glass = pooled('stop glass', () => new THREE.MeshPhysicalMaterial({ color: '#a3bcb8', roughness: 0.04, transparent: true, opacity: 0.17, depthWrite: false, side: THREE.DoubleSide })), bin = binShape();
+  const group = new THREE.Group(), slab = pooled('platform', paving), steel = propMaterial(true), thin = thinMeshes(() => freshProp(true), 'props'), glass = pooled('stop glass', () => named(new THREE.MeshPhysicalMaterial({ color: '#a3bcb8', roughness: 0.04, transparent: true, opacity: 0.17, depthWrite: false, side: THREE.DoubleSide }), 'glass')), bin = binShape();
   const names = [...new Map(list.map((p) => [p.n, [p.n, p.o ?? ''] as [string, string]])).values()], { map, tall } = sheet(names);
   // Both shine as the street lamps do.
-  const lamp = new THREE.MeshStandardMaterial({ color: '#e9e8e2', roughness: 0.35 }); lamp.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.90, 0.72) * 7.0 * uLampOn;'); }; lamp.customProgramCacheKey = () => 'shelter lamp';
-  const print = new THREE.MeshStandardMaterial({ map, roughness: 0.3 }); print.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow * uLampOn;'); }; print.customProgramCacheKey = () => 'shelter print';
+  const lamp = new THREE.MeshStandardMaterial({ color: '#e9e8e2', roughness: 0.35 }); lamp.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.90, 0.72) * 7.0 * uLampOn;'); }; lamp.customProgramCacheKey = () => 'shelter lamp'; named(lamp, 'plain', { flags: FLAG.plain.night, own: [7, 0.90 * 7, 0.72 * 7] });
+  const print = new THREE.MeshStandardMaterial({ map, roughness: 0.3 }); print.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow * uLampOn;'); }; print.customProgramCacheKey = () => 'shelter print'; named(print, 'sign', { flags: FLAG.sign.lit });
   const seen: { x: number; z: number; o: THREE.Object3D; from: number; to: number }[] = [], y = (x: number, z: number) => t.ground(x, z), shapes = new Map<string, ReturnType<typeof shelterShape>>();
   for (const p of list) {
     const q = t.parks.find((o) => o.park.own && o.covers(p.x, p.z)); if (!q) continue;

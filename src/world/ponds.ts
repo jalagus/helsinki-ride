@@ -1,4 +1,5 @@
 // Ponds, pools and slow streams above the sea (`world.ponds`, see tools/map/ponds.py): their water. The beds are part of the ground. The sea itself is drawn in `post.ts`.
+import { LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
 import type { World } from './data';
 import { NOISE_GLSL } from './propKit';
@@ -21,7 +22,7 @@ function stillWater(time: { value: number }, pool: boolean) {
       .replace('#include <clearcoat_normal_fragment_begin>', 'vec3 clearcoatNormal = normal;');
   };
   m.customProgramCacheKey = () => 'pond';
-  return m;
+  return named(m, 'water', { layer: pool ? LAYER.water.pool : LAYER.water.pond });
 }
 
 /** Light slabs round a pool, 60 cm each, wet and darker at the water. */
@@ -34,7 +35,7 @@ function slabs() {
         diffuseColor.rgb *= (0.86 + 0.18 * cloud(vec3(floor(q) * 3.7, 2.0)) + 0.14 * (cloud(vec3(vSlab.xz * 2.1, 5.0)) - 0.5)) * (1.0 - 0.45 * joint); }`);
   };
   m.customProgramCacheKey = () => 'poolside';
-  return m;
+  return named(m, 'platform', { layer: LAYER.platform.poolside });
 }
 /** The paving round pools: level, a hand above the water, with its edges going down into water and ground. */
 function rims(world: Pick<World, 'ponds'>): THREE.BufferGeometry | null {

@@ -97,7 +97,7 @@ class Standing {
 
   private cover(x0: number, z0: number, x1: number, z1: number, visit: (c: Cell) => void) {
     for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) {
-      const key = i * 4096 + j;
+      const key = i * 65536 + j;
       let c = this.cells.get(key);
       if (!c) this.cells.set(key, (c = { walls: [], posts: [], houses: [] }));
       visit(c);
@@ -105,11 +105,11 @@ class Standing {
   }
 
   /** North-west corners of the squares of 16 m where something stands. */
-  *where(): Generator<[number, number]> { if (this.late) { const f = this.late; this.late = null; f(); } for (const k of this.cells.keys()) { const i = Math.round(k / 4096); yield [i * CELL, (k - i * 4096) * CELL]; } }
+  *where(): Generator<[number, number]> { if (this.late) { const f = this.late; this.late = null; f(); } for (const k of this.cells.keys()) { const i = Math.round(k / 65536); yield [i * CELL, (k - i * 65536) * CELL]; } }
 
   /** Inside a building? */
   indoors(x: number, z: number): boolean {
-    const c = this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
+    const c = this.cells.get(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL));
     // An odd count of rings means inside the outline but not in a courtyard.
     return !!c && c.houses.some((h) => x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1 && !inPassage(h.through, x, z));
   }
@@ -121,7 +121,7 @@ class Standing {
     out.x = out.z = 0;
     if (!aloft && this.indoors(x, z)) {
       let near = Infinity;
-      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) for (const w of this.cells.get((Math.floor(x / CELL) + i) * 4096 + Math.floor(z / CELL) + j)?.walls ?? []) {
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) for (const w of this.cells.get((Math.floor(x / CELL) + i) * 65536 + Math.floor(z / CELL) + j)?.walls ?? []) {
         const [dx, dz] = fromWall(w, x, z), d = Math.hypot(dx, dz);
         if (d < near && d > 1e-6) { near = d; out.x = (-dx / d) * (d + r); out.z = (-dz / d) * (d + r); }
       }
@@ -129,7 +129,7 @@ class Standing {
     }
     const away = (dx: number, dz: number, d: number, depth: number) => { if (depth > worst && d > 1e-6) { worst = depth; out.x = (dx / d) * depth; out.z = (dz / d) * depth; } };
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) {
-      const c = this.cells.get(i * 4096 + j);
+      const c = this.cells.get(i * 65536 + j);
       if (!c) continue;
       if (!aloft) for (const [px, pz, pr, lo = -99] of c.posts) if (y >= lo) { const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz); away(dx, dz, d, r + pr - d); }
       for (const w of c.walls) { if ((aloft && (w[4] ?? -99) < -90) || y < (w[4] ?? -99) || y > (w[5] ?? 99)) continue; const [dx, dz] = fromWall(w, x, z), d = Math.hypot(dx, dz); away(dx, dz, d, r - d); }
@@ -142,7 +142,7 @@ class Standing {
     const len = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(len / 0.8);
     for (let k = 1; k < n; k++) {
       const t = k / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t, f = floor(x, z); if (y < f - 0.2 && len * t > 1 && len * (1 - t) > 1) return true;
-      for (const h of this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL))?.houses ?? []) if (x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && y < f + h.h && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1 && !inPassage(h.through, x, z)) return true;
+      for (const h of this.cells.get(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL))?.houses ?? []) if (x >= h.x0 && x <= h.x1 && z >= h.z0 && z <= h.z1 && y < f + h.h && h.rings.filter((r) => inRing(x, z, r)).length % 2 === 1 && !inPassage(h.through, x, z)) return true;
     }
     return false;
   }
@@ -161,14 +161,14 @@ class Standing {
   /** How far something that passes (x, z) in the direction (dx, dz) should keep to the left of its line so as not to go through a trunk or a post: grows and fades over `along` metres before and after it. */
   round(x: number, z: number, dx: number, dz: number, clear: number, along: number): number {
     let most = 0; const seen = Math.floor(x / CELL), low = Math.floor(z / CELL);
-    for (let i = seen - 1; i <= seen + 1; i++) for (let j = low - 1; j <= low + 1; j++) for (const [px, pz, pr] of this.cells.get(i * 4096 + j)?.posts ?? []) {
+    for (let i = seen - 1; i <= seen + 1; i++) for (let j = low - 1; j <= low + 1; j++) for (const [px, pz, pr] of this.cells.get(i * 65536 + j)?.posts ?? []) {
       const u = (px - x) * dx + (pz - z) * dz, left = (px - x) * dz - (pz - z) * dx, need = pr + clear - Math.abs(left); if (need <= 0 || Math.abs(u) >= along) continue;
       const k = 1 - Math.abs(u) / along, by = Math.min(1, k * 2) ** 2 * (3 - 2 * Math.min(1, k * 2)) * need; if (by > Math.abs(most)) most = left > 0 ? -by : by;
     }
     return most;
   }
   private nearWall(x: number, z: number, r: number) {
-    const c = this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
+    const c = this.cells.get(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL));
     return !!c && c.walls.some((w) => w[4] == null && Math.hypot(...fromWall(w, x, z)) < r);
   }
 }
@@ -189,7 +189,7 @@ export class Walls implements Obstacles {
     const p: Part = { own, dx, dz, squares: [...keys] }; this.parts.set(name, p); for (const k of keys) { const l = this.squares.get(k); if (l) l.push(p); else this.squares.set(k, [p]); }
   }
   remove(name: string) { const p = this.parts.get(name); if (!p) return; this.parts.delete(name); for (const k of p.squares) { const l = this.squares.get(k)!.filter((q) => q !== p); if (l.length) this.squares.set(k, l); else this.squares.delete(k); } }
-  private near(x0: number, z0: number, x1 = x0, z1 = z0): Iterable<Part> {
+  protected near(x0: number, z0: number, x1 = x0, z1 = z0): Iterable<Part> {
     const i0 = Math.floor(x0 / SQUARE), i1 = Math.floor(x1 / SQUARE), j0 = Math.floor(z0 / SQUARE), j1 = Math.floor(z1 / SQUARE); if (i0 === i1 && j0 === j1) return this.squares.get(i0 * 65536 + j0) ?? NOBODY;
     const all = new Set<Part>(); for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const p of this.squares.get(i * 65536 + j) ?? NOBODY) all.add(p); return all;
   }

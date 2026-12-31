@@ -1,5 +1,6 @@
 // The ways that traffic, cyclists and walkers may use, and their lines along them.
 import type { Edge } from '../world/data';
+import { nearWays, squareOf } from '../world/nearWays';
 
 export type Kind = 'car' | 'bike' | 'foot';
 export const WAYS: Record<Kind, Set<string>> = {
@@ -18,6 +19,9 @@ const LINKS: Record<Kind, Record<string, number>> = { car: {}, foot: { residenti
 /** Cars that come this near the edge of the map, metres, drive on out of it. */
 export const RIM = 60;
 
+const SQUARE = 60, WIDEST = 20; // metres of the squares in which places are counted, and that a lane may lie off the line of its way at most
+const put = <T>(m: Map<number, T[]>, k: number, v: T) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+
 /** The ways one kind of traveller may use. */
 export class Ways {
   list: number[];
@@ -28,13 +32,13 @@ export class Ways {
   private links = new Set<number>();
   /** Legs on which someone got stuck: nobody is sent there again. */
   private bad = new Set<number>();
-  /** Places along the ways, 12 m apart, by squares of 60 m. */
-  private places = new Map<string, [number, number][]>();
+  /** Which ways are in the list; and places along those, 12 m apart, by squares of 60 m that were asked about. */
+  private listed = new Uint8Array(0); private places = new Map<number, [number, number][]>();
   /** `closed` leaves out ways that nobody could really get through. */
   constructor(readonly edges: Edge[], readonly kind: Kind, closed: (e: Edge) => boolean = () => false, known: { /** Metres from a place to the edge of the world. */ rim?: (x: number, z: number) => number; /** Legs already known to lead nowhere, as `closed` gives them. */ closed?: number[] } = {}) {
     this.length = edges.map((e) => e.p.reduce((s, p, i) => s + (i ? Math.hypot(p[0] - e.p[i - 1][0], p[1] - e.p[i - 1][1]) : 0), 0));
     this.list = edges.flatMap((e, i) => ((WAYS[kind].has(e.k) || (kind === 'foot' && e.x)) && !(kind === 'car' && e.x) && !e.t && !closed(e) ? [i] : []));
-    for (const i of this.list) for (const [n, dir] of [[edges[i].a, 1], [edges[i].b, -1]] as const) if (!(kind === 'car' && edges[i].o && dir < 0)) this.near.set(n, [...(this.near.get(n) ?? []), { e: i, dir }]);
+    for (const i of this.list) for (const [n, dir] of [[edges[i].a, 1], [edges[i].b, -1]] as const) if (!(kind === 'car' && edges[i].o && dir < 0)) put(this.near, n, { e: i, dir });
     if (kind !== 'car') { this.link(closed); this.mark(); return; }
     if (known.closed) { const no = new Set(known.closed); this.open = new Set([...this.near.values()].flat().map((l) => this.key(l)).filter((k) => !no.has(k))); this.list = this.list.filter((e) => this.open!.has(2 * e) || this.open!.has(2 * e + 1)); this.mark(); return; }
     if (known.rim) { const { rim } = known; this.open = new Set([...this.near.values()].flat().map((l) => this.key(l))); this.prune((l) => { const p = this.pose(l, 1e9); return rim(p.x, p.z) <= RIM; }); return; }
@@ -45,27 +49,32 @@ export class Ways {
   prune(out: (l: Leg) => boolean) {
     const open = this.open!, legs = [...this.near.values()].flat(), known = new Map<number, boolean>(), free = (l: Leg) => { const k = this.key(l); let f = known.get(k); if (f === undefined) known.set(k, (f = out(l))); return f; };
     for (let gone = 1; gone;) { gone = 0; for (const l of legs) if (open.has(this.key(l)) && !this.onwards(l).length && !free(l)) { open.delete(this.key(l)); gone++; } }
-    this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1)); this.places.clear(); this.mark();
+    this.list = this.list.filter((e) => open.has(2 * e) || open.has(2 * e + 1)); this.mark();
   }
   /** Finds the stretches of other ways, up to three long, that lead from one of their own to another. */
   private link(closed: (e: Edge) => boolean) {
     const most = LINKS[this.kind], at = new Map<number, Leg[]>();
-    this.edges.forEach((e, i) => { if (most[e.k] && this.length[i] <= most[e.k] && !e.t && !(this.kind === 'foot' && e.x) && !WAYS[this.kind].has(e.k)) for (const [n, dir] of [[e.a, 1], [e.b, -1]] as const) if (!(this.kind === 'bike' && e.o && dir < 0)) at.set(n, [...(at.get(n) ?? []), { e: i, dir }]); });
+    this.edges.forEach((e, i) => { if (most[e.k] && this.length[i] <= most[e.k] && !e.t && !(this.kind === 'foot' && e.x) && !WAYS[this.kind].has(e.k)) for (const [n, dir] of [[e.a, 1], [e.b, -1]] as const) if (!(this.kind === 'bike' && e.o && dir < 0)) put(at, n, { e: i, dir }); });
     const go = (from: number, n: number, gone: Leg[], long: number): void => { for (const l of at.get(n) ?? []) {
       const e = this.edges[l.e], to = l.dir > 0 ? e.b : e.a, far = long + this.length[l.e]; if (far > most[e.k] || gone.some((q) => q.e === l.e) || to === from) continue; const all = [...gone, l];
       if (this.near.has(to)) for (const q of all) this.links.add(this.key(q)); else if (all.length < 3) go(from, to, all, far);
     } };
     for (const n of [...this.near.keys()]) if (at.has(n)) go(n, n, [], 0);
     for (const k of this.links) { const e = k >> 1; if (closed(this.edges[e])) this.links.delete(k); }
-    for (const [n, legs] of at) for (const l of legs) if (this.links.has(this.key(l))) this.near.set(n, [...(this.near.get(n) ?? []), l]);
+    for (const [n, legs] of at) for (const l of legs) if (this.links.has(this.key(l))) put(this.near, n, l);
   }
-  private mark() { for (const e of this.list) for (let s = 3; s < this.length[e] - 2; s += 12) { const p = this.pose({ e, dir: 1 }, s), k = `${Math.floor(p.x / 60)},${Math.floor(p.z / 60)}`; const l = this.places.get(k); if (l) l.push([e, s]); else this.places.set(k, [[e, s]]); } }
+  private mark() { this.listed = new Uint8Array(this.edges.length); for (const e of this.list) this.listed[e] = 1; this.places.clear(); }
+  private placesIn(i: number, j: number): [number, number][] {
+    const k = squareOf(i, j), was = this.places.get(k); if (was) return was; const out: [number, number][] = [], x0 = i * SQUARE, z0 = j * SQUARE;
+    for (const e of nearWays(this.edges).in(x0, z0, x0 + SQUARE, z0 + SQUARE)) if (this.listed[e]) for (let s = 3; s < this.length[e] - 2; s += 12) { const p = this.pose({ e, dir: 1 }, s); if (p.x >= x0 && p.z >= z0 && p.x < x0 + SQUARE && p.z < z0 + SQUARE) out.push([e, s]); }
+    if (this.places.size > 4000) this.places.clear(); this.places.set(k, out); return out;
+  }
   /** Some place on the ways near x, z, if there is one; `s` counts from the start of the way. */
-  some(x: number, z: number): { e: number; s: number } | null { const l = this.places.get(`${Math.floor(x / 60)},${Math.floor(z / 60)}`); if (!l) return null; const [e, s] = l[Math.floor(Math.random() * l.length)]; return { e, s: Math.min(this.length[e], s + Math.random() * 12) }; }
+  some(x: number, z: number): { e: number; s: number } | null { const l = this.placesIn(Math.floor(x / SQUARE), Math.floor(z / SQUARE)); if (!l.length) return null; const [e, s] = l[Math.floor(Math.random() * l.length)]; return { e, s: Math.min(this.length[e], s + Math.random() * 12) }; }
   /** The leg nearest to a place that leads the given way, and how far along it that is; none further off than `most` metres. */
   nearest(x: number, z: number, dx: number, dz: number, most: number): { leg: Leg; s: number } | null {
     let best: { leg: Leg; s: number } | null = null, least = most;
-    for (const e of this.list) { const p = this.edges[e].p; let gone = 0; for (let i = 1; i < p.length; i++) {
+    for (const e of nearWays(this.edges).in(x - most - WIDEST, z - most - WIDEST, x + most + WIDEST, z + most + WIDEST)) { if (!this.listed[e]) continue; const p = this.edges[e].p; let gone = 0; for (let i = 1; i < p.length; i++) {
       const [ax, az] = p[i - 1], ux = p[i][0] - ax, uz = p[i][1] - az, l = Math.hypot(ux, uz) || 1e-6, t = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (l * l))), on = (ux * dx + uz * dz) / l, leg: Leg = { e, dir: on > 0 ? 1 : -1 };
       // From where they would be on that way, not from its middle.
       if (Math.abs(on) > 0.7) { const s = gone + t * l, along = leg.dir > 0 ? s : this.length[e] - s, o = this.kind === 'foot' ? SIDE.foot(this.edges[e]) : this.lane(leg, along), qx = ax + ux * t - (uz / l) * leg.dir * o, qz = az + uz * t + (ux / l) * leg.dir * o, d = Math.hypot(qx - x, qz - z); if (d < least && this.may(leg)) { least = d; best = { leg, s: along }; } }

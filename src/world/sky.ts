@@ -1,19 +1,14 @@
 // The sky, painted into a panorama as the sun moves: light scattered in
 // the air plus ray-marched clouds. Ambient light, haze and the sea all read
 // the same panorama, so everything agrees on the weather.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
-import { lookAt, MOONLIT, moonAt, sunAt, weatherAt, type Look, type Place } from './daylight';
+import { aboveAt, type Look } from './daylight';
 import { Aurora } from './aurora';
 import { sunLight } from './sunShadow';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
-const STRIPS = 96, WIDE = 6144, TALL = 2048, FADES = 16, DARK = -9.6, RELIGHT = 3;
-
-/** Compass bearing to game axes: north is -z, east is +x. */
-function direction(p: Place, out: THREE.Vector3) {
-  const a = (p.azimuth * Math.PI) / 180, h = (p.height * Math.PI) / 180;
-  return out.set(Math.sin(a) * Math.cos(h), Math.sin(h), -Math.cos(a) * Math.cos(h));
-}
+const STRIPS = 96, WIDE = 6144, TALL = 2048, FADES = 16, RELIGHT = 3;
 
 /** Panorama lookup, shared by everything that needs the sky's colour. Finer towards the horizon. */
 export const SKY_LOOKUP = `
@@ -184,18 +179,25 @@ const PANORAMA = `
     gl_FragColor = vec4(sky, 1.0 - cover);
   }`;
 
+/** A block of billows, 128 points each way, painted once at start. */
+export function billows(r: THREE.WebGLRenderer) {
+  const n = 128, t = new THREE.WebGL3DRenderTarget(n, n, n, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
+  t.texture.wrapR = THREE.RepeatWrapping;
+  const m = new THREE.ShaderMaterial({ uniforms: { uDeep: { value: 0 } }, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: BILLOWS }), q = new FullScreenQuad(m);
+  for (let i = 0; i < n; i++) { m.uniforms.uDeep.value = (i + 0.5) / n; r.setRenderTarget(t, i); q.render(r); }
+  r.setRenderTarget(null); m.dispose(); q.dispose();
+  return t.texture;
+}
+
 export class Sky {
   readonly group = new THREE.Group();
   readonly sun = sunLight();
   readonly panorama: THREE.WebGLRenderTarget;
   readonly dir = new THREE.Vector3();
-  look: Look = lookAt(40);
-  weather = weatherAt(12);
+  private above = aboveAt(12);
+  look: Look = this.above.look;
+  weather = this.above.weather;
   readonly aurora = new Aurora();
-  private sunDir = new THREE.Vector3();
-  private moonlit = false;
-  /** What lights the painted sky, and how strongly. */
-  private above = new THREE.Vector3(); private gain = 1;
   private painted = new THREE.Vector3();
   private strip = STRIPS;
   private next: THREE.WebGLRenderTarget;
@@ -213,11 +215,12 @@ export class Sky {
   /** Hang the sun in the scene of the world, which takes its light from this sky. */
   live(scene: THREE.Scene) { scene.environment = this.scene.environment; scene.environmentIntensity = this.scene.environmentIntensity; this.scene = scene; scene.add(this.group); }
 
-  constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer) {
+  /** `paints` false: somebody else paints the sky (src/gpu/sky). Then only its numbers live here: light, weather, how strongly the northern lights shine. */
+  constructor(private scene: THREE.Scene, private renderer: THREE.WebGLRenderer, private paints = true) {
     this.panorama = new THREE.WebGLRenderTarget(WIDE, TALL, {
       type: THREE.HalfFloatType, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, depthBuffer: false,
     });
-    this.paintUniforms.uBillows.value = this.billows();
+    if (paints) this.paintUniforms.uBillows.value = billows(renderer);
     this.paint = new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: this.paintUniforms, depthTest: false, depthWrite: false,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: PANORAMA,
@@ -231,7 +234,7 @@ export class Sky {
     }));
     this.blurred = new THREE.PMREMGenerator(renderer);
     this.domeUniforms = { ...this.aurora.uniforms, uMoon: { value: new THREE.Vector3(0, -1, 0) }, uStars: { value: 0 }, uSky: { value: this.panorama.texture }, uSun: { value: this.dir }, uDisc: { value: new THREE.Color() }, uBelow: { value: new THREE.Color() }, uMuch: { value: new THREE.Vector2() } };
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 20), new THREE.ShaderMaterial({
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 20), named(new THREE.ShaderMaterial({
       uniforms: this.domeUniforms, side: THREE.BackSide, depthWrite: false,
       // Drawn at the far plane, so its depth reads as "nothing here".
       vertexShader: `varying vec3 vD; flat varying vec3 vEven; uniform sampler2D uSky; uniform vec2 uMuch; ${EVENED}
@@ -270,7 +273,7 @@ export class Sky {
           }
           gl_FragColor = vec4(mix(c, uBelow, smoothstep(0.0, -0.02, d.y)), 1.0);
         }`,
-    }));
+    }), 'sky'));
     this.dome.renderOrder = -1;
     this.dome.frustumCulled = false;
     this.sun.castShadow = true;
@@ -278,15 +281,6 @@ export class Sky {
     this.sun.shadow.normalBias = 0.022;
     this.backdrop.add(this.dome); this.group.add(this.sun);
     scene.add(this.group);
-  }
-
-  private billows() {
-    const n = 128, t = new THREE.WebGL3DRenderTarget(n, n, n, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping }), r = this.renderer;
-    t.texture.wrapR = THREE.RepeatWrapping;
-    const m = new THREE.ShaderMaterial({ uniforms: { uDeep: { value: 0 } }, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: BILLOWS }), q = new FullScreenQuad(m);
-    for (let i = 0; i < n; i++) { m.uniforms.uDeep.value = (i + 0.5) / n; r.setRenderTarget(t, i); q.render(r); }
-    r.setRenderTarget(null); m.dispose(); q.dispose();
-    return t.texture;
   }
 
   /** Shadow map size per cascade and how far from the camera shadows reach. */
@@ -301,24 +295,19 @@ export class Sky {
 
   /** Place the sun and the moon for a clock time. The painted sky follows in `follow`. */
   aim(hour: number) {
-    const sun = sunAt(hour), moon = moonAt(hour), l = this.look = lookAt(sun.height); this.weather = weatherAt(hour);
-    direction(sun, this.sunDir); direction(moon, this.domeUniforms.uMoon.value);
-    // One light does for both, as they never shine together.
-    this.moonlit = sun.height < MOONLIT;
-    this.dir.copy(this.moonlit ? this.domeUniforms.uMoon.value : this.sunDir);
-    // The painted sky keeps the last glow of the sun until it has gone out by itself, and only then takes the faint light of the moon:
-    // the moon's sky is as bright as day until it is turned down, so it must never show at the sun's strength.
-    const dusk = sun.height > DARK; this.above.copy(dusk ? this.sunDir : this.domeUniforms.uMoon.value); this.gain = dusk ? 1 : 0.009 * Math.min(1, (DARK - sun.height) / 3.5);
+    const a = this.above = aboveAt(hour), l = this.look = a.look; this.weather = a.weather;
+    this.domeUniforms.uMoon.value.set(...a.moon); this.dir.set(...a.light);
     this.sun.position.copy(this.dir);
     this.sun.color.setRGB(...l.sun); this.sun.intensity = l.power;
     this.scene.environmentIntensity = l.ambient;
-    this.domeUniforms.uDisc.value.setRGB(...l.sun).multiplyScalar(this.moonlit ? 0 : 60 * Math.min(1, l.power / 3));
+    this.domeUniforms.uDisc.value.setRGB(...a.disc);
     this.domeUniforms.uStars.value = l.stars;
-    this.domeUniforms.uBelow.value.setRGB(0.02, 0.045, 0.05).multiplyScalar(Math.min(1, l.sky + 0.05));
+    this.domeUniforms.uBelow.value.setRGB(...a.below);
   }
 
   /** Repaint everything at once. */
   repaint() {
+    if (!this.paints) return;
     this.begin();
     while (this.strip < STRIPS) this.paintStrip();
     this.ready(); this.fade = FADES - 1; this.blend(1);
@@ -326,10 +315,11 @@ export class Sky {
 
   /** Keep the painted sky up with the sun, a strip at a time so that no frame has to wait. Each new sky fades in: swapped at once, dusk would come in jerks. */
   follow() {
+    if (!this.paints) return;
     this.followed = true;
     if (this.fade < FADES && this.beat++ % 2) this.blend(1 / (FADES - this.fade));
     if (this.strip < STRIPS) this.paintStrip();
-    else if (this.fade >= FADES) { if (this.waiting) this.ready(); if (this.painted.angleTo(this.above) > 0.004) this.begin(); }
+    else if (this.fade >= FADES) { if (this.waiting) this.ready(); if (this.painted.angleTo(this.towards.set(...this.above.painted)) > 0.004) this.begin(); }
   }
   private mix = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: { uCube: { value: null }, uFace: { value: 0 }, uLevel: { value: 0 } }, depthTest: false, depthWrite: false, transparent: true,
@@ -342,15 +332,16 @@ export class Sky {
         gl_FragColor = textureLod(uCube, d, uLevel);
       }`,
   }));
+  private towards = new THREE.Vector3();
   private beat = 0;
   private fade = FADES;
   private waiting = false;
 
   private begin() {
     this.strip = 0; this.waiting = true;
-    this.painted.copy(this.above);
-    const u = this.paintUniforms, l = this.look;
-    u.uSun.value.copy(this.above); u.uGain.value = this.gain; u.uCover.value = this.weather.cover; u.uIce.value = this.weather.ice; u.uDrift.value.set(...this.weather.drift); u.uNight.value = Math.max(0, Math.min(1, (l.exposure - 2.2) / 1.3));
+    const u = this.paintUniforms, { painted, gain, night, weather } = this.above;
+    this.painted.set(...painted);
+    u.uSun.value.copy(this.painted); u.uGain.value = gain; u.uCover.value = weather.cover; u.uIce.value = weather.ice; u.uDrift.value.set(...weather.drift); u.uNight.value = night;
   }
 
   private paintStrip() {
@@ -383,13 +374,9 @@ export class Sky {
     [this.next, this.newest] = [this.newest, this.next];
 
     // Ambient light and reflections: the panorama above, lit ground below.
-    const u = this.domeUniforms, l = this.look, disc = u.uDisc.value.clone(), stars = u.uStars.value, below = u.uBelow.value.clone();
-    const ground = new THREE.Color().setRGB(...l.sun).multiplyScalar(l.power * Math.max(0, this.dir.y) * 0.055);
+    const u = this.domeUniforms, disc = u.uDisc.value.clone(), stars = u.uStars.value, below = u.uBelow.value.clone();
     u.uDisc.value.setRGB(0, 0, 0); u.uStars.value = 0; u.uSky.value = this.newest.texture;
-    u.uBelow.value.set('#8e8b7f').multiply(ground).multiplyScalar(4).addScalar(0.03 * Math.min(1, l.sky + 0.06) * Math.min(1, 1.3 / l.exposure));
-    // While the sun is low and red, more of it, and towards blue: beside warm sun shade is seen as cool. Less at night, which is blue.
-    const high = (Math.asin(this.sunDir.y) * 180) / Math.PI, low = Math.min(1, Math.max(0, high > 0 ? (14 - high) / 10 : (high + 6) / 5)), dark = Math.min(1, Math.max(0, (-high - 5) / 5));
-    this.even.set(0.62 + 0.16 * low - 0.20 * dark, low);
+    u.uBelow.value.setRGB(...this.above.ground); this.even.set(...this.above.even);
     u.uMuch.value.copy(this.even); this.fromBelow.copy(u.uBelow.value);
     const s = new THREE.Scene(), was = this.dome.position.clone(), old = this.env;
     s.add(this.dome);
@@ -410,7 +397,7 @@ export class Sky {
 
   update(camera: THREE.Vector3, dt = 0) {
     this.dome.position.copy(camera);
-    this.aurora.update(this.renderer, dt, this.look.stars);
+    this.aurora.update(this.paints ? this.renderer : null, dt, this.look.stars); if (!this.paints) return;
     // The light they give changes with them: work it out anew now and then, also once after they have gone.
     const out = this.aurora.uniforms.uAuroraOn.value; this.since += dt;
     if ((out || this.aglow) && this.since > RELIGHT && this.strip >= STRIPS && !this.waiting && this.fade >= FADES) { this.since = 0; this.aglow = out > 0; [this.next, this.newest] = [this.newest, this.next]; this.ready(); }

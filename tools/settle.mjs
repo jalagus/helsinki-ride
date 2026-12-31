@@ -10,7 +10,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', cacheDir
 try {
   const { settled, short } = await vite.ssrLoadModule('/tools/settle.ts'), { AREAS } = await vite.ssrLoadModule('/src/areas/index.ts'), wanted = process.argv.slice(2);
   for (const { id, path } of AREAS) {
-    if (wanted.length && !wanted.includes(id)) continue; const from = performance.now(), s = settled(id, open(`${maps}/${path}world.json.gz`), open(`${maps}/${path}ground.bin.gz`)), to = `${maps}/${path}settled.json.gz`, small = gzipSync(JSON.stringify(s, short), { level: 9 });
+    if (wanted.length ? !wanted.includes(id) : !existsSync(`${maps}/${path}world.json.gz`)) continue; const from = performance.now(), s = settled(id, open(`${maps}/${path}world.json.gz`), open(`${maps}/${path}ground.bin.gz`)), to = `${maps}/${path}settled.json.gz`, small = gzipSync(JSON.stringify(s, short), { level: 9 });
     if (existsSync(to)) chmodSync(to, 0o644); writeFileSync(to, small); console.log(`${to}: ${(small.length / 1024).toFixed(0)} KB, ${((performance.now() - from) / 1000).toFixed(1)} s`, Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v.length])));
   }
 } finally { await vite.close(); }

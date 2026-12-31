@@ -19,11 +19,11 @@ export function* around(blocks: Blocks, sketch: Sketch, mid: [number, number], h
   const wide = 2 * half, N = wide / GRID + 1, M = wide + 1, x0 = mid[0] - half, z0 = mid[1] - half, surface = new Uint8Array(wide * wide), heights = new Float32Array(N * N), fine = new Int16Array(M * M), trees: World['trees'] = [], cuts = new Map<number, Cut>(), upper: [number, number][][] = [];
   // First the rough world everywhere.
   const step = sketch.fine; for (let j = 0; j < wide; j++) {
-    if (!(j & 63)) yield; const row = j * wide; let c = 0, until = -Infinity;
+    if (!(j & 31)) yield; const row = j * wide; let c = 0, until = -Infinity;
     for (let i = 0; i < wide; i++) { const x = x0 + i + 0.5; if (x >= until) { c = classAt(sketch, x, z0 + j + 0.5); if (c === BEYOND) c = WATER; until = sketch.x + (Math.floor((x - sketch.x) / step) + 1) * step; } surface[row + i] = c; }
   }
-  for (let j = 0; j < N; j++) { if (!(j & 63)) yield; for (let i = 0; i < N; i++) heights[j * N + i] = heightAt(sketch, x0 + i * GRID, z0 + j * GRID); }
-  const here = [...blocks.all()].filter((p) => blocks.isHere(p) && Math.abs(p.mx - mid[0]) < half + BLOCK / 2 && Math.abs(p.mz - mid[1]) < half + BLOCK / 2).map((p) => ({ p, d: p.sheet.blocks.get(p.key)!, x: p.mx - BLOCK / 2, z: p.mz - BLOCK / 2, mixed: blocks.needs(p).some((q) => q.sheet !== p.sheet) }));
+  for (let j = 0; j < N; j++) { if (!(j & 31)) yield; for (let i = 0; i < N; i++) heights[j * N + i] = heightAt(sketch, x0 + i * GRID, z0 + j * GRID); }
+  const here = [...blocks.here()].filter((p) => Math.abs(p.mx - mid[0]) < half + BLOCK / 2 && Math.abs(p.mz - mid[1]) < half + BLOCK / 2).map((p) => ({ p, d: p.sheet.blocks.get(p.key)!, x: p.mx - BLOCK / 2, z: p.mz - BLOCK / 2, mixed: blocks.needs(p).some((q) => q.sheet !== p.sheet) }));
   // Then the surfaces and coarse heights of each block, up to the seam where there is one.
   for (const { p, d, x: bx, z: bz, mixed } of here) {
     yield; const i0 = Math.max(0, bx - x0), i1 = Math.min(wide, bx - x0 + BLOCK), j0 = Math.max(0, bz - z0), j1 = Math.min(wide, bz - z0 + BLOCK), own = (x: number, z: number) => !mixed || blocks.sheetAt(x, z) === p.sheet;
@@ -39,7 +39,7 @@ export function* around(blocks: Blocks, sketch: Sketch, mid: [number, number], h
       if (even && !d.rough[v * n + u]) continue;
       for (let b = 0; b <= GRID; b++) for (let a = 0; a <= GRID; a++) { const x = bx + u * GRID + a, z = bz + v * GRID + b, i = x - x0, j = z - z0; if (i < 0 || j < 0 || i >= M || j >= M || (mixed && blocks.sheetAt(x + 0.001, z + 0.001) !== p.sheet)) continue; fine[j * M + i] = Math.round((heightIn(d, x - bx, z - bz) - flat(x, z)) * 100); }
     }
-    const t = p.sheet.plots.get(p.key); if (!t) continue; const h = p.sheet.head.half, W = 2 * h + 1;
+    yield; const t = p.sheet.plots.get(p.key); if (!t) continue; const h = p.sheet.head.half, W = 2 * h + 1;
     for (const [k, w] of t.cuts) {
       const x = (k % W) - h + ox, z = Math.floor(k / W) - h + oz, i = x - x0, j = z - z0; if (x < bx || z < bz || x >= bx + BLOCK || z >= bz + BLOCK || i < 0 || j < 0 || i >= wide || j >= wide || (mixed && blocks.sheetAt(x + 0.5, z + 0.5) !== p.sheet)) continue;
       // Heights beyond the wall are told from the coarse net, which is another one here.

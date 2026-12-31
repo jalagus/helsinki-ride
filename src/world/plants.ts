@@ -3,6 +3,7 @@
 // away each becomes a picture of the very same model, taken at start-up from
 // eight sides with its colours and surface directions, so light and shadow stay
 // right. One look melts into the next over some metres.
+import { FLAG, named } from '../draw/kinds';
 import { begin, type Later, type Parts as Slices } from './parts';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
@@ -15,17 +16,18 @@ import { THROUGH_LEAVES } from './sunShadow';
 import type { SurfaceUniforms } from './surfaces';
 import { LAYER, SURFACE_GLSL } from './textures';
 import type { Terrain } from './terrain';
+import { mirrored } from './waterMirror';
 import { shapeOf, treeModel, VARIANTS } from './treeModels';
 import type { TreesAhead } from './treesAhead';
 
-const MODELS = VARIANTS.flatMap(([kind, n]) => Array.from({ length: n }, (_, variant) => ({ kind, variant })));
+export const MODELS = VARIANTS.flatMap(([kind, n]) => Array.from({ length: n }, (_, variant) => ({ kind, variant })));
 /** Width of the square each picture covers, in tree heights. */
-const FRAME = 1.12;
-const CELL = 448;
+export const FRAME = 1.12;
+export const CELL = 448;
 /** Sides each model is photographed from, over half a turn; the other half is the same mirrored. */
-const VIEWS = 4;
+export const VIEWS = 4;
 /** Depth in the pictures, in tree heights before and behind the trunk. */
-const DEEP = 0.6;
+export const DEEP = 0.6;
 
 /** Sun on leaves: they are thin, and what shines through one side of a leaf adds to what the other gives back. Measured against photos of wood edges in summer, whose sunlit leaves are as bright as dry asphalt. */
 const SUNLIT = 'vec3(2.08, 1.92, 1.66)';
@@ -218,7 +220,7 @@ export class Plants {
         const list = all.filter((p) => LOW.includes(MODELS[p.model].kind) === small); if (!list.length) continue;
         const g = new THREE.BufferGeometry(); g.setIndex(quad.index); for (const n of ['position', 'normal', 'uv']) g.setAttribute(n, quad.attributes[n]);
         g.setAttribute('aModel', new THREE.InstancedBufferAttribute(Float32Array.from(list, (p) => p.model), 1));
-        const mesh = plant(g, far.look, list, this.group); mesh.castShadow = true; mesh.customDepthMaterial = far.shadow;
+        const mesh = plant(g, far.look, list, this.group); mesh.castShadow = true; mesh.customDepthMaterial = far.shadow; mirrored(mesh); // water shows every tree by its picture, however near (`onlyPictures`)
         this.far.push({ x, z, mesh, small, of: name });
       }
     }
@@ -265,7 +267,7 @@ export class Plants {
       gFeather = brush ? 0.85 * smoothstep(0.8, 2.2, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0))) : 0.0;
       diffuseColor.a *= mix(loose, 1.0, gFeather);`;
     const make = (fine: boolean, real = false) => {
-    const look = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.72, envMapIntensity: 0.85 }); look.defines = { ...look.defines, LEAFY: '', ...(real ? { REAL: '' } : {}) };
+    const look = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.72, envMapIntensity: 0.85 }); look.defines = { ...look.defines, LEAFY: '', ...(real ? { REAL: '' } : {}) }; named(look, 'leaf', { flags: (fine ? FLAG.leaf.fine : 0) | (real ? FLAG.leaf.twigs : 0) });
     this.hook(look, (real ? begin.replace(/\bposition\b/g, 'twig') : begin).replace('SOFT', 'aSoft').replace('GONE', fine ? 'vShare = asFine(at); if (vShare <= 0.0) transformed = vec3(0.0);' : 'vShare = max(asPicture(at), asFine(at)); if (vShare >= 1.0) transformed = vec3(0.0);'), MELT(fine), (s) => {
       Object.assign(s.uniforms, surfaces, { uFacing: { value: facing } });
       if (real) {
@@ -370,7 +372,7 @@ export class Plants {
     const spot = `flat varying float vModel; flat varying vec3 vPick; varying vec2 vSpot;
       vec2 spot(bool back, float view) { return vec2((vModel + (back ? 1.0 - vSpot.x : vSpot.x)) / ${MODELS.length}.0, (mod(view, ${VIEWS}.0) + vSpot.y) / ${VIEWS}.0); }`;
     const project = `vec4 mvPosition = viewMatrix * vec4(at + transformed, 1.0); gl_Position = projectionMatrix * mvPosition;`;
-    const look = new THREE.MeshStandardMaterial({ map: colour, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.75 });
+    const look = named(new THREE.MeshStandardMaterial({ map: colour, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.75 }), 'treePicture');
     this.hook(look, begin.replace('SHARE', 'asPicture(at)'), MELT(true), (s) => {
       s.uniforms.uDirection = { value: direction }; s.uniforms.uSteps = this.steps; s.uniforms.uSunward = sun;
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform vec3 uSunward; varying vec3 vSide; flat varying vec2 vLarge; ${pars}`).replace('#include <project_vertex>', `${project} vSide = side; vLarge = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));`)
@@ -410,6 +412,9 @@ export class Plants {
   /** What a picture's leaves are multiplied by so that it is as bright as the tree it stands for. Measured by tools/alike.mjs, which fails when the two drift apart. */
   private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.30, 'pine 4': 0.87, 'spruce 0': 0.71, 'spruce 1': 0.69, 'spruce 2': 0.60, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
 
+  /** That number for the i-th of `MODELS`. */
+  static even(i: number) { return Plants.EVEN[`${MODELS[i].kind} ${i - MODELS.findIndex((q) => q.kind === MODELS[i].kind)}`] ?? 1; }
+
   private static photograph(renderer: THREE.WebGLRenderer, models: THREE.BufferGeometry[], map: THREE.Texture) {
     const camera = new THREE.OrthographicCamera(-FRAME / 2, FRAME / 2, FRAME - 0.04, -0.04, 0.1, 20);
     camera.position.set(0, 0, 10);
@@ -433,7 +438,7 @@ export class Plants {
       models.forEach((g, i) => {
         const mesh = new THREE.Mesh(g, m), c = new THREE.Color(0, 0, 0);
         if (!k) { const a = g.attributes.color; c.fromBufferAttribute(a, a.count - 1).multiplyScalar(0.35); c.setRGB(Math.sqrt(c.r), Math.sqrt(c.g), Math.sqrt(c.b)); }
-        m.uniforms.uEven.value = Plants.EVEN[`${MODELS[i].kind} ${i - MODELS.findIndex((q) => q.kind === MODELS[i].kind)}`] ?? 1;
+        m.uniforms.uEven.value = Plants.even(i);
         scene.add(mesh);
         for (let j = 0; j < VIEWS; j++) {
           mesh.rotation.y = -j * Math.PI / VIEWS;
@@ -467,8 +472,6 @@ export class Plants {
     return mesh;
   }
 
-  /** The pictures of trees, which stand in for them in the mirror of the water. */
-  get pictures() { return this.far.map((t) => t.mesh); }
   private kept = 80;
   /** Show pictures however near the trees are, or go back to models close by. */
   onlyPictures(on: boolean) { if (on) { this.kept = this.swap.value; this.swap.value = 0.5; } else this.swap.value = this.kept; }

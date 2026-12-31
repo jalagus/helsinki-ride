@@ -1,4 +1,5 @@
 // Reeds that stand in the shallows off a reed bed on land. Those on the land itself are drawn by grass.ts; these carry the bed on over the water.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from './pool';
 import type { World } from './data';
@@ -69,15 +70,15 @@ export class Reeds {
 
   private material() {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide });
-    m.customProgramCacheKey = () => 'reeds in the water';
+    m.customProgramCacheKey = () => 'reeds in the water'; named(m, 'reed');
     m.onBeforeCompile = (s) => {
       s.uniforms.uTime = this.time;
       // `aSide` is how far a point lies to the side of its stem; stems grow wider with distance, or they would flicker and vanish.
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aSide; uniform float uTime;').replace('#include <begin_vertex>', `
-        vec3 root = instanceMatrix[3].xyz; float away = distance(root.xz, cameraPosition.xz), y = position.y;
+        vec3 root = (modelMatrix * instanceMatrix[3]).xyz; float away = distance(root.xz, cameraPosition.xz), y = position.y;
         vec3 transformed = position; transformed.xz += aSide * (0.8 + 0.05 * away);
         vec2 wind = vec2(sin(uTime * 1.3 + root.x * 0.35 + root.z * 0.2), cos(uTime * 1.1 + root.z * 0.3)) * 0.05 + vec2(0.05, -0.02) * sin(uTime * 0.31 + root.x * 0.05);`)
-        .replace('#include <project_vertex>', 'transformed = (instanceMatrix * vec4(transformed, 1.0)).xyz; transformed.xz += wind * y * y * 2.0;\nvec4 mvPosition = viewMatrix * vec4(transformed, 1.0); gl_Position = projectionMatrix * mvPosition;')
+        .replace('#include <project_vertex>', 'transformed = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz; transformed.xz += wind * y * y * 2.0;\nvec4 mvPosition = viewMatrix * vec4(transformed, 1.0); gl_Position = projectionMatrix * mvPosition;')
         .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(transformed, 1.0);');
       s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal); nonPerturbedNormal = normal;');
     };

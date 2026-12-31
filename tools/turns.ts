@@ -6,7 +6,7 @@ import type { AreaId } from '../src/areas';
 import { Rider } from '../src/game/rider';
 import type { Leg } from '../src/game/roads';
 import { about, swing } from '../src/game/swing';
-import { beyond, game } from './riding';
+import { beyond, game, share } from './riding';
 
 const KMH = 25, BEFORE = 40, AFTER = 30, DT = 1 / 30; // speed, and the metres ridden before and after each junction
 /** One pass: where, what was asked and shown, how far it swung one way and back and turned about, and what happened on the way. `rare`: more than one turn on the way there that nobody makes without asking. */
@@ -35,6 +35,7 @@ export function passes(id: AreaId | 'world', maps: string, shard = 0, of = 1, th
     const w = swing(h, at), a = about(h, at), i = w.least >= 70 ? w.at[1] : a.at, [nx, nz] = world.nodes[graph.end(l)]; if (beyond(id, nx, nz)) return; let rate = 0; for (let k = 8; k < h.length; k++) rate = Math.max(rate, Math.abs(h[k] - h[k - 7]) / (7 * DT));
     out.push({ x: nx, z: nz, ask, late, sway: w.least, about: a.most, at: [xs[i], zs[i]], rate, solid, against, sign, here: graph.edges[l.edge].n ?? '', back, rare: odd > (ask ? 1 : 0), legs: path, known: excused.some(([x, z, r]) => Math.hypot(x - xs[i], z - zs[i]) < r), line: places && xs.map((x, k) => [+x.toFixed(2), +zs[k].toFixed(2)]) });
   };
-  graph.edges.forEach((_, i) => { if (Math.floor(i / third) % of !== shard || i % third) return; for (const dir of [1, -1] as const) { const l = { edge: i, dir }, n = near[graph.end(l)].length; if (graph.against(l) || n < 2 || (places && !places.some(([x, z]) => Math.hypot(x - world.nodes[graph.end(l)][0], z - world.nodes[graph.end(l)][1]) < 25))) continue; ride(l, null, false); if (n > 2) for (const q of ['left', 'right'] as const) { ride(l, q, false); ride(l, q, true); } } });
+  const mine = id === 'world' ? share(id, graph.edges.map((e) => e.p[e.p.length >> 1]), shard, of).filter((i) => i % third === 0) : graph.edges.map((_, i) => i).filter((i) => Math.floor(i / third) % of === shard && i % third === 0);
+  mine.forEach((i) => { for (const dir of [1, -1] as const) { const l = { edge: i, dir }, n = near[graph.end(l)].length; if (graph.against(l) || n < 2 || (places && !places.some(([x, z]) => Math.hypot(x - world.nodes[graph.end(l)][0], z - world.nodes[graph.end(l)][1]) < 25))) continue; ride(l, null, false); if (n > 2) for (const q of ['left', 'right'] as const) { ride(l, q, false); ride(l, q, true); } } });
   return out;
 }

@@ -17,19 +17,19 @@ describe('one world', () => {
   it('goes there and back', () => { for (const id of AREA_IDS) expect(toWorld(id, ...fromWorld(id, 12, -34))).toEqual([12, -34]); });
 });
 
-const all = BUILT.length === AREA_IDS.length;
-describe.runIf(all)('the seams between the maps', () => {
+const among = BUILT.map((a) => a.id as (typeof AREA_IDS)[number]);
+describe.runIf(among.length > 1)('the seams between the maps', () => {
   const maps = new Map(BUILT.map(({ id }) => { const data = mapOf(id); return [id, { data, terrain: new Terrain(data) }] as const; }));
   const seen = (id: AreaId, x: number, z: number) => { const [u, v] = fromWorld(id, x, z), t = maps.get(id)!.terrain; return { wet: t.surface(u, v) === WATER, y: t.ground(u, v) }; };
   it('knows how large the maps are', () => { for (const [id, m] of maps) expect(m.data.world.half).toBe(HALF[id]); });
   it('loses no land to a neighbour that has only sea there', () => {
     const lost: string[] = [];
-    for (let x = -4500; x < 1600; x += 4) for (let z = -5750; z < 1600; z += 4) { const own = ownerAt(x, z); if (!own || !seen(own, x, z).wet) continue; for (const id of AREA_IDS) if (id !== own && covers(id, x, z, 8) && !seen(id, x, z).wet) lost.push(`${id} ${x},${z}`); }
+    for (let x = -4500; x < 1600; x += 4) for (let z = -5750; z < 1600; z += 4) { const own = ownerAt(x, z, undefined, among); if (!own || !seen(own, x, z).wet) continue; for (const id of among) if (id !== own && covers(id, x, z, 8) && !seen(id, x, z).wet) lost.push(`${id} ${x},${z}`); }
     expect(lost.length * 16, lost.join('; ')).toBeLessThan(400);
   }, 120_000);
   it('has no step where a seam crosses land', () => {
     const steps: string[] = [];
-    for (const { left, right, line } of SEAMS) for (let i = 1; i < line.length; i++) { const [a, b] = [line[i - 1], line[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = 0; s < l; s++) {
+    for (const { left, right, line } of SEAMS) if (maps.has(left) && maps.has(right)) for (let i = 1; i < line.length; i++) { const [a, b] = [line[i - 1], line[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = 0; s < l; s++) {
       const x = a[0] + (b[0] - a[0]) * s / l, z = a[1] + (b[1] - a[1]) * s / l; if (!covers(left, x, z, 8) || !covers(right, x, z, 8)) continue; const p = seen(left, x, z), q = seen(right, x, z); if (p.wet && q.wet) continue;
       if (p.wet !== q.wet || Math.abs(p.y - q.y) > 0.15) steps.push(`${left}/${right} ${x.toFixed(0)},${z.toFixed(0)}: ${p.wet ? 'sea' : p.y.toFixed(2)} ${q.wet ? 'sea' : q.y.toFixed(2)}`);
     } }

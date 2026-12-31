@@ -4,7 +4,9 @@ import { Post } from '../world/post';
 import { Sky, SKY_LOOKUP } from '../world/sky';
 import { clockText, HOURS, pace, type TimeOfDay } from '../world/daylight';
 import type { Everywhere } from '../world/blocks';
-import { dropLines, ParkedCars } from '../world/cars';
+import { carModels, dropCars, ParkedCars } from '../world/cars';
+import { carsAhead } from '../world/carStock';
+import { sending, sendingBodies } from '../world/slim';
 import type { World } from '../world/data';
 import { type Facts } from '../world/facts';
 import { finish, type Parts } from '../world/parts';
@@ -19,18 +21,23 @@ import { noiseTexture, surfaceUniforms, type SurfaceUniforms } from '../world/su
 import { inRing, type Terrain } from '../world/terrain';
 import { surfaceTextures } from '../world/textures';
 import { Waves } from '../world/waves';
-import { mirrored, WaterMirror, levelAt, waterInView } from '../world/waterMirror';
-import { worldShore } from '../world/worldShore';
+import { ChosenWater, MIRRORED, mirrored, WaterMirror, levelAt, waterInView } from '../world/waterMirror';
+import type { Shelter } from '../world/waves';
+import { ROAM, worldShore } from '../world/worldShore';
 import { BikeModel } from './bikeModel';
-import { shapesAhead } from './shapesAhead';
-import { Life, STEP, type Viewer } from './life';
+import { shapesAhead, takeShapes } from './shapesAhead';
+import { birdModels, dropBirds } from './waterfowl';
+import { which, wrong } from '../draw/which';
+import { below, Fitting, type Machine, size } from './fit';
+import { COUNT, Life, STEP, type Viewer } from './life';
 import { Sound } from './sound';
 import { BELLS, LOOPS, type Sight, SIGHTS, type Start, startBy, SWANS, TRAMS } from '../areas';
 import { type Detail, Town } from './town';
-import { restock } from './sculpt';
+import { clearStock } from './sculpt';
 import { Cinema, LASTS } from './cinema';
 import type { Pedestrian } from './pedestrian';
-import { HEAD, undress } from './person';
+import { HEAD, redress, undress } from './person';
+import { FEW, kit, passer, strolling, TOWNIES } from './passers';
 import { ASIDE, FOOT_DOWN, MOUNT_TIME } from './mount';
 import { PACE, Stroll } from './stroll';
 import { lanesAs } from './lane';
@@ -38,7 +45,9 @@ import { Passengers } from './passengers';
 import { Rider } from './rider';
 import { RoadGraph, Route, type Offer, type Turn } from './roads';
 import { EYE, type Pace, Walker } from './walker';
-import { CAMERAS, type Camera, type Settings } from './settings';
+import { CAMERAS, type Camera, DEFAULTS, type Settings } from './settings';
+import type { Drawing } from '../draw/drawing';
+import { type Frame, TREADS, type Wake } from '../draw/frame';
 
 /** What the game needs from the real bike. */
 export interface BikeLink { connected: () => boolean; power: () => number; cadence: () => number; setGrade: (pct: number) => void }
@@ -65,6 +74,9 @@ const ROADS_ONLY = (e: { k: string }) => e.k !== 'service' && e.k !== 'path' && 
 const bearing = (deg: number) => Math.PI - (deg * Math.PI) / 180; // compass to game heading
 
 
+/** Nothing is wrong that another try would not mend, at once and without a word to the player. */
+export class Again extends Error {}
+export interface Left { x: number; z: number; heading: number; hour: number; trip: { distance: number; climb: number; seconds: number; joules: number } }
 export class Game {
   /** The world and all that stands in it, as far as it is loaded. */
   readonly town: Town;
@@ -106,6 +118,10 @@ export class Game {
   private last = 0;
   private clock = 0;
   private maxPixels = 2;
+  /** Looks for the quality that this machine can draw; null once it is found or chosen. */ private fitting: Fitting | null = null; private asking = false; private cardTook: number | null = null; private patience = 60;
+  /** Hears of a quality that is tried, and of the one that is found. */ onFit?: (quality: Settings['quality'], fitted: boolean) => void;
+  /** Does the renderer of our own draw (src/gpu), not Three? */
+  get modern() { return !!this.drawing; }
   private pixels = 1;
   private frames = { n: 0, t: 0, fps: 60 };
   private power = 0;
@@ -119,35 +135,50 @@ export class Game {
   readonly pace: Pace = { ahead: 0, side: 0, run: false, turn: 0, tilt: 0 };
 
   private wanted: string;
-  private constructor(private canvas: HTMLCanvasElement, private files: Files, settings: Settings) {
-    const { head, facts, sketch } = files, begin = startBy(settings.start); this.wanted = begin.id; restock(); undress();
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
+  private constructor(private canvas: HTMLCanvasElement, private files: Files, settings: Settings, /** Draws the picture instead of `post`: `?gpu=1`. */ private drawing: Drawing | null) {
+    const { head, facts, sketch } = files, begin = startBy(settings.start); this.wanted = begin.id; undress();
+    this.renderer = drawing?.instead ?? new THREE.WebGLRenderer({ canvas, antialias: false, reversedDepthBuffer: true, powerPreference: 'high-performance' });
     this.canvas.addEventListener('webglcontextlost', this.lost);
     // Values that are the same for a whole triangle come from its first corner. From the last, as is usual, a Mac's driver has to write every list of corners anew for each picture: gigabytes of it.
     { const first = this.renderer.getContext().getExtension('WEBGL_provoking_vertex'); first?.provokingVertexWEBGL(first.FIRST_VERTEX_CONVENTION_WEBGL); }
     this.renderer.toneMapping = THREE.NoToneMapping; // done at the end, in Post
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    const sky = this.sky = new Sky(new THREE.Scene(), this.renderer), noise = noiseTexture();
+    const sky = this.sky = new Sky(new THREE.Scene(), this.renderer, !drawing), noise = noiseTexture();
     this.surfaces = surfaceUniforms(surfaceTextures(this.renderer), sky.dir);
     this.post = new Post(this.renderer, sky, noise, this.waves);
-    const town = this.town = new Town(head, sketch, facts, { renderer: this.renderer, sky, noise, surfaces: this.surfaces }), terrain = this.terrain = town.terrain;
-    this.graph = new RoadGraph(head); lanesAs(this.graph, terrain, facts.lanes);
+    const town = this.town = new Town(head, sketch, facts, { renderer: this.renderer, sky, noise, surfaces: this.surfaces, waves: this.waves, fields: drawing?.fields, alone: drawing?.alone, ahead: drawing?.ahead && ((o) => drawing.ahead!(o)) }), terrain = this.terrain = town.terrain; if (drawing?.full) town.stream.tight = () => drawing.full!();
+    this.graph = new RoadGraph(head, undefined, facts.ways); lanesAs(this.graph, terrain, facts.lanes);
     this.rider = new Rider(terrain, this.graph, town.walls); this.walker = new Walker(terrain, town.walls, facts.piers); this.cinema = new Cinema(terrain, town.walls, (x, z) => town.crowns(x, z));
     this.stage = new Stage(sky, town.scene, this.headlight); town.scene.add(this.headlight, this.headlight.target);
   }
 
   /** Show the world as soon as there is a rough picture of it. The real one, block by block, and all who live there come while it is seen already. */
   static async create(canvas: HTMLCanvasElement, files: Files, settings: Settings, wanted = () => true): Promise<Game | null> {
-    const bodies = shapesAhead(), trees = new TreesAhead(), rest = () => new Promise((r) => setTimeout(r, 0)), g = new Game(canvas, files, settings);
+    carsAhead(); const bodies = shapesAhead(settings.fitted && settings.quality === 'low'), trees = new TreesAhead(), rest = () => new Promise((r) => setTimeout(r, 0)), drawing = which(location.search, wrong) === 'webgpu' ? await (await import('../gpu')).open(canvas).catch((e: unknown) => { console.error('Shader Error: the new graphics did not start', e); wrong.failed = true; throw new Again(); /* the next try is on a canvas of its own, for one canvas knows only one kind */ }) : null; if (!wanted()) { drawing?.dispose(); return null; }
+    const g = new Game(canvas, files, settings, drawing); if (drawing) drawing.onLost = g.lost;
+    if (!settings.fitted) { g.fitting = new Fitting(g.machine()); settings = { ...settings, quality: g.fitting.at }; }
     try {
       await rest(); if (!wanted()) { g.dispose(); return null; }
       const at = startBy(settings.start); finish(g.town.begin(at.x, at.z)); await rest(); if (!wanted()) { g.dispose(); return null; }
-      g.waves.enter(finish(worldShore(files.sketch, files.head.shore))); g.post.enter(g.waves.map.image.width * 2, [0, 0], g.town.open.uniforms, g.town.lamplight.map);
+      g.coast(finish(worldShore(files.sketch, files.head.shore, at.x, at.z)));
       g.mirrorAll(); g.apply(settings); g.resize(); g.preview(settings.start); window.addEventListener('resize', g.resize);
       g.making = g.cast(bodies, trees); g.step(0.016); g.draw();
     } catch (e) { g.dispose(); throw e; }
-    g.last = performance.now(); g.frame = requestAnimationFrame(g.tick); return g;
+    g.last = performance.now(); if (!g.without) g.frame = requestAnimationFrame(g.tick); return g;
+  }
+
+  /** Is there real ground at a place? */
+  has(x: number, z: number) { return !!this.town.blocks.placeOf(x, z); }
+  private known?: Sight[];
+  /** The sights that lie in this world. */
+  get sights(): Sight[] { return (this.known ??= SIGHTS.filter((s) => this.has(s.x, s.z))); }
+  /** How the sea lies here: for some kilometres round, so there comes another one when the player has gone far. */
+  private coast(s: Shelter) { this.town.tell((f) => f.shore(s)); this.post.enter(this.waves.map.image.width * 2, [0, 0], this.town.open.uniforms, this.town.lamplight); }
+  private shores: Parts<Shelter> | null = null;
+  private roam(until: number) {
+    const { x, z } = this.camera.position, [a, b] = this.waves.middle; if (!this.shores && Math.max(Math.abs(x - a), Math.abs(z - b)) > ROAM) this.shores = worldShore(this.files.sketch, this.files.head.shore, x, z);
+    while (this.shores && performance.now() < until) { const s = this.shores.next(); if (s.done) { this.shores = null; this.coast(s.value); } }
   }
 
   /** What is still to be made besides the blocks, in the order in which it is missed. */
@@ -157,20 +188,29 @@ export class Game {
     const { town, terrain, renderer } = this, { head, facts } = this.files, all = { ...head, half: Infinity, bridges: head.sheets.flatMap((s) => s.bridges), piers: facts.piers } as unknown as World, small = (o: THREE.Object3D) => o.traverse((q) => { q.userData.small = true; });
     const join = (...groups: THREE.Object3D[]) => { for (const o of groups) { mirrored(o); town.lamplight.reach(o); town.scene.add(o); } };
     const walks = (p: Pedestrian) => { p.onStep = (x, z, h, side, v) => this.tracks.foot(x, z, h, side, v); p.group.visible = false; small(p.group); return p; };
-    yield* this.until(bodies.me); const bike = new BikeModel(); yield; const player = walks(bike.afoot()); yield; small(bike.group);
-    yield* this.until(renderer.compileAsync(bike.group, this.camera, town.scene)); this.bike = bike; this.player = player; join(bike.group, player.group); bike.setJersey(this.settings!.jersey); this.bike.showRider(!this.walking); yield;
+    yield* this.until(bodies.me); takeShapes(); const bike = new BikeModel(); yield; const player = walks(bike.afoot()); yield; small(bike.group);
+    yield* this.until(renderer.compileAsync(bike.group, this.camera, town.scene)); this.bike = bike; this.player = player; join(bike.group, player.group); bike.setJersey(this.settings!.jersey); this.bike.showRider(!this.walking); yield* sendingBodies(renderer, bike.group, player.group);
     yield* this.until(trees.ready); town.flora = yield* Plants.flora(renderer, trees); yield;
-    yield* this.until(bodies.all); const stroller = walks(bike.stroller()); yield; join(stroller.group); this.stroller = stroller; yield;
-    const parked = new ParkedCars(all, terrain, (x, z) => town.real(x, z)); yield; join(parked.set.group); town.onGround = () => { parked.stale = true; }; this.parked = parked; yield;
-    const rest: { rest?: Parts } = {}, life = new Life(all, terrain, town.walls, { homes: facts.homes, swans: SWANS, loops: LOOPS }, rest, facts); yield* rest.rest!; life.marks = this.tracks; small(life.group); life.group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.userData.small = false; }); // cars
+    yield* this.until(bodies.all); const stroller = walks(bike.stroller()); yield; join(stroller.group); this.stroller = stroller; yield* sendingBodies(renderer, stroller.group);
+    yield* sending(renderer, carModels()); const parked = new ParkedCars(all, terrain, (x, z) => town.real(x, z)); yield; join(parked.set.group); town.onGround = () => { parked.stale = true; }; this.parked = parked; yield;
+    const rest: { rest?: Parts } = {}, life = new Life(all, terrain, town.walls, { homes: facts.homes, swans: SWANS, loops: LOOPS }, rest, { ...facts, few: bodies.few }); yield* rest.rest!; undress(); clearStock(); yield* sendingBodies(renderer, life.group); yield* sending(renderer, birdModels()); life.marks = this.tracks; small(life.group); life.group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.userData.small = false; }); // cars
     life.group.visible = false; join(life.group); life.signals = town.signals; this.life = life; yield;
-    const sailing = new Sailing(this.waves, this.sky, LOOPS); small(sailing.group); join(sailing.group); this.sailing = sailing; yield;
+    const sailing = new Sailing(this.waves, this.sky, LOOPS); small(sailing.group); join(sailing.group); this.sailing = sailing; yield* sending(renderer, sailing.group);
     if (all.rails?.length) { const trams = new Trams(all, terrain, TRAMS); yield; trams.board(new Passengers(trams.most())); yield; trams.group.visible = false; trams.signals = town.signals; life.heavy = trams.list.flatMap((t) => t.parts); join(trams.group); this.trams = trams; }
-    this.show(); this.light(); yield; this.sound.enter(all, terrain, BELLS, town.groves); yield; this.sound.prepare(); yield* town.shore();
+    this.show(); this.light(); yield; this.sound.enter(all, terrain, BELLS, town.groves); yield; this.sound.prepare(); yield* town.shore(); if (this.missing) yield* this.more();
+  }
+  /** Is the quality above Low by now, and half of the people were left out? */
+  private get missing() { return !!this.life?.few && this.detail.quality !== 'low'; }
+  /** Make them as well. Nothing is left of the shapes of the others, so all are sculpted again, by the workers. */
+  private *more(): Parts {
+    const { life, town, renderer } = this, bodies = shapesAhead(); if (!life) return; yield* this.until(bodies.all); takeShapes(); yield* redress([kit('#ffffff'), strolling, ...Array.from({ length: COUNT.foot }, (_, k) => passer(k)[0]), ...TOWNIES]);
+    const had = new Set(life.group.children); yield* life.fill(); undress(); clearStock();
+    for (const o of life.group.children) if (!had.has(o)) { o.traverse((q) => { q.userData.small = true; }); mirrored(o); town.lamplight.reach(o); yield* sendingBodies(renderer, o); }
   }
   /** All who move, by the quality of the picture. */
   private show() {
-    const d = this.detail, low = d.quality === 'low'; if (this.life) this.life.amount = !d.life ? 0 : low ? 0.5 : 1; if (this.parked) this.parked.reach = low ? 160 : 330; if (this.trams) this.trams.reach = low ? 0 : d.quality === 'medium' ? 40 : 62;
+    if (this.missing && !this.making) this.making = this.more();
+    const d = this.detail, low = d.quality === 'low'; if (this.life) this.life.amount = !d.life ? 0 : low ? FEW : 1; if (this.parked) this.parked.reach = low ? 160 : 330; if (this.trams) this.trams.reach = low ? 0 : d.quality === 'medium' ? 40 : 62;
   }
   /** What burns by the clock. */
   private light() {
@@ -200,9 +240,9 @@ export class Game {
   setHour(hour: number, atOnce = true) {
     this.hour = ((hour % 24) + 24) % 24;
     this.sky.aim(this.hour);
-    const on = this.sky.look.lamps, dark = on > 0.5; if (dark !== this.dark) { this.dark = dark; this.lampOn = dark; }
-    this.post.lamps.power = on; this.light();
-    if (atOnce) { this.sky.repaint(); this.post.air.restart(); } else this.sky.follow();
+    const dark = this.sky.look.lamps > 0.5; if (dark !== this.dark) { this.dark = dark; this.lampOn = dark; }
+    this.light();
+    if (atOnce) { this.sky.repaint(); this.relit = true; } else this.sky.follow();
   }
   /** The mirror in the water, and the level of the water in view. */
   private mirrorAll() {
@@ -212,15 +252,16 @@ export class Game {
       this.town.plants?.onlyPictures(on); if (this.mounting || this.mode === 'menu' || !this.bike) return;
       if (this.walking) this.afoot.showHead(on || this.headSeen); else if (this.view === 'saddle') this.bike.showRider(on);
     };
-    this.post.water = { mirror, level: this.waterHere };
+    this.post.water = mirror;
   }
   private way = new THREE.Vector3();
+  private water = new ChosenWater();
   private waterHere = () => waterInView(this.camera.position, this.camera.getWorldDirection(this.way), Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect), levelAt(this.terrain, (x, z) => this.waves.at(x, z)[0] > 0));
   private headSeen = true;
   private quality?: Settings['quality']; private detail!: Detail;
   private settings?: Settings;
   apply(s: Settings) {
-    this.settings = s;
+    this.settings = s; if (s.fitted) this.fitting = null;
     const q = {
       low: { px: 0.8, shadow: 1024, reach: 160, near: 35, far: 800, grass: [], post: { samples: 2, occlusion: false, reflections: false, bounce: false, steady: false, mirror: false } },
       medium: { px: 1, shadow: 2048, reach: 260, near: 55, far: 1200, grass: [{ step: 0.14, from: 0, to: 14, blades: 3 }, { step: 0.34, from: 10, to: 34, blades: 4 }], post: { samples: 0, occlusion: true, reflections: true, bounce: false, steady: true, mirror: false } },
@@ -229,7 +270,7 @@ export class Game {
     }[s.quality];
     this.surfaces.uDeep.value = s.quality === 'low' ? 0 : 1;
     // The size that was found to suit this machine stays until something else is asked for.
-    const most = Math.min(window.devicePixelRatio, q.px); if (s.quality !== this.quality || most !== this.maxPixels) this.pixels = most;
+    const most = Math.min(window.devicePixelRatio, q.px); if (s.quality !== this.quality || most !== this.maxPixels) this.pixels = this.fitting ? Math.min(1, most) : most; // tried at a middling size, for `size` can give or take from there
     this.maxPixels = most;
     this.renderer.setPixelRatio(q.post.steady ? Math.min(window.devicePixelRatio, 2) : this.pixels);
     this.surfaces.uFine.value = q.post.steady ? 0.6 : 1;
@@ -287,7 +328,7 @@ export class Game {
     const a = this.arriving!, c = this.camera, ground = this.terrain.ground(a.x, a.z); a.t += dt; a.y += (Math.max(0, ground) - a.y) * (1 - Math.exp(-dt * 2));
     // From high up in a slow turn, ever closer.
     const near = Math.exp(-a.t / 14), far = 75 + 130 * near, turn = this.rider.heading + Math.PI + 0.5 + a.t * 0.018, x = a.x + Math.sin(turn) * far, z = a.z + Math.cos(turn) * far, up = a.y + 26 + 62 * near; if (c.fov !== 46) { c.fov = 46; c.updateProjectionMatrix(); }
-    c.up.set(0, 1, 0); c.position.set(x, Math.max(up, this.terrain.ground(x, z) + 12), z); c.lookAt(a.x, a.y + 1, a.z); this.cut = true; this.post.focus.blur = 0;
+    c.up.set(0, 1, 0); c.position.set(x, Math.max(up, this.terrain.ground(x, z) + 12), z); c.lookAt(a.x, a.y + 1, a.z); this.cut = true; this.focus.blur = 0;
     if (!this.here(a.walk) || !this.town.arrived(a.x, a.z, FOOTING)) return; a.there += dt; if (!this.town.calm && a.there < PATIENCE) return;
     this.arriving = null; a.put(); this.cutTo();
   }
@@ -302,6 +343,11 @@ export class Game {
 
   /** Begin a new ride at a place on the map. */
   startAt(x: number, z: number) { this.onBike(true); this.moveTo(x, z, this.rider.heading, ROADS_ONLY, () => { this.rider.setFollow(this.roads); this.rider.resetTrip(); }); }
+
+  /** Where the ride is and what it has come to, for a game that takes over from this one. */
+  leave(): Left { const { x, z, heading, distance, climb, seconds, joules } = this.rider; return { x, z, heading, hour: this.hour, trip: { distance, climb, seconds, joules } }; }
+  /** Go on with a ride that another game had to leave: on the bike, on the road nearest to where it was. */
+  goOn({ x, z, heading, hour, trip }: Left) { if (this.daylight === 'cycle') this.setHour(hour); this.onBike(true); this.moveTo(x, z, heading, ROADS_ONLY, () => { this.rider.setFollow(this.roads); this.rider.resetTrip(); Object.assign(this.rider, trip); }); }
 
   /** The sight someone is at, if any: the closest one within its own distance. */
   private sightHere(x: number, z: number): Sight | null {
@@ -394,7 +440,7 @@ export class Game {
     if (m === this.mode) return;
     this.mounted();
     if (m === 'menu' && this.walking) this.onBike(true);
-    if (this.mode === 'menu' || m === 'menu') { this.cutTo(); this.shown = ''; this.next = null; this.post.focus.blur = 0; }
+    if (this.mode === 'menu' || m === 'menu') { this.cutTo(); this.shown = ''; this.next = null; this.focus.blur = 0; }
     if (this.mode === 'menu') { this.stroll = null; if (this.walking) this.onBike(true); if (!this.arriving) this.rider.setFollow(this.roads); }
     Object.assign(this.pace, { ahead: 0, side: 0, run: false, turn: 0, tilt: 0 });
     if (m !== 'paused' && this.mode !== 'paused') this.cut = true;
@@ -425,28 +471,29 @@ export class Game {
     window.removeEventListener('resize', this.resize);
     // Left in the middle of being built, some of it may not be there yet.
     this.town?.dispose(); this.sound?.dispose();
-    this.post?.dispose(); this.sky?.aurora.dispose();
+    this.post?.dispose(); this.sky?.aurora.dispose(); this.drawing?.dispose();
     this.town?.scene.traverse((o) => {
       if (o instanceof THREE.InstancedMesh || o instanceof THREE.SkinnedMesh) o.dispose();
       if (!(o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.LineSegments)) return;
       o.geometry.dispose(); for (const m of [o.material].flat() as THREE.Material[]) { for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose(); m.dispose(); }
     });
     // Dropping the whole context frees what nobody keeps a list of: painted textures, shadow maps, programs. The canvas cannot be used again.
-    dropLines(); this.canvas.removeEventListener('webglcontextlost', this.lost); this.renderer?.dispose(); this.renderer?.forceContextLoss();
+    if (this.parked) { dropCars(); dropBirds(); } /* else they may be those of the next game already */ this.canvas.removeEventListener('webglcontextlost', this.lost); this.renderer?.dispose(); this.renderer?.forceContextLoss();
     // The page's own functions may remember a game for a while after it is over. A map is a gigabyte, so nothing of it may hang on that.
     for (const k of Object.keys(this)) delete (this as Record<string, unknown>)[k];
   }
 
-  /** Called when the graphics card has dropped everything, as after a crash of its driver. Much is painted only once at start, so the page has to be loaded again. */
-  onLost?: () => void;
-  private lost = () => { cancelAnimationFrame(this.frame); this.frame = 0; this.sound?.dispose(); this.onLost?.(); };
+  private without = false; private hears?: () => void;
+  /** Called when the graphics card has dropped everything, as after a crash of its driver, and at once if it already has. Much is painted only once at start, so the page has to be loaded again. */
+  set onLost(f: (() => void) | undefined) { this.hears = f; if (this.without) f?.(); } get onLost() { return this.hears; }
+  private lost = () => { this.without = true; if (this.fitting) { this.onFit?.(below(this.fitting.at), true); this.fitting = null; } /* a card that gives up while a quality is tried has said what it thinks of it */ cancelAnimationFrame(this.frame); this.frame = 0; this.sound?.dispose(); this.hears?.(); };
 
   private resize = () => {
     const w = this.canvas.clientWidth || window.innerWidth, h = this.canvas.clientHeight || window.innerHeight;
-    this.renderer.setSize(w, h, false);
-    const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    if (!this.drawing) this.renderer.setSize(w, h, false);
+    const px = this.drawing ? new THREE.Vector2(w, h).multiplyScalar(this.renderer.getPixelRatio()).floor() : this.renderer.getDrawingBufferSize(new THREE.Vector2());
     const k = Math.min(1, this.pixels / this.renderer.getPixelRatio());
-    this.post.setSize(Math.round(px.x * k), Math.round(px.y * k), px.x, px.y);
+    (this.drawing ? this.drawing.resize.bind(this.drawing) : this.post.setSize.bind(this.post))(Math.round(px.x * k), Math.round(px.y * k), px.x, px.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   };
@@ -454,10 +501,11 @@ export class Game {
   private tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
     const dt = Math.max(0, Math.min(0.1, (now - this.last) / 1000 || 0.016)); // the first frame can be stamped earlier than the end of loading
-    const took = now - this.last; this.measure(took);
-    this.last = now;
+    const took = now - this.last; if (!this.fitting) this.measure(took);
+    this.last = now; const from = performance.now();
     this.step(dt);
     this.draw();
+    if (this.fitting) this.fit(took, performance.now() - from);
     this.spare = this.budget(dt); this.work(this.spare);
   };
 
@@ -469,7 +517,7 @@ export class Game {
   private spare = 5;
   private work(budget: number) {
     // `true` is what waits for something done elsewhere: no use in asking again before the next picture.
-    const until = performance.now() + budget; while (this.making && performance.now() < until) { const s = this.making.next(); if (s.done) this.making = null; else if (s.value) return; }
+    const until = performance.now() + budget; this.roam(performance.now() + budget / 2); while (this.making && performance.now() < until) { const s = this.making.next(); if (s.done) this.making = null; else if (s.value) return; }
   }
 
   /** Someone waits for the next picture: it can be read only right after it was drawn. */
@@ -488,12 +536,35 @@ export class Game {
     return { spot, picture };
   }
 
-  private nobody = new THREE.Object3D();
-  private draw() { this.post.dark = this.mode === 'menu' && !this.arriving ? this.cinema.dark : Math.min(1, this.veil / FADE); this.post.render(this.stage, this.camera, this.clock, !this.bike ? this.nobody : this.walking || this.mounting ? this.afoot.group : this.bike.tilt); if (this.taker) { const take = this.taker; this.taker = null; take(this.canvas); } }
+  private wakes: readonly Wake[] = []; private focus: Frame['focus'] = { at: 5, blur: 0 }; private relit = false; private passed = 0; private seenFrom = new THREE.Vector3();
+  /** All that whoever draws has to know this time. The only place where it is put together. */
+  private picture(): Frame {
+    const { camera, town, sky, terrain, folk, headlight: l } = this, eye = camera.position, cut = this.seenFrom.distanceTo(eye) > 6, { relit } = this; this.seenFrom.copy(eye); this.relit = false; const bodies = folk?.bodies() ?? [], water = this.water.see(this.detail.post.mirror ? this.waterHere() : null, eye.y, this.passed, cut);
+    return {
+      scene: town.scene, camera, quality: (this.settings ?? DEFAULTS).quality, cut, relit, time: this.clock, dt: this.passed, hour: this.hour, look: sky.look, weather: sky.weather, sun: sky.dir, aurora: sky.aurora.uniforms.uAuroraOn.value, plants: town.plants,
+      waterLevel: water.level, waterShare: water.share, wakes: this.wakes, paddlers: folk?.fowl.swimmers ?? [],
+      rollers: folk ? [...bodies.filter((b) => b.half[0] > 0.5), ...folk.heavy].map((b) => ({ x: b.x, z: b.z, heading: b.heading, half: b.half, y: terrain.deck(b.x, b.z) ?? terrain.street(b.x, b.z), tall: b.half[0] > 3 ? 4 : 1.8 })) : [],
+      grass: this.detail.grass, treads: this.drawing ? this.treads(bodies) : [],
+      bike: !this.bike ? null : this.walking || this.mounting ? this.afoot.group : this.bike.tilt, headlight: { at: l.position, to: l.target.position, power: l.intensity },
+      focus: this.focus, dark: this.mode === 'menu' && !this.arriving ? this.cinema.dark : Math.min(1, this.veil / FADE), bank: 0,
+    };
+  }
+  /** Who presses the grass down round the viewer: the player, then others from near to far. */
+  private treads(bodies: ReturnType<Life['bodies']>): number[][] {
+    const { rider: r, walker: w, terrain: t } = this, { x, z } = this.camera.position, out: number[][] = [], wheels = (b: { x: number; z: number; heading: number }, half: number, side: number, wide: number, y?: number) => {
+      const s = Math.sin(b.heading), c = Math.cos(b.heading); for (const f of [half, -half]) for (const o of side ? [side, -side] : [0]) { const px = b.x + s * f + c * o, pz = b.z + c * f - s * o, g = t.ground(px, pz); /* On a slope each wheel has a height of its own; on a bridge none is near the ground. */ out.push([px, y !== undefined && Math.abs(g - y) > 1 ? y : g, pz, wide]); }
+    };
+    if (this.bike) { wheels(r, 0.5, 0, 0.16, r.y); if (this.walking) out.push([w.x, w.y, w.z, 0.3]); }
+    for (const b of bodies.filter((q) => Math.hypot(q.x - x, q.z - z) < 25).sort((p, q) => Math.hypot(p.x - x, p.z - z) - Math.hypot(q.x - x, q.z - z))) {
+      if (out.length >= TREADS) break; const y = t.deck(b.x, b.z) ?? undefined; if (b.half[0] > 1.5) wheels(b, b.half[0] * 0.62, b.half[1] * 0.85, 0.3, y); else if (b.half[0] > 0.5) wheels(b, 0.5, 0, 0.16, y); else out.push([b.x, y ?? t.ground(b.x, b.z), b.z, 0.3]);
+    }
+    return out.slice(0, TREADS);
+  }
+  private draw() { const f = this.picture(); if (this.drawing) { this.bike?.onlyMirrored(this.view === 'saddle' && this.mode !== 'menu' && !this.walking && !this.mounting, MIRRORED); this.drawing.frame(f); } else this.post.render(this.stage, f); if (this.taker) { const take = this.taker; this.taker = null; take(this.canvas); } }
 
   /** Advance the ride and the view. Public so a test can run it without waiting for frames. */
   step(dt: number) {
-    this.clock += dt; this.veil = Math.max(0, this.veil - dt);
+    this.clock += dt; this.passed = dt; this.veil = Math.max(0, this.veil - dt);
     if (this.daylight === 'cycle' && this.mode !== 'paused') this.setHour(this.hour + dt * pace(this.hour), false);
     const r = this.rider, film = this.mode === 'menu', bike = this.bike, away = !!this.arriving, moving = !away && (film || this.mode === 'ride') && !this.walking;
     if (away) this.approach(dt); else if (film) this.perform(dt); else if (this.mounting) {
@@ -513,9 +584,8 @@ export class Game {
     }
     const { town } = this; if (town.plants) town.plants.room.value = away || this.walking || film ? 0.7 : 4; // the camera rides 4.6 m behind
     if (this.fixed) this.hang(); this.camera.updateMatrixWorld(); town.follow(this.camera.position, this.clock, dt, this.spare); this.parked?.update(this.camera.position.x, this.camera.position.z);
-    this.post.lamps.map = town.lamplight.map; this.post.lamps.half = 1024; this.post.lamps.mid = town.lamplight.uniforms.uLampMid.value;
     if (moving) { const s = Math.sin(r.heading) * 0.5, c = Math.cos(r.heading) * 0.5; this.tracks.wheel(1, r.x + s, r.z + c); this.tracks.wheel(2, r.x - s, r.z - c); }
-    this.tracks.update(this.mode === 'paused' ? 0 : dt, this.walking ? this.walker : r, this.renderer);
+    const pressed = this.tracks.update(this.mode === 'paused' ? 0 : dt, this.walking ? this.walker : r); town.tell((f) => f.press(pressed));
     const me = this.walking ? this.walker : r;
     const left = this.walking ? { x: r.x, z: r.z, heading: r.heading } : null, to = this.camera.getWorldDirection(this.moved), look = Math.atan2(to.x, to.z);
     const seen = { x: me.x, z: me.z, speed: me.speed, heading: me.heading, walking: this.walking, eye: this.camera.position, look, bike: left, path: this.walking ? undefined : this.path() }; this.live(this.mode === 'paused' ? 0 : dt, seen);
@@ -523,11 +593,9 @@ export class Game {
     if (folk && this.mode === 'ride' && !away) this.keepOff(folk);
     if (bike) this.sound.update(dt, { x: me.x, y: me.y, z: me.z, heading: me.heading, speed: me.speed, cadence: this.cadence, power: this.power, walking: this.walking, braking: this.keys.brake, strides: bike ? this.afoot.strides : 0, hour: this.hour, duck: folk?.fowl.nearest ?? null, cars: folk?.heard(me.x, me.z) ?? [], paused: this.mode === 'paused' });
     this.camera.updateMatrixWorld(); this.wear(dt);
-    this.post.paddlers = folk?.fowl.swimmers ?? [];
-    this.post.rollers = [...(folk ? [...folk.bodies().filter((b) => b.half[0] > 0.5), ...folk.heavy] : [])].map((b) => ({ x: b.x, z: b.z, heading: b.heading, half: b.half, y: this.terrain.deck(b.x, b.z) ?? this.terrain.street(b.x, b.z), tall: b.half[0] > 3 ? 4 : 1.8 }));
-    this.post.wakes = this.sailing?.update(this.clock, this.camera.position, facing) ?? [];
+    if (this.drawing) this.waves.time = this.clock; this.wakes = this.sailing?.update(this.clock, this.camera.position, facing) ?? [];
     this.sky.update(this.camera.position, dt);
-    town.bounce.update(this.camera.position, this.post.lamps.power);
+    town.bounce.update(this.camera.position, this.sky.look.lamps);
   }
 
   /** Everyone who is about, for `dt` seconds. They wait until the streets round the player are real. */
@@ -618,7 +686,7 @@ export class Game {
       c.lookAt(x + s * flat, y + Math.sin(w.tilt), z + k * flat);
     } else if (this.mode === 'menu') {
       this.cinema.mind(this.about()); const q = this.cinema.shot(dt, this.stroll ?? this.rider); fov = q.fov; this.from = null;
-      c.up.set(0, 1, 0); c.position.set(...q.eye); c.lookAt(...q.look); this.post.focus = { at: q.focus, blur: q.blur }; this.cut = true;
+      c.up.set(0, 1, 0); c.position.set(...q.eye); c.lookAt(...q.look); this.focus = { at: q.focus, blur: q.blur }; this.cut = true;
     } else this.chase(dt);
     if (f) {
       f.left -= dt / 0.7;
@@ -698,6 +766,26 @@ export class Game {
   private was = new THREE.Vector3();
   private moved = new THREE.Vector3();
 
+  /** What the browser tells of the machine. */
+  private machine(): Machine {
+    const { deviceMemory: memory, hardwareConcurrency: cores } = navigator as Navigator & { deviceMemory?: number }, own = this.drawing?.card; if (own) return { memory, cores, card: own.name, software: own.slow };
+    const gl = this.renderer.getContext(), more = gl.getExtension('WEBGL_debug_renderer_info'), card = String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); return { memory, cores, card, software: /swiftshader|llvmpipe|software|basic render/i.test(card) };
+  }
+  /** The quality tried now, for as long as none is found. */
+  get tries() { return this.fitting?.at ?? null; }
+  /** Behind the menu, or on the way if the player is quicker, the time of each picture goes to `Fitting`: without what is spent on making the place (`work`). */
+  private fit(every: number, page: number) {
+    const f = this.fitting!, { x, z } = this.camera.position; if (document.hidden || this.mode === 'paused') return; this.patience -= every / 1000;
+    const ready = this.patience < 0 || (!this.making && !this.arriving && this.town.settled(x, z, 300) && this.town.calm);
+    if (!this.asking) { this.asking = true; const from = performance.now(); void this.drawn().then(() => { this.cardTook = performance.now() - from; }, () => {}).then(() => { this.asking = false; }); }
+    const card = this.cardTook; this.cardTook = null; if (f.add({ every, page, card }, ready)) this.onFit?.(f.at, f.done);
+  }
+  /** Resolves when the card is done with this picture. */
+  private async drawn(): Promise<unknown> {
+    if (this.drawing) return this.drawing.done(); const gl = this.renderer.getContext() as WebGL2RenderingContext, s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (!s) return; gl.flush();
+    for (let i = 0; i < 1000 && gl.getSyncParameter(s, gl.SYNC_STATUS) === gl.UNSIGNALED; i++) await new Promise((r) => setTimeout(r, 1)); gl.deleteSync(s);
+  }
+
   /** Lower the resolution when frames take too long, and raise it again when there is room. */
   private measure(ms: number) {
     if (ms > 250) return; // a hidden tab or a hitch, not a slow scene
@@ -706,9 +794,7 @@ export class Game {
     if (f.t < 1500) return;
     f.fps = Math.round((f.n * 1000) / f.t);
     f.n = f.t = 0;
-    const [slow, fast] = this.quality === 'ultra' ? [27, 40] : [45, 57], next = f.fps < slow ? this.pixels * 0.85 : f.fps > fast ? this.pixels * 1.08 : this.pixels;
-    const px = Math.max(Math.min(0.75, this.maxPixels), Math.min(this.maxPixels, next));
-    if (Math.abs(px - this.pixels) < 0.02) return;
+    const px = size(f.fps, this.pixels, this.quality ?? 'ultra', this.maxPixels); if (px === this.pixels) return;
     this.pixels = px;
     if (this.quality === 'low') this.renderer.setPixelRatio(px);
     this.resize();

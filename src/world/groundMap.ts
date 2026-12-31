@@ -6,13 +6,13 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { SURFACES } from './surfaces';
 
 /** Metres and pixels across: a sharp map close by and a coarse one around it. `step`: metres moved before it is drawn again. */
-const MAPS = [{ span: 128, pixels: 2048, step: 10, jumps: [64, 32, 16, 8, 4, 2, 1, 1] }, { span: 640, pixels: 2048, step: 60, jumps: [16, 8, 4, 2, 1, 1] }] as const;
-const FAR = 2; // metres; borders further away do not matter
+export const MAPS = [{ span: 128, pixels: 2048, step: 10, jumps: [64, 32, 16, 8, 4, 2, 1, 1] }, { span: 640, pixels: 2048, step: 60, jumps: [16, 8, 4, 2, 1, 1] }] as const;
+export const FAR = 2; // metres; borders further away do not matter
 /** The same distance once more, coarser but further: where in its lane a point of the road lies. */
-const BROAD = 8;
+export const BROAD = 8;
 
 /** How far each surface reaches into its neighbours, in metres. 0 keeps a sharp edge. Same order as SURFACES. */
-const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 0, 0.2, 0.9, 0, 0, 0.12, 0, 0, 0];
+export const SOFT = [0.5, 0.17, 0.17, 0.10, 0.06, 0.5, 0.34, 0.9, 1.0, 0.75, 0.6, 0.4, 0, 0.2, 0.9, 0, 0, 0.12, 0, 0, 0];
 
 /** Needs `uNoise`. */
 export const EDGE_GLSL = `

@@ -80,12 +80,13 @@ export class Aurora {
   on = false;
   private risen = 0; private time = 40; private strip = 0; private shown = false;
 
-  /** `dark` is 0 to 1. Costs nothing while there is nothing to see. */
-  update(renderer: THREE.WebGLRenderer, dt: number, dark: number) {
+  /** `dark` is 0 to 1. Costs nothing while there is nothing to see. Without a renderer they rise and fade as ever, painted by somebody else. */
+  update(renderer: THREE.WebGLRenderer | null, dt: number, dark: number) {
     this.risen = Math.min(1, Math.max(0, this.risen + (this.on ? dt : -dt) / RISE));
     if (!this.shown && this.on) this.risen = Math.min(this.risen, 0.02); // the first whole picture takes a few frames; until then nothing is seen, and it must not jump in afterwards
     const s = this.risen * this.risen * (3 - 2 * this.risen) * dark; this.uniforms.uAuroraOn.value = this.shown ? s : 0;
     if (!s) { this.strip = 0; this.shown = false; return; }
+    if (!renderer) { this.shown = true; return; }
     this.time += dt; if (!this.strip) this.m.uniforms.uTime.value = this.time; // one moment for the whole picture
     const [, next] = this.images, was = renderer.getRenderTarget(), auto = renderer.autoClear, k = this.strip++, last = this.strip === STRIPS;
     next.scissorTest = true; next.scissor.set(CUTS[k], 0, CUTS[k + 1] - CUTS[k], TALL); next.texture.generateMipmaps = true; renderer.initRenderTarget(next); next.texture.generateMipmaps = last; // room for the smaller sizes is made once, they are filled when all is drawn

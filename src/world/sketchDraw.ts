@@ -1,27 +1,39 @@
-// The rough world: what one sees of a place at a start or after a jump until the real thing stands there. It takes a moment to make, and it is all there at once, for the whole world.
-// It dissolves square by square where the real blocks have come, and is back at once where they went.
+// The rough world: what one sees of a place at a start or after a jump until the real thing stands there, and what lies kilometres off for good.
+// The whole of it is there at once, coarsely; squares of 1200 m round the viewer are drawn finely (`RoughLand` brings them). Each dissolves by small squares where something better has come, and is back at once where that went.
+import { LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
-import { BEYOND, heightAt, HOUSE, type Sketch, STEPS, TREE } from './sketch';
-import { SOLID, SURFACE_COLOURS, WATER } from './surfaces';
+import { finish, type Parts } from './parts';
+import { BEYOND, classAt, heightAt, HOUSE, loadTile, placeAt, type Sketch, TILE, tilesRound, TREE } from './sketch';
+import { squareOf } from './nearWays';
+import { slim } from './slim';
+import { mirrored } from './waterMirror';
+import { SOLID, SURFACE_COLOURS, SURFACES, WATER } from './surfaces';
 
 const SECONDS = 0.9, FAR_STEP = 2;
 /** Metres in a square of the rough world that goes as a whole. The blocks of all sheets begin on such squares. */
 const CELL = 50;
+/** Metres that a house may reach over the edge of the square it belongs to: that far it has to dissolve too. */
+const OVER = 4 * CELL;
 
-export class RoughWorld {
+/** One drawing, of the whole or of a fine square. */
+class RoughWorld {
   readonly group = new THREE.Group();
   /** The land round about, until the far shore has been made. */
-  readonly beyond: THREE.Mesh;
+  beyond: THREE.Mesh | null = null;
   /** Everything here is lit by this material's kind of light: hand `group` to `Lamplight.reach`. */
   private u = { /** How far each square has gone, 0 to 1, and where the squares lie. */ uSkGone: { value: null as THREE.DataTexture | null }, uSkGrid: { value: new THREE.Vector4() }, uSkFrame: { value: 0 } };
   private gone: THREE.DataTexture; private want: Uint8Array; private readonly x: number; private readonly z: number; private readonly w: number; private readonly h: number; private busy = false;
 
-  constructor(private s: Sketch, noise: THREE.Texture) {
-    this.x = Math.floor(s.x / CELL) * CELL; this.z = Math.floor(s.z / CELL) * CELL; this.w = Math.ceil((s.x + s.wide - this.x) / CELL); this.h = Math.ceil((s.z + s.high - this.z) / CELL);
+  constructor(private s: Sketch) {
+    this.x = Math.floor(s.x / CELL) * CELL - OVER; this.z = Math.floor(s.z / CELL) * CELL - OVER; this.w = Math.ceil((s.x + s.wide + OVER - this.x) / CELL); this.h = Math.ceil((s.z + s.high + OVER - this.z) / CELL);
     this.want = new Uint8Array(this.w * this.h); this.gone = this.u.uSkGone.value = new THREE.DataTexture(new Uint8Array(this.w * this.h), this.w, this.h, THREE.RedFormat); this.gone.unpackAlignment = 1; this.gone.needsUpdate = true; this.u.uSkGrid.value.set(this.x, this.z, this.w * CELL, this.h * CELL);
-    this.group.add(this.land(noise), this.beyond = this.round(), this.houses(), ...this.trees(), this.bridges());
-    this.group.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; o.userData.rough = true; });
   }
+  *make(noise: THREE.Texture): Parts {
+    const { s, group: g } = this; g.add(yield* this.land(noise)); yield; if (s.far.w) { g.add(this.beyond = this.round()); yield; } if (s.houses.length) { g.add(yield* this.houses()); yield; } yield* this.trees(); if (s.bridges.length) { g.add(this.bridges()); yield; }
+    g.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; o.userData.rough = true; }); mirrored(g);
+  }
+  dispose() { this.gone.dispose(); this.group.removeFromParent(); this.group.traverse((o) => { if (!(o instanceof THREE.Mesh)) return; if (o instanceof THREE.InstancedMesh) o.dispose(); else o.geometry.dispose(); (o.material as THREE.Material).dispose(); (o.customDepthMaterial as THREE.Material | undefined)?.dispose(); }); this.picture?.dispose(); }
+  private picture: THREE.Texture | null = null;
 
   /** Real blocks have come or gone: `there` tells whether the real thing stands at a place. Only squares within the rectangle are asked about. */
   changed(there: (x: number, z: number) => boolean, x0: number, z0: number, x1: number, z1: number) {
@@ -57,25 +69,28 @@ export class RoughWorld {
   private shade(mesh: THREE.Mesh, kind: 1 | 2, middle = false) { mesh.castShadow = mesh.receiveShadow = true; mesh.customDepthMaterial = this.going(new THREE.MeshDepthMaterial(), kind, middle); return mesh; }
 
   /** The ground of the maps: a height every few metres, painted with the map. */
-  private land(noise: THREE.Texture) {
-    const { s } = this, { hw, hh, heights: h, coarse, x, z } = s, at = new Int32Array(hw * hh).fill(-1), pos: number[] = [], nor: number[] = [], idx: number[] = [], up = (i: number, j: number) => h[Math.max(0, Math.min(hh - 1, j)) * hw + Math.max(0, Math.min(hw - 1, i))] / 10;
+  private *land(noise: THREE.Texture): Parts<THREE.Mesh> {
+    const { s } = this, { hw, hh, heights: h, coarse, x, z } = s, at = new Int32Array(hw * hh).fill(-1), pos: number[] = [], nor: number[] = [], idx: number[] = [], wood = s.canopy, up = (i: number, j: number) => { const k = Math.max(0, Math.min(hh - 1, j)) * hw + Math.max(0, Math.min(hw - 1, i)); return h[k] / 10 + (wood[k] ?? 0); };
     const point = (i: number, j: number) => {
       const k = j * hw + i; if (at[k] >= 0) return at[k]; const dx = up(i - 1, j) - up(i + 1, j), dz = up(i, j - 1) - up(i, j + 1), l = Math.hypot(dx, 2 * coarse, dz);
       pos.push(x + i * coarse, up(i, j), z + j * coarse); nor.push(dx / l, (2 * coarse) / l, dz / l); return (at[k] = pos.length / 3 - 1);
     };
-    for (let j = 0; j < hh - 1; j++) for (let i = 0; i < hw - 1; i++) { const k = j * hw + i; if (h[k] < 0 && h[k + 1] < 0 && h[k + hw] < 0 && h[k + hw + 1] < 0) continue; const a = point(i, j), b = point(i, j + 1), c = point(i + 1, j + 1), d = point(i + 1, j); idx.push(a, b, c, a, c, d); }
-    const g = shape(pos, nor); g.setIndex(idx);
+    let from = performance.now(); const long = () => performance.now() - from > 4;
+    for (let j = 0; j < hh - 1; j++) { if (long()) { yield; from = performance.now(); } for (let i = 0; i < hw - 1; i++) { const k = j * hw + i; if (h[k] < 0 && h[k + 1] < 0 && h[k + hw] < 0 && h[k + hw + 1] < 0) continue; const a = point(i, j), b = point(i, j + 1), c = point(i + 1, j + 1), d = point(i + 1, j); idx.push(a, b, c, a, c, d); } }
+    yield; const g = shape(pos, nor); g.setIndex(idx); idx.length = 0; g.computeBoundingSphere(); yield; from = performance.now();
     // Real grass is browner than its colour on the map, from the earth and straw between the blades.
     // Water in the picture would show along every shore, where these heights are not exact: earth instead.
-    const paint = SURFACE_COLOURS.map(rgb).map(([r, g, b]) => (g > r && g > b ? [r * 0.97, g * 0.92, b * 0.8] : [r, g, b])), earth = rgb('#8a8468'), yard = rgb('#97928a'), px = new Uint8Array(s.gw * s.gh * 4);
-    for (let k = 0; k < s.ground.length; k++) { const c = s.ground[k], q = c === WATER || c === BEYOND ? earth : c & SOLID ? yard : paint[c] ?? earth; px[k * 4] = q[0]; px[k * 4 + 1] = q[1]; px[k * 4 + 2] = q[2]; px[k * 4 + 3] = 255; }
-    const map = new THREE.DataTexture(px, s.gw, s.gh, THREE.RGBAFormat); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.LinearFilter; map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true; map.anisotropy = 8; map.needsUpdate = true; map.onUpdate = () => { map.image = { ...map.image, data: null! }; map.onUpdate = () => {}; };
-    const look = this.going(new THREE.MeshStandardMaterial({ roughness: 0.95 }), 0, false, (q) => {
-      q.uniforms.uSkMap = { value: map }; q.uniforms.uSkNoise = { value: noise }; q.uniforms.uSkBox = { value: new THREE.Vector4(s.x, s.z, s.wide, s.high) };
+    const paint = SURFACE_COLOURS.map(rgb).map(([r, g, b]) => (g > r && g > b ? [r * 0.97, g * 0.92, b * 0.8] : [r, g, b])), earth = rgb('#8a8468'), yard = rgb('#97928a'), lake = rgb('#48504d'), wild = paint[FOREST], px = new Uint8Array(s.gw * s.gh * 4);
+    // Water above the sea is a lake, as brown as the real ones beside it (ponds.ts). What nobody has measured is taken for wood.
+    const by = s.coarse / s.fine, high = (k: number) => h[Math.round(Math.floor(k / s.gw) / by) * hw + Math.round((k % s.gw) / by)] > 3;
+    for (let k = 0; k < s.ground.length; k++) { if (!(k & 4095) && long()) { yield; from = performance.now(); } const c = s.ground[k], q = c === WATER ? (high(k) ? lake : earth) : c === BEYOND ? wild : c & SOLID ? yard : paint[c] ?? earth; px[k * 4] = q[0]; px[k * 4 + 1] = q[1]; px[k * 4 + 2] = q[2]; px[k * 4 + 3] = 255; }
+    const map = new THREE.DataTexture(px, s.gw, s.gh, THREE.RGBAFormat); this.picture = map; map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.LinearFilter; map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true; map.anisotropy = 8; map.needsUpdate = true; map.onUpdate = () => { map.image = { ...map.image, data: null! }; map.onUpdate = () => {}; };
+    const box = new THREE.Vector4(s.x, s.z, s.wide, s.high), look = this.going(named(new THREE.MeshStandardMaterial({ roughness: 0.95 }), 'roughLand', { layer: LAYER.roughLand.map, live: { ...this.u, uSkMap: { value: map }, uSkBox: { value: box } } }), 0, false, (q) => {
+      q.uniforms.uSkMap = { value: map }; q.uniforms.uSkNoise = { value: noise }; q.uniforms.uSkBox = { value: box };
       q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSkMap, uSkNoise; uniform vec4 uSkBox;')
         .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 skN = texture2D(uSkNoise, vSk * 0.017).rgb, skF = texture2D(uSkNoise, vSk * 0.11).rgb; diffuseColor.rgb *= texture2D(uSkMap, (vSk - uSkBox.xy) / uSkBox.zw).rgb * (0.50 + 0.22 * skN.r + 0.24 * skF.g);');
     });
-    const m = new THREE.Mesh(g, look); m.receiveShadow = true; return m;
+    yield; const m = new THREE.Mesh(g, look); m.receiveShadow = true; yield; slim(m); return m;
   }
 
   /** The land round about, where no map reaches. */
@@ -86,15 +101,16 @@ export class RoughWorld {
       const q = [[i, j], [i, j + n], [i + n, j + n], [i + n, j]] as const, y = q.map(([a, b]) => up(a, b)); if (y.every((v) => v < 0) || q.every(([a, b]) => own(a, b))) continue;
       for (const k of [0, 1, 2, 0, 2, 3]) { const [a, b] = q[k], dx = up(Math.max(0, a - n), b) - up(a + n, b), dz = up(a, Math.max(0, b - n)) - up(a, b + n), d = 2 * n * f.step, l = Math.hypot(dx, d, dz), c = tone[Math.min(7, cover[b * f.w + a])]; pos.push(f.x + a * f.step, y[k], f.z + b * f.step); nor.push(dx / l, d / l, dz / l); col.push(c.r, c.g, c.b); }
     }
-    const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return new THREE.Mesh(g, this.going(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), 0));
+    const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); col.length = 0; const m = new THREE.Mesh(g, this.going(named(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), 'roughLand', { layer: LAYER.roughLand.beyond, live: this.u }), 0)); slim(m); return m;
   }
 
   /** Boxes with rows of dark windows; a ridge on what has four corners and a pitched roof. */
-  private houses() {
+  private *houses(): Parts<THREE.Mesh> {
     const { s } = this, pos: number[] = [], nor: number[] = [], col: number[] = [], wall: number[] = [], paints = s.paints.map((c) => new THREE.Color(c));
     const put = (p: readonly number[], n: readonly number[], c: THREE.Color, u = -1, v = -1) => { pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); col.push(c.r, c.g, c.b); wall.push(u, v); };
-    for (let k = 0; k < s.houses.length; k += HOUSE) {
-      const [lo, hi, paint, over, from, n] = s.houses.subarray(k, k + HOUSE), c = paints[paint], pitched = over & 1, roof = paints[over >> 1], y0 = lo / 10 - 0.6, y1 = hi / 10, p = Array.from({ length: n }, (_, i): [number, number] => [s.x + s.corners[(from + i) * 2] / STEPS, s.z + s.corners[(from + i) * 2 + 1] / STEPS]);
+    let since = performance.now(); for (let k = 0; k < s.houses.length; k += HOUSE) {
+      if (performance.now() - since > 4) { yield; since = performance.now(); }
+      const [lo, hi, paint, over, from, n] = s.houses.subarray(k, k + HOUSE), c = paints[paint], pitched = over & 1, roof = paints[over >> 1], y0 = lo / 10 - 0.6, y1 = hi / 10, p = Array.from({ length: n }, (_, i) => placeAt(s, s.corners[(from + i) * 2], s.corners[(from + i) * 2 + 1]));
       let area = 0; p.forEach(([a, b], i) => { const [u, v] = p[(i + 1) % n]; area += a * v - u * b; }); if (area < 0) p.reverse();
       p.forEach(([ax, az], i) => {
         const [bx, bz] = p[(i + 1) % n], l = Math.hypot(bx - ax, bz - az); if (l < 0.05) return; const q = [(bz - az) / l, 0, -(bx - ax) / l], a0 = [ax, y0, az], b0 = [bx, y0, bz], a1 = [ax, y1, az], b1 = [bx, y1, bz], h = y1 - y0;
@@ -108,30 +124,28 @@ export class RoughWorld {
         face(a, r, t, b); face(d, t, r, e); for (const [q, w, u] of [[a, e, r], [b, d, t]]) { const m = w.clone().sub(q).cross(u.clone().sub(q)).normalize(), out = q.clone().add(w).multiplyScalar(0.5).sub(a.clone().add(d).multiplyScalar(0.5)); if (m.dot(out) < 0) { m.negate(); for (const v of [q, u, w]) put(v.toArray(), m.toArray(), c); } else for (const v of [q, w, u]) put(v.toArray(), m.toArray(), c); }
       } else for (const t of THREE.ShapeUtils.triangulateShape(p.map(([x, z]) => new THREE.Vector2(x, z)), [])) for (const i of [t[2], t[1], t[0]]) put([p[i][0], y1, p[i][1]], [0, 1, 0], roof);
     }
-    const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aRow', new THREE.Float32BufferAttribute(wall, 2));
-    const look = this.going(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 1, false, (q) => {
+    yield; const g = shape(pos, nor); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aRow', new THREE.Float32BufferAttribute(wall, 2)); col.length = wall.length = 0;
+    const look = this.going(named(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }), 'roughHouse', { live: this.u }), 1, false, (q) => {
       q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aRow; varying vec2 vRow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRow = aRow;');
       q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vRow;').replace('#include <color_fragment>', `#include <color_fragment>
         if (vRow.y >= 0.0) { vec2 w = vec2(vRow.x / 3.2, (vRow.y - 0.6) / 3.0), f = fract(w), e = fwidth(w) + 0.02; float in_ = smoothstep(0.24 - e.x, 0.24 + e.x, f.x) * smoothstep(0.76 + e.x, 0.76 - e.x, f.x) * smoothstep(0.34 - e.y, 0.34 + e.y, f.y) * smoothstep(0.80 + e.y, 0.80 - e.y, f.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.055, 0.065, 0.075), in_ * step(0.0, vRow.y - 0.6) * smoothstep(0.9, 0.3, max(e.x, e.y))); }`);
     });
-    return this.shade(new THREE.Mesh(g, look), 1);
+    yield; const m = this.shade(new THREE.Mesh(g, look), 1); slim(m); return m;
   }
 
-  private trees() {
-    const { s } = this, m = new THREE.Matrix4(), c = new THREE.Color(), round = new THREE.IcosahedronGeometry(1, 0), cone = new THREE.ConeGeometry(1, 2, 6, 1, true), all: THREE.Mesh[] = [];
-    // Lit as round things, though they have few faces.
-    for (const g of [round, cone]) { const p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(p, i); v.y += 0.35; v.normalize(); n.setXYZ(i, v.x, v.y, v.z); } }
+  private *trees(): Parts {
+    const { s } = this, m = new THREE.Matrix4(), c = new THREE.Color(), [round, cone] = crowns(), ball = new THREE.Sphere(new THREE.Vector3(s.x + s.wide / 2, 20, s.z + s.high / 2), Math.hypot(s.wide, s.high) / 2 + 60);
     for (const conifer of [0, 1]) {
       const list: number[] = []; for (let k = 0; k < s.trees.length; k += TREE) if (s.trees[k + 3] === conifer) list.push(k); if (!list.length) continue;
-      const look = this.going(new THREE.MeshStandardMaterial({ roughness: 1 }), 2, true, leafy), mesh = new THREE.InstancedMesh(conifer ? cone : round, look, list.length);
-      list.forEach((k, i) => {
-        const x = s.x + s.trees[k] / STEPS, z = s.z + s.trees[k + 1] / STEPS, h = s.trees[k + 2] / 10, y = heightAt(s, x, z), r = Math.abs(Math.sin(x * 12.9 + z * 78.2)), wide = h * (conifer ? 0.17 : 0.25) * (0.85 + 0.3 * r), a = r * 6.283, sin = Math.sin(a) * wide, cos = Math.cos(a) * wide, tall = conifer ? h * 0.42 : h * 0.38;
+      const look = this.going(named(new THREE.MeshStandardMaterial({ roughness: 1 }), 'roughTree', { live: this.u }), 2, true, leafy), mesh = new THREE.InstancedMesh(conifer ? cone : round, look, list.length);
+      let since = performance.now(); for (let i = 0; i < list.length; i++) {
+        if (!(i & 255) && performance.now() - since > 4) { yield; since = performance.now(); }
+        const k = list[i], [x, z] = placeAt(s, s.trees[k], s.trees[k + 1]), h = s.trees[k + 2] / 10, y = heightAt(s, x, z), r = Math.abs(Math.sin(x * 12.9 + z * 78.2)), wide = h * (conifer ? 0.17 : 0.25) * (0.85 + 0.3 * r), a = r * 6.283, sin = Math.sin(a) * wide, cos = Math.cos(a) * wide, tall = conifer ? h * 0.42 : h * 0.38;
         mesh.setMatrixAt(i, m.set(cos, 0, sin, x, 0, tall, 0, y + h - tall, -sin, 0, cos, z, 0, 0, 0, 1)); mesh.setColorAt(i, conifer ? c.setRGB(0.024 + 0.012 * r, 0.036 + 0.012 * r, 0.017) : c.setRGB(0.044 + 0.026 * r, 0.062 + 0.022 * r, 0.02));
-      });
-      mesh.frustumCulled = false; all.push(this.shade(mesh, 2, true));
+      }
+      mesh.boundingSphere = ball; this.group.add(this.shade(mesh, 2, true)); yield;
     }
-    return all;
   }
 
   private bridges() {
@@ -142,8 +156,53 @@ export class RoughWorld {
       for (const t of THREE.ShapeUtils.triangulateShape(ring, [])) for (const i of [t[2], t[1], t[0]]) { pos.push(ring[i].x, y[i], ring[i].y); nor.push(0, 1, 0); }
       ring.forEach((a, i) => { const j = (i + 1) % ring.length, b = ring[j], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, n = [(b.y - a.y) / l, 0, -(b.x - a.x) / l]; for (const [q, h] of [[a, y[i]], [a, y[i] - 0.8], [b, y[j] - 0.8], [a, y[i]], [b, y[j] - 0.8], [b, y[j]]] as const) { pos.push(q.x, h, q.y); nor.push(...n); } });
     }
-    const m = new THREE.Mesh(shape(pos, nor), this.going(new THREE.MeshStandardMaterial({ color: '#8a8a88', roughness: 0.9, side: THREE.DoubleSide }), 0)); m.receiveShadow = true; return m;
+    const m = new THREE.Mesh(shape(pos, nor), this.going(named(new THREE.MeshStandardMaterial({ color: '#8a8a88', roughness: 0.9, side: THREE.DoubleSide }), 'roughLand', { layer: LAYER.roughLand.bridge, live: this.u }), 0)); m.receiveShadow = true; return m;
   }
+}
+
+/** Metres within which the fine squares are wanted, and beyond which they are let go; seconds until one that failed is tried again. */
+const REACH = 2800, SPARE = 4200, AGAIN = 6, AT_ONCE = 4;
+type Real = (x: number, z: number) => boolean;
+interface Piece { i: number; j: number; r: RoughWorld }
+
+export class RoughLand {
+  readonly group = new THREE.Group(); private whole: RoughWorld; private pieces = new Map<number, Piece>(); private coming = new Set<number>(); private late = new Map<number, number>(); private going: { piece: Piece; work: Parts } | null = null;
+  /** Hears when a fine square has come: it has to be lit, and the ground there is known better now. */
+  onCome?: (g: THREE.Group, x: number, z: number) => void;
+  /** `real` tells whether the real thing stands at a place. What is known at the start round x, z is drawn at once. */
+  constructor(private s: Sketch, private noise: THREE.Texture, private real: Real) {
+    this.whole = new RoughWorld(s); for (const w = this.whole.make(noise); !w.next().done;); this.group.add(this.whole.group);
+    for (const k of s.near.keys()) { const [i, j] = s.tiles!.find((t) => squareOf(...t) === k)!, piece = this.piece(i, j); for (const w = piece.r.make(noise); !w.next().done;); finish(this.show(piece)); }
+  }
+  /** The land round about, until the far shore has been made. */
+  get beyond() { return this.whole.beyond!; }
+  private piece(i: number, j: number): Piece { return { i, j, r: new RoughWorld(this.s.near.get(squareOf(i, j))!) }; }
+  private *show(p: Piece): Parts {
+    // Among the others at once, so that it hears of blocks that come meanwhile, but not seen before its holes are known.
+    this.pieces.set(squareOf(p.i, p.j), p); const x = p.i * TILE, z = p.j * TILE, wide = TILE + 2 * OVER, strip = Math.ceil(wide / CELL / 8) * CELL; for (let u = 0; u < wide; u += strip) { yield; p.r.changed(this.real, x - OVER, z - OVER + u, x + TILE + OVER, z - OVER + Math.min(wide, u + strip)); }
+    yield; if (this.pieces.get(squareOf(p.i, p.j)) !== p) return; this.group.add(p.r.group); this.swap(x, z, x + TILE, z + TILE); this.onCome?.(p.r.group, x + TILE / 2, z + TILE / 2);
+  }
+  private seen(i: number, j: number) { return !!this.pieces.get(squareOf(i, j))?.r.group.parent; }
+  /** Has a fine square drawn this place? Beyond the world's edge it has nothing, and the coarse land has to stay. */
+  private drawn(x: number, z: number) { return this.seen(Math.floor(x / TILE), Math.floor(z / TILE)) && classAt(this.s, x, z) !== BEYOND; }
+  /** The coarse drawing goes on for a square below the edge of the fine ones, whose heights differ a little, or there would be slits between them. */
+  private swap(x0: number, z0: number, x1: number, z1: number) { this.whole.changed((x, z) => this.real(x, z) || (this.drawn(x - CELL, z) && this.drawn(x + CELL, z) && this.drawn(x, z - CELL) && this.drawn(x, z + CELL)), x0 - 2 * CELL, z0 - 2 * CELL, x1 + 2 * CELL, z1 + 2 * CELL); }
+  /** Real blocks have come or gone within a rectangle. */
+  changed(x0: number, z0: number, x1: number, z1: number) { for (const { i, j, r } of this.pieces.values()) if (i * TILE - OVER < x1 && (i + 1) * TILE + OVER > x0 && j * TILE - OVER < z1 && (j + 1) * TILE + OVER > z0) r.changed(this.real, x0, z0, x1, z1); this.swap(x0, z0, x1, z1); }
+
+  /** Before each picture: where the viewer is, the seconds on the clock, and how many milliseconds may be spent. */
+  update(dt: number, x: number, z: number, now: number, budget: number) {
+    this.whole.update(dt); for (const { r } of this.pieces.values()) r.update(dt);
+    if (!this.going) for (const { i, j } of tilesRound(this.s, x, z, REACH)) {
+      const k = squareOf(i, j); if (this.pieces.has(k)) continue; if (this.s.near.has(k)) { const piece = this.piece(i, j); const { noise } = this, show = this.show(piece); this.going = { piece, work: (function* () { yield* piece.r.make(noise); yield* show; })() }; break; }
+      if (this.coming.size >= AT_ONCE) break; if (this.coming.has(k) || now < (this.late.get(k) ?? -1)) continue;
+      this.coming.add(k); loadTile(this.s, i, j).then(() => { this.late.delete(k); }, () => { this.late.set(k, now + AGAIN); }).finally(() => this.coming.delete(k));
+    }
+    const until = performance.now() + budget; while (this.going) { if (this.going.work.next().done) this.going = null; if (performance.now() > until) break; }
+    for (const [k, p] of this.pieces) if (Math.max(Math.abs((p.i + 0.5) * TILE - x), Math.abs((p.j + 0.5) * TILE - z)) > SPARE + TILE / 2) { this.pieces.delete(k); this.s.near.delete(k); const u = p.i * TILE, v = p.j * TILE; this.swap(u, v, u + TILE, v + TILE); p.r.dispose(); break; }
+  }
+  /** Is all there that is wanted round a place? */
+  settled(x: number, z: number, within = REACH) { return tilesRound(this.s, x, z, within).every(({ i, j }) => this.seen(i, j)); }
 }
 
 /** Light and dark between tufts of leaves, and less light further down. Far away it evens out to the same mean, or the wood would change its colour with distance. */
@@ -158,5 +217,12 @@ const leafy = (q: THREE.WebGLProgramParametersWithUniforms) => {
       float broad = length(fwidth(vTuft.xyz)), tuft = mix(0.5, tufts(vTuft.xyz * vec3(0.9, 1.3, 0.9)), smoothstep(2.4, 0.5, broad)), leaf = mix(0.5, tufts(vTuft.xyz * 3.1), smoothstep(0.8, 0.15, broad));
       diffuseColor.rgb *= (0.30 + 1.40 * smoothstep(0.15, 0.85, tuft)) * (0.60 + 0.80 * leaf) * (0.80 + 0.28 * vTuft.w);`);
 };
+let shapes: THREE.BufferGeometry[] | null = null;
+/** A round crown and a pointed one, lit as round things, though they have few faces. All squares share them. */
+const crowns = () => shapes ??= [new THREE.IcosahedronGeometry(1, 0), new THREE.ConeGeometry(1, 2, 6, 1, true)].map((g) => {
+  const p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(p, i); v.y += 0.35; v.normalize(); n.setXYZ(i, v.x, v.y, v.z); } return g;
+});
+const FOREST = SURFACES.indexOf('forest');
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-function shape(pos: number[], nor: number[]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return g; }
+/** The lists are empty afterwards: closures of the materials made beside them would hold on to them as long as the picture lasts. */
+function shape(pos: number[], nor: number[]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); pos.length = nor.length = 0; return g; }

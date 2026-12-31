@@ -1,4 +1,5 @@
 // Street furniture, fences, piers and moored boats.
+import { named } from '../draw/kinds';
 import { Nearby } from './smallParts';
 import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
@@ -213,13 +214,13 @@ export class Props {
   /** How far hedges have leaves, m; set by the game. */
   leaves = 240;
 
-  private bulbs = pooled('bulbs', () => new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 }));
+  private bulbs = pooled('bulbs', () => named(new THREE.MeshStandardMaterial({ color: '#e8eaea', emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.3 }), 'plain', { moves: true }));
 
   /** `own` is what the area has by hand, and its patches of rubber ground. */
   constructor(world: World, terrain: Terrain, noise: THREE.Texture, private stone: THREE.Material, own: { things?: () => Iterable<Thing>; patches?: [number, number][] } = {}, later?: Later) { begin(this.raise(world, terrain, noise, own), later); }
   private *raise(world: World, terrain: Terrain, noise: THREE.Texture, own: { things?: () => Iterable<Thing>; patches?: [number, number][] }): Parts {
     settle(world, terrain);
-    const mat = propMaterial(), glass = pooled('shelter glass', () => new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+    const mat = propMaterial(), glass = pooled('shelter glass', () => named(new THREE.MeshPhysicalMaterial({ color: '#a8c4c0', roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }), 'glass'));
     const y = (x: number, z: number) => terrain.deck(x, z) ?? terrain.ground(x, z);
     const kindOf = (k: number) => (world.lamps as number[][]).filter((l) => (l[3] ?? 0) === k), lamps = kindOf(0), tall = kindOf(1), low = kindOf(2);
     yield; scattered(this.group, lamp(), lamps, mat, y, 75, this.chunks, 0, 50);
@@ -402,8 +403,8 @@ export class Props {
         taken.push([x, z, -dz * side, dx * side, long, wide]); kinds[k].push([x, z, Math.atan2(-dz * side, dx * side) + 0.04 * Math.sin(x * 9 + z)]);
       }
     }
-    for (const [k, spots] of kinds.entries()) { yield; if (!spots.length) continue; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) scattered(this.group, MAKES[k].make(fine), spots, mat, () => 0.05, range, this.chunks, from, 60); }
-    for (const [k, spots] of big.entries()) { yield; if (!spots.length) continue; for (const [fine, range, from] of [[true, 220, 0], [false, 1800, 220]] as const) scattered(this.group, BIG[k](fine), spots, mat, () => 0.05, range, this.chunks, from, 60); }
+    for (const [k, spots] of kinds.entries()) { yield; if (!spots.length) continue; for (const [fine, range, from] of [[true, 95, 0], [false, 1200, 95]] as const) { yield; const boat = MAKES[k].make(fine); yield; scattered(this.group, boat, spots, mat, () => 0.05, range, this.chunks, from, 60); } }
+    for (const [k, spots] of big.entries()) { yield; if (!spots.length) continue; for (const [fine, range, from] of [[true, 220, 0], [false, 1800, 220]] as const) { yield; const boat = BIG[k](fine); yield; scattered(this.group, boat, spots, mat, () => 0.05, range, this.chunks, from, 60); } }
   }
 }
 
@@ -437,7 +438,8 @@ export function settle(world: World, t: Terrain) {
     if (inside) { move(5, (u, v) => beside(u, v) && !blocks(u, v)); continue; }
     // With an arm's length to spare if there is room for that.
     if (move(5, (u, v) => beside(u, v) && !blocks(u, v) && round(u, v, 0.3, (p, q) => !blocks(p, q))) || move(9, (u, v) => beside(u, v) && !blocks(u, v))) continue;
-    if (!bad(x, z)) { move(5, (u, v) => beside(u, v) && !lane(u, v) && !cycled(u, v) && round(u, v, 0.9, beside)); continue; } // on an island: away from its ends
+    // On an island: away from its ends, or gone if it stands where someone drives or rides.
+    if (!bad(x, z)) { if (!move(5, (u, v) => beside(u, v) && !lane(u, v) && !cycled(u, v) && round(u, v, 0.9, beside)) && (lane(x, z) || cycled(x, z))) world.lamps.splice(i, 1); continue; }
     if (!move(9, (u, v) => t.surface(u, v) < SOLID && !blocks(u, v))) world.lamps.splice(i, 1);
   }
   // Bins and benches stand beside the way, not on it: a step to the nearest free place, or gone.
@@ -528,7 +530,7 @@ function slab(out: number[], a: number[], b: number[], h: number, r: number) {
 }
 
 function speckled(colour: string, noise: THREE.Texture, strength: number) {
-  const m = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.95, side: THREE.DoubleSide });
+  const m = named(new THREE.MeshStandardMaterial({ color: colour, roughness: 0.95, side: THREE.DoubleSide }), 'hedge', { own: [strength] });
   m.onBeforeCompile = (s) => {
     s.uniforms.uNoise = { value: noise };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position;');

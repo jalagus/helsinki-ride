@@ -1,10 +1,12 @@
 // Cars: how they are painted, and where they stand. Their shapes come from `carBody.ts`, ready made by a worker (`carStock.ts`). The gaps between
 // panels are drawn by the shader from maps of distances, so they stay sharp near by and fade evenly far away.
+import { FLAG, named } from '../draw/kinds';
 import { likewise, share } from './shared';
+import { slim } from './slim';
 import * as THREE from 'three';
 import { contactMaterial, sheet } from './contact';
 import { KINDS, LETTERS_ON_PLATES, LINES, MARKS, STYLES, type Bulk, type CarKind } from './carBody';
-import { carsAhead, carStock } from './carStock';
+import { carsAhead, carStock, dropStock } from './carStock';
 import { Skin } from './carSurface';
 import type { World } from './data';
 import type { Terrain } from './terrain';
@@ -19,12 +21,14 @@ const COLOURS = ['#0b0c0d', '#8b9093', '#c6c7c5', '#33373b', '#a2a7aa', '#0f1012
 
 let lines: THREE.DataArrayTexture | null = null;
 function linesTexture() {
-  if (lines) return lines; lines = new THREE.DataArrayTexture(carStock().lines as Uint8Array<ArrayBuffer>, LINES.w, LINES.h, KINDS.length * 4);
+  if (lines) return lines; const stock = carStock(), map = lines = new THREE.DataArrayTexture(stock.lines as Uint8Array<ArrayBuffer>, LINES.w, LINES.h, KINDS.length * 4);
+  // Once on the card the page's 14 MB of it can go.
+  map.onUpdate = () => { map.image = { ...map.image, data: null! }; stock.lines = new Uint8Array(0); map.onUpdate = () => {}; };
   lines.format = THREE.RGBAFormat; lines.minFilter = lines.magFilter = THREE.LinearFilter; lines.needsUpdate = true; return lines;
 }
 
-/** All cars share it, so it outlives a game; the graphics card's copy must not. */
-export function dropLines() { lines?.dispose(); }
+/** All cars of a game share their shapes and lines; the next game has its own made again. */
+export function dropCars() { lines?.dispose(); lines = null; shapes = null; dropStock(); }
 
 /** Metal under clear varnish, with the gaps between panels, hollows behind the handles and dust from the road. */
 function paintMaterial(kind: CarKind) {
@@ -74,7 +78,7 @@ function paintMaterial(kind: CarKind) {
     p.fragmentShader = p.fragmentShader.replace('varying float vPlain;', 'varying float vPlain; varying vec3 vTurnA, vTurnB, vTurnC;\n#define normalMatrixCar mat3(vTurnA, vTurnB, vTurnC)\n');
   };
   m.customProgramCacheKey = () => 'car paint';
-  return m;
+  return named(m, 'carPaint', { layer: KINDS.indexOf(kind) * 4, own: [...at.toArray(), ...k.form.axles, k.form.wheel], picture: linesTexture() });
 }
 
 /** Everything solid that is not painted. Wheels turn, and lamps of cars in traffic are lit. */
@@ -93,7 +97,7 @@ function solidMaterial() {
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vLook.z;');
   };
   m.customProgramCacheKey = () => 'car solid';
-  return m;
+  return named(m, 'carPart', { flags: FLAG.carPart.rolls });
 }
 
 /** Tinted glass: what lies behind is dimmed by the tint, and what it mirrors is added. */
@@ -101,7 +105,7 @@ function glassMaterial() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.03, metalness: 0, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
   m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n{ float edge = 1.0 - abs(dot(normal, normalize(vViewPosition))); edge *= edge; gl_FragColor.a = mix(gl_FragColor.a, 1.0, edge * edge); }'); };
   m.customProgramCacheKey = () => 'car glass';
-  return m;
+  return named(m, 'glass', { flags: FLAG.glass.tinted });
 }
 
 const geometry = (b: Bulk) => { const g = new THREE.BufferGeometry(); for (const [k, v] of Object.entries(b)) if (!(v instanceof Uint32Array)) g.setAttribute(k, new THREE.BufferAttribute(v.of, v.n)); g.setIndex(new THREE.BufferAttribute(b.index, 1)); return g; };
@@ -114,7 +118,7 @@ export function partsMaterial(key: string) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vLook;').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vLook.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vLook.y;');
   };
   m.customProgramCacheKey = () => key;
-  return m;
+  return named(m, 'carPart');
 }
 
 /** Up to how many metres each fineness is used, and how many cars of a kind it can draw; the ones that do not fit are drawn coarser. */
@@ -123,11 +127,13 @@ interface Pose { y: number; lean: [number, number] }
 /** Draws cars of every kind wherever it is told to. */
 /** The shapes of all cars, the same for every set. */
 let shapes: { paint: THREE.BufferGeometry; rest: THREE.BufferGeometry; glass: THREE.BufferGeometry; under: THREE.BufferGeometry }[] | null = null;
-const carShapes = () => (shapes ??= carStock().models.map((g, i) => { const f = STYLES[KINDS[Math.floor(i / 3)]].form; return { paint: share(geometry(g.paint)), rest: share(geometry(g.rest)), glass: share(geometry(g.glass)), under: share(sheet(f.wide / 2, f.long / 2, 0.62)) }; }));
+const carShapes = () => { if (!shapes) { const stock = carStock(); shapes = stock.models.map((g, i) => { const f = STYLES[KINDS[Math.floor(i / 3)]].form; return { paint: share(geometry(g.paint)), rest: share(geometry(g.rest)), glass: share(geometry(g.glass)), under: share(sheet(f.wide / 2, f.long / 2, 0.62)) }; }); stock.models = []; /* the shapes have their numbers now, and let go of them once on the card */ slim(carModels()); } return shapes; };
+/** Every shape once, to send to the card before the first car is drawn. The page then lets go of them. */
+export function carModels(): THREE.Object3D { const all = new THREE.Group(); for (const g of carShapes()) for (const q of [g.paint, g.rest, g.glass, g.under]) all.add(new THREE.Mesh(q)); return all; }
 
 export class CarSet {
   readonly group = new THREE.Group();
-  private sets: { kind: CarKind; meshes: THREE.InstancedMesh[]; roll: THREE.InstancedBufferAttribute; n: number }[][];
+  private sets: { kind: CarKind; meshes: THREE.InstancedMesh[]; roll: THREE.InstancedBufferAttribute; /** Which car each is, for whoever asks where it was the picture before. */ who: Int32Array; n: number }[][];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -145,7 +151,7 @@ export class CarSet {
       if (level < 2) { const dark = new THREE.InstancedMesh(g.under, shade, room); dark.renderOrder = -1; meshes.push(new THREE.InstancedMesh(g.glass, glass, room), dark); }
       meshes.forEach((o, k) => { o.receiveShadow = k < 3; o.frustumCulled = false; o.count = 0; this.group.add(o); });
       meshes[0].setColorAt(0, this.tint);
-      return { kind, meshes, roll, n: 0 };
+      return { kind, meshes, roll, who: new Int32Array(room), n: 0 };
     }); });
   }
   static kind(number: number): CarKind { return number % 40 === 27 ? 'taxi' : MIX[number % MIX.length]; }
@@ -168,12 +174,12 @@ export class CarSet {
         was.x = x; was.z = z; was.h = heading; turn = was.turn; steer = was.steer; } else this.rolls.set(number, { x, z, h: heading, turn: 0, steer: 0 });
     }
     this.m.compose(this.p.set(x, y, z), this.q.setFromEuler(this.e.set(lean?.[0] ?? 0, heading, lean?.[1] ?? 0)), this.one);
-    for (const o of s.meshes) o.setMatrixAt(s.n, this.m); s.roll.setXYZW(s.n, turn, lit, number % 997, steer);
+    for (const o of s.meshes) o.setMatrixAt(s.n, this.m); s.roll.setXYZW(s.n, turn, lit, number % 997, steer); s.who[s.n] = number;
     s.meshes[0].setColorAt(s.n, this.tint.set(kind === 'van' && number % 3 ? '#cbccc9' : COLOURS[Math.floor(number / 8 + number * 3.7) % COLOURS.length])); s.n++;
   }
   /** Set for cars that never move, whose place on the ground is given all the same. */
   still = false;
-  end() { for (const l of this.sets) for (const s of l) { for (const o of s.meshes) { o.count = s.n; o.visible = s.n > 0; if (!s.n) continue; o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; } if (s.n) s.roll.needsUpdate = true; } }
+  end() { for (const l of this.sets) for (const s of l) { for (const o of s.meshes) { o.count = s.n; o.visible = s.n > 0; if (!s.n) continue; if (!this.still) o.userData.who = s.who; o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; } if (s.n) s.roll.needsUpdate = true; } }
 }
 type Spots = [[number, number, number], [number, number, number]];
 const LAMPS: Partial<Record<CarKind, Spots>> = {};

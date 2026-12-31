@@ -103,7 +103,7 @@ export interface World {
   /** The stream at Kasinonranta, from its spring to the sea: x, z and the level of the water. */
   brook?: [number, number, number][];
   /** Ponds, pools and slow streams above the sea: outline and islands, half a metre wider than the water so that the banks cut it off, the level of the water, and the name. The ground below is the bed; `surface` says WATER there. */
-  ponds?: { o: [number, number][]; i?: [number, number][][]; y: number; k: 'pond' | 'stream' | 'pool'; n?: string; /** outer edge of the paving round a pool */ r?: [number, number][]; /** beds of reeds in the water, each its outline and the gaps in it */ w?: [number, number][][][] }[];
+  ponds?: { o: [number, number][]; i?: [number, number][][]; y: number; k: 'pond' | 'stream' | 'pool'; n?: string; /** outer edge of the paving round a pool */ r?: [number, number][]; /** cut off where the window on it ends */ part?: true; /** beds of reeds in the water, each its outline and the gaps in it */ w?: [number, number][][][] }[];
   /** Ground that ends at a drop: outlines, and heights that replace those of `heights` inside them, as [index, metres]. */
   upper?: { o: [number, number][][]; h: [number, number][] };
   stairs?: Stairs[];

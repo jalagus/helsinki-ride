@@ -12,6 +12,9 @@ import { settle } from '../src/world/props';
 import { Terrain } from '../src/world/terrain';
 import { Trams } from '../src/world/trams';
 import { mapOf, TRAMMED } from './maps';
+import { carStock } from '../src/world/carStock';
+
+carStock(); // three seconds of work, once: before the tests, or the first of them pays for it
 
 describe('what stands on the ground', () => {
   it('has a dark patch under each tyre, which reaches past it on all sides and lies on the road', () => {

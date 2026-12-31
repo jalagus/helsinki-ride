@@ -1,5 +1,6 @@
 // The sports ground at Lahnalahdentie: the exercise stairs up the old ski jump hill (after the owner's photo and the city's aerial photo), and the masts, benches and jumping pit of the field.
 // Places and heights are in tools/map/pyrkka.py, which gives the stairs to `world.stairs` and `world.floors`.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Scene, Site } from '../areas/area';
@@ -57,7 +58,7 @@ function boards(ring: P2[], y: number, ux: number, uz: number, wide: number, at:
 
 const words = (paint: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number, wide: number, high: number) => {
   const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d')!, w, h); const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
-  return new THREE.Mesh(new THREE.PlaneGeometry(wide, high), new THREE.MeshStandardMaterial({ map, roughness: 0.5 }));
+  return new THREE.Mesh(new THREE.PlaneGeometry(wide, high), named(new THREE.MeshStandardMaterial({ map, roughness: 0.5 }), 'sign'));
 };
 
 export function exerciseStairs({ terrain: t }: Site): Scene {

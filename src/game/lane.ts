@@ -1,5 +1,6 @@
 // Where on a street a careful cyclist rides: about a metre from the kerb or from parked cars, clear of tram rails. Worked out once from the ground as it is drawn, since widths in the map are guesses.
 import { carLines } from '../world/cars';
+import type { Edge } from '../world/data';
 import type { Terrain } from '../world/terrain';
 import { type Leg, type RoadGraph, ROADS } from './roads';
 
@@ -24,19 +25,21 @@ export class Lanes {
   private lines = new Map<number, Float32Array>();
   /** Streets laid with setts all along. Elsewhere setts lie on islands and strips, a kerb higher than the road. */
   private setts = new Set<number>();
-  constructor(private graph: RoadGraph, private terrain: Pick<Terrain, 'surface' | 'deck'>, known?: KnownLanes) {
+  constructor(private graph: RoadGraph, private terrain: Pick<Terrain, 'surface' | 'deck'>, known?: KnownLanes, /** Which streets to measure; the others are ridden by rule. */ which: (e: Edge) => boolean = () => true) {
     if (known) { for (const s of known.setts) this.setts.add(s); known.keys.forEach((k, i) => { let v = 0; this.lines.set(k, Float32Array.from(known.lines[i], (d) => (v += d) / 100)); }); return; }
     const parked = this.parked(), tracks = this.tracks();
-    for (const chain of this.chains()) this.measure(chain, parked, tracks);
+    for (const chain of this.chains()) if (chain.some((l) => which(graph.edges[l.edge]))) this.measure(chain, parked, tracks);
   }
   get known(): KnownLanes { const keys = [...this.lines.keys()].sort((a, b) => a - b); return { setts: [...this.setts], keys, lines: keys.map((k) => { let was = 0; return [...this.lines.get(k)!].map((v) => { const cm = Math.round(v * 100), d = cm - was; was = cm; return d; }); }) }; }
   private key(l: Leg) { return 2 * l.edge + (l.dir > 0 ? 0 : 1); }
 
   /** Metres to the right of the middle of the way, `s` metres into a leg; null where the way is no street. */
   at(l: Leg, s: number): number | null {
-    const m = this.lines.get(this.key(l)); if (!m) return null;
+    const m = this.lines.get(this.key(l)); if (!m) return this.byRule(l);
     const u = Math.max(0, Math.min(m.length - 1, (s / (this.graph.length[l.edge] || 1)) * m.length - 0.5)), i = Math.floor(u), j = Math.min(m.length - 1, i + 1); return m[i] + (m[j] - m[i]) * (u - i);
   }
+  /** The same line on a street that nobody has measured, from its width alone. */
+  private byRule(l: Leg): number | null { const e = this.graph.edges[l.edge], k = e.w / 2, lo = e.o ? -k : 0; return !ROADS.has(e.k) ? null : k - OFF < lo + (e.o ? OFF : 0.35) ? Math.max((lo + k) / 2, Math.min(k - OFF, lo + 0.35)) : k - OFF; }
   /** Is this what the street itself is laid with, and not something raised in it? */
   laid(edge: number, surface: number) { return isRoad(surface) || (surface === SETTS && this.setts.has(edge)); }
 

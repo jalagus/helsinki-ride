@@ -8,6 +8,7 @@ import { isGate, leaves, POST } from '../barriers';
 import type { World } from '../data';
 import type { P2 } from '../shapes';
 import type { Terrain } from '../terrain';
+import { mirrored } from '../waterMirror';
 
 export type Kind = 'courses' | 'rubble' | 'dry';
 const FIELDSTONE = 18, CELL = 24, FAR = 260;
@@ -124,6 +125,7 @@ export function lay(all: Map<string, Square>, w: Wall, t: Terrain) {
         for (let a = u0; a < u1 - 0.02;) {
           if (top(a + 0.01) > k) { const next = spans.find((q) => q.a > a + 0.01 && q.k <= k); if (!next || top !== lineAt) break; a = next.a; if (a >= u1) break; }
           let end = u1; if (top === lineAt) for (const q of spans) if (q.a > a + 0.01 && q.k > k) { end = Math.min(end, q.a); break; }
+          if (end - a <= 0.02) { a = end; continue; } // no stone is that short, and without this the row would never get any further
           while (a < end - 0.02) {
             let b = a; for (let tries = 0; tries < 5; tries++) { b = a + 0.30 + 0.55 * r(); if (!joints.some((j) => Math.abs(j - b) < 0.09)) break; } if (end - b < 0.24) b = end - a > 1.0 ? (a + end) / 2 : end;
             if (y1 > Math.min(ground(a), ground(b)) - 0.02) stone(at, a, b, y0, y1, (ground(a) + ground(b)) / 2); now.push(b); a = b;
@@ -237,7 +239,7 @@ export function wallsOf(world: Pick<World, 'barriers'>, t: Terrain): Wall[] {
 
 export function* stonework({ world, terrain, ground }: Site): Parts<Scene> {
   const all = new Map<string, Square>(); for (const w of wallsOf(world, terrain)) { lay(all, w, terrain); yield; }
-  const group = new THREE.Group(), add = (h: Heap, shadow: boolean) => { const m = new THREE.Mesh(h.geometry(), ground); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); return m; };
+  const group = new THREE.Group(), add = (h: Heap, shadow: boolean) => { const m = new THREE.Mesh(h.geometry(), ground); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; mirrored(m); group.add(m); return m; };
   const squareOf = ([k, q]: [string, Square]) => { const [i, j] = k.split(',').map(Number), body = q.body.pos.length ? add(q.body, true) : null, flat_ = q.flat.pos.length ? add(q.flat, false) : null; return { x: (i + 0.5) * CELL, z: (j + 0.5) * CELL, body, flat: flat_, near: null as THREE.Mesh | null, stones: q.stones }; }, squares: ReturnType<typeof squareOf>[] = []; for (const q of all) { squares.push(squareOf(q)); yield; }
   const scene: Scene & { reach: number } = {
     group, reach: 150,

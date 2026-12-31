@@ -29,6 +29,15 @@ def cover(p, t, num):
     return {"p": p, "h": round(min(max(up, 2.3), 9), 2), "r": "gabled" if pitched and p.area > 0.86 * r.area else "flat", "k": "hut" if hut else t.get("building", "roof")}
 
 
+def once(roofs):
+    """A carport may be in the register whole and again in parts: what lies within a larger roof is that roof."""
+    out = []
+    for r in sorted(roofs, key=lambda r: -r["p"].area):
+        if not any(r["p"].intersection(q["p"]).area > 0.7 * r["p"].area for q in out):
+            out.append(r)
+    return [r for r in roofs if any(r is q for q in out)]
+
+
 def stand(roofs, footprints, room, dry):
     """Gives each roof its posts: at the corners and between them, but none along the wall of a house, in the way of riders or in water. `dry` tells whether a post may stand at a point."""
     houses, out = STRtree(shapely.get_parts(footprints)), []

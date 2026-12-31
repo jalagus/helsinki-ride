@@ -1,4 +1,5 @@
 // Racks with bicycles in them (`src/world/racks.ts`). Close by each is the upright bike of `townBike.ts`, or one of its relatives; further off it is made of a few thin bars that never break into dots (`thin.ts`), a square of the map in one piece.
+import { FLAG, flagged, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { pooled } from '../world/pool';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -49,7 +50,7 @@ function bikeMaterial() {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aLook, aPaint, aSeat; varying vec2 vLook;').replace('#include <color_vertex>', '#include <color_vertex>\nif (aLook.z > 1.5) vColor.rgb = aSeat; else if (aLook.z > 0.5) vColor.rgb = aPaint;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLook = aLook.xy;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vLook;').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vLook.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vLook.y;');
   };
-  m.customProgramCacheKey = () => 'parked bike'; return m;
+  m.customProgramCacheKey = () => 'parked bike'; return named(m, 'carPart', { flags: FLAG.carPart.painted });
 }
 
 /** Bars and boards for a square of the map, with corners shared within each bar. */
@@ -124,7 +125,7 @@ export function parkedBikes(world: World, t: Terrain, near: Nearby): Scene | nul
   const group = new THREE.Group(), y = (x: number, z: number) => t.deck(x, z) ?? t.street(x, z), eye = { value: new THREE.Vector3(1e7, 1e7, 0) }, squares = new Map<string, { x: number; z: number; racks: Rack[]; bikes: (Bike & { y: number })[] }>();
   for (const r of racks) { const i = Math.floor(r.x / SIZE), j = Math.floor(r.z / SIZE), k = `${i},${j}`; let q = squares.get(k); if (!q) squares.set(k, (q = { x: (i + 0.5) * SIZE, z: (j + 0.5) * SIZE, racks: [], bikes: [] })); q.racks.push(r); const up = r.g ? 0.022 : 0; for (const b of bikesOf(r)) q.bikes.push({ ...b, y: y(b.x, b.z) + up }); }
   // The bars of a bicycle vanish where its fine model stands.
-  const bars = thinMeshes(() => { const m = freshProp(true), make = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { make.call(m, s, r); s.uniforms.uEye = eye; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aHome; uniform vec3 uEye;').replace('#include <project_vertex>', 'if (distance(aHome, uEye.xy) < uEye.z) transformed = vec3(0.0, -1000.0, 0.0);\n#include <project_vertex>'); }; m.customProgramCacheKey = () => 'parked bars'; return m; });
+  const bars = thinMeshes(() => { const m = freshProp(true), make = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { make.call(m, s, r); s.uniforms.uEye = eye; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aHome; uniform vec3 uEye;').replace('#include <project_vertex>', 'if (distance(aHome, uEye.xy) < uEye.z) transformed = vec3(0.0, -1000.0, 0.0);\n#include <project_vertex>'); }; m.customProgramCacheKey = () => 'parked bars'; return flagged(m, FLAG.prop.home, { uEye: eye }); });
   const empty = bars(new THREE.BufferGeometry()); empty.visible = false; group.add(empty); // so that the lamps find the material before the first square is made
   for (const q of squares.values()) near.square(q.x, q.z, group, function* () {
     const out = new Bars(); for (const r of q.racks) stand(r, y, q.x, q.z, out); yield; for (const [k, b] of q.bikes.entries()) { outline(b, b.y, q.x, q.z, out); if (k % 12 === 11) yield; }

@@ -1,10 +1,13 @@
 // Footprints and tyre tracks in the sand around the viewer: a map of dents seen from above, pressed in as people
 // pass and slowly smoothed by the wind. The map wraps round, so it moves along with the viewer without being redrawn.
 import * as THREE from 'three';
+import type { Press } from '../draw/frame';
 import { SOLID } from './surfaces';
 import type { Terrain } from './terrain';
 
-const SAND = 10, SPAN = 32, PIXELS = 4096, STRIPES = 16, MOST = 256;
+const SAND = 10, STRIPES = 16;
+/** Metres the map covers, its points across, and the most to press in at a time. */
+export const SPAN = 32, PIXELS = 4096, MOST = 256;
 /** Seconds until a track has lost two thirds of its depth. */
 const LASTS = 110;
 const FOOT = 0, WHEEL = 1, CLEAR = 2;
@@ -87,13 +90,12 @@ export class Tracks {
     if (was && d < 1.2 && this.takes(x, z)) this.put(x - dx / 2, z - dz / 2, dx / d, dz / d, d / 2 + 0.004, 0.105, WHEEL, 0.026);
   }
 
-  update(dt: number, eye: { x: number; z: number }, r: THREE.WebGLRenderer) {
+  /** What is to be done to the map this time. Good until the next call. */
+  update(dt: number, eye: { x: number; z: number }): Press {
     this.clock += dt;
-    const c = this.uniforms.uTracksAt.value, x = Math.round(eye.x), z = Math.round(eye.z), before = r.getRenderTarget(), auto = r.autoClear;
-    r.autoClear = false;
+    const c = this.uniforms.uTracksAt.value, x = Math.round(eye.x), z = Math.round(eye.z); let fresh = false;
     if (Math.max(Math.abs(x - c.x), Math.abs(z - c.y)) > SPAN / 2) {
-      const colour = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha(); r.setRenderTarget(this.map); r.setClearColor(0, 0); r.clear(true, false, false); r.setClearColor(colour, alpha);
-      c.set(x, z); this.count = 0; this.blank = true; this.wheels.clear();
+      fresh = true; c.set(x, z); this.count = 0; this.blank = true; this.wheels.clear();
     } else if (!this.blank && (x !== c.x || z !== c.y)) {
       // What comes into the map on one side still holds what left it on the other.
       const kept = this.count, at = this.at.array.slice(0, kept * 4), how = this.how.array.slice(0, kept * 4); this.count = 0;
@@ -102,15 +104,21 @@ export class Tracks {
       if (mz) this.put(x, c.y + mz / 2 + Math.sign(mz) * SPAN / 2, 1, 0, SPAN / 2, Math.abs(mz) / 2, CLEAR, 0);
       const room = Math.min(kept, MOST - this.count); (this.at.array as Float32Array).set(at.subarray(0, room * 4), this.count * 4); (this.how.array as Float32Array).set(how.subarray(0, room * 4), this.count * 4); this.count += room; c.set(x, z);
     } else c.set(x, z);
-    if (this.count) {
-      this.blank = false; this.shape.instanceCount = this.count; this.at.needsUpdate = this.how.needsUpdate = true;
-      r.setRenderTarget(this.map); r.render(this.scene, this.camera); this.count = 0;
-    }
+    const { count } = this; if (count) this.blank = false; this.count = 0; let wind: Press['wind'] = null;
     if (!this.blank && dt > 0) {
       // Wind and trickling grains: a strip of the map at a time.
       const i = (this.stripe = (this.stripe + 1) % STRIPES), gone = this.clock - this.since[i]; this.since[i] = this.clock;
-      this.fade.uniforms.uFrom.value = i / STRIPES; this.fade.uniforms.uLess.value = 1 - Math.exp(-Math.min(gone, 5) / LASTS); r.setRenderTarget(this.map); r.render(this.wind, this.camera);
+      wind = { from: i / STRIPES, less: 1 - Math.exp(-Math.min(gone, 5) / LASTS) };
     }
+    return { mid: c, fresh, at: this.at.array as Float32Array, how: this.how.array as Float32Array, count, wind };
+  }
+
+  /** Do it with WebGL. */
+  draw({ fresh, count, wind }: Press, r: THREE.WebGLRenderer) {
+    const before = r.getRenderTarget(), auto = r.autoClear; r.autoClear = false;
+    if (fresh) { const colour = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha(); r.setRenderTarget(this.map); r.setClearColor(0, 0); r.clear(true, false, false); r.setClearColor(colour, alpha); }
+    if (count) { this.shape.instanceCount = count; this.at.needsUpdate = this.how.needsUpdate = true; r.setRenderTarget(this.map); r.render(this.scene, this.camera); }
+    if (wind) { this.fade.uniforms.uFrom.value = wind.from; this.fade.uniforms.uLess.value = wind.less; r.setRenderTarget(this.map); r.render(this.wind, this.camera); }
     r.setRenderTarget(before); r.autoClear = auto;
   }
 }

@@ -1,5 +1,6 @@
 // Ground surfaces: class numbers shared with tools/map/build.py, and the
 // material that paints them. Everything is computed; there are no image files.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { EDGE_GLSL, type GroundMap } from './groundMap';
 import { TRACKS_GLSL, type Tracks } from './tracks';
@@ -92,10 +93,10 @@ export const GREEN_GLSL = `
   }`;
 
 /** Which texture each surface class shows. */
-const LOOKS_LIKE: Layer[] = ['turf', 'asphalt', 'asphalt', 'cobble', 'paver', 'gravel', 'turf', 'turf', 'litter', 'rock', 'sand', 'litter', 'granite', 'asphalt', 'turf', 'planks', 'asphalt', 'asphalt', 'granite', 'render', 'brick'];
+export const LOOKS_LIKE: Layer[] = ['turf', 'asphalt', 'asphalt', 'cobble', 'paver', 'gravel', 'turf', 'turf', 'litter', 'rock', 'sand', 'litter', 'granite', 'asphalt', 'turf', 'planks', 'asphalt', 'asphalt', 'granite', 'render', 'brick'];
 
 export function groundMaterial(noise: THREE.Texture, look: SurfaceUniforms, map: GroundMap['uniforms'], tracks: Tracks['uniforms']): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+  const m = named(new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, side: THREE.DoubleSide }), 'ground');
   const shaded = SHADED('gLit', 'gOpen');
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, look, map, tracks, { uNoise: { value: noise }, uColours: { value: SURFACE_COLOURS.map((c) => new THREE.Color(c)) } });

@@ -1,5 +1,6 @@
 // Low-floor trams of three jointed parts that run along the tracks of `rails.ts`, stop where people wait and open their doors there, and brake for whatever is on the rails. Shape, windows, doors and colours are worked out here and in the shader.
 // Near by one looks through the windows at what `tramInside.ts` has; from afar the inside is painted on the panes.
+import { FLAG, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { World } from './data';
@@ -131,7 +132,7 @@ function tramMaterial(end: boolean, night: { value: number }, pane = false) {
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${pane ? '' : 'material.clearcoat *= tramCoat; material.specularF90 *= 1.0 - 0.55 * tramGlass;'}`);
     if (pane) s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n{ float edge = 1.0 - abs(dot(normal, normalize(vViewPosition))); edge *= edge; gl_FragColor.a = mix(gl_FragColor.a, 1.0, edge * edge * 0.8); }');
   };
-  m.customProgramCacheKey = () => `tram${end}${pane}`; return m;
+  m.customProgramCacheKey = () => `tram${end}${pane}`; return named(m, 'tram', { flags: (end ? FLAG.tram.end : 0) | (pane ? FLAG.tram.pane : 0), live: { uTramNight: night } });
 }
 
 /** The board over the windscreen: number and where it is bound for, in amber dots. */
@@ -139,7 +140,7 @@ function board(text: string): THREE.Mesh | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas'); c.width = 384; c.height = 64; const g = c.getContext('2d')!; g.fillStyle = '#050505'; g.fillRect(0, 0, 384, 64); g.fillStyle = '#ffb43a'; g.font = '600 46px "Helvetica Neue", Arial, sans-serif'; g.textBaseline = 'middle'; g.fillText(text, 12, 35, 360);
   g.fillStyle = '#050505'; for (let x = 0; x < 384; x += 4) g.fillRect(x, 0, 1, 64); for (let y = 0; y < 64; y += 4) g.fillRect(0, y, 384, 1);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.Mesh(new THREE.PlaneGeometry(1.46, 0.243), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: '#ffffff', emissiveIntensity: 0.9, roughness: 0.2 })); return m;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.Mesh(new THREE.PlaneGeometry(1.46, 0.243), named(new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: '#ffffff', emissiveIntensity: 0.9, roughness: 0.2 }), 'sign', { flags: FLAG.sign.on })); return m;
 }
 
 /** Something long on rails, for those who share the street with it: where each part of it is and will be. */

@@ -8,6 +8,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from area import HALF
+from nearby import Near
 
 ON_FOOT = ("cycleway", "path", "footway", "pedestrian", "track", "steps", "tram")
 
@@ -62,13 +63,14 @@ def clear(barriers, asphalt, room, fixed, taken, held, say):
     soft, out, swung, moved, had, left = unary_union([room, taken]), [], 0, [], Counter(), Counter()
     shut = unary_union([asphalt.buffer(0.3), soft])
     shapely.prepare(shut)
-    core = room.buffer(-0.6)
+    near = [Near(g) for g in (soft, room, room.buffer(-0.6), shut, held)]
     for b in barriers:
         line, pieces = LineString(b["p"]), None
         had[b["k"]] += line.length
         if b["k"] == "gate" or not shut.intersects(line):
             out.append(b)
             continue
+        soft, room, core, shut_, held = (g.to(line.buffer(6)) for g in near)  # a line swings out by 4 m at most
         if any(b is f for f in fixed):  # set by hand: only an opening for those who ride through
             pieces = [q for q in lines_of(line.difference(room)) if q.length > 0.3]
         else:
@@ -78,11 +80,11 @@ def clear(barriers, asphalt, room, fixed, taken, held, say):
                     pieces[k] = aside(q, room, 2.5)
                     moved.append([round(v) for v in q.centroid.coords[0]])
             for part in lines_of(line.difference(held)) if pieces else [line]:
-                if part.length > 4 and any(q.length > max(4, 0.12 * part.length) for q in lines_of(part.intersection(shut))):
-                    new = aside(part, shut, 4)
+                if part.length > 4 and any(q.length > max(4, 0.12 * part.length) for q in lines_of(part.intersection(shut_))):
+                    new = aside(part, shut_, 4)
                     part, swung = new, swung + (new is not part)
-                stays = [q for q in lines_of(part.intersection(shut).difference(soft)) if q.length > 8]
-                pieces += [q for q in lines_of(unary_union([part.difference(shut), *stays])) if q.length > min(3.0, 0.6 * part.length)]  # no stubs
+                stays = [q for q in lines_of(part.intersection(shut_).difference(soft)) if q.length > 8]
+                pieces += [q for q in lines_of(unary_union([part.difference(shut_), *stays])) if q.length > min(3.0, 0.6 * part.length)]  # no stubs
         out += [{**b, "p": np.round(shapely.get_coordinates(q), 2).tolist()} for q in pieces]
     for b in out:
         left[b["k"]] += LineString(b["p"]).length
@@ -121,14 +123,14 @@ def open_steps(barriers, drops, flights, say):
 
 def yard_drives(edges, register, yard, say):
     """Drives the street register does not have, in a yard that is all asphalt: on the ground nothing parts the two, so no kerb does here. Outlines for `flush`."""
-    streets, out = unary_union([g for _, g in register]).buffer(0.4), []
-    shapely.prepare(yard)
+    streets, yard, out = Near(unary_union([g for _, g in register]).buffer(0.4)), Near(yard), []
     for e in edges:
         if e["k"] != "service" or e.get("d") is not None or e.get("t"):
             continue
-        for q in lines_of(LineString(e["p"]).difference(streets)):
+        line = LineString(e["p"])
+        for q in lines_of(line.difference(streets.to(line))):
             beside = q.buffer(e["w"] / 2 + 1, cap_style="flat").difference(q.buffer(e["w"] / 2 + 0.2, cap_style="flat"))
-            if q.length > 4 and beside.intersection(yard).area > 0.5 * beside.area:
+            if q.length > 4 and beside.intersection(yard.to(beside)).area > 0.5 * beside.area:
                 out.append(np.round(q.buffer(e["w"] / 2 + 2, cap_style="flat").simplify(0.4).exterior.coords[:-1], 1).tolist())
     say("drives level with their yard", len(out))
     return out

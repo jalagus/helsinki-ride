@@ -1,4 +1,5 @@
 // Traffic signs and street names. Nothing here is surveyed: they stand where the map's own junctions, one-way streets and painted crossings ask for them.
+import { FLAG, named } from '../draw/kinds';
 import * as THREE from 'three';
 import type { Edge, World } from './data';
 import { fences, hang } from './hung';
@@ -85,16 +86,21 @@ export function poles(world: World, t: Terrain, taken: number[][] = []): Pole[] 
   return out;
 }
 
-const SIZE = 2048, ROW = 64, WIDE = 512, FIRST = 26, PIC = 320;
-/** All plates painted on one sheet: names in four columns, pictures below. */
-function sheet(names: string[]) {
-  const c = document.createElement('canvas'); c.width = c.height = SIZE; const g = c.getContext('2d')!, width = new Map<string, number>();
+const ROW = 64, WIDE = 512, PIC = 320;
+/** Where names and pictures lie on the sheet of a block: names in columns, pictures below. It is only as large as they need: one large enough for any block weighed 38 MB, and there are over a hundred blocks. */
+export function layout(names: number, icons: number) {
+  const columns = Math.max(1, Math.min(4, Math.ceil(Math.max(names / 4, (icons * PIC) / WIDE)), names)), first = Math.ceil(names / columns) * ROW;
+  return { columns, first, w: Math.max(4, (names ? columns : 0) * WIDE, icons * PIC), h: Math.max(4, first + (icons ? PIC : 0)) };
+}
+/** All plates painted on one sheet. */
+function sheet(names: string[], icons: Icon[]) {
+  const { columns, first, w: across, h: down } = layout(names.length, icons.length), c = document.createElement('canvas'); c.width = across; c.height = down; const g = c.getContext('2d')!, width = new Map<string, number>();
   g.textBaseline = 'middle'; g.textAlign = 'center';
   names.forEach((n, i) => {
-    const x = (i % 4) * WIDE, y = Math.floor(i / 4) * ROW; g.font = '600 40px "Helvetica Neue", Arial, sans-serif'; const w = Math.min(WIDE, Math.ceil(g.measureText(n).width) + 44); width.set(n, w);
+    const x = (i % columns) * WIDE, y = Math.floor(i / columns) * ROW; g.font = '600 40px "Helvetica Neue", Arial, sans-serif'; const w = Math.min(WIDE, Math.ceil(g.measureText(n).width) + 44); width.set(n, w);
     g.fillStyle = '#f0f1ee'; g.fillRect(x, y, w, ROW); g.fillStyle = '#17408f'; g.beginPath(); g.roundRect(x + 4, y + 4, w - 8, ROW - 8, 6); g.fill(); g.fillStyle = '#f4f5f2'; g.fillText(n, x + w / 2, y + ROW / 2 + 2, w - 24);
   });
-  const at = (k: number, draw: () => void) => { g.save(); g.translate(k * PIC, FIRST * ROW); g.scale(PIC / 100, PIC / 100); draw(); g.restore(); };
+  const at = (n: number, draw: () => void) => { const k = icons.indexOf(ICONS[n]); if (k < 0) return; g.save(); g.translate(k * PIC, first); g.scale(PIC / 100, PIC / 100); draw(); g.restore(); };
   const poly = (p: number[][], fill: string) => { g.fillStyle = fill; g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); }, round = (x: number, y: number, r: number, fill: string) => { g.fillStyle = fill; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
   const limbs = (p: number[][][], w: number, ink: string) => { g.strokeStyle = ink; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; for (const l of p) { g.beginPath(); l.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); } };
   const BLUE = '#17479e', WHITE = '#f3f4f1', RED = '#c3161c', YELLOW = '#f5c518';
@@ -108,29 +114,29 @@ function sheet(names: string[]) {
     round(50, 50, 47, WHITE); round(50, 50, 44.6, BLUE); g.fillStyle = WHITE; g.fillRect(8, 49, 84, 2.2); round(44, 17, 3.4, WHITE); round(57, 24, 2.7, WHITE);
     limbs([[[44, 23], [43, 33]], [[43, 33], [48, 44]], [[43, 33], [38, 44]], [[44, 24], [50, 31]], [[44, 24], [38, 31]], [[57, 29], [57, 36]], [[57, 36], [60, 44]], [[57, 36], [54, 44]], [[57, 30], [50, 31]]], 3, WHITE);
     g.lineWidth = 2.4; for (const x of [35, 65]) { g.beginPath(); g.arc(x, 74, 10, 0, 7); g.stroke(); } limbs([[[35, 74], [43, 61], [60, 61], [50, 74], [35, 74]], [[50, 74], [42, 58]], [[38, 58], [46, 58]], [[65, 74], [58, 56], [64, 55]]], 2.4, WHITE); });
-  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping; return { map, width };
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping; map.onUpdate = () => { c.width = c.height = 0; }; /* once it is on the card, the page needs no copy */ return { map, width, columns, first, across, down };
 }
 
 /** About the most light on a plate at night. */
 const HELD = '0.12';
 /** The plates of each map square, and the material they share. */
 export function plates(list: Pole[], y: (x: number, z: number) => number, size: number) {
-  const names = [...new Set(list.flatMap((p) => p.plates.flatMap((q) => (q.name ? [q.name] : []))))].sort(), { map, width } = sheet(names), squares = new Map<string, { p: number[]; uv: number[]; n: number[] }>();
+  const names = [...new Set(list.flatMap((p) => p.plates.flatMap((q) => (q.name ? [q.name] : []))))].sort(), icons = ICONS.filter((k) => list.some((p) => p.plates.some((q) => q.icon === k))), { map, width, columns, first, across, down } = sheet(names, icons), squares = new Map<string, { p: number[]; uv: number[]; n: number[] }>();
   const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.42, side: THREE.DoubleSide });
   // The backs are bare aluminium.
   const night = { value: 0 }; m.userData.night = night;
   // After dark a plate stands out, but the lamp on the helmet must not burn its colours out: what falls on it straight is held back, the more the stronger it is.
   m.onBeforeCompile = (s) => { s.uniforms.uNight = night; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;').replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
     { float falls = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(material.diffuseColor, vec3(1.0)), 0.02), held = mix(1.0, 1.0 / (1.0 + falls / ${HELD}), uNight); reflectedLight.directDiffuse *= held; reflectedLight.directSpecular *= held * mix(1.0, 0.3, uNight); }`).replace('#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) diffuseColor.rgb = vec3(0.36, 0.37, 0.38);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gl_FrontFacing ? 0.0 : 0.6;'); };
-  m.customProgramCacheKey = () => 'sign plate';
+  m.customProgramCacheKey = () => 'sign plate'; named(m, 'sign', { flags: FLAG.sign.plate });
   for (const p of list) {
     const k = `${Math.floor(p.x / size)},${Math.floor(p.z / size)}`; let g = squares.get(k); if (!g) squares.set(k, (g = { p: [], uv: [], n: [] })); const g0 = y(p.x, p.z);
     for (const q of p.plates) for (const flip of q.name ? [0, Math.PI] : [0]) {
-      const a = q.a + flip, s = Math.sin(a), c = Math.cos(a), i = q.name ? names.indexOf(q.name) : ICONS.indexOf(q.icon!), w = q.name ? width.get(q.name)! : 0;
-      const [half, tall] = q.name ? [(w / ROW) * 0.095, 0.095] : [0.31, 0.31], u0 = q.name ? (i % 4) * WIDE : i * PIC, v0 = q.name ? Math.floor(i / 4) * ROW : FIRST * ROW, u1 = u0 + (q.name ? w : PIC), v1 = v0 + (q.name ? ROW : PIC), off = q.name ? 0.034 : 0.04;
+      const a = q.a + flip, s = Math.sin(a), c = Math.cos(a), i = q.name ? names.indexOf(q.name) : icons.indexOf(q.icon!), w = q.name ? width.get(q.name)! : 0;
+      const [half, tall] = q.name ? [(w / ROW) * 0.095, 0.095] : [0.31, 0.31], u0 = q.name ? (i % columns) * WIDE : i * PIC, v0 = q.name ? Math.floor(i / columns) * ROW : first, u1 = u0 + (q.name ? w : PIC), v1 = v0 + (q.name ? ROW : PIC), off = q.name ? 0.034 : 0.04;
       // Seen from the front, left is towards +x turned by the angle.
       const at = (e: number, h: number) => [p.x + c * e * half + s * off, g0 + q.y + h * tall, p.z - s * e * half + c * off], quad = [[-1, -1, u0, v1], [1, -1, u1, v1], [1, 1, u1, v0], [-1, -1, u0, v1], [1, 1, u1, v0], [-1, 1, u0, v0]];
-      for (const [e, h, u, v] of quad) { g.p.push(...at(e, h)); g.uv.push(u / SIZE, 1 - v / SIZE); g.n.push(s, 0, c); }
+      for (const [e, h, u, v] of quad) { g.p.push(...at(e, h)); g.uv.push(u / across, 1 - v / down); g.n.push(s, 0, c); }
     }
   }
   return { material: m, squares: [...squares].map(([k, g]) => { const [i, j] = k.split(',').map(Number), o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(g.p, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(g.n, 3)); o.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2)); return { x: (i + 0.5) * size, z: (j + 0.5) * size, geometry: o }; }) };

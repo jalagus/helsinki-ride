@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { areaOf } from './crossings';
 import type { World } from './data';
+import { finish, type Parts } from './parts';
 import { toWorld } from './plane';
 import type { Terrain } from './terrain';
 import { type SkyView } from './skyView';
@@ -42,16 +43,14 @@ const LIGHT = `
     }
   }`;
 
-/** Where the underpasses are, for shaders: mouth and direction, then length, half width, ceiling and floor. */
-export const boreUniforms = (terrain: Terrain) => {
-  const list = Array.from({ length: BORES }, (_, i) => terrain.bores[i]);
-  return {
-    uBoreAt: { value: list.map((b) => (b ? new THREE.Vector4(b.u.a[0], b.u.a[1], b.dx, b.dz) : new THREE.Vector4())) },
-    uBoreSize: { value: list.map((b) => (b ? new THREE.Vector4(b.len, b.u.w / 2, b.u.c, Math.min(b.u.a[2], b.u.b[2])) : new THREE.Vector4())) },
-  };
-};
-/** An underpass as the shaders have it: the two numbers of `boreUniforms`. */
+/** An underpass as the shaders have it: mouth and direction, then length, half width, ceiling and floor. */
 export type Bore4 = readonly [at: THREE.Vector4, size: THREE.Vector4];
+export const boreOf = (b: Terrain['bores'][number]): Bore4 => [new THREE.Vector4(b.u.a[0], b.u.a[1], b.dx, b.dz), new THREE.Vector4(b.len, b.u.w / 2, b.u.c, Math.min(b.u.a[2], b.u.b[2]))];
+/** The first underpasses of a sheet, for the shaders; `aimBores` puts the nearest in their place. */
+export const boreUniforms = (terrain: Terrain) => {
+  const list = Array.from({ length: BORES }, (_, i) => (terrain.bores[i] ? boreOf(terrain.bores[i]) : [new THREE.Vector4(), new THREE.Vector4()]));
+  return { uBoreAt: { value: list.map((b) => b[0]) }, uBoreSize: { value: list.map((b) => b[1]) } };
+};
 /** Other underpasses, the nearest first. */
 export function aimBores(u: ReturnType<typeof boreUniforms>, list: readonly Bore4[]) { for (let i = 0; i < BORES; i++) { const b = list[i]; if (b) { u.uBoreAt.value[i].copy(b[0]); u.uBoreSize.value[i].copy(b[1]); } else { u.uBoreAt.value[i].set(0, 0, 0, 0); u.uBoreSize.value[i].set(0, 0, 0, 0); } } }
 export const BORE_PARS = `uniform vec4 uBoreAt[${BORES}], uBoreSize[${BORES}];`;
@@ -66,10 +65,10 @@ export function spotsOf(world: World, terrain: Terrain, own: readonly Spot[] = [
   return spots;
 }
 /** The light of lamps as a picture from above: which way the lamps lie, how bright and how high. */
-function lampMap(spots: readonly Spot[], half: number, mid: readonly [number, number] = [0, 0]) {
-  const n = (2 * half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
+export function* lampNumbers(spots: readonly Spot[], half: number, mid: readonly [number, number] = [0, 0]): Parts<{ out: Uint8Array<ArrayBuffer>; n: number }> {
+  let turn = 0; const n = (2 * half) / STEP, sum = new Float32Array(n * n * 4), out = new Uint8Array(n * n * 4), r = Math.ceil(REACH / STEP);
   for (const [x, z, y, up, share = 1] of spots) {
-    const ci = Math.floor((x - mid[0] + half) / STEP), cj = Math.floor((z - mid[1] + half) / STEP);
+    if (++turn % 32 === 0) yield; const ci = Math.floor((x - mid[0] + half) / STEP), cj = Math.floor((z - mid[1] + half) / STEP);
     for (let j = Math.max(0, cj - r); j <= Math.min(n - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(n - 1, ci + r); i++) {
       const dx = x - mid[0] - ((i + 0.5) * STEP - half), dz = z - mid[1] - ((j + 0.5) * STEP - half), d = Math.hypot(dx, dz);
       if (d > REACH) continue;
@@ -78,11 +77,14 @@ function lampMap(spots: readonly Spot[], half: number, mid: readonly [number, nu
     }
   }
   for (let k = 0; k < sum.length; k += 4) {
-    const w = sum[k + 2] || 1;
+    if (k % 131072 === 0) yield; const w = sum[k + 2] || 1;
     out[k] = 255 * (0.5 + sum[k] / w / (2 * REACH)); out[k + 1] = 255 * (0.5 + sum[k + 1] / w / (2 * REACH));
     out[k + 2] = 255 * Math.sqrt(Math.min(1, sum[k + 2])); out[k + 3] = Math.min(255, (255 * sum[k + 3]) / w / 64);
   }
-  const map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
+  return { out, n };
+}
+function lampMap(spots: readonly Spot[], half: number, mid: readonly [number, number] = [0, 0]) {
+  const { out, n } = finish(lampNumbers(spots, half, mid)), map = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
   map.minFilter = map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
   return map;

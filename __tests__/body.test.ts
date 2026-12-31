@@ -109,8 +109,12 @@ describe('someone on foot', () => {
 describe('those who cycle to get somewhere', () => {
   it('need no shapes that the walkers do not have', async () => {
     vi.resetModules(); const a = await import('../src/game/person'), sa = await import('../src/game/sculpt'), who = await import('../src/game/passers');
-    a.dress(Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), true); a.dress(Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), false);
+    const all = Array.from({ length: 9 }, (_, k) => who.passer(k)[0]), stock = [who.kit('#ffffff'), all].flatMap((l) => [true, false].flatMap((over) => sa.record(() => a.dress([l].flat(), over))));
     expect(sa.record(() => who.TOWNIES.forEach((l) => new a.Person(l)))).toEqual([]);
+    // Those left out on Low are made from a new stock when the quality is raised, and look the same.
+    vi.resetModules(); const b = await import('../src/game/person'), sb = await import('../src/game/sculpt'); sb.stock(stock);
+    expect(sb.record(() => { for (const done of b.redress([who.kit('#ffffff'), who.strolling, ...all, ...who.TOWNIES])) void done; }).length).toBe(stock.length);
+    for (const l of [all[7], who.TOWNIES[2]]) { const [p, q] = [new a.Person(l), new b.Person(l)].map((o) => o.mesh.geometry.attributes.position.array); expect(q.length).toBe(p.length); expect(q.every((v, i) => v === p[i])).toBe(true); }
   }, 240_000);
 });
 

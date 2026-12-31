@@ -17,6 +17,14 @@ streets, paths, buildings, trees, lamps, piers, shoreline and hills are where
 they are in reality. Facades, trees, cars, people, the sky and everything else you
 see are generated in code, and so is every sound; there are no asset files.
 
+The rest of Espoo is there as a draft: every road and building, but not yet looked at place by place.
+
+## The new graphics
+
+A renderer of our own on WebGPU is nearly ready to take over. Try it by adding `?gpu=1` to the address:
+<https://jalagus.github.io/helsinki-ride/?gpu=1>. `?gpu=1&floor` keeps to what WebGPU promises on every machine.
+Where WebGPU is missing the game goes back to WebGL by itself. Plan and state are in [docs/webgpu.md](docs/webgpu.md).
+
 ## Playing
 
 Pick a starting place, or a sight from the map, and pedal. Without a trainer the keyboard does it.
@@ -49,7 +57,7 @@ Connect the trainer and controllers on the Bike screen.
 When something looks wrong, put it in the middle of the picture and press B, or choose "Report this spot" in the pause menu.
 While the game runs from this folder, reports land in `reports/` and `node tools/reports.mjs` lists them. On the published page they stay in the browser until you send them to GitHub.
 
-There are 82 sights to find, from the church and the manor to a concrete bear
+There are 104 sights to find, from the church and the manor to a concrete bear
 in a park. A short note appears when you reach one, and the map remembers it.
 Sound, traffic and people can be turned down or off in Settings, and northern lights switched on for the nights.
 

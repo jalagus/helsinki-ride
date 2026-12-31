@@ -155,6 +155,9 @@ export class Bounce {
     (this.t.uGround.value as THREE.Texture | null)?.dispose(); this.t.uGround.value = ground; this.t.uHalf.value = half; this.again = 2;
   }
 
+  /** Let go of the numbers: nobody draws with them. */
+  empty() { const q = this.t.uGround.value as THREE.DataTexture; q.image = { ...q.image, data: null! }; }
+
   set lamps(map: THREE.Texture) { this.t.uLampMap.value = map; }
 
   /** Follow the viewer and the light, a little each frame; after a jump, all at once. */

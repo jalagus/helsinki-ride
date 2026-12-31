@@ -1,6 +1,7 @@
 // The land across the water, outside the world one can ride in: Espoo, Kuusisaari, Munkkiniemi, Seurasaari, the city and the outer islands.
 // Made from what tools/map/far.py keeps: heights every 20 m whose zero line is the shore, how high the trees grow, outlines of houses,
 // chimneys and bridges. Nobody gets there, so all of it is plain: pictures of trees, walls with painted windows, a rough ground.
+import { FLAG, named } from '../draw/kinds';
 import { begin, type Later, type Parts } from './parts';
 import * as THREE from 'three';
 import { area, Mesher, PALETTE, rectangle } from './buildings';
@@ -41,6 +42,8 @@ const code = (s: string, k: number) => { const c = s.charCodeAt(k); return (c > 
 const hash = (x: number, z: number, k = 0) => { const s = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453; return s - Math.floor(s); };
 /** Metres across a square of land that is drawn or left out as one. */
 const BLOCK = 800;
+/** Squares of the far ground whose faces are remembered: asking for all of them while the shore is made left 12 MB. */
+const KEPT = 4096;
 /** Pieces of a side of a square where it lies along the map. */
 const PIECES = 5;
 const WOODS = [0, 6.5, 12.5, 17, 21.5];
@@ -92,7 +95,7 @@ export class FarGround {
     });
     return { p, seam };
   }
-  private known = new Map<string, P3[][]>();
+  /** Squares asked for lately. */ private known = new Map<string, P3[][]>();
   /** Height of the land as drawn, along the edge too: whatever stands or drives on it asks this. */
   top(x: number, z: number) {
     if (!this.edge) return this.drawn(x, z);
@@ -100,7 +103,7 @@ export class FarGround {
     const x1 = far.x + i * far.step, z1 = far.z + j * far.step, half = far.step / 2, q = this.mixed.get(j * far.w + i), size = q ? half : far.step, x0 = q && x >= x1 + half ? x1 + half : x1, z0 = q && z >= z1 + half ? z1 + half : z1;
     if (q && this.within(x, z)) return this.drawn(x, z);
     const key = `${x0},${z0}`; let faces = this.known.get(key);
-    if (!faces) { const { p, seam } = this.square(x0, z0, size), mid = [0, 1, 2].map((k) => p.reduce((s, c) => s + c[k] / 4, 0)) as P3; this.known.set(key, (faces = seam.every((l) => !l) ? [[p[0], p[1], p[2]], [p[0], p[2], p[3]]] : p.flatMap((a, k) => { const l = seam[k] ?? [a, p[(k + 1) % 4]]; return l.slice(1).map((b, s) => [l[s], b, mid]); }))); }
+    if (!faces) { if (this.known.size > KEPT) this.known.clear(); const { p, seam } = this.square(x0, z0, size), mid = [0, 1, 2].map((k) => p.reduce((s, c) => s + c[k] / 4, 0)) as P3; this.known.set(key, (faces = seam.every((l) => !l) ? [[p[0], p[1], p[2]], [p[0], p[2], p[3]]] : p.flatMap((a, k) => { const l = seam[k] ?? [a, p[(k + 1) % 4]]; return l.slice(1).map((b, s) => [l[s], b, mid]); }))); }
     for (const [a, b, c] of faces) {
       const d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]), u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
       if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return a[1] * u + b[1] * v + c[1] * (1 - u - v);
@@ -113,7 +116,7 @@ export class FarGround {
 export class FarShore {
   readonly group = new THREE.Group();
   private woods: { mesh: THREE.InstancedMesh; all: number }[] = [];
-  private beacons = new THREE.MeshBasicMaterial({ color: '#000000', toneMapped: false });
+  private beacons = named(new THREE.MeshBasicMaterial({ color: '#000000', toneMapped: false }), 'plain', { flags: FLAG.plain.light, moves: true });
 
   /** `nodes` are the junctions one can ride to: what lies near them is seen from close by. */
   constructor(far: Far, private edge: Edge, nodes: World['nodes'], facade: THREE.Material, plants: Pick<Plants, 'beyond'>, noise: THREE.Texture, later?: Later) { begin(this.raise(far, nodes, facade, plants, noise), later); }
@@ -156,7 +159,7 @@ export class FarShore {
       }
     }
     const look = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-    look.customProgramCacheKey = () => 'far land';
+    look.customProgramCacheKey = () => 'far land'; named(look, 'farShore');
     look.onBeforeCompile = (s) => {
       s.uniforms.uNoise = { value: noise };
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aYard, aKin; varying float vYard, vKin; varying vec3 vAt, vUpright;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position; vYard = aYard; vKin = aKin; vUpright = normal;');

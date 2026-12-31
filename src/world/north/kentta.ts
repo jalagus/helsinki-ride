@@ -1,5 +1,6 @@
 // The sports ground in the middle of Lehtisaari and what lies round it: artificial turf with its lines, nets, goals and lights, the gym and the playground on rubber, and the
 // playground at Hiidenkiuas. Places are read from the city's aerial photo of 2026; ground and hedges are in tools/map/lehtisaari.py.
+import { LAYER, named } from '../../draw/kinds';
 import * as THREE from 'three';
 import type { Scene, Site } from '../../areas/area';
 import { goal, type Thing } from '../kasinonranta';
@@ -60,7 +61,7 @@ function rubber(outline: P2[], colour: string, t: Terrain): THREE.Mesh {
         float joint = abs(fract(vMat.x / 3.7 + vMat.y * 0.036) - 0.5) * 3.7; c *= 1.0 - 0.35 * smoothstep(1.838 - px, 1.846, joint) * smoothstep(0.03, 0.006, px); diffuseColor.rgb = c; }`)
       .replace('#include <normal_fragment_maps>', bumps('vMat', '0.0016 * cloud(vec3(q * 150.0, 2.0))', '0.003'));
   };
-  m.customProgramCacheKey = () => 'mat';
+  m.customProgramCacheKey = () => 'mat'; named(m, 'mat', { layer: LAYER.mat.rubber });
   const o = new THREE.Mesh(g, m); o.receiveShadow = true; return o;
 }
 
@@ -92,7 +93,7 @@ export function sportsGround({ terrain: t }: Site): Scene {
       .replace('#include <lights_fragment_end>', `{ float e = 0.0; ${MASTS.map(([u, v]) => `{ vec3 l = vec3(vec2(${u.toFixed(1)}, ${v.toFixed(1)}) - vPlay, ${MAST.toFixed(1)}); float d = length(l); e += ${MAST.toFixed(1)} / (d * d * d) * smoothstep(-2.0, 6.0, l.y); }`).join(' ')}
         vec3 lampC = material.diffuseColor * vec3(1.0, 0.90, 0.74) * e * 95.0 * uLampOn; reflectedLight.directDiffuse += lampC; notSun += lampC; }\n#include <lights_fragment_end>`);
   };
-  green.customProgramCacheKey = () => 'turf';
+  green.customProgramCacheKey = () => 'turf'; named(green, 'mat', { layer: LAYER.mat.pitch, own: [MAST, 95, ...MASTS.flat(), ...LINES.flat()] });
   const mat = new THREE.Mesh(turf, green); mat.receiveShadow = true; group.add(mat);
   for (const [ring, colour] of MATS) group.add(rubber(ring, colour, t));
   // Nets of welded wire: a picture of the wires, which thins out with distance instead of flickering.
@@ -107,7 +108,7 @@ export function sportsGround({ terrain: t }: Site): Scene {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vWire;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWire = uv;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vWire;').replace('#include <alphatest_fragment>', `{ vec2 cell = vWire / vec2(0.05, 0.20), px = fwidth(cell), d = abs(fract(cell) - 0.5), w = vec2(0.05, 0.016); vec2 on = (vec2(0.5) - d); vec2 cover = clamp((w + px * 0.5 - on) / px, 0.0, 1.0); cover = mix(cover, w * 2.0, smoothstep(0.35, 0.9, px)); diffuseColor.a = 1.0 - (1.0 - cover.x) * (1.0 - cover.y); if (diffuseColor.a < 0.015) discard; }`);
   };
-  thin.customProgramCacheKey = () => 'net';
+  thin.customProgramCacheKey = () => 'net'; named(thin, 'wire', { layer: LAYER.wire.net, own: [0.05, 0.20, 0.05, 0.016] });
   group.add(new THREE.Mesh(mesh, thin));
   return { group, small: false };
 }

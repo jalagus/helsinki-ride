@@ -52,27 +52,25 @@ describe('the Lauttasaari map', () => {
     expect(offers).toBeGreaterThan(200);
   });
 
-  it('can be walked without passing through walls, into the sea or off a step', () => {
-    let far = 0;
-    for (const s of STARTS) {
-      const w = new Walker(terrain, obstacles, map.world.piers);
-      const r = new Rider(terrain, graph, obstacles);
-      r.place(s.x, s.z);
-      w.place(r.x, r.z, r.y, 0);
-      for (let i = 0; i < 6000; i++) {
-        if (random() < 0.01) w.look((random() - 0.5) * 4, 0);
-        const { x, y, z } = w;
-        w.update(0.05, { ahead: 1, side: 0, run: true, turn: 0, tilt: 0 });
-        expect(Math.hypot(w.x - x, w.z - z)).toBeLessThan(0.3);
-        expect(Math.abs(w.y - y)).toBeLessThan(0.6);
-        const on = terrain.surface(w.x, w.z), dry = terrain.deck(w.x, w.z) != null || map.world.piers.some((p) => inRing(w.x, w.z, p));
-        if (on === WATER) expect(dry).toBe(true);
-        expect(!terrain.onDeck(w.x, w.z, w.y) && obstacles.indoors(w.x, w.z)).toBe(false);
-        far = Math.max(far, Math.hypot(w.x - s.x, w.z - s.z));
-      }
+  let walked = 0;
+  it.each(STARTS.map((s) => [s.id, s] as const))('can be walked from %s without passing through walls, into the sea or off a step', (_, s) => {
+    const w = new Walker(terrain, obstacles, map.world.piers);
+    const r = new Rider(terrain, graph, obstacles);
+    r.place(s.x, s.z);
+    w.place(r.x, r.z, r.y, 0);
+    for (let i = 0; i < 6000; i++) {
+      if (random() < 0.01) w.look((random() - 0.5) * 4, 0);
+      const { x, y, z } = w;
+      w.update(0.05, { ahead: 1, side: 0, run: true, turn: 0, tilt: 0 });
+      expect(Math.hypot(w.x - x, w.z - z)).toBeLessThan(0.3);
+      expect(Math.abs(w.y - y)).toBeLessThan(0.6);
+      const on = terrain.surface(w.x, w.z), dry = terrain.deck(w.x, w.z) != null || map.world.piers.some((p) => inRing(w.x, w.z, p));
+      if (on === WATER) expect(dry).toBe(true);
+      expect(!terrain.onDeck(w.x, w.z, w.y) && obstacles.indoors(w.x, w.z)).toBe(false);
+      walked = Math.max(walked, Math.hypot(w.x - s.x, w.z - s.z));
     }
-    expect(far).toBeGreaterThan(200);
   });
+  it('lets a walker get away from the start', () => { expect(walked).toBeGreaterThan(200); });
 
   it('can be crossed under and over at every underpass', () => {
     expect(terrain.bores.length).toBeGreaterThan(3);
@@ -118,27 +116,28 @@ describe('the Lauttasaari map', () => {
     expect(reached.length).toBeGreaterThan(10);
   });
 
-  it('can be ridden for 60 km with random turns, without jumps or swimming', () => {
-    const streets = new Set<string>();
+  // Some 60 km in all, 7.5 from each start.
+  const streets = new Set<string>();
+  it.each(STARTS.map((s) => [s.id, s] as const))('can be ridden from %s with random turns, without jumps or swimming', (_, s) => {
     const problems: string[] = [];
-    for (const s of STARTS) {
-      const r = new Rider(terrain, graph, obstacles);
-      r.place(s.x, s.z);
-      let at = [r.x, r.y, r.z];
-      while (r.distance < 7500) {
-        if (random() < 0.01) r.route.ask(random() < 0.5 ? 'left' : 'right');
-        if (random() < 0.0005) r.turnBack();
-        r.update(0.05, { powerW: 250, steer: 0, brake: 0 });
-        const flat = Math.hypot(r.x - at[0], r.z - at[2]), up = Math.abs(r.y - at[1]);
-        const where = `${r.route.edge.n ?? r.route.edge.k} at ${r.x.toFixed(0)}, ${r.z.toFixed(0)}`;
-        if (flat > 2.5) problems.push(`jumped ${flat.toFixed(1)} m: ${where}`);
-        if (up > 0.45) problems.push(`height step ${up.toFixed(2)} m: ${where}`);
-        if (terrain.surface(r.x, r.z) === WATER && terrain.deck(r.x, r.z) == null) problems.push(`in the water: ${where}`);
-        at = [r.x, r.y, r.z];
-        if (r.route.edge.n) streets.add(r.route.edge.n);
-      }
+    const r = new Rider(terrain, graph, obstacles);
+    r.place(s.x, s.z);
+    let at = [r.x, r.y, r.z];
+    while (r.distance < 7500) {
+      if (random() < 0.01) r.route.ask(random() < 0.5 ? 'left' : 'right');
+      if (random() < 0.0005) r.turnBack();
+      r.update(0.05, { powerW: 250, steer: 0, brake: 0 });
+      const flat = Math.hypot(r.x - at[0], r.z - at[2]), up = Math.abs(r.y - at[1]);
+      const where = `${r.route.edge.n ?? r.route.edge.k} at ${r.x.toFixed(0)}, ${r.z.toFixed(0)}`;
+      if (flat > 2.5) problems.push(`jumped ${flat.toFixed(1)} m: ${where}`);
+      if (up > 0.45) problems.push(`height step ${up.toFixed(2)} m: ${where}`);
+      if (terrain.surface(r.x, r.z) === WATER && terrain.deck(r.x, r.z) == null) problems.push(`in the water: ${where}`);
+      at = [r.x, r.y, r.z];
+      if (r.route.edge.n) streets.add(r.route.edge.n);
     }
     expect([...new Set(problems)].slice(0, 12)).toEqual([]);
+  });
+  it('leads those rides over many streets', () => {
     // Depends on luck: 24 random seeds gave 35 to 59. Far fewer would mean the network has come apart.
     expect(streets.size).toBeGreaterThan(30);
   });

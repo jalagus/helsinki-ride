@@ -3,7 +3,8 @@
     node tools/settle.mjs && uv run tools/map/merge.py                 # public/map/... -> public/world/
     SHEETS=folder WORLD_OUT=folder uv run tools/map/merge.py
 
-world.json.gz                   what is needed everywhere: the network of ways, names and shores in the world's metres, and for each sheet where it lies, its blocks, and the few things that reach far (bridges, stairs, tracks ...).
+world.json.gz                   what is needed everywhere: names in the world's metres, and for each sheet where it lies, its blocks, and the few things that reach far (stairs, tracks ...).
+ways.bin.gz                     the same as numbers: the network of ways, parked cars, shores and bridges (ways_file.py).
 blocks/<sheet>_<x>_<z>.bin.gz   200 m square, named by its north-west corner. A JSON list of what stands on it, then its ground as numbers; see `write_block`.
 
 The world's metres are Lauttasaari's. A block keeps the metres of its sheet, so that rock, which has its shape from its place, and models by hand stay as they are: the game only has to put it where `at` says.
@@ -28,6 +29,8 @@ from pathlib import Path
 import numpy as np
 import shapely
 import shapely.ops
+import draft_join
+import ways_file
 from scipy import ndimage
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
@@ -36,7 +39,8 @@ from tiles import from_afar
 ROOT = Path(__file__).resolve().parents[2]
 SHEETS, OUT = Path(os.environ.get("SHEETS", ROOT / "public/map")), Path(os.environ.get("WORLD_OUT", ROOT / "public/world"))
 GRID, TILE = 4, 200
-FOLDERS = {"lauttasaari": "", "kuusisaari": "kuusisaari/", "munkkiniemi": "munkkiniemi/", "otaniemi": "otaniemi/"}
+FOLDERS = {"lauttasaari": "", "kuusisaari": "kuusisaari/", "munkkiniemi": "munkkiniemi/", "otaniemi": "otaniemi/", "leppavaara": "leppavaara/", "tapiola": "tapiola/"}
+FOLDERS = {k: v for k, v in FOLDERS.items() if (SHEETS / v / "world.json.gz").exists()}  # those that have been built
 WATER, SOLID, SOFT = 255, 128, 12.0
 # Things that belong to the block their middle is in, and those that the game needs as a whole.
 POINTS = ["hands", "stones", "posts", "trees", "lamps", "benches", "bins", "shelters", "cars", "stacks", "doors", "venues"]
@@ -52,8 +56,13 @@ def places():
     off = {k: (float(x), float(z)) for k, x, z in re.findall(r"(\w+): \[(-?\d+), (-?\d+)\]", re.search(r"OFFSET.*?= \{(.*?)\};", text, re.DOTALL)[1])}
     text = (ROOT / "src/world/plane.ts").read_text()
     seams = [(a, b, [(float(x), float(z)) for x, z in re.findall(r"\[(-?\d+), (-?\d+)\]", line)])
-             for a, b, line in re.findall(r"left: '(\w+)', right: '(\w+)'.*?line: \[(.*?)\] \}", text)]
-    return {k: (-x, -z) for k, (x, z) in off.items()}, seams
+             for a, b, line in re.findall(r"left: '(\w+)', right: '(\w+)'.*?line: \[(.*?)\] \}", text) if a in FOLDERS and b in FOLDERS]
+    return {k: (-x, -z) for k, (x, z) in off.items() if k in FOLDERS}, seams
+
+
+def taken():
+    """The ground that finished sheets have against the draft of Espoo (draft.py), in the world's metres."""
+    return unary_union([*draft_join.known(places()[0]).values()])
 
 
 def sides(line, area):
@@ -166,14 +175,17 @@ def heights_of(x0, z0, wide=TILE + 1, pad=16):
     for k, s in S["sheets"].items():
         if not s.square.intersects(area):
             continue
-        known = window(np.ones_like(s.high, bool), x0 - pad, z0 - pad, n, s, False)
+        if (rough := isinstance(s, draft_join.City)):
+            high, known = s.window(x0 - pad, z0 - pad, n)
+        else:
+            high, known = None, window(np.ones_like(s.high, bool), x0 - pad, z0 - pad, n, s, False)
         mine = known & shapely.intersects_xy(S["own"][k].buffer(0.01), x, z)
         if not mine.any() and shapely.distance(S["own"][k], area) > SOFT:
             continue
         inside, outside = ndimage.distance_transform_edt(np.pad(mine, 1, mode="edge"))[1:-1, 1:-1], ndimage.distance_transform_edt(~np.pad(mine, 1, mode="edge"))[1:-1, 1:-1]
         t = np.clip(0.5 + (np.where(mine, inside, -outside)) / SOFT, 0, 1) if (~mine).any() else np.ones((n, n))
         w = np.where(known, t * t * (3 - 2 * t) + 1e-6 * known, 0)
-        total += w * window(s.high, x0 - pad, z0 - pad, n, s, 0).astype(float)
+        total += w * (high if rough else window(s.high, x0 - pad, z0 - pad, n, s, 0)).astype(float)
         weight += w
     return np.where(weight > 0, total / np.maximum(weight, 1e-9), -5)[pad:-pad, pad:-pad]
 
@@ -338,6 +350,17 @@ def lanes(l, a, b):
     return out
 
 
+def cut_off(o, away):
+    """What a fence or the like leaves outside an area, in as many pieces as that makes: it ends at the edge instead of going with its middle."""
+    p = o["p"] if isinstance(o, dict) else o
+    if len(p) < 2 or not (l := LineString([q[:2] for q in p])).intersects(away):
+        return [o]
+    if isinstance(o, dict) and o["k"] == "gate":  # stands or falls as a whole
+        return [o]
+    out = [[[round(x, 2), round(z, 2)] for x, z in q.coords] for q in shapely.get_parts(shapely.line_merge(l.difference(away))) if q.length > 0.5]
+    return [{**o, "p": q} for q in out] if isinstance(o, dict) else out
+
+
 def network(sheets, own, say):
     """The ways of all sheets as one network: each cut at the seam, and its ends there tied to those of the same way on the other side."""
     nodes, out, bridges, loose, know = [], {"edges": [], "drives": []}, [], [], {}
@@ -472,8 +495,18 @@ def main():
     own, square = regions(at, {k: s.half for k, s in sheets.items()}, seams)
     for k, s in sheets.items():
         s.square = square[k]
+    # The draft of Espoo lies round the finished sheets: a file of its own for each block, but for those at their edge.
+    if (draft_join.DRAFT / "city.pkl").exists() and not os.environ.get("NO_DRAFT"):
+        draft_join.fresh(at, say)
+    city = draft_join.City(at, say) if (draft_join.DRAFT / "city.pkl").exists() and not os.environ.get("NO_DRAFT") else None
+    if city:
+        own = city.leave(own)
+    around = {**sheets, city.name: city.light()} if city else sheets
+    ground = {**own, city.name: city.region} if city else own
     say("sheets", {k: round(own[k].area / 1e6, 2) for k in own}, "square km")
     nodes, ways, bridges = network(sheets, own, say)
+    if city:
+        city.join(nodes, ways, bridges, len(sheets), say)
     blocks, lost, few = {}, 0, {k: {} for k in sheets}
     for name, s in sheets.items():
         shapely.prepare(own[name])
@@ -482,7 +515,12 @@ def main():
             if kind == "buildings":
                 for o in sorted((o for o in s.world[kind] if "g" in o), key=lambda o: Polygon(o["p"]).area):
                     of[o["g"]] = place(kind, o)
-            for o in s.world.get(kind) or []:
+            all_ = s.world.get(kind) or []
+            if city and kind in ("barriers", "drops", "block"):
+                away = shapely.transform(city.region, lambda c, a=s.at: c - np.array(a)).intersection(box(-s.half, -s.half, s.half, s.half))
+                shapely.prepare(away)
+                all_ = [q for o in all_ for q in cut_off(o, away)]
+            for o in all_:
                 x, z = of[o["g"]] if kind == "buildings" and "g" in o else place(kind, o)
                 if not shapely.intersects_xy(own[name], x + s.at[0], z + s.at[1]):
                     lost += 1
@@ -492,7 +530,7 @@ def main():
                     blocks.setdefault((name, math.floor(x / TILE) * TILE, math.floor(z / TILE) * TILE), {}).setdefault(kind, []).append(o)
         few[name].update({k: s.world[k] for k in WHOLE if s.world.get(k)})
     say("things on", len(blocks), "blocks; left to the sheet next door", lost)
-    shore = [p for p in shapely.get_parts(unary_union([land_within([line(r, *s.at) for r in s.world["shore"] if len(r) > 3]).intersection(own[k]).buffer(0.02, join_style="mitre") for k, s in sheets.items()]).buffer(-0.02, join_style="mitre")) if p.geom_type == "Polygon" and p.area > 1]
+    shore = [p for p in shapely.get_parts(unary_union([land_within([line(r, *s.at) for r in s.world["shore"] if len(r) > 3]).intersection(own[k]).buffer(0.02, join_style="mitre") for k, s in sheets.items()] + ([city.ground().buffer(0.02, join_style="mitre")] if city else [])).buffer(-0.02, join_style="mitre")) if p.geom_type == "Polygon" and p.area > 1]
     rings = [[[round(x, 2), round(z, 2)] for x, z in r.coords] for p in shore for r in (p.exterior, *p.interiors)]
     seen, names = set(), []
     for k, s in sheets.items():
@@ -502,6 +540,12 @@ def main():
             if shapely.intersects_xy(own[k], x, z) and key not in seen:
                 seen.add(key)
                 names.append({"n": p["n"], "x": x, "z": z, "k": p["k"]})
+    for p in city.places if city else ():
+        x, z = round(p["x"] + city.at[0], 1), round(p["z"] + city.at[1], 1)
+        key = p["n"], round(x / 400), round(z / 400)
+        if shapely.intersects_xy(city.region, x, z) and key not in seen:
+            seen.add(key)
+            names.append({"n": p["n"], "x": x, "z": z, "k": p["k"]})
     jobs = [(k, x, z) for k, s in sheets.items() for x in range(-s.half, s.half, TILE) for z in range(-s.half, s.half, TILE) if own[k].intersection(box(x + s.at[0], z + s.at[1], x + s.at[0] + TILE, z + s.at[1] + TILE)).area > 1]
     folder, stamp, total, most = OUT / "blocks.new", hashlib.sha256(), 0, 0
     shutil.rmtree(folder, ignore_errors=True)
@@ -529,7 +573,7 @@ def main():
         if "piers" in blocks.get((name, x, z), {}) or any(r.distance(here) < 1 for _, _, r in bridges):
             kept.add((name, x, z))
     made, flat = {}, np.ones((TILE // GRID, TILE // GRID), bool)
-    with ProcessPoolExecutor(6, initializer=start, initargs=(sheets, own, square, kept)) as pool:
+    with ProcessPoolExecutor(6, initializer=start, initargs=(around, ground, square, kept)) as pool:
         for job, g in zip(jobs, pool.map(ground_of, jobs)):
             things = blocks.pop(job, {})
             if g is None:
@@ -552,19 +596,28 @@ def main():
         for digest, size in pool.map(finish, made):
             stamp.update(digest)
             total, most = total + size, max(most, size)
+    if city:
+        start(around, ground, square, kept)
+        city.cut(heights_of, coarse, clip, group, oriented, write_block)
+        rough = 0
+        for (x, z), packed in sorted(city.files.items()):
+            (folder / f"{city.name}_{x}_{z}.bin.gz").write_bytes(packed)
+            stamp.update(hashlib.sha256(packed).digest())
+            rough += len(packed)
+        say("draft: blocks", len(city.files), "kB", rough // 1024, "each kB", round(rough / 1024 / len(city.files), 1), "largest", max(map(len, city.files.values())) // 1024)
     if blocks:
         say("LOST: things outside all blocks", {k: {q: len(v) for q, v in t.items()} for k, t in blocks.items()})
     world = {"tile": TILE, "grid": GRID, "rules": min(s.world.get("rules", 0) for s in sheets.values()), "stamp": stamp.hexdigest()[:10], "nodes": nodes, **ways, "places": names, "shore": rings,
              # Those who ride keep clear of parked cars and of tracks, and plan further ahead than the blocks that are here.
              "cars": [[round(c[0] + s.at[0], 2), round(c[1] + s.at[1], 2), *c[2:]] for k, s in sheets.items() for c in s.world["cars"] if shapely.intersects_xy(own[k], c[0] + s.at[0], c[1] + s.at[1])],
              "rails": [{"p": line(t["p"], *s.at), **{v: q for v, q in t.items() if v != "p"}} for k, s in sheets.items() for t in few[k].get("rails", [])],
-             "sheets": [{"area": k, "at": [int(v) for v in s.at], "half": s.half, "blocks": [list(j[1:]) for j in made if j[0] == k], "bridges": [b for i, b, _ in bridges if i == n], **few[k]} for n, (k, s) in enumerate(sheets.items())]}
+             "sheets": [{"area": k, "at": [int(v) for v in s.at], "half": s.half, "blocks": [list(j[1:]) for j in made if j[0] == k], "bridges": [b for i, b, _ in bridges if i == n], **few[k]} for n, (k, s) in enumerate(sheets.items())]
+             + ([{"area": city.name, "at": list(city.at), "half": city.half, "blocks": [list(k) for k in sorted(city.files)], "bridges": [b for i, b, _ in bridges if i == len(sheets)], "ponds": city.ponds()}] if city else [])}
     old = OUT / "blocks"
     shutil.rmtree(old, ignore_errors=True)
     folder.rename(old)
-    head = gzip.compress(json.dumps(world, separators=(",", ":"), ensure_ascii=False, default=float).encode(), 9, mtime=0)
-    (OUT / "world.json.gz").write_bytes(head)
-    say("blocks", len(made), "kB", total // 1024, "largest", most // 1024, "world.json.gz kB", len(head) // 1024)
+    sizes = ways_file.write(OUT, world)
+    say("blocks", len(made), "kB", total // 1024, "largest", most // 1024, *(f"{k} kB {v // 1024}" for k, v in sizes.items()))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 import { reportServer } from './tools/reportServer.ts';
@@ -7,9 +7,9 @@ import { reportServer } from './tools/reportServer.ts';
 /** The commit this is made from, so that a report says which game it is about. */
 const version = () => { try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return 'unknown'; } };
 
-/** The game reads the world in blocks and the rough sketch of it. The sheets they are made from stay out of the published site. */
+/** The game reads the world in blocks. The sheets they are made from stay out of the published site. */
 const withoutSheets = () => {
-  let map = ''; return { name: 'without-sheets', apply: 'build' as const, configResolved(c: { build: { outDir: string } }) { map = `${c.build.outDir}/map`; }, closeBundle() { for (const f of readdirSync(map)) if (!f.startsWith('sketch')) rmSync(`${map}/${f}`, { recursive: true }); } };
+  let map = ''; return { name: 'without-sheets', apply: 'build' as const, configResolved(c: { build: { outDir: string } }) { map = `${c.build.outDir}/map`; }, closeBundle() { rmSync(map, { recursive: true, force: true }); } };
 };
 
 export default defineConfig({

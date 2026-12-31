@@ -1,15 +1,17 @@
 // The world as blocks of 200 m, of which only those round the player are here. `Blocks` keeps their numbers and answers for the ground at any place, whichever block that is in; where none has come yet, the rough world (sketch.ts) answers.
 // A block is told in the metres of its sheet (tools/map/merge.py), because rock takes its shape from its place and models made by hand have theirs in them. `Sheet.at` is where the middle of a sheet lies in the world; nothing outside this file, the drawing of a block and the models by hand needs to know of sheets.
 import { STEP } from './seabed';
-import type { AreaId } from './crossings';
+import { AREA_IDS, type AreaId, DRAFT } from './crossings';
 import type { Building, Cuts, Edge, MapData, Stairs, TilePart, World } from './data';
 import type { Hung } from './hung';
+import { nearWays } from './nearWays';
 import { ownerAt } from './plane';
 import type { Junction } from './signals';
 import type { Pole } from './signs';
 import { BEYOND, classAt, heightAt, type Sketch } from './sketch';
+import { boxOf, clipped, Squares } from './squares';
 import { WATER } from './surfaces';
-import { Bore, type Cut, Terrain } from './terrain';
+import { deckNear, onLine, Bore, type Cut, Terrain } from './terrain';
 
 export const BLOCK = 200;
 /** Metres around a block that its own ground knows of: normals, kerbs and rock near its side ask there, and slabs, steps and platforms may reach over it. */
@@ -30,6 +32,8 @@ export interface Everywhere extends Pick<World, 'nodes' | 'edges' | 'drives' | '
 
 /** A block as it comes from its file. */
 export interface BlockData {
+  /** Its outlines are large triangles that still have to be cut along the grid of the heights. */
+  loose?: boolean;
   things: Things;
   surface: Uint8Array;
   /** Metres, 51 × 51. */
@@ -43,14 +47,14 @@ export interface BlockData {
 }
 
 export function readBlock(bin: ArrayBuffer): BlockData {
-  const n = new DataView(bin).getUint32(0, true), { parts, far, rough: many, walls, bytes, ...things } = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 4, n))) as Things & { parts: TilePart[]; far: TilePart[]; rough: number; walls: number; bytes: number };
+  const n = new DataView(bin).getUint32(0, true), { parts, far, rough: many, walls, bytes, loose, ...things } = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 4, n))) as Things & { parts: TilePart[]; far: TilePart[]; rough: number; walls: number; bytes: number; loose?: number };
   let at = 4 + n; const take = <T>(make: new (b: ArrayBuffer, at: number, n: number) => T, count: number, each: number) => { at += -at & 3; const a = new make(bin, at, count); at += count * each; return a; };
   const surface = take(Uint8Array, BLOCK * BLOCK, 1).slice(), nodes = take(Uint16Array, (N + 1) ** 2, 2), which = take(Uint16Array, many, 2), own = take(Int16Array, many * 25, 2);
   const fine = new Int16Array((BLOCK + 1) ** 2), rough = new Uint8Array(N * N);
   which.forEach((q, k) => { rough[q] = 1; const z = Math.floor(q / N) * GRID, x = (q % N) * GRID; for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) fine[(z + j) * (BLOCK + 1) + x + i] = own[(k * 5 + j) * 5 + i]; });
   const cuts: Cuts = { cell: Uint32Array.from(take(Uint16Array, walls, 2)), line: take(Uint16Array, walls * 2, 2).slice(), far: take(Int16Array, walls * 4, 2).slice() };
   at += -at & 3; const mesh = bin.slice(at, at + bytes); at += bytes; at += -at & 3;
-  return { things, surface, heights: Float32Array.from(nodes, (v) => v / 500 - 5), fine, rough, cuts, parts, mesh, far, farMesh: bin.slice(at) };
+  return { loose: !!loose, things, surface, heights: Float32Array.from(nodes, (v) => v / 500 - 5), fine, rough, cuts, parts, mesh, far, farMesh: bin.slice(at) };
 }
 
 /** Height of a block's survey at a place in it, on the usual side of any wall. */
@@ -68,29 +72,35 @@ export class Sheet {
 /** A block by its place: its sheet and north-west corner in that. */
 export interface Place { sheet: Sheet; x: number; z: number; key: string }
 
-const NEAR = 64; // metres in the squares by which ways are looked up
-/** Where the edges of a sheet's things lie. */
+/** Whether an outline comes into a rectangle. */
 const reaches = (o: readonly (readonly number[])[], x0: number, z0: number, x1: number, z1: number) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const p of o) { a = Math.min(a, p[0]); c = Math.max(c, p[0]); b = Math.min(b, p[1]); d = Math.max(d, p[1]); } return a <= x1 && c >= x0 && b <= z1 && d >= z0; };
 
-export class Blocks {
-  readonly sheets: Sheet[]; private byArea = new Map<AreaId, Sheet>(); private ways = new Map<number, Edge[]>();
-  constructor(readonly head: Everywhere, private sketch?: Sketch) {
-    let first = 0; this.sheets = head.sheets.map((s) => { const q = new Sheet(s, first); first += s.bridges.length; this.byArea.set(s.area, q); return q; });
-    for (const e of head.edges) { const seen = new Set<number>(); for (let i = 1; i < e.p.length; i++) { const [a, b] = [e.p[i - 1], e.p[i]], k = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 32) || 1; for (let q = 0; q <= k; q++) seen.add(this.square(a[0] + ((b[0] - a[0]) * q) / k, a[1] + ((b[1] - a[1]) * q) / k)); } for (const k of seen) { const l = this.ways.get(k); if (l) l.push(e); else this.ways.set(k, [e]); } }
-  }
-  private square(x: number, z: number) { return Math.floor(x / NEAR) * 65536 + Math.floor(z / NEAR); }
-  /** Ways that may come into a rectangle of the world. */
-  waysIn(x0: number, z0: number, x1: number, z1: number): Set<Edge> { const out = new Set<Edge>(); for (let i = Math.floor(x0 / NEAR) - 1; i <= Math.floor(x1 / NEAR) + 1; i++) for (let j = Math.floor(z0 / NEAR) - 1; j <= Math.floor(z1 / NEAR) + 1; j++) for (const e of this.ways.get(i * 65536 + j) ?? []) out.add(e); return out; }
+/** Something of a sheet, in the metres of that. */
+interface Of<T> { t: T; h: SheetHead }
 
+export class Blocks {
+  readonly sheets: Sheet[]; private byArea = new Map<AreaId, Sheet>();
+  constructor(readonly head: Everywhere, private sketch?: Sketch) {
+    let first = 0; this.sheets = head.sheets.map((s) => { const q = new Sheet(s, first); first += s.bridges.length; this.byArea.set(s.area, q); return q; }); this.finished = AREA_IDS.filter((id) => this.byArea.has(id));
+  }
+  /** Ways that may come into a rectangle of the world. */
+  waysIn(x0: number, z0: number, x1: number, z1: number): Edge[] { const { edges } = this.head; return nearWays(edges).in(x0, z0, x1, z1).map((i) => edges[i]); }
+
+  /** Whether the draft has a block at a place in the world. */
+  readonly drafted = (x: number, z: number): boolean => { const s = this.byArea.get(DRAFT); return !!s && s.has.has(`${Math.floor((x - s.head.at[0]) / BLOCK) * BLOCK}_${Math.floor((z - s.head.at[1]) / BLOCK) * BLOCK}`); };
+  /** The finished sheets that this world was put together from. */
+  private finished: (typeof AREA_IDS)[number][];
+  /** The sheet that a place is taken from, or null beyond the world. */
+  ownerAt(x: number, z: number) { return ownerAt(x, z, this.drafted, this.finished); }
   /** Whose a place in the world is. Most squares of 50 m belong to one sheet as a whole. */
   private owners = new Map<number, Sheet | null | undefined>();
   sheetAt(x: number, z: number): Sheet | null {
     const i = Math.floor(x / 50), j = Math.floor(z / 50), k = i * 65536 + j; let s = this.owners.get(k);
     if (s === undefined && !this.owners.has(k)) {
-      const own = new Set<AreaId | null>(); for (let a = 0; a <= 10; a++) for (let b = 0; b <= 10; b++) own.add(ownerAt(i * 50 + 0.01 + a * 4.998, j * 50 + 0.01 + b * 4.998));
+      const own = new Set<AreaId | null>(); for (let a = 0; a <= 10; a++) for (let b = 0; b <= 10; b++) own.add(this.ownerAt(i * 50 + 0.01 + a * 4.998, j * 50 + 0.01 + b * 4.998));
       s = own.size > 1 ? undefined : (this.byArea.get([...own][0]!) ?? null); this.owners.set(k, s);
     }
-    if (s !== undefined) return s; const own = ownerAt(x, z); return (own && this.byArea.get(own)) || null;
+    if (s !== undefined) return s; const own = this.ownerAt(x, z); return (own && this.byArea.get(own)) || null;
   }
   /** The block a place in the world is on, whether it is here or not; null where there is only sea. */
   placeOf(x: number, z: number): Place | null {
@@ -98,7 +108,10 @@ export class Blocks {
     return sheet.has.has(key) ? { sheet, x: bx, z: bz, key } : null;
   }
   /** Every block of the world with its middle in the world's metres. */
-  *all(): Generator<Place & { mx: number; mz: number }> { for (const sheet of this.sheets) for (const [x, z] of sheet.head.blocks) yield { sheet, x, z, key: `${x}_${z}`, mx: x + BLOCK / 2 + sheet.head.at[0], mz: z + BLOCK / 2 + sheet.head.at[1] }; }
+  *all(): Generator<Place & { mx: number; mz: number }> { for (const sheet of this.sheets) for (const [x, z] of sheet.head.blocks) yield this.spot(sheet, x, z, `${x}_${z}`); }
+  /** The same for those whose numbers are here. */
+  *here(): Generator<Place & { mx: number; mz: number }> { for (const sheet of this.sheets) for (const key of sheet.blocks.keys()) { const [x, z] = key.split('_').map(Number); yield this.spot(sheet, x, z, key); } }
+  private spot(sheet: Sheet, x: number, z: number, key: string) { return { sheet, x, z, key, mx: x + BLOCK / 2 + sheet.head.at[0], mz: z + BLOCK / 2 + sheet.head.at[1] }; }
 
   /** The blocks whose numbers one needs to have the ground of a block: itself and what its margin reaches. */
   private wanted = new Map<string, Place[]>();
@@ -120,10 +133,10 @@ export class Blocks {
   window(p: Place): MapData {
     const { sheet: s, x: bx, z: bz } = p, { half } = s.head, [ox, oz] = s.head.at, x0 = bx - MARGIN, z0 = bz - MARGIN, x1 = x0 + WIDE, z1 = z0 + WIDE, M = 2 * half + 1;
     const surface = new Uint8Array(WIDE * WIDE).fill(WATER), heights = new Float32Array(SIZE * SIZE).fill(-5), fine = new Int16Array(FINE * FINE), rough = new Uint8Array((SIZE - 1) ** 2), known = new Uint8Array((SIZE - 1) ** 2);
-    const cell: number[] = [], line: number[] = [], far: number[] = [], near: { t: Things; dx: number; dz: number }[] = [];
+    const cell: number[] = [], line: number[] = [], far: number[] = [], near: { t: Things; dx: number; dz: number; /** Of the rough sheet. */ rough: boolean }[] = [];
     for (const q of this.needs(p)) {
       const d = q.sheet.blocks.get(q.key); if (!d) throw new Error(`Block ${q.sheet.head.area} ${q.key} is not here`);
-      const dx = q.sheet.head.at[0] - ox, dz = q.sheet.head.at[1] - oz; near.push({ t: d.things, dx, dz }); if (q.sheet !== s) continue;
+      const dx = q.sheet.head.at[0] - ox, dz = q.sheet.head.at[1] - oz; near.push({ t: d.things, dx, dz, rough: q.sheet.head.area === DRAFT }); if (q.sheet !== s) continue;
       const i0 = Math.max(x0, q.x), i1 = Math.min(x1, q.x + BLOCK), j0 = Math.max(z0, q.z), j1 = Math.min(z1, q.z + BLOCK); if (i0 >= i1 || j0 >= j1) continue;
       for (let j = j0; j < j1; j++) surface.set(d.surface.subarray((j - q.z) * BLOCK + i0 - q.x, (j - q.z) * BLOCK + i1 - q.x), (j - z0) * WIDE + i0 - x0);
       for (let j = j0; j <= j1; j += GRID) for (let i = i0; i <= i1; i += GRID) heights[((j - z0) / GRID) * SIZE + (i - x0) / GRID] = d.heights[((j - q.z) / GRID) * (N + 1) + (i - q.x) / GRID];
@@ -137,23 +150,28 @@ export class Blocks {
     // Things of the blocks around, in the metres of this sheet.
     const rest = s.head, box = (o: readonly (readonly number[])[], r = 0) => reaches(o, x0 - r, z0 - r, x1 + r, z1 + r), moved = <T extends readonly [number, number, ...unknown[]]>(l: readonly T[], dx: number, dz: number) => (dx || dz ? l.map((v) => [v[0] + dx, v[1] + dz, ...v.slice(2)] as unknown as T) : (l as T[]));
     const flush: NonNullable<World['flush']> = [], steps: NonNullable<World['steps']> = [], buildings: Building[] = [], doors: NonNullable<World['doors']> = [], venues: NonNullable<World['venues']> = [];
-    for (const { t, dx, dz } of near) {
-      for (const o of t.flush ?? []) flush.push(moved(o, dx, dz)); for (const q of t.steps ?? []) steps.push(dx || dz ? { ...q, p: moved(q.p, dx, dz) } : q); for (const b of t.buildings ?? []) if (!dx && !dz) buildings.push(b);
+    for (const { t, dx, dz, rough } of near) {
+      if (!rough || s.head.area === DRAFT) for (const o of t.flush ?? []) flush.push(moved(o, dx, dz)); /* a rough block has no kerbs at all, also under the finished ground that takes a part of it */ for (const q of t.steps ?? []) steps.push(dx || dz ? { ...q, p: moved(q.p, dx, dz) } : q); for (const b of t.buildings ?? []) if (!dx && !dz) buildings.push(b);
       doors.push(...moved(t.doors ?? [], dx, dz)); venues.push(...moved(t.venues ?? [], dx, dz));
     }
-    const edges = [...this.waysIn(x0 + ox, z0 + oz, x1 + ox, z1 + oz)].map((e) => ({ ...e, p: moved(e.p, -ox, -oz) }));
-    const others = this.sheets.map((q) => ({ h: q.head, dx: q.head.at[0] - ox, dz: q.head.at[1] - oz })), all = <T, R>(pick: (h: SheetHead) => T[] | undefined, turn: (t: T, dx: number, dz: number) => R, keep: (r: R) => boolean) => others.flatMap(({ h, dx, dz }) => (pick(h) ?? []).map((t) => turn(t, dx, dz)).filter(keep));
+    const edges = this.waysIn(x0 + ox, z0 + oz, x1 + ox, z1 + oz).map((e) => ({ ...e, p: moved(e.p, -ox, -oz) }));
+    const wide = this.wide(), here = { x0: x0 + ox, z0: z0 + oz, x1: x1 + ox, z1: z1 + oz }, all = <T, R>(from: Squares<Of<T>>, turn: (t: T, dx: number, dz: number, h: SheetHead) => R): R[] => from.in(here).map(({ t, h }) => turn(t, h.at[0] - ox, h.at[1] - oz, h));
     const world = {
       ...rest, grid: GRID, tile: BLOCK, edges, flush, steps, buildings, doors, venues, nodes: [], trees: [], piers: [], lamps: [], benches: [], bins: [], shelters: [], barriers: [], stacks: [], places: [], shore: this.shoreIn(x0, z0, x1, z1, ox, oz), tiles: [],
       // Its points are the same ones for every block, so that the beds of two meet.
       sea: { x: Math.floor((x0 + ox) / STEP) * STEP - ox, z: Math.floor((z0 + oz) / STEP) * STEP - oz, wide: Math.ceil(WIDE / STEP + 1) * STEP },
-      bridges: all((h) => h.bridges, (b, dx, dz) => (dx || dz ? { ...b, o: moved(b.o, dx, dz), p: moved(b.p, dx, dz), m: Object.fromEntries(Object.entries(b.m).map(([k, m]) => [k, m.map((v, i) => v + (i % 2 ? dz : dx))])) } : b), (b) => box(b.o)),
-      rails: all((h) => h.rails, (r, dx, dz) => ({ ...r, p: moved(r.p, dx, dz) }), (r) => box(r.p)),
-      ponds: all((h) => h.ponds, (q, dx, dz) => (dx || dz ? { ...q, o: moved(q.o, dx, dz) } : q), (q) => box(q.o)),
+      bridges: all(wide.bridges, (b, dx, dz) => (dx || dz ? { ...b, o: moved(b.o, dx, dz), p: moved(b.p, dx, dz), m: Object.fromEntries(Object.entries(b.m).map(([k, m]) => [k, m.map((v, i) => v + (i % 2 ? dz : dx))])) } : b)),
+      rails: all(wide.rails, (r, dx, dz) => ({ ...r, p: moved(r.p, dx, dz) })),
+      // A lake may be kilometres long: of those of the draft, what lies in the window.
+      ponds: all(wide.ponds, (q, dx, dz, h) => { const o = moved(q.o, dx, dz), i = q.i?.map((g) => moved(g, dx, dz)); if (h.area !== DRAFT) return { ...q, o, ...(i && { i }) }; const at = { x0, z0, x1, z1 }; return { ...q, part: true, o: clipped(o, at), i: (i ?? []).map((g) => clipped(g, at)).filter((g) => g.length > 2) }; }).filter((q) => q.o.length > 2),
       platforms: (s.head.platforms ?? []).filter((q) => q.x > x0 && q.x < x1 && q.z > z0 && q.z < z1), yards: (s.head.yards ?? []).filter((y) => box(y.o)), turf: (s.head.turf ?? []).filter((o) => box(o)),
     } as unknown as World;
     return { world, window: { x: x0, z: z0, wide: WIDE }, heights, size: SIZE, fine, rough, cuts: { cell: Uint32Array.from(cell), line: Uint16Array.from(line), far: Int16Array.from(far) }, surface, mesh: new ArrayBuffer(0) };
   }
+  /** What is long or wide, by square: there are hundreds of bridges and lakes, and a block needs one or two. */
+  private wide() { const each = <T>(pick: (h: SheetHead) => T[] | undefined, line: (t: T) => readonly (readonly [number, number, ...unknown[]])[]) => new Squares<Of<T>>(this.sheets.flatMap(({ head: h }) => (pick(h) ?? []).map((t) => ({ t, h }))), ({ t, h }) => { const b = boxOf(line(t) as [number, number][]), [x, z] = h.at; return { x0: b.x0 + x, z0: b.z0 + z, x1: b.x1 + x, z1: b.z1 + z }; });
+    return (this.known ??= { bridges: each((h) => h.bridges, (b) => b.o), rails: each((h) => h.rails, (r) => r.p), ponds: each((h) => h.ponds, (q) => q.o) }); }
+  private known?: { bridges: Squares<Of<World['bridges'][number]>>; rails: Squares<Of<NonNullable<World['rails']>[number]>>; ponds: Squares<Of<NonNullable<World['ponds']>[number]>> };
   /** The outlines of the land as far as they run through a rectangle, in a sheet's metres: closed ones as a whole, others as lines whose ends lie outside. */
   private outlines: { p: [number, number][]; x0: number; z0: number; x1: number; z1: number }[] | null = null;
   private shoreIn(x0: number, z0: number, x1: number, z1: number, ox: number, oz: number): [number, number][][] {
@@ -187,7 +205,7 @@ export class Blocks {
   }
 
   /** Can the ground of a block be made? */
-  ready(p: Place) { return this.needs(p).every((q) => this.isHere(q)); }
+  ready(p: Place) { return this.isHere(p) && this.needs(p).every((q) => this.isHere(q)); } // itself first: what a block needs takes a while to find
   /** The ground of a block with its margin, in the metres of its sheet; made at the first call. */
   plot(p: Place): Terrain | null {
     const was = p.sheet.plots.get(p.key); if (was) return was; if (!this.ready(p)) return null;
@@ -226,8 +244,8 @@ export class Blocks {
 /** What is asked at a place. */
 type Asked = 'surface' | 'ground' | 'street' | 'side' | 'ride' | 'stand' | 'foot' | 'rise' | 'sunk' | 'level' | 'stepped' | 'cut' | 'walled' | 'slope' | 'isRough' | 'bore' | 'normal' | 'deck' | 'pond' | 'onDeck' | 'drop' | 'below' | 'wet';
 interface Answer { t: Pick<Terrain, Asked>; dx: number; dz: number }
-type Lists = Omit<Terrain, Asked>;
-const EMPTY: Lists = { half: Infinity, x0: -Infinity, z0: -Infinity, wide: Infinity, doors: [], venues: [], cuts: new Map(), bores: [], flights: [], laid: [], parks: [], floors: [], stepCovers: () => [], rails: () => [], deckCovers: () => [], holds: () => true };
+type Lists = Omit<Terrain, Asked | 'ownDeck'>;
+const EMPTY: Lists = { half: Infinity, x0: -Infinity, z0: -Infinity, wide: Infinity, doors: [], venues: [], cuts: new Map(), bores: [], flights: [], laid: [], parks: [], floors: [], stepCovers: () => [], rails: () => [], deckCovers: () => [], holds: () => true, forget() {} };
 
 /** The ground of all blocks as one, seen from a sheet's middle or the world's. */
 class View implements Terrain {
@@ -235,7 +253,7 @@ class View implements Terrain {
   constructor(private blocks: Blocks, private ox: number, private oz: number, private own: Lists | Terrain = EMPTY, private place?: Place) {
     ({ half: this.half, x0: this.x0, z0: this.z0, wide: this.wide, doors: this.doors, venues: this.venues, cuts: this.cuts, bores: this.bores, flights: this.flights, laid: this.laid, parks: this.parks, floors: this.floors, perch: this.perch } = own);
   }
-  stepCovers() { return this.own.stepCovers(); } rails() { return this.own.rails(); } deckCovers() { return this.own.deckCovers(); }
+  stepCovers() { return this.own.stepCovers(); } rails() { return this.own.rails(); } deckCovers() { return this.own.deckCovers(); } forget() { this.own.forget(); }
   /** Whether what stands here belongs to this block. */
   holds(x: number, z: number) { const p = this.place; if (!p) return true; const q = this.blocks.placeOf(x + this.ox, z + this.oz); return q ? q.key === p.key && q.sheet === p.sheet : Math.floor(x / BLOCK) * BLOCK === p.x && Math.floor(z / BLOCK) * BLOCK === p.z; }
   private ask<T>(x: number, z: number, f: (t: Pick<Terrain, Asked>, x: number, z: number, dx: number, dz: number) => T): T { const u = x + this.ox, v = z + this.oz, a = this.blocks.at(u, v), { place: p, own } = this;
@@ -256,7 +274,11 @@ class View implements Terrain {
   slope(x: number, z: number, level: 0 | 1 | 2, w: number) { return this.ask(x, z, (t, u, v) => t.slope(u, v, level, w)); }
   isRough(x: number, z: number) { return this.ask(x, z, (t, u, v) => t.isRough(u, v)); }
   normal(x: number, z: number, out: { x: number; y: number; z: number }, level?: 0 | 1 | 2) { this.ask(x, z, (t, u, v) => t.normal(u, v, out, level)); }
-  deck(x: number, z: number) { return this.ask(x, z, (t, u, v) => t.deck(u, v)); }
+  deck(x: number, z: number, y?: number) { return this.ask(x, z, (t, u, v) => t.deck(u, v, y)); }
+  ownDeck(x: number, z: number, d: number) {
+    // A block has only the bridges near it, numbered anew: the number of a way's bridge is that of the whole world.
+    const s = this.blocks.sheets.find((q) => d >= q.first && d < q.first + q.head.bridges.length); return s ? deckNear(this, x, z, onLine(s.head.bridges[d - s.first], x + this.ox - s.head.at[0], z + this.oz - s.head.at[1])) : null;
+  }
   pond(x: number, z: number) { return this.ask(x, z, (t, u, v) => t.pond(u, v)); }
   onDeck(x: number, z: number, y: number) { return this.ask(x, z, (t, u, v) => t.onDeck(u, v, y)); }
   drop(x: number, z: number) { return this.ask(x, z, (t, u, v) => t.drop(u, v)); }

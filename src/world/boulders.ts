@@ -7,6 +7,7 @@ import type { World } from './data';
 import { SURFACES, WATER } from './surfaces';
 import { SeaBed } from './seabed';
 import { inRing, type Terrain } from './terrain';
+import { mirrored } from './waterMirror';
 
 /** Where the middle stands, half its size across, a turn, and which shape. */
 export interface Boulder { x: number; z: number; r: number; turn: number; shape: number }
@@ -204,7 +205,7 @@ export class Boulders {
     // Those that cast come first, by distance: a ring of shadows asks only for those it can reach.
     mesh.onBeforeShadow = (_r, _o, _c, light) => { const c = light as THREE.OrthographicCamera, wide = c.right - c.left + 10; seen = mesh.count; let k = pile.cast; while (k && pile.far[k - 1] > wide) k--; mesh.count = k; };
     mesh.onAfterShadow = () => { mesh.count = seen; };
-    this.group.add(mesh);
+    mirrored(mesh); this.group.add(mesh);
     return pile;
   }
   /** Room for so many of a shape; what was on the graphics card for fewer goes. */

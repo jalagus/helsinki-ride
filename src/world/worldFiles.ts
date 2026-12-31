@@ -2,10 +2,15 @@
 import { BASE } from './base';
 import { type BlockData, type Everywhere, type Place, readBlock } from './blocks';
 import { unpacked } from './tileFile';
+import { OtherWorld, readEverywhere } from './waysFile';
 
 const FOLDER = `${BASE}world/`, PATIENCE = 20_000; // milliseconds for one block
 export class NoFile extends Error {}
-export async function loadWorld(): Promise<Everywhere> { const res = await fetch(`${FOLDER}world.json.gz`); if (!res.ok) throw new NoFile(`Could not load the world (${res.status})`); return JSON.parse(new TextDecoder().decode(await unpacked(await res.blob()))) as Everywhere; }
+export async function loadWorld(cache: RequestCache = 'default'): Promise<Everywhere> {
+  const [head, ways] = await Promise.all(['world.json.gz', 'ways.bin.gz'].map(async (f) => { const res = await fetch(`${FOLDER}${f}`, { cache }); if (!res.ok) throw new NoFile(`Could not load the world (${res.status})`); return unpacked(await res.blob()); }));
+  // The browser may have kept one of them from an older world.
+  try { return readEverywhere(head, ways); } catch (e) { if (e instanceof OtherWorld && cache === 'default') return loadWorld('reload'); throw e; }
+}
 export async function loadBlock(p: Place, stamp: number | string | undefined): Promise<BlockData> {
   const res = await fetch(`${FOLDER}blocks/${p.sheet.head.area}_${p.key}.bin.gz?v=${stamp}`, { signal: AbortSignal.timeout(PATIENCE) }); if (!res.ok) throw new NoFile(`Could not load a block (${res.status})`); return readBlock(await unpacked(await res.blob()));
 }

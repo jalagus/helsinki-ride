@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import type { Scene } from '../areas/area';
 import type { World } from './data';
 import type { Cover } from './groundMap';
-import { DRAWN, geometry, LAID, looseMaterial, matOver, ribbon, turfMaterial, whiteLines } from './mats';
+import { DRAWN, geometry, LAID, looseMaterial, matParts, ribbon, turfMaterial, whiteLines } from './mats';
 import { outline, pitchesOf } from './pitches';
 import { disc, dress, join, painted, plastic, propMaterial, rod, soft, type Stuff, wood, ZINC } from './propKit';
+import type { Parts } from './parts';
 import type { P2 } from './shapes';
 import type { Terrain } from './terrain';
 
@@ -19,10 +20,11 @@ export function pitchCovers(world: World): Cover[] {
   return [...lanes.map(outline), ...mats.map((m) => m.o), ...rings.map(([x, z]) => round(x, z, 1.1))].map((o) => ({ p: triangles(o).flat(2) }));
 }
 
-export function pitches(world: World, t: Terrain): Scene | null {
+export function* pitches(world: World, t: Terrain): Parts<Scene | null> {
   const { lanes = [], mats = [], lines = [], rings = [], edging = [] } = pitchesOf(world), group = new THREE.Group(), near = new THREE.Group(), y = (x: number, z: number) => t.ground(x, z), parts: THREE.BufferGeometry[] = [], at: P2[] = [];
   const flat = (pos: number[], s: Stuff) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return dress(g, s); };
   for (const lane of lanes) {
+    yield;
     const o = outline(lane), box = (i: 0 | 1) => [Math.min(...o.map((p) => p[i])), Math.max(...o.map((p) => p[i]))], [x0, x1] = box(0), [z0, z1] = box(1), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2; at.push([mx, mz]);
     // A lane is stiff: it lies in one plane, that of the ground beneath, just clear of it everywhere.
     const rim = o.flatMap((a, i) => { const b = o[(i + 1) % o.length]; return [0, 0.25, 0.5, 0.75].map((f): P2 => [a[0] + (b[0] - a[0]) * f - mx, a[1] + (b[1] - a[1]) * f - mz]); }), sum = (f: (u: number, v: number, h: number) => number) => rim.reduce((q, [u, v]) => q + f(u, v, y(mx + u, mz + v)), 0) / rim.length;
@@ -42,18 +44,18 @@ export function pitches(world: World, t: Terrain): Scene | null {
     if (lane.with === 'cone') { const x = e[0] - d[0] * 1.3, z = e[1] - d[1] * 1.3; parts.push(dress(new THREE.CylinderGeometry(0.05, 0.36, 0.24, 20).translate(x, top(x, z) + 0.12, z), WHITE)); }
     if (lane.with === 'loop') { const x = (s[0] + e[0]) / 2, z = (s[1] + e[1]) / 2; parts.push(rod(Array.from({ length: 15 }, (_, k) => { const a = (k / 14) * Math.PI * 1.9 - Math.PI / 2, c = Math.cos(a) * 0.36, w = (k / 14 - 0.5) * 0.24; return [x + d[0] * c - d[1] * w, top(x, z) + 0.4 + Math.sin(a) * 0.36, z + d[1] * c + d[0] * w]; }), 0.045, WHITE, 10)); }
   }
-  for (const [x, z, a] of rings) { // 2.135 m across, in a rim of steel, with the board that stops the foot
+  yield; for (const [x, z, a] of rings) { // 2.135 m across, in a rim of steel, with the board that stops the foot
     const h = y(x, z), n = (r: number, k: number): P2 => [x + Math.sin(a + k) * r, z + Math.cos(a + k) * r]; at.push([x, z]);
     parts.push(disc(1.0675, 0.3, x, h - 0.12, z, 'y', CONCRETE, 40), rod(Array.from({ length: 41 }, (_, i) => { const [u, v] = n(1.075, (i / 40) * Math.PI * 2); return [u, h + 0.034, v]; }), 0.008, ZINC, 6));
     for (let k = -3; k <= 3; k++) { const [u, v] = n(1.14, k * 0.085); parts.push(soft(0.102, 0.1, 0.114, 0, 0, 0, WHITE, 0.01).rotateY(a + k * 0.085).translate(u, h + 0.08, v)); }
   }
-  for (const line of edging) for (let i = 1; i < line.length; i++) {
+  for (const line of edging) { yield; for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(l / 2.4)), on = (s: number): P2 => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]; at.push(a);
     for (let k = 0; k < n; k++) { const p = on(k / n), q = on((k + 1) / n), h = Math.max(y(...p), y(...q)); parts.push(soft(0.1, 0.22, l / n - 0.008, 0, 0, 0, wood('#6f6353', 3), 0.012).rotateY(Math.atan2(b[0] - a[0], b[1] - a[1])).translate((p[0] + q[0]) / 2, h + 0.02, (p[1] + q[1]) / 2)); }
-  }
-  if (parts.length) { const mesh = new THREE.Mesh(join(parts), propMaterial(true)); mesh.castShadow = mesh.receiveShadow = true; mesh.userData.small = true; near.add(mesh); }
+  } }
+  yield; if (parts.length) { const mesh = new THREE.Mesh(join(parts), propMaterial(true)); mesh.castShadow = mesh.receiveShadow = true; mesh.userData.small = true; near.add(mesh); }
   const none = { at: [], h: 1 }, lay = (pos: number[], m: THREE.Material) => { const o = new THREE.Mesh(geometry(pos, y), m); o.receiveShadow = true; group.add(o); };
-  for (const m of mats) lay(matOver(m.o, y), m.loose ? looseMaterial(m.c) : turfMaterial(m.c, none, true));
+  for (const m of mats) lay(yield* matParts(m.o, y), m.loose ? looseMaterial(m.c) : turfMaterial(m.c, none, true));
   if (lines.length) lay(lines.flatMap((l) => ribbon(l, 0.08, (x, z) => y(x, z) + LAID + DRAWN)), whiteLines(none));
   if (!near.children.length && !group.children.length) return null;
   group.add(near); return { group, small: true, update(x, z) { near.visible = at.some(([u, v]) => Math.hypot(u - x, v - z) < 220); } };

@@ -1,9 +1,10 @@
 // Boats under way round the island: yachts and dinghies under sail, motor boats from a skiff to a big motor yacht, and a small ferry. Each keeps to a loop
 // over deep water and follows the clock alone, so where everyone is can be worked out for any moment (and is, in the tests).
+import { FLAG, named } from '../draw/kinds';
 import * as THREE from 'three';
 import { CREAM, DARK, flag, guard, hull, join, type Lines, paint, rod, sitter, soft, STEEL, TEAK, WHITE } from './boatKit';
 import { cruiser, grand, motor, rib, skiff } from './motorboats';
-import type { Wake } from './post';
+import type { Wake } from '../draw/frame';
 import { WIND, type Waves } from './waves';
 
 type Kind = 'yacht' | 'dinghy' | 'motor' | 'skiff' | 'rib' | 'cruiser' | 'grand' | 'ferry';
@@ -121,7 +122,7 @@ export class Sailing {
 
   constructor(private waves: Pick<Waves, 'lift'>, private sky: { dir: THREE.Vector3; sun: { color: THREE.Color }; look: { power: number } }, loops: Loop[]) {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide });
-    m.customProgramCacheKey = () => 'boats under way';
+    m.customProgramCacheKey = () => 'boats under way'; named(m, 'boat', { live: this.glow });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.glow);
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aMore; varying vec2 vMore;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMore = aMore;');
@@ -139,7 +140,7 @@ export class Sailing {
         this.boats.push({ boat, course, late: (i / loop.boats.length) * course.turn, group, main: s.main && add(s.main.shape, ...s.main.at), jib: s.jib && add(s.jib.shape, ...s.jib.at), crew: boat.kind === 'dinghy' ? add(people) : undefined, out: true }); this.group.add(group);
       });
     }
-    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), Math.max(1, this.boats.length) * LAMPS); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color()); this.group.add(this.lamps);
+    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), named(new THREE.MeshBasicMaterial({ toneMapped: false }), 'plain', { flags: FLAG.plain.light }), Math.max(1, this.boats.length) * LAMPS); this.lamps.frustumCulled = false; this.lamps.count = 0; this.lamps.setColorAt(0, new THREE.Color()); this.group.add(this.lamps);
   }
 
   /** Where everyone is `time` seconds after the start. */

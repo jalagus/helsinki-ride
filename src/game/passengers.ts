@@ -1,4 +1,5 @@
 // The people in a tram: seated, standing with a hand on a pole, and whoever drives it. Seen through glass from the street, so they are simpler than walkers: one body for each pose, told apart by build, hair, clothes and where they look.
+import { FLAG, named } from '../draw/kinds';
 import * as THREE from 'three';
 import type { Rider } from '../world/tramInside';
 import { ball, melt, rod, sculpt, type Vec } from './sculpt';
@@ -41,13 +42,15 @@ const POSES = ['sit', 'stand', 'drive'] as const;
 export class Passengers {
   readonly group = new THREE.Group();
   private sets: { mesh: THREE.InstancedMesh; skin: THREE.InstancedBufferAttribute; hair: THREE.InstancedBufferAttribute; legs: THREE.InstancedBufferAttribute; who: THREE.InstancedBufferAttribute; n: number }[] = [];
+  /** A number for each who rides, for whoever asks where they were the picture before. */
+  private ids = new WeakMap<Rider, number>(); private met = 0;
   private lamps = { value: 0 }; private time = { value: 0 }; private m = new THREE.Matrix4(); private own = new THREE.Matrix4(); private q = new THREE.Quaternion(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private up = new THREE.Vector3(0, 1, 0); private c = new THREE.Color();
   /** `count`: the most of each pose there can be, sitting, standing and driving. */
   constructor(count: Record<Rider['pose'], number>) {
     for (const pose of POSES) for (const fine of [true, false]) {
       const g = body(pose, fine), n = Math.max(1, count[pose]), make = (k: number) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * k), k); a.setUsage(THREE.DynamicDrawUsage); return a; }, skin = make(3), hair = make(3), legs = make(3), who = make(2);
       g.setAttribute('aSkin', skin); g.setAttribute('aHair', hair); g.setAttribute('aLegs', legs); g.setAttribute('aWho', who);
-      const mesh = new THREE.InstancedMesh(g, this.material(SHAPES[pose].lean), n); mesh.setColorAt(0, this.c); mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.receiveShadow = true; this.group.add(mesh); this.sets.push({ mesh, skin, hair, legs, who, n: 0 });
+      const mesh = new THREE.InstancedMesh(g, this.material(SHAPES[pose].lean), n); mesh.setColorAt(0, this.c); mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.receiveShadow = true; mesh.userData.who = new Int32Array(n); this.group.add(mesh); this.sets.push({ mesh, skin, hair, legs, who, n: 0 });
     }
   }
   private material(lean: number) {
@@ -75,13 +78,13 @@ export class Passengers {
         vec3 cloth = diffuseColor.rgb; diffuseColor.rgb *= 0.62;`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += cloth * vec3(1.0, 0.88, 0.70) * uLamps * (0.30 + 0.35 * clamp(dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) * 0.5 + 0.5, 0.0, 1.0));');
     };
-    mat.customProgramCacheKey = () => `passenger${lean}`; return mat;
+    mat.customProgramCacheKey = () => `passenger${lean}`; return named(mat, 'figure', { flags: FLAG.figure.passenger, own: [lean], live: { uLamps: lamps, uIdle: time } });
   }
   set night(v: number) { this.lamps.value = v; }
   begin(dt: number) { this.time.value += dt; for (const s of this.sets) s.n = 0; }
   /** `part` is where the part of the tram stands that they are in, `distance` how far off they are. */
   put(r: Rider, part: THREE.Matrix4, distance: number) {
-    const set = this.sets[POSES.indexOf(r.pose) * 2 + (distance < CLOSE ? 0 : 1)]; if (set.n >= set.mesh.instanceMatrix.count) return; const w = r.who, tall = 0.94 + (w % 7) * 0.014, broad = 0.95 + (w % 5) * 0.03, i = set.n++;
+    const set = this.sets[POSES.indexOf(r.pose) * 2 + (distance < CLOSE ? 0 : 1)]; if (set.n >= set.mesh.instanceMatrix.count) return; const w = r.who, tall = 0.94 + (w % 7) * 0.014, broad = 0.95 + (w % 5) * 0.03, i = set.n++; let id = this.ids.get(r); if (id === undefined) this.ids.set(r, id = this.met++); (set.mesh.userData.who as Int32Array)[i] = id;
     this.own.compose(this.p.set(r.x, r.y, r.z), this.q.setFromAxisAngle(this.up, r.turn), this.s.set(broad, r.pose === 'stand' ? 1 : tall, 1)); set.mesh.setMatrixAt(i, this.m.multiplyMatrices(part, this.own));
     set.mesh.setColorAt(i, this.c.set(r.pose === 'drive' ? '#1d2733' : TOP[w % TOP.length])); const paint = (list: string[], k: number, a: THREE.InstancedBufferAttribute) => this.c.set(list[k % list.length]).toArray(a.array as Float32Array, i * 3);
     paint(SKIN, w >> 1, set.skin); paint(HAIR, [3, 6].includes((w >> 1) % SKIN.length) ? 2 : w >> 2, set.hair); paint(LEGS, w >> 1, set.legs); set.who.setXY(i, (w >> 3) % 2, (w % 97) / 97);

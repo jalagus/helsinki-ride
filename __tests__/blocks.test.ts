@@ -3,15 +3,16 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { Blocks, type Everywhere, type Place, readBlock } from '../src/world/blocks';
+import { Blocks, type Place, readBlock } from '../src/world/blocks';
+import { DRAFT } from '../src/world/crossings';
 import { raiseShore } from '../src/world/ground';
 import { finish } from '../src/world/parts';
 import { SeaBed } from '../src/world/seabed';
 import { WATER } from '../src/world/surfaces';
-import { ownerAt } from '../src/world/plane';
 import { Obstacles, Walls } from '../src/world/obstacles';
 import { settle } from '../src/world/props';
 import { Terrain } from '../src/world/terrain';
+import { readEverywhere } from '../src/world/waysFile';
 import { startOf } from './maps';
 
 const folder = process.env.WORLD ?? new URL('../public/world', import.meta.url).pathname;
@@ -21,8 +22,10 @@ const fetchHere = (w: Blocks, p: Place) => { for (const q of w.needs(p)) if (!w.
 const made = existsSync(`${folder}/world.json.gz`);
 describe.runIf(made)('the world in blocks', () => {
   if (!made) return; // it is read even when it is left out
-  const head = JSON.parse(new TextDecoder().decode(read('world.json.gz'))) as Everywhere, w = new Blocks(head);
-  it.each(head.sheets.map((s, i) => [s.area, i] as const))('has the ground of %s', (area, i) => {
+  const head = readEverywhere(read('world.json.gz'), read('ways.bin.gz')), w = new Blocks(head), ownerAt = (x: number, z: number) => w.ownerAt(x, z);
+  /** The rough one has no sheet of its own to be compared with. */
+  const sheets = head.sheets.map((s, i) => [s.area, i] as const).filter(([area]) => area !== DRAFT);
+  it.each(sheets)('has the ground of %s', (area, i) => {
     const map = startOf(area), old = new Terrain(map), sheet = w.sheets[i], [ox, oz] = sheet.head.at, off: Record<string, number> = {}, worst: Record<string, [number, number, number]> = {}; let asked = 0;
     const note = (k: string, d: number, x: number, z: number) => { if (d > 0.012) { off[k] = (off[k] ?? 0) + 1; if (d > (worst[k]?.[0] ?? 0)) worst[k] = [d, x, z]; } };
     const a = { x: 0, y: 0, z: 0 }, b = { x: 0, y: 0, z: 0 }; let seed = 1; const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -42,7 +45,7 @@ describe.runIf(made)('the world in blocks', () => {
     if (process.env.SAVE) writeFileSync(`${process.env.SAVE}-${area}.json`, JSON.stringify({ asked, off, worst }));
     expect({ off, worst }).toEqual({ off: {}, worst: {} });
   }, 120_000);
-  it.each(head.sheets.map((s, i) => [s.area, i] as const))('has the sea bed and the shore of %s', (area, i) => {
+  it.each(sheets)('has the sea bed and the shore of %s', (area, i) => {
     const map = startOf(area), old = new Terrain(map), bed = SeaBed.of(old, map.world)!, sheet = w.sheets[i], [ox, oz] = sheet.head.at, off: number[][] = [], paint = new THREE.MeshBasicMaterial(); let asked = 0, made = 0, seed = 5;
     const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, size = (o: THREE.Object3D) => { let n = 0; o.traverse((q) => { const g = (q as THREE.Mesh).geometry; if (g) { g.computeBoundingBox(); expect(g.boundingBox!.isEmpty() || Number.isFinite(g.boundingBox!.min.x)).toBe(true); n += (g.index?.count ?? g.attributes.position.count) / 3; } }); return n; };
     for (const [x0, z0] of sheet.head.blocks) {
@@ -57,13 +60,13 @@ describe.runIf(made)('the world in blocks', () => {
     expect(asked).toBeGreaterThan(300); expect(off.length / asked).toBeLessThan(0.006); expect(made / whole).toBeGreaterThan(0.6);
   }, 120_000);
   // Lines may stop some centimetres short of their junction: whoever goes by places tears it in two.
-  it.each(head.sheets.map((s, i) => [s.area, i] as const))('has as many ways at every junction as %s', (area, i) => {
+  it.each(sheets)('has as many ways at every junction as %s', (area, i) => {
     const { world } = startOf(area), [ox, oz] = head.sheets[i].at, meet = (l: { a: number; b: number }[]) => { const m = new Map<number, number>(); for (const e of l) for (const n of [e.a, e.b]) m.set(n, (m.get(n) ?? 0) + 1); return m; };
     const now = meet(head.edges), was = meet(world.edges), at = new Map<string, number>(), torn: number[][] = [], place = (x: number, z: number) => `${Math.round(x * 100)},${Math.round(z * 100)}`; head.nodes.forEach(([x, z], n) => at.set(place(x, z), now.get(n) ?? 0));
     world.nodes.forEach(([x, z], n) => { const u = x + ox, v = z + oz; if (!was.has(n) || [[0, 0], [12, 0], [-12, 0], [0, 12], [0, -12]].some(([a, b]) => ownerAt(u + a, v + b) !== area)) return; const m = at.get(place(u, v)); if ((m ?? 0) < was.get(n)!) torn.push([x, z, was.get(n)!, m ?? 0]); });
     expect(torn).toEqual([]);
   });
-  it.each(head.sheets.map((s, i) => [s.area, i] as const))('lets nobody through what stands in %s', (area, i) => {
+  it.each(sheets)('lets nobody through what stands in %s', (area, i) => {
     const map = startOf(area); settle(map.world, new Terrain(map)); // as tools/settle.mjs has done for the blocks
     const all = new Obstacles({ ...map.world, bridges: [], edges: undefined }), walls = new Walls(), sheet = w.sheets[i], [ox, oz] = sheet.head.at; let hits = 0; const wrong: unknown[] = [];
     for (const [x, z] of sheet.head.blocks) { const p: Place = { sheet, x, z, key: `${x}_${z}` }; fetchHere(w, p); const t = sheet.blocks.get(p.key)!.things; walls.add(p.key, new Obstacles({ buildings: [], trees: [], lamps: [], stacks: [], ...t }), ox, oz); }

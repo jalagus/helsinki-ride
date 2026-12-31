@@ -1,4 +1,5 @@
 // People on foot: how they walk, run, stand about and look round. Used for passers-by and for the rider off the bike.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { glance, joint } from './body';
 import { mounting, shifted } from './mount';
@@ -256,4 +257,4 @@ export class Pedestrian {
     eye.set(Math.max(0, 1 - Math.abs(lids - 0.5) / 0.022), most((next.turn - now.turn) * 3.5), most((now.down - next.down) * 2.5));
   }
 }
-const UNSEEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+const UNSEEN = named(new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), 'unseen');

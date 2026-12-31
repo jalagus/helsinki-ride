@@ -67,3 +67,37 @@ export const MOONLIT = -5.5;
 /** Hours that pass per second: a whole day takes about 25 minutes, and the night goes faster. */
 export const pace = (hour: number) => (sunAt(hour).height > -3 ? 1 / 75 : 1 / 45);
 export const clockText = (hour: number) => { const m = Math.floor((((hour % 24) + 24) % 24) * 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+
+export type Three = [number, number, number];
+/** What stands in the sky at an hour and how it is painted, for both renderers. */
+export interface Above {
+  look: Look; weather: Weather;
+  /** Ways towards the sun, the moon, and the one of them that lights the world. */ sun: Three; moon: Three; light: Three;
+  /** Which of them lights the painted sky, how strongly, and how much of the glow of the night there is. */ painted: Three; gain: number; night: number;
+  /** The sun's disc as light, and what is seen below the horizon where nothing stands. */ disc: Three; below: Three;
+  /** What lit ground sends up, for the sky's light on undersides. */ ground: Three;
+  /** How much of the sky's cast is taken out of the light it gives, and how blue it is left. */ even: [number, number];
+}
+/** Below this height of the sun its last glow has gone out, and the painted sky takes the faint light of the moon. */
+const DARK = -9.6;
+/** Compass bearing to game axes: north is -z, east is +x. */
+function direction(p: Place): Three { const a = (p.azimuth * Math.PI) / 180, h = (p.height * Math.PI) / 180; return [Math.sin(a) * Math.cos(h), Math.sin(h), -Math.cos(a) * Math.cos(h)]; }
+/** Mean colour of the ground, linear (#8e8b7f). */
+const GROUND: Three = [0x8e, 0x8b, 0x7f].map((v) => ((v / 255 + 0.055) / 1.055) ** 2.4) as Three;
+const within = (x: number) => Math.min(1, Math.max(0, x));
+
+export function aboveAt(hour: number): Above {
+  const at = sunAt(hour), look = lookAt(at.height), weather = weatherAt(hour), sun = direction(at), moon = direction(moonAt(hour)), times = (c: Three, k: number) => c.map((v) => v * k) as Three;
+  // One light does for both, as they never shine together.
+  const moonlit = at.height < MOONLIT, light = moonlit ? moon : sun;
+  // The painted sky keeps the last glow of the sun until it has gone out by itself, and only then takes the faint light of the moon:
+  // the moon's sky is as bright as day until it is turned down, so it must never show at the sun's strength.
+  const dusk = at.height > DARK, up = 4 * look.power * Math.max(0, light[1]) * 0.055, own = 0.03 * Math.min(1, look.sky + 0.06) * Math.min(1, 1.3 / look.exposure);
+  // While the sun is low and red, more of its cast is taken out, and towards blue: beside warm sun shade is seen as cool. Less at night, which is blue.
+  const low = within(at.height > 0 ? (14 - at.height) / 10 : (at.height + 6) / 5), dark = within((-at.height - 5) / 5);
+  return {
+    look, weather, sun, moon, light, painted: dusk ? sun : moon, gain: dusk ? 1 : 0.009 * Math.min(1, (DARK - at.height) / 3.5), night: within((look.exposure - 2.2) / 1.3),
+    disc: times(look.sun, moonlit ? 0 : 60 * Math.min(1, look.power / 3)), below: times([0.02, 0.045, 0.05], Math.min(1, look.sky + 0.05)),
+    ground: GROUND.map((v, i) => v * look.sun[i] * up + own) as Three, even: [0.62 + 0.16 * low - 0.20 * dark, low],
+  };
+}

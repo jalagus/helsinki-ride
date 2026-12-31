@@ -56,7 +56,8 @@ describe.runIf(isBuilt('otaniemi'))('Keilaniemi', () => {
 
   it('has no tree, bin or lamp inside a house', () => {
     // The car park at Keilalahdentie 6 has trees on its deck.
-    const inside = (x: number, z: number) => z > 180 && world.buildings.some((b) => b.n !== 'Keilalahdentie 6' && inRing(x, z, b.p)); expect(world.trees.filter(([x, z]) => inside(x, z)).map(([x, z]) => [x, z])).toEqual([]);
+    const houses = world.buildings.filter((b) => b.n !== 'Keilalahdentie 6').map(({ p }) => { const xs = p.map((q) => q[0]), zs = p.map((q) => q[1]); return { p, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) }; });
+    const inside = (x: number, z: number) => z > 180 && houses.some((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && inRing(x, z, b.p)); expect(world.trees.filter(([x, z]) => inside(x, z)).map(([x, z]) => [x, z])).toEqual([]);
     expect(world.bins.filter(([x, z]) => inside(x, z))).toEqual([]);
   });
 });

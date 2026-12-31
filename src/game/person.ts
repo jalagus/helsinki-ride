@@ -1,5 +1,7 @@
 // People off the bike: bodies sculpted upright, dressed, and joined into one mesh per person that a skeleton bends.
 // Shapes are shared between people; builds, colours, patterns and hair tell them apart.
+import { named } from '../draw/kinds';
+import type { Parts } from '../world/parts';
 import { share as shareShape } from '../world/shared';
 import * as THREE from 'three';
 import { BUMP } from '../world/surfaces';
@@ -251,7 +253,7 @@ interface Piece { pos: ArrayLike<number>; nor: ArrayLike<number>; idx: ArrayLike
 const LR = (x: number) => (x > 0 ? 0 : 1);
 /** Shapes are kept, so that people who wear the same share the work. */
 const kept = new Map<string, Piece[]>();
-/** Forget them: the next game takes its shapes from stock in the same order as the first. */
+/** Forget them, once everyone is dressed: the next game takes its shapes from a stock of its own. */
 export function undress() { kept.clear(); dressed.clear(); }
 /** Everyone's finished shape, by look and fineness: the same people walk everywhere. */
 const dressed = new Map<Look, Map<number, THREE.BufferGeometry>>();
@@ -348,8 +350,10 @@ function pieces(l: Look, coarse: number, only?: (key: string) => boolean): Piece
 }
 /** How coarse the shapes are that people wear, close by and further off. */
 const FAR = 2, OVER = /^(top|pack|tote) /;
-/** Sculpt ahead what these people wear, for a worker: what covers the upper body, or all the rest. Order matters, see `stock`. */
+/** Sculpt ahead what these people wear, for a worker: what covers the upper body, or all the rest. */
 export function dress(looks: Look[], over: boolean) { for (const l of looks) for (const c of [1, FAR]) pieces(l, c, (k) => OVER.test(k) === over); }
+/** Have the pieces of these people ready again, from a new stock. */
+export function* redress(looks: Look[]): Parts { for (const l of looks) for (const c of [1, FAR]) { pieces(l, c); yield; } }
 /** Leave out of the head what the finer front of it already shows. */
 const cutBox = (f: Field, ears = true): Field => (x, y, z) => {
   // Distance into the parts drawn finer, below 0 outside; where the two overlap the coarse one lies a hair deeper.
@@ -467,10 +471,11 @@ export function personMaterial(l: Look) {
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.sheenColor = diffuseColor.rgb * gSheen + vec3(0.05) * gSheen;');
   };
   m.customProgramCacheKey = () => 'person';
-  return m;
+  // The colours can be changed later (`Person.colour`), so they are read where they are kept.
+  return named(m, 'person', { live: own });
 }
 
-const UNSEEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+const UNSEEN = named(new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), 'unseen');
 /** Where every joint is: the trunk as turns about its own joints, limbs by their joints, left first. */
 export interface Stance {
   trunk: { at: THREE.Vector3; turn: THREE.Quaternion }[];

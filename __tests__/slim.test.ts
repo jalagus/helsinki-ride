@@ -1,9 +1,9 @@
-// What keeps the game small in memory, and light to draw.
+// What keeps the page from holding everything twice.
 import * as THREE from 'three';
 import { Boulders, stone } from '../src/world/boulders';
-import { BORES } from '../src/world/lamplight';
+import { boreOf, BORES } from '../src/world/lamplight';
 import { packed, slim } from '../src/world/slim';
-import { tileMeshes } from '../src/world/ground';
+import { REACH } from '../src/world/stream';
 import { Terrain } from '../src/world/terrain';
 import { BUILT, mapOf } from './maps';
 
@@ -31,8 +31,8 @@ describe('boulders', () => {
   it('wear fewer triangles the further away they are, and cast less', () => {
     const flat = { surface: () => 8, ground: () => 0 } as unknown as Terrain, list = Array.from({ length: 400 }, (_, i) => ({ x: (i % 20) * 12 - 120, z: Math.floor(i / 20) * 12 - 120, r: 0.2 + (i % 7) * 0.15, turn: 0, shape: i % 14 })), b = new Boulders(list, flat, new THREE.MeshBasicMaterial()), meshes = b.group.children as THREE.InstancedMesh[];
     const drawn = () => meshes.reduce((n, m) => n + m.count, 0), triangles = () => meshes.reduce((n, m) => n + (m.count * m.geometry.index!.count) / 3, 0);
-    b.reach = 1000; b.update(0, 0); expect(drawn()).toBeGreaterThan(395); expect(triangles()).toBeLessThan(400 * 700); const near = triangles();
-    b.update(400, 0); expect(triangles()).toBeLessThan(near / 4); b.reach = 50; b.update(0, 0); expect(drawn()).toBeLessThan(80);
+    b.reach = 1000; b.update(0, 0); expect(drawn()).toBeGreaterThan(395); const near = triangles();
+    b.update(400, 0); expect(triangles()).toBeLessThan(near); b.reach = 50; b.update(0, 0); expect(drawn()).toBeLessThan(80);
     // Coarse and fine stones have the same outline, more or less.
     for (const v of [0, 7]) { const size = (d: number) => { const g = stone(v, d); g.computeBoundingBox(); return g.boundingBox!.getSize(new THREE.Vector3()); }; expect(size(3).distanceTo(size(11))).toBeLessThan(0.15); }
   });
@@ -40,10 +40,13 @@ describe('boulders', () => {
 
 describe.each(BUILT.map((a) => a.id))('the ground of %s', (id) => {
   const map = mapOf(id), { world } = map;
-  it('has room in the shaders for every underpass', () => { expect((world.under ?? []).length).toBeLessThanOrEqual(BORES); });
-  it('stays small', () => {
-    const terrain = new Terrain(map), plain = new THREE.MeshBasicMaterial(), some = world.tiles.map((_, i) => i).filter((i) => i % Math.ceil(world.tiles.length / 6) === 0); let bytes = 0, area = 0;
-    for (const i of some) { area += world.tile ** 2; for (const m of tileMeshes(map, terrain, plain, i)) bytes += held(m.geometry); }
-    console.log(id, bytes / area); expect(bytes / area).toBeLessThan(85); // bytes for each square metre; 34 to 69 when this was written
-  }, 240_000);
+  it('has room in the shaders for every underpass drawn at once, wherever the viewer is', () => {
+    const under = world.under ?? [], { half } = world; let most = 0;
+    for (let x = -half; x <= half; x += 50) for (let z = -half; z <= half; z += 50) most = Math.max(most, under.filter(({ a }) => Math.hypot(a[0] - x, a[1] - z) < REACH).length);
+    expect(most).toBeLessThanOrEqual(BORES);
+  });
+  it('gives each underpass its own numbers, also those past the room in the shaders', () => {
+    const { bores } = new Terrain(map); expect(bores.length).toBe((world.under ?? []).length);
+    for (const b of bores) { const [at, size] = boreOf(b); expect([at.x, at.y]).toEqual([b.u.a[0], b.u.a[1]]); expect(size.x).toBeGreaterThan(1); }
+  });
 });

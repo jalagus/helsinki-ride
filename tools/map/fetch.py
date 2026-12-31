@@ -13,7 +13,7 @@ Helsinki region canopy cover dataset 2024 (HSY, CC BY 4.0), habitats from the ci
 """
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "scipy", "shapely>=2.1", "pyproj"]
+# dependencies = ["numpy", "scipy", "shapely>=2.1", "pyproj", "pillow"]
 # ///
 import json
 import re
@@ -94,6 +94,8 @@ def get(job):
             break
         except urllib.error.HTTPError as e:
             if e.code not in (429, 502, 503, 504) or wait is None:
+                if path.parent != facades.DIR:  # there most have no page
+                    print("not to be had:", path.name, e.code, url)
                 raise
             time.sleep(wait)
         except (urllib.error.URLError, TimeoutError, ConnectionError):
@@ -113,6 +115,7 @@ def get(job):
 
 
 e0, n0, e1, n1 = BBOX
+SURVEY = 25_487_000, 6_655_000, 25_516_000, 6_690_000  # what Helsinki's elevation model covers: beyond it the server answers with an error. build.py takes the national model there
 jobs = [(
     CACHE / f"{name}.json",
     f"{GEO}/wfs?service=WFS&version=2.0.0&request=GetFeature&outputFormat=application/json&srsName=EPSG:3879"
@@ -121,7 +124,7 @@ jobs += [(
     CACHE / "dem" / f"{e}_{n}.tif",
     f"{GEO}/wcs?service=WCS&version=2.0.1&request=GetCoverage&coverageId=avoindata__Korkeusmalli_2021_1m"
     f"&format=image/tiff&subset=E({e},{e + 800})&subset=N({n},{n + 800})", None)
-    for e in range(e0, e1, 800) for n in range(n0, n1, 800)]
+    for e in range(e0, e1, 800) for n in range(n0, n1, 800) if e + 800 > SURVEY[0] and e < SURVEY[2] and n + 800 > SURVEY[1] and n < SURVEY[3]]
 # Pictures to check the heights against by eye: shaded relief of the 2017 laser survey, and the base map's contours, walls and cliffs.
 CHECKS = {} if not HOME else {"taka": (-1050, 0, -650, 600), "lansi": (-1500, 0, -950, 650), "sarki": (-430, 1050, 170, 1450)}  # x0, z0, x1, z1 in the game
 jobs += [(
@@ -156,6 +159,9 @@ for j in other:
 with ThreadPoolExecutor(4) as pool:
     for line in pool.map(get, jobs):
         print(line)
+    if not HOME:
+        for line in pool.map(get, plots.beyond()):
+            print(line)
 
 
 def page(name):

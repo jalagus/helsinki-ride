@@ -1,5 +1,6 @@
 // Heads: face, ears, hair and the paint on them, shared by the rider and everyone on foot. Shaped in the rider's own
 // coordinates: crown at y 1.71, eyes at 1.589 looking along +z, ears at z 0.22.
+import { named } from '../draw/kinds';
 import * as THREE from 'three';
 import { BUMP } from '../world/surfaces';
 import { ball, carve, melt, ready, rod, type Field, type Shape, type Vec } from './sculpt';
@@ -254,5 +255,5 @@ export function hairMaterial(colour: string) {
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat a_ = atan(vP.x, vP.z - 0.165), strand = n3(vec3(a_ * 60.0, vP.y * 22.0, length(vP.xz) * 30.0)); diffuseColor.rgb *= 0.55 + 0.9 * strand; float gH = 0.0011 * strand;')
       .replace('#include <normal_fragment_maps>', BUMP('gH', '3.0', '9.0'));
   };
-  m.customProgramCacheKey = () => 'hair'; return m;
+  m.customProgramCacheKey = () => 'hair'; return named(m, 'hair');
 }
