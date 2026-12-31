@@ -17,6 +17,7 @@ const RIDES = [
   ['munkkiniemi', 'munkkivuori', 104, 60],
   ['otaniemi', 'otaniemi-shore', 811, 95], // someone on foot who wants to pass in front of the wheel
   ['otaniemi', 'keilalahti', 407, 105], // ridden into the back of a car, which was then held there
+  ['lauttasaari', 'beach', 306, 240], // past a queue with room to spare, and then still swung out into the first car of it
 ] as const;
 
 for (const [id, name, seed, seconds] of RIDES) if (BUILT.some((a) => a.id === id)) it(`rides on from ${name}, seed ${seed}`, () => {

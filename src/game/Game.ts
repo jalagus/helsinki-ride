@@ -668,7 +668,9 @@ export class Game {
     const { folk } = this, stop = this.wait(r); r.dodge = folk ? folk.dodge(me, r.swung) : 0;
     // On the road the bike eases off by itself behind whoever cannot be passed.
     const hold = stop ? 0 : folk && r.follow ? folk.hold({ ...me, path: this.path() }) : Infinity;
-    for (let i = 0; i < n; i++) { const over = r.speed - hold; if (hold < 0.1 && r.speed < 1) r.speed = Math.max(0, r.speed - (6 * dt) / n); r.update(dt / n, { powerW: over > 0 || hold < 0.1 ? 0 : this.power, steer, brake: k.brake ? 1 : over > 0 ? Math.min(1, 0.3 + 0.5 * over) : 0 }); }
+    // Where the street is jammed for good, round and back: nobody pedals on the spot for minutes.
+    if (hold < 0.1 && r.speed < 0.3 && folk && r.follow && this.power > 30 && folk.jammed(me)) r.turnHere();
+    for (let i = 0; i < n; i++) { const over = r.speed - hold; if (hold < 0.1 && r.speed < 1) r.speed = Math.max(0, r.speed - (2 * dt) / n); r.update(dt / n, { powerW: over > 0 || hold < 0.1 ? 0 : this.power, steer, brake: k.brake ? 1 : over > 0 ? Math.min(1, 0.3 + 0.5 * over) : 0 }); }
     if (real && this.clock - this.sentAt > 0.5) {
       this.sentAt = this.clock;
       // In small steps, also after a jump to another place: pedals must never lock up or give way.

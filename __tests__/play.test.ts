@@ -46,6 +46,12 @@ it.each(STARTS.map((s) => [s.name, s] as const))('shows the island to someone wh
   expect(km).toBeGreaterThan(26); expect(turns).toBeLessThan(4);
 });
 
+it('turns round on the spot where the street is jammed, without a jump', () => {
+  const r = new Rider(terrain, graph, obstacles); r.place(STARTS[0].x, STARTS[0].z, 0); r.speed = 0; const x = r.x, z = r.z, h = r.heading; let was = { x, z }, step = 0, away = 0;
+  expect(r.turnHere()).toBe(true);
+  for (let k = 0; k < 150; k++) { r.update(1 / 30, { powerW: 0, steer: 0, brake: 1 }); step = Math.max(step, Math.hypot(r.x - was.x, r.z - was.z)); was = { x: r.x, z: r.z }; away = Math.max(away, Math.hypot(r.x - x, r.z - z)); }
+  expect(Math.cos(r.heading - h)).toBeLessThan(-0.95); expect(step).toBeLessThan(0.1); expect(away).toBeLessThan(0.6);
+});
 it('turns round in a calm swing, on the road and off it', () => {
   for (const follow of [true, false]) {
     const r = new Rider(terrain, graph, obstacles); r.place(STARTS[0].x, STARTS[0].z, 0); r.setFollow(follow); r.speed = 6; r.turnBack();

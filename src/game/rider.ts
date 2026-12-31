@@ -171,6 +171,12 @@ export class Rider {
     if (aside) this.route = aside; else this.route.turnBack(dead);
     this.swingTo();
   }
+  /** Turn round on the spot, as someone does who lifts the bike round where the street is full. False where that would lead against the traffic. */
+  turnHere(): boolean {
+    if (!this.follow || this.turning || (this.route.edge.o && !this.route.edge.c)) return false;
+    const off = this.offNow; this.due = false; this.seek = null; this.route.turnBack(); this.swingTo(); this.offNow = -off;
+    const p = this.route.sample(0, () => this.offNow, 56); Object.assign(this.turning!, { x: this.x - p.x, z: this.z - p.z, wide: 0, long: 3.2 }); return true;
+  }
   /** A way back beside a one-way street that can be reached from here. */
   private beside(): Route | null {
     const h = this.heading + Math.PI, here = this.route.edge, sx = Math.sin(h), sz = Math.cos(h);

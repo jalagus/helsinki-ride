@@ -25,7 +25,7 @@ import { Beams } from '../world/beams';
 import { type At, Drive, footSide, type Kind, RIM, Trip, Ways } from './ways';
 import type { Heavy } from '../world/trams';
 
-interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; /** Which way their lane goes, how fast they gain speed, and how fast they move to the right of their lane: the nose points where all of it leads. */ course: number; push: number; slip: number; /** Seconds the player and they have been in each other's way; metres still to back off, and seconds to wait after it. */ jam: number; back: number; rest: number; /** Whether they moved backwards in the last frame, and how many metres of it they have done. */ backing?: boolean; made?: number; /** Seconds for which someone on foot slips sideways through a knot of people. */ slim?: number; /** For whom, and how far right of their lane that takes them. */ foe: { x: number; z: number; heading: number } | null; off: number; /** The way over the land beyond the map, for a car that has left it in plain view. */ beyond: { x: number; z: number }[] | null; /** Which way a wall pushes someone on foot, and for how long they mind it. */ press?: { x: number; z: number; t: number }; /** How far the nose is turned right of the lane, radians. */ yaw: number; /** Seconds spent letting others go first. */ gave: number; /** Who stands in their way now, if anyone. */ by: unknown; bike?: BikeModel | TownBike; walker?: Pedestrian; lean: number; /** Points every metre of the line ahead, as far as asked for in this frame. */ line: At[] }
+interface Mover { kind: Kind; trip: Trip | Drive | null; x: number; y: number; z: number; heading: number; v: number; want: number; aside: number; number: number; still: number; stuck: number; /** Which way their lane goes, how fast they gain speed, and how fast they move to the right of their lane: the nose points where all of it leads. */ course: number; push: number; slip: number; /** Seconds the player and they have been in each other's way; metres still to back off, and seconds to wait after it. */ jam: number; back: number; rest: number; /** Whether they moved backwards in the last frame, and how many metres of it they have done. */ backing?: boolean; made?: number; /** Seconds for which someone on foot slips sideways through a knot of people. */ slim?: number; /** Are they on their way to a red light? */ red?: boolean; /** For whom, and how far right of their lane that takes them. */ foe: { x: number; z: number; heading: number } | null; off: number; /** The way over the land beyond the map, for a car that has left it in plain view. */ beyond: { x: number; z: number }[] | null; /** Which way a wall pushes someone on foot, and for how long they mind it. */ press?: { x: number; z: number; t: number }; /** How far the nose is turned right of the lane, radians. */ yaw: number; /** Seconds spent letting others go first. */ gave: number; /** Who stands in their way now, if anyone. */ by: unknown; bike?: BikeModel | TownBike; walker?: Pedestrian; lean: number; /** Points every metre of the line ahead, as far as asked for in this frame. */ line: At[] }
 export interface Viewer { x: number; z: number; speed: number; heading: number; walking: boolean; /** Where the picture is taken from and which way it looks, if not from just behind. */ eye?: { x: number; y: number; z: number }; look?: number; /** The bike that the player has left standing. */ bike?: { x: number; z: number; heading: number } | null; /** Where a rider will be, every STEP seconds from now. */ path?: { x: number; z: number }[]; }
 export const STEP = 0.4;
 
@@ -77,6 +77,10 @@ const place = (o: { x: number; z: number; heading: number }): At => ({ x: o.x, z
 const BEND = 0.09;
 /** How far behind a cyclist drivers stay until they can pass, metres: the camera rides in between. */
 const TAIL = 13;
+/** Seconds in one spot among others who do not move until the player turns round. */
+const PATIENCE = 20;
+/** Streets in which few cars are about. */
+const SMALL = new Set(['residential', 'living_street', 'service', 'unclassified']);
 /** Metres: out of sight they appear no closer than the first; in plain view only beyond the second, where nobody can tell; up to the third, and they are forgotten beyond the last. Whoever is behind one and out of sight is forgotten from the fourth on. */
 const RING = { car: [80, 290, 350, 200, 420], bike: [55, 200, 260, 130, 320], foot: [30, 150, 200, 80, 250] } as const;
 const LIMIT: Record<string, number> = { motorway: 20, motorway_link: 13, secondary: 11.5, tertiary: 11, residential: 7.8, living_street: 5 };
@@ -191,6 +195,8 @@ export class Life {
       const { e } = at, dir = Math.random() < 0.5 === w.may({ e, dir: 1 }) ? 1 : -1, s = dir > 0 ? at.s : w.length[e] - at.s, p = w.pose({ e, dir }, s), d = Math.hypot(p.x - v.x, p.z - v.z);
       if (d > hi || d < (close ? 22 : lo) || w.length[e] < 6 || !w.may({ e, dir })) continue;
       if (this.movers.some((o) => o !== m && o.trip && Math.hypot(o.x - p.x, o.z - p.z) < (m.kind === 'car' || o.kind === 'car' ? Math.max(22, o.v * 3.5) : 7))) continue;
+      // A few cars fill a small street, where two can hardly pass each other: more of them only stand in each other's way.
+      if (m.kind === 'car' && SMALL.has(w.edges[e].k) && this.movers.filter((o) => o !== m && o.kind === 'car' && o.trip && Math.hypot(o.x - p.x, o.z - p.z) < 90).length > 2) continue;
       if (this.heavy.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.half[0] + (m.kind === 'foot' ? 4 : 24))) continue;
       const trip = m.kind === 'foot' ? new Trip(w, { e, dir }, s) : new Drive(w, { e, dir }, s), q = trip instanceof Drive ? trip.at(0) : trip.at(0, footSide, 2), y = this.terrain.ride(q.x, q.z, w.edges[e].d != null ? 60 : this.terrain.ground(q.x, q.z));
       if ((m.kind !== 'car' && w.edges[e].d == null && this.walls.push(q.x, q.z, 0.35, this.out, this.terrain.ground(q.x, q.z))) || (!close && this.seen(v, q.x, q.z, y, m.kind))) continue;
@@ -219,7 +225,7 @@ export class Life {
     const jumped = dt > 0 && Math.hypot(v.x - this.last.x, v.z - this.last.z) > 60; if (dt > 0) this.last = { x: v.x, z: v.z };
     this.cars.begin(); this.drivers.begin(); this.beams.begin(); let lamps = 0;
     for (const m of this.movers) m.line.length = 0;
-    this.stood = v.speed > 0.3 || jumped ? 0 : this.stood + dt;
+    this.stood = v.speed > 0.3 || jumped ? 0 : this.stood + dt; this.free += dt; if (jumped || v.walking || Math.hypot(v.x - this.pin.x, v.z - this.pin.z) > 3) this.pin = { x: v.x, z: v.z, t: 0 }; else if (this.wall) this.pin.t += dt; if (jumped) { this.held = null; this.bend = 0; }
     // Who has the player stuck in front of them for a while drives on or backs off; while they do, or wait after it, that is not counted.
     for (const m of this.movers) if (m.back <= 0 && m.rest <= 0) m.jam = this.wall === m && v.speed < 0.6 && !v.walking ? m.jam + dt : Math.max(0, m.jam - dt);
     for (const [i, m] of this.movers.entries()) {
@@ -227,6 +233,8 @@ export class Life {
       if (m.trip && (Math.hypot(m.x - v.x, m.z - v.z) > far || jumped || !wanted)) this.quit(m);
       // Those left behind make room for others ahead, once nobody can see it.
       if (m.trip && dt > 0 && Math.random() < 0.02 && Math.hypot(m.x - v.x, m.z - v.z) > near && (m.x - v.x) * Math.sin(v.heading) + (m.z - v.z) * Math.cos(v.heading) < 0 && !this.seen(v, m.x, m.z, m.y, m.kind)) m.trip = null;
+      // So does a car that stands in a jam round the corner, wherever that is: the jam in view gets shorter from its end.
+      if (m.trip && m.kind === 'car' && dt > 0 && m.stuck > 8 && Math.random() < 0.02 && !this.seen(v, m.x, m.z, m.y, m.kind)) m.trip = null;
       // Not all at once: each looks for a place now and then.
       if (!m.trip && wanted && dt > 0 && (jumped || Math.random() < 0.04 + (i % 3) * 0.01)) this.spawn(m, v, jumped);
       if (own) own.visible = !!m.trip; if (!m.trip) continue;
@@ -267,6 +275,8 @@ export class Life {
     return red ? 3 + 4 * Math.max(0, facing) ** 4 : 9 + 60 * Math.max(0, facing) ** 10;
   }
 
+  /** Whom the player is swinging round: a swing that has begun goes on. */
+  private passed = new Set<Mover>();
   /** How far left of their usual line someone riding should swing to pass a slower vehicle in front, metres; `swung` is how far they are now. */
   dodge(v: Viewer, swung: number): number {
     const s = Math.sin(v.heading), c = Math.cos(v.heading); let out = 0;
@@ -275,10 +285,14 @@ export class Life {
       const dx = m.x - v.x, dz = m.z - v.z, ahead = dx * s + dz * c, left = dx * c - dz * s, long = m.half[0] + 1.2, wide = m.half[1] + 0.8;
       if (ahead > -long && ahead < long + 6 + (v.speed - m.v) * 3 && v.speed > m.v && Math.abs(left) < wide + 1 && left + swung < wide * 0.9) out = Math.max(out, wide + left + swung);
     }
+    // Who has swung out comes back in when the other is behind them, not beside them.
     for (const m of this.movers) {
       if (!m.trip || (m.kind !== 'foot' && Math.cos(m.heading - v.heading) < 0.6)) continue;
       const dx = m.x - v.x, dz = m.z - v.z, ahead = dx * s + dz * c, left = dx * c - dz * s, long = m.kind === 'car' ? 3.4 : 1.8, wide = m.kind === 'car' ? 2.1 : m.kind === 'bike' ? 1.35 : 0.95;
-      if (ahead > -long && ahead < long + 5 + (v.speed - m.v) * 3 && (v.speed > m.v || Math.abs(ahead) < long) && Math.abs(left) < wide + 1 && left + swung < wide * 0.9) out = Math.max(out, wide + left + swung);
+      // No swing begins towards somebody whom one passes on their right with room to spare, nor right behind a car, where it can only end in its side: there one brakes or rides on.
+      const passing = this.passed.delete(m);
+      if (!passing && swung < 0.5 && (left + swung > BODY[m.kind][1] + 0.55 || (m.kind === 'car' && v.speed > 2 && ahead > 0 && ahead - 3.3 < v.speed * 0.7))) continue;
+      if (ahead > -long && ahead < long + 5 + (v.speed - m.v) * 3 && (v.speed + 0.01 > m.v || Math.abs(ahead) < long) && Math.abs(left) < wide + 1 && left + swung < wide * (swung > 0.5 ? 1.3 : 0.9)) { this.passed.add(m); out = Math.max(out, wide + left + swung); }
     }
     return out;
   }
@@ -289,11 +303,16 @@ export class Life {
     // Someone who stands or creeps has hardly any way ahead of them: look at the next metres all the same.
     // From a standstill they squeeze past closer than they would ride by.
     const slow = v.speed < 0.6, line = [...path]; let far = 0; for (let k = 1; k < path.length; k++) far += Math.hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z);
-    if (far < 3) { const e = line[line.length - 1], b = line.length > 1 && far > 0.5 ? line[0] : null, l = b ? Math.hypot(e.x - b.x, e.z - b.z) || 1 : 1, dx = b ? (e.x - b.x) / l : Math.sin(v.heading), dz = b ? (e.z - b.z) / l : Math.cos(v.heading); line.length = 0; line.push({ x: v.x, z: v.z }, ...(b ? [{ x: e.x, z: e.z }] : []), { x: (b ? e.x : v.x) + dx * 3, z: (b ? e.z : v.z) + dz * 3 }); }
+    if (far < 3) { const e = line[line.length - 1], b = line.length > 1 && far > 0.5 ? line[0] : null, to = b ? Math.atan2(e.x - b.x, e.z - b.z) : v.heading + this.bend, dx = Math.sin(to), dz = Math.cos(to); line.length = 0;
+      // At a standstill the way leads where it led while they still rolled: along the handlebars it may look free, and the bike would twitch between the two.
+      if (b) this.bend = turn(to - v.heading); line.push({ x: v.x, z: v.z }, ...(b ? [{ x: e.x, z: e.z }] : []), { x: (b ? e.x : v.x) + dx * 3, z: (b ? e.z : v.z) + dz * 3 }); }
     for (const [who, o] of [...this.heavy.map((m) => [m, m] as const), ...this.movers.filter((m) => m.trip).map((m) => [m, { x: m.x, z: m.z, heading: m.heading, v: m.v, half: BODY[m.kind] }] as const)]) {
       if (Math.abs(o.x - v.x) > 40 || Math.abs(o.z - v.z) > 40) continue; const q = place(o), goes = Math.max(0, o.v * Math.cos(o.heading - v.heading) - 0.3), foot = (who as Mover).kind === 'foot' && o.v > 0.3;
       // A car that is being passed may turn off to that side: what counts is where it will be by then.
       const turns = (who as Mover).kind === 'car' && !(who as Mover).beyond && o.v > 0.5 && v.speed > 1 && Math.abs(o.x - v.x) < 16 && Math.abs(o.z - v.z) < 16 && q.dx * Math.sin(v.heading) + q.dz * Math.cos(v.heading) > 0.3;
+      // The bike itself points where it has got to in a bend, not where the line leads: nor may its own nose or side be pushed into anyone the line meets.
+      // After a few seconds in such a corner the rider squeezes out all the same, or they would stand there for good.
+      const me = place(v), now = apart(me, [0.9, 0.25], q, o.half), pushed = !foot && now < 0.5 && apart({ ...me, x: me.x + me.dx * 0.3, z: me.z + me.dz * 0.3 }, [0.9, 0.25], q, o.half) < Math.min(0.02, now - 0.02) && !this.squeezed.has(who); if (now > 0.5) this.squeezed.delete(who); else if (pushed && this.stood > 3) this.squeezed.add(who);
       for (let k = 0, gone = 0; k + 1 < line.length; k++) {
         const a = line[k], b = line[k + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 0.02) continue; const n = Math.ceil(l / 0.8), dx = (b.x - a.x) / l, dz = (b.z - a.z) / l; let met = false;
         for (let i = 0; i < n && !met; i++) {
@@ -301,15 +320,40 @@ export class Life {
           // The further on, the less sure it is where exactly the bike will be: whoever is passed by a hand's breadth is scraped as often as not.
           // People on foot are met where they will be by then, or a moment later.
           const hit = foot ? [0, 0.5, 1].some((late) => { const at = (Math.min(4, d / Math.max(1, v.speed)) + late) * o.v; return apart(here, [0.9, 0.3], { ...q, x: q.x + q.dx * at, z: q.z + q.dz * at }, [0.3, 0.3]) < 0.1; }) : turns && d < 14 && apart(here, [0.9, 0.3], this.way(who as Mover, (o.v * d) / Math.max(1, v.speed)), o.half) < 0.05 ? true : apart(here, [0.9, slow ? 0.23 : 0.3 + Math.min(0.2, 0.05 * d)], q, o.half) < (slow ? 0.01 : 0.05);
-          if (!hit) continue; met = true; if (d < 0.1 && (o.x - v.x) * dx + (o.z - v.z) * dz < 0) break; 
+          if (!hit) continue; met = true;
+          // A gap that is narrow but wide enough is ridden through at walking pace, all the way: stopping and starting again in it would be a jerk at every step.
+          const tight = !slow && !foot && !turns && this.fits(line, k, (l * i) / n, q, o.half); if (d < 0.1 && (o.x - v.x) * dx + (o.z - v.z) * dz < 0) break; 
           // As fast as they go only with a gap between the two: at their bumper one waits for it to open, or a car that turns off is ridden into.
-          const pace = goes * Math.min(1, d / 1.2), can = Math.sqrt(pace * pace + 2 * 2.5 * Math.max(0, d - 1.2)); if (can < most) { most = can; this.wall = can < 0.5 ? who : null; }
+          const pace = goes * Math.min(1, d / 1.2), can = pushed && d < 3 ? 0 : Math.sqrt(pace * pace + 2 * 2.5 * Math.max(0, d - 1.2) + (tight ? 1 : 0)); if (can < most) { most = can; this.wall = can < 0.5 ? who : null; }
         }
         if (met) break; gone += l;
       }
     }
+    // Nobody sets off at the first glimpse of a gap: it has to stay open for a moment.
+    if (most < 0.1) { this.held = this.wall; this.free = 0; } else if (v.speed < 0.3 && this.free < 0.4 && this.held) { this.wall = this.held; return 0; } else this.held = null;
     return most;
   }
+  /** Does the bike get past `q` on the rest of a line, from `on` metres after its point `k`, if only by a hand's breadth? Round a bend its ends reach further than its middle. */
+  private fits(line: { x: number; z: number }[], k: number, on: number, q: At, half: readonly [number, number]): boolean {
+    for (let from = on; k + 1 < line.length; k++, from = 0) {
+      const a = line[k], b = line[k + 1], l = Math.hypot(b.x - a.x, b.z - a.z); if (l < 0.02) continue; const dx = (b.x - a.x) / l, dz = (b.z - a.z) / l;
+      for (let u = from; u <= l; u += 0.4) if (apart({ x: a.x + dx * u, z: a.z + dz * u, dx, dz }, [0.9, 0.23], q, half) < 0.06) return false;
+    }
+    return true;
+  }
+  /** Where the player has been held up since when, seconds. */
+  private pin = { x: 0, z: 0, t: 0 };
+  /** Have others kept the player in one spot for so long that anyone would turn round, and is there room for it? Not in a queue at a red light, which will move on. */
+  jammed(v: Viewer): boolean {
+    if (this.pin.t < PATIENCE || !this.wall) return false;
+    for (let o = this.wall as Mover | null, k = 0; o && k < 8; k++) { if (o.red) return false; o = this.movers.includes(o) ? (o.by as Mover | null) : null; }
+    const me = place(v); if ([...this.movers.filter((m) => m.trip).map((m) => ({ ...m, half: BODY[m.kind] })), ...this.heavy].some((m) => apart(me, [0.95, 0.95], place(m), m.half) < 0)) return false;
+    this.pin.t = 0; return true;
+  }
+  /** Whom the player squeezes past, having stood in a corner beside them. */
+  private squeezed = new Set<unknown>();
+  /** Which way the player's line led off from the handlebars last; who held them, and for how many seconds that has been over. */
+  private bend = 0; private held: unknown = null; private free = 0;
   /** Who keeps the player from riding on at all, if anyone. */
   private wall: unknown = null;
 
@@ -553,10 +597,11 @@ export class Life {
         m.rest -= dt; top = 0; const f = m.foe; if (f && (f.x - m.x) * s + (f.z - m.z) * c < -size[0]) m.rest = 0;
       }
     }
+    const near = Math.hypot(m.x - v.x, m.z - v.z);
     // Someone on foot whom the player cannot get past turns round and walks off: at once if they stand face to face or across the way, later if both go the same way.
     if (m.kind === 'foot') { if (m.rest > 0) m.rest -= dt; else if (m.jam > (Math.cos(v.heading - m.heading) > 0.5 ? 5 : 1.5) && trip instanceof Trip) { trip.back(false); m.jam = m.aside = 0; m.rest = 4; }
-      // Out of the way first, to the side, wherever their own way leads.
-      if (m.rest > 0 && !v.walking) { const x = m.x - v.x, z = m.z - v.z, l = Math.hypot(x, z); if (l > 0.1 && l < 2.5) m.press = { x: x / l, z: z / l, t: 0.5 }; } }
+      // Where several stand round the player all of them make room, or those behind pin the one in front.
+      if (m.rest <= 0 && !v.walking && this.stood > 3 && m.v < 0.25 && near < 2.3 && (this.wall as Mover | null)?.kind === 'foot') m.rest = 3; }
     // Past a parked car, a trunk or a post they swing towards the middle.
     if (drive && m.rest > 0) aside = m.off; else if (round != null) aside = round; else if (over > 0 && drive && trip.edge.d == null) {
       const free = (a: number) => [1, 4, 7].every((d) => { const p = drive.at(d, a), y = this.terrain.ride(p.x, p.z, m.y); return !this.walls.push(p.x, p.z, size[1] + 0.08, this.out, m.y) && this.terrain.surface(p.x, p.z) !== WATER && Math.abs(y - m.y) < 0.15 + d * 0.12; });
@@ -564,7 +609,7 @@ export class Life {
     } else if (drive && trip.edge.d == null && aside >= 0) { while (aside > 0 && !this.keeps(m, drive, aside)) aside = Math.max(0, aside - 0.2); const wide = BODY[m.kind][1] + 0.12; aside = (meets ? [aside, 0, -0.3] : [aside, 0, -0.5, -1, -1.6]).find((a) => [2, 5, 8].every((d) => { const p = drive.at(d, a); return !this.walls.push(p.x, p.z, wide, this.out, m.y); })) ?? 0; }
     // Past a wall, a trunk, a post or the kerb of a street people take the side of the path that is free.
     if (!drive) { const w = trip.edge.w, free = [aside, 0, -w * 0.25 - 0.1, -w * 0.5 - 0.1, -w * 0.75, -w - 0.2].find((a) => [0.8, 2.2].every((d) => { const p = (trip as Trip).at(d, (e) => footSide(e) + a, 1), road = (q: At) => trip.edge.d == null && [1, 16].includes(this.terrain.surface(q.x, q.z)); return !this.walls.push(p.x, p.z, 0.36, this.out, m.y) && (!road(p) || road((trip as Trip).at(d, () => 0, 1))); })); aside = free ?? -w * 0.5 - 0.1; }
-    m.by = by; m.gave = m.v < 0.3 && gives ? m.gave + dt : m.v > 2 ? 0 : m.gave;
+    m.red = waits; m.by = by; m.gave = m.v < 0.3 && gives ? m.gave + dt : m.v > 2 ? 0 : m.gave;
     m.stuck = waits ? 0 : m.v < 0.3 && m.kind !== 'foot' ? m.stuck + dt : m.v > 2 ? 0 : m.stuck;
     // Brakes and engine build up: nobody changes speed at once, unless someone steps out right in front.
     if (dt > 0) { const want = Math.max(-brake, Math.min(m.kind === 'car' ? 2 : 1.2, (top - m.v) / 0.35)), most = (want > m.push ? 14 : brake > 4.6 ? 45 : 10) * dt; m.push += Math.max(-most, Math.min(most, want - m.push)); m.v = Math.max(0, m.v + m.push * dt); if (!m.v || (top < 0.05 && m.v < 0.25)) m.v = m.push = 0; }
@@ -579,12 +624,14 @@ export class Life {
     } else m.aside += (aside - m.aside) * Math.min(1, dt * 1.3);
     if (!drive) {
       // People walk the way they face: they turn towards their line instead of being moved onto it.
-      const path = trip as Trip, side = (e: Edge) => footSide(e) + m.aside, to = path.at(1.3 + m.v * 0.6, side, 1.6), press = m.press; let tx = to.x - m.x, tz = to.z - m.z;
+      const path = trip as Trip, side = (e: Edge) => footSide(e) + m.aside, to = path.at(1.3 + m.v * 0.6, side, 1.6), press = m.press, room = m.rest > 0 && !v.walking && near < 2.5; let tx = to.x - m.x, tz = to.z - m.z;
+      // Who makes room for the player turns away and takes a step or two, wherever their own way leads.
+      if (room) { tx = m.x - v.x; tz = m.z - v.z; }
       // Along a wall they brush against, not against it.
       if (press && (press.t -= dt) > 0) { const into = tx * press.x + tz * press.z; if (into < 0) { tx -= into * press.x; tz -= into * press.z; if (m.rest > 0 && Math.hypot(tx, tz) < 0.5) { const e = tx * press.z - tz * press.x < 0 ? -1 : 1; tx += e * press.z; tz -= e * press.x; } } }
       const off = turn(Math.atan2(tx, tz) - m.heading);
       m.heading = m.course = m.heading + Math.max(-1.8 * dt, Math.min(1.8 * dt, off * Math.min(1, dt * 3.5)));
-      let v_ = m.v * Math.max(0.35, Math.cos(off)), shut = false;
+      let v_ = (room ? Math.max(0.8, m.v) : m.v) * Math.max(room ? 0 : 0.35, Math.cos(off)), shut = false;
       // Where several meet at one spot each would wait for the others for good: they turn their shoulders and slip through.
       m.slim = m.stuck > 0.6 || m.rest > 0 ? 3 : Math.max(0, (m.slim ?? 0) - dt);
       // Nor does anyone walk into somebody: they stop short, turning on the spot until the way they face is free.
