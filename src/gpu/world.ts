@@ -1,9 +1,11 @@
 // Draws all that stands and moves in the world: into the matter pictures, and glass over the lit one.
+import { Vector3 } from 'three';
 import type { Frame } from '../draw/frame';
 import { Adapter, type Item } from './adapter';
 import { Chooser } from './choose';
 import { FAMILIES } from './cluster';
 import { program } from './core/shader';
+import { headlampsOf } from './headlamps';
 import { beams } from './passes/beams';
 import { DRAWN, type KindShader, PLAIN } from './kinds/table';
 import { lightsOf, type Lights } from './lights';
@@ -19,7 +21,7 @@ const HEAP = 256 * 2 ** 20;
 interface Shade { chooser: Chooser; items: Item[]; numbers: GPUBuffer; group: GPUBindGroup }
 
 export class World {
-  readonly adapter: Adapter; readonly chooser: Chooser; readonly parts: Part[]; private pipes = new Map<string, GPURenderPipeline>(); private items: Item[] = []; private rings = new Rings(); private shades: Shade[]; private lights: Lights; private data = new Float32Array(FRAME); private below = new Mirrored(); private under: Shade;
+  readonly adapter: Adapter; readonly chooser: Chooser; readonly parts: Part[]; private pipes = new Map<string, GPURenderPipeline>(); private items: Item[] = []; private rings = new Rings(); private eye = new Vector3(); private shades: Shade[]; private lights: Lights; private data = new Float32Array(FRAME); private below = new Mirrored(); private under: Shade;
   constructor(private go: Go, budget: number) {
     const { device, card } = go; this.adapter = new Adapter(device, go.pictures, Math.min(card.heap, HEAP), budget, () => { this.chooser?.renew(); for (const s of [...(this.shades ?? []), ...(this.under ? [this.under] : [])]) s.chooser.renew(); }); this.chooser = new Chooser(go, this.adapter); this.lights = lightsOf(go);
     this.shades = this.rings.all.map((_, i) => { const numbers = device.createBuffer({ label: `ring ${i}`, size: FRAME * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); return { chooser: new Chooser(go, this.adapter, true, this.chooser.shared), items: [], numbers, group: null as unknown as GPUBindGroup }; });
@@ -49,7 +51,7 @@ export class World {
   }
   /** All views are filled in first, for they share lists that may have to grow; then ring by ring is chosen and drawn. */
   private shadows(g: Go) {
-    const { rings, lights, shades, data } = this; this.chooser.fill(g, this.items); lights.send(rings); rings.all.forEach((q, i) => { const s = shades[i]; if (!q.now) return; s.chooser.fill(g, s.items); data.set(g.data); rings.frame(q, data); g.device.queue.writeBuffer(s.numbers, 0, data); });
+    const { rings, lights, shades, data } = this; this.chooser.fill(g, this.items); headlampsOf(g).pick(this.adapter.beams.cone, g.f.camera.getWorldPosition(this.eye), g.f.quality === 'low'); lights.send(rings); rings.all.forEach((q, i) => { const s = shades[i]; if (!q.now) return; s.chooser.fill(g, s.items); data.set(g.data); rings.frame(q, data); g.device.queue.writeBuffer(s.numbers, 0, data); });
     if (g.mirror) { const { width, height } = g.texture('mirrorDepth'); this.under.chooser.fill(g, this.under.items); data.set(g.data); this.below.frame(data, width, height); g.device.queue.writeBuffer(g.mirror, 0, data); }
     rings.all.forEach((q, i) => {
       const to = lights.ring(i, rings.pixels); if (!q.now) return; const s = shades[i], group = g.group(g.frameLayout, [s.numbers, g.round, g.twigs]); s.chooser.choose(g.frames, group);

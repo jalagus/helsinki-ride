@@ -41,21 +41,27 @@ fn blocks(p: vec3f, n: vec3f, size: vec3f, side: ptr<function, vec4f>, open_: pt
 const ROAD = vec3f(0.1546, 0.1508, 0.1466); const EVEN = 1.335; const LOST = 0.0165;
 /** Metres to the middle of the nearest lane, age of the street and of the path here, and how much cars stand still here (maps/streets.ts); x is 4 or more where no lane is near, below 0 where nobody knows. */
 var<private> street: vec4f; var<private> spread: f32;
-/** Of what has been cut and laid into the road: metres to the edge of a patch, metres across a seam, its age, what kind of seam. And its irons: metres to a cover, metres along the street to a drain. `wideAt` says how wide a point of the picture is for each. */
-struct Laid { cut: f32, seam: f32, age: f32, kind: f32, iron: f32, drain: f32 }
+/** Of what has been cut and laid into the road: metres to the edge of a patch, metres across a seam, its age, what kind of seam. And its irons: metres to a cover, metres along the street to a drain, metres to where wheels go on a path, and 1 under a tree by a street. `wideAt` says how wide a point of the picture is for each. */
+struct Laid { cut: f32, seam: f32, age: f32, kind: f32, iron: f32, drain: f32, wheel: f32, shed: f32 }
 var<private> laidIn: Laid; var<private> wideAt: vec4f;
 fn roadAt(p: vec2f) -> vec4f {
-  laidIn = Laid(1.0, 1.0, 0.5, 0.0, 1.0, 1.0); if (textureNumLayers(groundMap) < 3u) { return vec4f(-1.0, 0.5, 0.5, 0.0); } var q = p - how.near; var span = 128.0; var half_ = 0.0;
+  laidIn = Laid(1.0, 1.0, 0.5, 0.0, 1.0, 1.0, 1.0, 0.0); if (textureNumLayers(groundMap) < 3u) { return vec4f(-1.0, 0.5, 0.5, 0.0); } var q = p - how.near; var span = 128.0; var half_ = 0.0;
   if (max(abs(q.x), abs(q.y)) >= 62.0) { q = p - how.far; span = 640.0; half_ = 0.5; if (max(abs(q.x), abs(q.y)) >= 316.0) { return vec4f(-1.0, 0.5, 0.5, 0.0); } }
   let uv = 0.5 * (vec2f(q.x, -q.y) / span + 0.5);
   if (half_ == 0.0) {
     let a = textureSampleLevel(groundMap, smooth_, uv + vec2f(0.0, 0.5), 2, 0.0); let b = textureSampleLevel(groundMap, smooth_, uv + vec2f(0.5, 0.5), 2, 0.0); let i = vec2i(floor(uv * 2048.0)); let n = textureLoad(groundMap, i + vec2i(0, 1024), 2, 0);
-    let seam = select(1.0, a.b - 0.5, n.a > 0.0); let drain = select(1.0, b.b - 0.5, textureLoad(groundMap, i + vec2i(1024, 1024), 2, 0).a > 0.0); laidIn = Laid(a.r - 0.5, seam, n.g, n.a * 255.0, b.r - 0.5, drain);
+    let seam = select(1.0, a.b - 0.5, n.a > 0.0); let drain = select(1.0, b.b - 0.5, textureLoad(groundMap, i + vec2i(1024, 1024), 2, 0).a > 0.0); laidIn = Laid(a.r - 0.5, seam, n.g, n.a * 255.0, b.r - 0.5, drain, select(1.0, 2.0 * b.g, b.g < 0.5), saturate(2.0 - 2.0 * b.g) * step(0.5, b.g));
   }
   return textureSampleLevel(groundMap, smooth_, uv + vec2f(half_, 0.0), 2, 0.0) * vec4f(4.0, 1.0, 1.0, 1.0);
 }
 /** How much of a point `wide` metres across a band covers that is `half_` to each side of 0: at any distance as much as there is of it, never more. */
 fn band(d: f32, half_: f32, wide: f32) -> f32 { let w = max(wide, 0.002); return saturate((half_ - abs(d)) / w + 0.5) * min(1.0, 2.0 * half_ / w); }
+/** Which stone of laid ground a place lies on: the grids of paint/surface.wgsl, counted on over the whole world. */
+fn stoneAt(layer: i32, p: vec2f) -> vec2f {
+  let uv = p / SPAN[layer].xy; if (layer == PAVER) { var q = uv * vec2f(4.0, 6.0); q.x += 0.5 * wrap1(floor(q.y), 2.0); return floor(q); }
+  var q = uv * vec2f(12.0, 13.0); let row = floor(q.y); var h = fract(vec3f(wrap1(row, 13.0), 3.0, wrap1(row, 13.0)) * vec3f(0.1031, 0.1030, 0.0973)); h += dot(h, h.yzx + 33.33); q.x += fract((h.x + h.y) * h.z);
+  q.x += 0.10 * sin(uv.x * 6.2832 * 3.0 + wrap1(row, 13.0) * 2.1); q.y += 0.05 * sin(uv.x * 6.2832 * 5.0 + 1.0); return floor(q);
+}
 fn w_iron(p: vec2f) -> f32 { return lot(floor(p / 1.7) + 4.0); }
 fn strongly(crack: bool) -> f32 { return select(1.0, 0.3, crack); }
 struct Skin { colour: vec3f, normal: vec3f, rough: f32, height: f32, open: f32, lit: f32 }
@@ -95,7 +101,7 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
     }
     if (k == 16) {
       // Paint sits on the stones and has worn off their neighbours.
-      let worn = rise(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.22 - 0.125 - 0.07 * select(0.0, exp(-pow((street.x - 0.76) / 0.35, 2.0)) - 0.35, street.x >= 0.0));
+      let worn = rise(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.14 - 0.085 - 0.17 * select(0.0, exp(-pow((street.x - 0.76) / 0.35, 2.0)) - 0.35, street.x >= 0.0));
       c = mix(c, vec3f(0.66, 0.66, 0.64) * (0.80 + 0.20 * grain.b), worn * 0.95); rough = mix(rough, 0.62, worn); s.normal = vec3f(s.normal.xy * 0.7, s.normal.z);
     }
   } else if (k == 17) { c = how.kinds[17].rgb * (0.53 + 0.86 * s.height) * (0.85 + 0.25 * mid.r); }
@@ -161,7 +167,15 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
     rough = 0.93;
   }
   else if (k > 18) { let run = fleck(vec2f(p.x * 0.13, p.y * 0.025) + 0.4, vec2f(px.x * 0.13, px.y * 0.025), vec2f(py.x * 0.13, py.y * 0.025)); c *= how.kinds[k].rgb * (select(1.9, 1.75, k == 19)) * (0.86 + 0.24 * mid.r) * (1.0 - 0.20 * rise(0.45, 0.78, run.g * 0.6 + run.b * 0.4)); }
-  else if (k == 3) { c *= 1.18 + 0.44 * mid.r + 0.2 * (big.r - 0.5); rough -= 0.10 * rise(0.4, 0.8, s.height); }
+  else if (k == 3 || (k == 4 && !wall)) {
+    // No two stones are quite alike: a few came from elsewhere or were put in later, a few have sunk a little. What the joints hold is damp and green where little sun comes and nobody steps.
+    let id = stoneAt(layer, p); let seen = rise(0.30, 0.10, max(length(px), length(py))); let one = lot(id + 2.3); let odd = lot(id + 7.1); let lean = vec2f(lot(id + 4.4), lot(id + 9.2)) - 0.5; let joint = 1.0 - rise(0.16, 0.34, s.height);
+    let alike = select(0.20, 0.34, k == 3); var tone = 1.0 + alike * (one - 0.5); tone *= select(1.0, 0.80, odd < 0.035); tone *= select(1.0, 1.16, odd > 0.965); tone = mix(1.0, tone, seen);
+    c *= select(0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5), 1.18 + 0.44 * mid.r + 0.2 * (big.r - 0.5), k == 3) * tone * (1.0 + select(0.018, 0.042, k == 3) * seen); c *= mix(vec3f(1.0), vec3f(1.05, 0.985, 0.93), seen * step(0.80, fract(odd * 7.0))); if (k == 3) { rough -= 0.10 * rise(0.4, 0.8, s.height); }
+    s.normal = vec3f(s.normal.xy + lean * 0.05 * seen * (1.0 - joint), s.normal.z);
+    // Stains under trees and where water stands, and gum and drops on slabs.
+    let green_ = rise(0.50, 0.64, mid.g * 0.55 + fine.g * 0.30 + 0.15 * big.g) * joint; c = mix(c, vec3f(0.070, 0.088, 0.032) * (0.6 + 0.8 * grain.b), 0.75 * green_ * seen); c *= 1.0 - 0.14 * rise(0.58, 0.74, mid.b * 0.6 + fine.b * 0.4) * (1.0 - joint);
+  }
   else if (k == 5) { let slid = rise(0.986, 0.955, N.y); let lum = dot(c, vec3f(0.3, 0.6, 0.1)); // a bank is crushed grey stone, not stone dust
     c *= vec3f(1.38, 1.32, 1.23) * (0.72 + 0.44 * mid.r + 0.25 * (big.r - 0.5)); c = mix(c, lum * vec3f(1.02, 1.0, 0.97) * (0.62 + 0.40 * mid.r + 0.5 * grain.g), slid);
     // On the shore the waves have washed the sand out and left pebbles as large as fists.
@@ -246,7 +260,9 @@ if (!loose && bed.z < 0.5 && (up_.y > 0.5 || (class_ != 4 && class_ != 12 && cla
       if (!g0 && g1 && class_ != 9) { s.colour = mix(s.colour, vec3f(0.120, 0.098, 0.068) * (0.6 + 0.8 * q.b), 0.62 * exp(-m.z / 0.22) * rise(0.30, 0.65, q.g)); }
       if (class_ == 9 && g1) { s.colour = mix(s.colour, vec3f(0.060, 0.082, 0.026) * (0.6 + q.b), 0.75 * rise(1.7, 0.1, m.z + 1.6 * (q.r - 0.5)) * rise(0.35, 0.6, q.g + 0.2 * (0.5 - s.height)) * rise(0.55, 0.9, N.y)); s.open *= 1.0 - 0.30 * exp(-m.z / 0.35); }
       // Sand and grit washed to the kerb, and a damp line right in the corner.
-      if (class_ == 1 && other == 12) { let q2 = fleck(place.xz * 1.1, gx.xz * 1.1, gy.xz * 1.1); let reach = 0.10 + 0.55 * rise(0.35, 0.70, q.r); let dusty = rise(reach, 0.02, m.z + 0.10 * (q2.g - 0.5)) * rise(0.25, 0.55, q.g + 0.3 * (q2.b - 0.5)); s.colour = mix(s.colour, vec3f(0.27, 0.240, 0.198) * (0.6 + 0.8 * q2.b), 0.62 * dusty); s.normal = vec3f(s.normal.xy * (1.0 - 0.5 * dusty), s.normal.z); s.colour *= 1.0 - 0.45 * exp(-m.z / 0.035); }
+      if (class_ == 1 && other == 12) { let q2 = fleck(place.xz * 1.1, gx.xz * 1.1, gy.xz * 1.1); let much_ = saturate(rise(0.28, 0.62, q.r) + 0.5 * laidIn.shed); let reach = 0.14 + 0.62 * much_; let dusty = rise(reach, 0.02, m.z + 0.10 * (q2.g - 0.5)) * rise(0.18, 0.48, q.g + 0.3 * (q2.b - 0.5) + 0.15 * laidIn.shed); s.colour = mix(s.colour, vec3f(0.27, 0.240, 0.198) * (0.6 + 0.8 * q2.b), 0.72 * dusty); s.normal = vec3f(s.normal.xy * (1.0 - 0.5 * dusty), s.normal.z); 
+        // What lies in the corner stays wet longest, and is black with what has rotted there: broad under trees and where the water runs to a drain, a mere line elsewhere.
+        let wet = 0.065 + 0.24 * much_ * rise(0.30, 0.60, q.b + 0.25 * (q2.r - 0.5)) + 0.10 * laidIn.shed; let dark = exp(-pow(m.z / wet, 2.0)); s.colour = mix(s.colour, vec3f(0.050, 0.043, 0.034) * (0.6 + 0.8 * q2.r), 0.80 * dark); s.rough = mix(s.rough, 0.60, 0.6 * dark); }
       // Grit and crumbs from the path lie in the worn edge, on both sides of it.
       let gutter = class_ == 1 && other == 12; if (away < 16.0 && m.z < 0.6 && (gutter || frayed(class_, other))) { for (var k = 0; k < 2; k++) {
           let c_ = place.xz / (select(0.052, 0.030, k == 0)) + 17.0 * f32(k); let i = floor(c_); let f = fract(c_) - 0.5 - 0.35 * (vec2f(lot(i + 1.7), lot(i + 5.3)) - 0.5); let one = lot(i + 9.1); let size = 0.16 + 0.20 * lot(i + 3.9);
@@ -276,16 +292,21 @@ if (!loose && bed.z < 0.5 && (up_.y > 0.5 || (class_ != 4 && class_ != 12 && cla
         }
       }
       // Fallen leaves, seeds and catkins: a few anywhere, more where the wind drops them against a kerb.
-      if (!g0 && away < 26.0 && class_ != 9 && class_ != 10) {
-        let drift = (select(select(0.0, 0.14 * exp(-m.z / 0.30), g1), 0.72 * exp(-m.z / 0.15), other == 12)) * rise(0.40, 0.62, q.r) + 0.008 * rise(0.5, 0.7, q.g);
+      if (!g0 && away < 60.0 && class_ != 9 && class_ != 10) {
+        let drift = (select(select(0.0, 0.14 * exp(-m.z / 0.30), g1), exp(-m.z / (0.17 + 0.33 * laidIn.shed)), other == 12)) * rise(0.34, 0.58, q.r + 0.22 * laidIn.shed) + 0.008 * rise(0.5, 0.7, q.g) + 0.030 * laidIn.shed * rise(0.3, 0.6, q.g);
+        s.colour = mix(s.colour, vec3f(0.105, 0.082, 0.044), 0.30 * drift * rise(14.0, 26.0, away) * rise(60.0, 40.0, away)); // further off their mean
         for (var k = 0; k < 2; k++) {
-          let c_ = place.xz / 0.060 + 31.0 * f32(k); let i = floor(c_); if (lot(i + 6.6) > drift) { continue; } var f = fract(c_) - 0.5 - 0.4 * (vec2f(lot(i + 1.3), lot(i + 8.2)) - 0.5); let a = 6.28 * lot(i + 2.9); f = mat2x2f(cos(a), sin(a), -sin(a), cos(a)) * f;
+          if (away > 26.0) { break; } let c_ = place.xz / 0.060 + 31.0 * f32(k); let i = floor(c_); if (lot(i + 6.6) > drift) { continue; } var f = fract(c_) - 0.5 - 0.4 * (vec2f(lot(i + 1.3), lot(i + 8.2)) - 0.5); let a = 6.28 * lot(i + 2.9); f = mat2x2f(cos(a), sin(a), -sin(a), cos(a)) * f;
           let half_ = (0.15 + 0.08 * lot(i + 4.1)) * (1.0 - pow(abs(f.y) / 0.40, 1.6)); let leaf = rise(0.0, -0.03 - (abs(dot(vec2f(cos(a), -sin(a)), gx.xz)) + abs(dot(vec2f(cos(a), -sin(a)), gy.xz))) / 0.060, abs(f.x) - half_) * step(abs(f.y), 0.40) * rise(26.0, 14.0, away); let sort = lot(i + 5.5);
-          s.colour = mix(s.colour, (select(select(vec3f(0.085, 0.11, 0.035), vec3f(0.105, 0.075, 0.045), sort < 0.75), vec3f(0.17, 0.13, 0.05), sort < 0.35)) * (0.7 + 0.6 * lot(i + 7.7)) * (1.0 - 0.25 * rise(0.03, 0.0, abs(f.x))), leaf); s.normal = normalize(vec3f(mix(s.normal.xy, vec2f(sign(f.x) * 0.25, 0.1), leaf), s.normal.z)); s.rough = mix(s.rough, 0.7, leaf); s.lit = mix(s.lit, 1.0, leaf);
+          s.colour = mix(s.colour, (select(select(vec3f(0.085, 0.11, 0.035), vec3f(0.105, 0.075, 0.045), sort < 0.75), vec3f(0.21, 0.145, 0.045), sort < 0.35)) * (0.7 + 0.6 * lot(i + 7.7)) * (1.0 - 0.25 * rise(0.03, 0.0, abs(f.x))), leaf); s.normal = normalize(vec3f(mix(s.normal.xy, vec2f(sign(f.x) * 0.25, 0.1), leaf), s.normal.z)); s.rough = mix(s.rough, 0.7, leaf); s.lit = mix(s.lit, 1.0, leaf);
         }
       }
-      // Feet and wheels press the middle of a gravel way hard and pale, and push the loose stones to its sides.
-      if (class_ == 5) { let trod = rise(0.25, 1.3, m.z + 0.9 * (q.g - 0.5)) * rise(0.93, 0.975, N.y); s.colour = mix(s.colour, vec3f(0.275, 0.245, 0.200) * (0.72 + 0.35 * s.height + 0.30 * q.b), 0.55 * trod); s.normal = normalize(vec3f(s.normal.xy * (1.0 - 0.45 * trod), s.normal.z)); }
+      // Feet and wheels press the middle of a gravel way hard and pale, and push the loose stones to its sides. Where wheels go it is firmest: two lines where cars have been, one of bicycles on a narrow way.
+      if (class_ == 5) {
+        let line = exp(-pow((laidIn.wheel + 0.16 * (q.r - 0.5)) / 0.20, 2.0)) * rise(40.0, 24.0, away) * rise(0.93, 0.975, N.y) * rise(0.28, 0.50, q.b); let trod = rise(0.25, 1.3, m.z + 0.9 * (q.g - 0.5)) * rise(0.93, 0.975, N.y);
+        s.colour = mix(s.colour, vec3f(0.275, 0.245, 0.200) * (0.72 + 0.35 * s.height + 0.30 * q.b), 0.55 * trod); s.normal = normalize(vec3f(s.normal.xy * (1.0 - 0.45 * trod), s.normal.z));
+        s.colour = mix(s.colour, vec3f(0.262, 0.236, 0.196) * (0.84 + 0.24 * s.height), 0.60 * line); s.normal = normalize(vec3f(s.normal.xy * (1.0 - 0.60 * line), s.normal.z)); s.lit = mix(s.lit, 1.0, 0.5 * line);
+      }
       if (g0 && !g1 && other != 12) { s.colour = mix(s.colour, vec3f(0.135, 0.108, 0.070) * (0.5 + s.height), 0.70 * exp(-m.z / 0.26) * rise(0.30, 0.58, q.g)); }
     }
   }

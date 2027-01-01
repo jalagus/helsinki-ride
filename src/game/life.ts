@@ -173,7 +173,7 @@ export class Life {
     if (this.haloed > 0.05) for (const [u, w, h, red] of CarSet.lamps(m.number).flatMap(([l, o, t], i) => [[l, o, t, i], [l, -o, t, i]])) { const id = m.number * 4 + (red ? 2 : 0) + (w < 0 ? 1 : 0), glare = this.glare(m, v, d, red), wide = Math.max(1, d * 0.012), lx = m.x + s * u + c * w, ly = y + h, lz = m.z + c * u - s * w, facing = (glare - (red ? 3 : 9)) / (red ? 4 : 60);
       if (facing > 0.02) this.beams.halo(lx, ly, lz, (red ? 0.3 : 0.55) + d * 0.008, !!red, this.haloed * facing * (red ? 0.5 : 2.2));
       if (this.night <= 0.05) continue; (this.lamps.userData.who as Int32Array)[lamps] = id; this.lamps.setMatrixAt(lamps, m4.compose(new THREE.Vector3(lx, ly, lz), q.setFromAxisAngle(UP, m.heading), broad.copy(size).multiplyScalar(wide))); this.lamps.setColorAt(lamps++, (red ? c0.set('#ff1408') : c0.set('#fff1d8')).multiplyScalar(this.night * glare)); }
-    if (this.night > 0.05 && d < 130) this.beams.put(m.x, m.z, m.heading, m.y, this.night * Math.min(1, (130 - d) / 30), this.terrain);
+    if (this.night > 0.05 && d < 130) this.beams.put(m.x, m.z, m.heading, m.y, this.night * Math.min(1, (130 - d) / 30), this.terrain, 4.2);
     return lamps;
   }
 

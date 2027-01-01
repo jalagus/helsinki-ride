@@ -4,6 +4,7 @@ struct Lamps {
   mid: vec2f, half: f32, spare: f32, // of the map
   head: vec3f, power: f32, ahead: vec3f, spare2: f32, // the helmet's lamp, from the eye the shadows are laid round
   bores: array<vec4f, 32>, // underpasses, the nearest first, two each: mouth and direction; length, half width, ceiling and floor
+  cars: array<vec4f, 16>, // the nearest, two each: the middle between their lamps, power; the way they look, metres back to the red ones
 }
 /** What street lamps throw on a surface at `p`, of white. */
 fn streetAt(p: vec3f, n: vec3f) -> vec3f {
@@ -31,4 +32,23 @@ struct Beam { l: vec3f, light: vec3f }
 fn helmet(way: vec3f, n: vec3f) -> Beam {
   if (lamps.power <= 0.0) { return Beam(vec3f(0.0, 1.0, 0.0), vec3f(0.0)); } let to = lamps.head - way - frame.seat; let d = max(length(to), 1e-3); let l = to / d; let fade = saturate(1.0 - pow(d / 80.0, 4.0));
   let beam = saturate((dot(-l, lamps.ahead) - 0.78999) / 0.21001); let c = vec3f(1.0, 0.8796, 0.7157) * (lamps.power * beam * beam * beam * beam * fade * fade / max(pow(d, 1.5), 0.01)); return Beam(l, c / (1.0 + max(0.0, dot(n, l)) * c.r / 3.0));
+}
+/** One dipped headlamp of a car on a surface square to it, `p` metres from it: brightest just below a level line, hardly anything above, and that line climbs to the right, where the kerb is. */
+fn dipped(p: vec3f, to: vec3f, right: vec3f, up: vec3f) -> f32 {
+  let f = dot(p, to); if (f <= 0.05) { return 0.0; } let u = dot(p, right) / f; let v = dot(p, up) / f; let level = -0.010 + clamp(0.22 * (u - 0.02), 0.0, 0.035); let under = (v - level) / 0.030; let below = 1.0 - smoothstep(-0.006, 0.010, v - level);
+  return mix(0.012, 1.0, below) * exp(-u * u / 0.17) * smoothstep(0.05, 0.6, f) / pow(1.0 + under * under, 0.75);
+}
+/** What the lamps of cars throw on a surface: the light itself and the way it comes, of the nearest eight; and what their tail lamps add, red and of no certain way. */
+struct Cars { l: vec3f, light: vec3f, red: vec3f }
+fn headlamps(p: vec3f, n: vec3f, soft: f32) -> Cars {
+  var sum = vec3f(0.0); var all = 0.0; var red = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let a = lamps.cars[i * 2]; let b = lamps.cars[i * 2 + 1]; if (a.w <= 0.0) { continue; } let q = p - a.xyz; let f = dot(q, b.xyz); let far = dot(q, q); if (far > 4900.0) { continue; } let right = normalize(vec3f(-b.z, 0.0, b.x)); let side = dot(q, right);
+    if (f > 0.0 && abs(side) < 1.5 + 1.3 * f) {
+      let up = cross(right, b.xyz); let fade = saturate(1.0 - far / 4900.0);
+      for (var k = 0; k < 2; k++) { let w = q - right * (1.24 * f32(k) - 0.62); let d = length(w); let l = -w / d; let much = a.w * fade * dipped(w, b.xyz, right, up) * 620.0 / pow(d + 0.6, 1.6) * mix(saturate(dot(n, l)), 0.5, soft); sum += l * much; all += much; }
+    } else if (b.w > 0.0 && f < -b.w && far < 200.0) { let w = q + b.xyz * b.w; let d = length(w); red += a.w * mix(saturate(dot(n, -w / d)) + 0.08, 0.5, soft) * 0.34 / (d * d + 0.5) * smoothstep(0.0, 0.5, -f - b.w) * smoothstep(14.0, 8.0, d); }
+  }
+  // Nothing near the lamps burns out: what falls there is held back, as with the helmet's.
+  return Cars(normalize(sum + n * 1e-4), vec3f(1.0, 0.93, 0.80) * (all / (1.0 + all / 2.6)), vec3f(1.0, 0.05, 0.02) * red);
 }

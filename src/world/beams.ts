@@ -5,9 +5,13 @@ import * as THREE from 'three';
 import type { Terrain } from './terrain';
 
 const WIDE = 5, LONG = 8, NEAR = 1.6, FAR = 27; // points across and along; metres from the middle of the car
-const POINTS = WIDE * LONG;
+export const POINTS = WIDE * LONG;
+
+/** Two lamps side by side: the middle between them, the way they look, metres back to the red ones (0: none are near), and how bright they are, 0 to 1. */
+export interface Lamp { x: number; y: number; z: number; to: [number, number, number]; back: number; power: number }
 
 export class Beams {
+  /** What the patches stand for: the renderer on WebGPU makes lamps of the nearest. */ private lamps: Lamp[] = [];
   readonly mesh: THREE.Mesh;
   private at: THREE.BufferAttribute;
   private power: THREE.BufferAttribute;
@@ -34,7 +38,7 @@ export class Beams {
         float d = ${NEAR.toFixed(1)} + vP.y * ${(FAR - NEAR).toFixed(1)} - 2.1, x = vP.x * (1.3 + 3.4 * vP.y), w = 0.55 + 0.13 * d;
         float l = (x - 0.62) / w, r = (x + 0.62) / w, lobes = exp(-l * l) + exp(-r * r), along = smoothstep(0.0, 1.6, d) / (1.0 + pow(d / 7.5, 2.0)) * (1.0 - smoothstep(0.55, 1.0, vP.y)), side = 1.0 - smoothstep(0.6, 1.0, abs(vP.x));
         gl_FragColor = vec4(vec3(1.0, 0.93, 0.80) * 0.085 * lobes * along * side * vP.z, 0.0); }` }), 'cone'));
-    this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = -1;
+    g.userData.lamps = this.lamps; this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = -1;
     const h = new THREE.InstancedBufferGeometry(); h.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); h.setIndex([0, 1, 2, 0, 2, 3]);
     this.spots = new THREE.InstancedBufferAttribute(new Float32Array(most * 16), 4).setUsage(THREE.DynamicDrawUsage); this.tints = new THREE.InstancedBufferAttribute(new Float32Array(most * 12), 3).setUsage(THREE.DynamicDrawUsage); h.setAttribute('aSpot', this.spots); h.setAttribute('aTint', this.tints);
     this.halos = new THREE.Mesh(h, named(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -43,17 +47,18 @@ export class Beams {
       fragmentShader: `varying vec2 vP; varying vec3 vTint; void main() { float r = length(vP), f = max(1.0 - r, 0.0); gl_FragColor = vec4(vTint * f * f * (0.10 + 0.9 * exp(-22.0 * r * r)), 0.0); }` }), 'halo'));
     this.halos.frustumCulled = false; this.halos.visible = false;
   }
-  begin() { this.n = this.count = 0; }
+  begin() { this.n = this.count = this.lamps.length = 0; }
   /** A halo at a lamp; `size` in metres, `glow` how bright. */
   halo(x: number, y: number, z: number, size: number, red: boolean, glow: number) {
     this.spots.setXYZW(this.count, x, y, z, size); this.tints.setXYZ(this.count++, glow, glow * (red ? 0.07 : 0.92), glow * (red ? 0.03 : 0.76));
   }
-  put(x: number, z: number, heading: number, y: number, power: number, t: Pick<Terrain, 'ride'>) {
+  put(x: number, z: number, heading: number, y: number, power: number, t: Pick<Terrain, 'ride'>, back = 0) {
     const s = Math.sin(heading), c = Math.cos(heading), p = this.at.array as Float32Array, w = this.power.array as Float32Array;
     for (let j = 0; j < LONG; j++) { const v = j / (LONG - 1), d = NEAR + v * (FAR - NEAR), half = 1.3 + 3.4 * v; for (let i = 0; i < WIDE; i++) {
       const u = ((i / (WIDE - 1)) * 2 - 1) * half, k = this.n * POINTS + j * WIDE + i, px = x + s * d + c * u, pz = z + c * d - s * u; p[k * 3] = px; p[k * 3 + 1] = t.ride(px, pz, y) + 0.04; p[k * 3 + 2] = pz; w[k] = power;
     } }
-    this.n++;
+    // The lamps lean with the car, by the road from under its middle to a few metres ahead.
+    const mid = (WIDE - 1) / 2, rise = (p[(this.n * POINTS + WIDE + mid) * 3 + 1] - 0.04 - y) / (NEAR + (FAR - NEAR) / (LONG - 1)), l = Math.hypot(1, rise); this.lamps.push({ x: x + s * 2.1, y: y + 2.1 * rise + 0.66, z: z + c * 2.1, to: [s / l, rise / l, c / l], back, power }); this.n++;
   }
   end() { (this.halos.geometry as THREE.InstancedBufferGeometry).instanceCount = this.count; this.halos.visible = this.count > 0; this.spots.needsUpdate = this.tints.needsUpdate = true; this.mesh.visible = this.n > 0; if (!this.n) return; this.mesh.geometry.setDrawRange(0, this.n * (WIDE - 1) * (LONG - 1) * 6); this.at.needsUpdate = this.power.needsUpdate = true; }
 }

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { type Bore4, BORES } from '../world/lamplight';
 import { GLOSS, glossHalf } from './gloss';
+import { CARS, headlampsOf } from './headlamps';
 import { lampsOf } from './maps/lamps';
 import { flowOf } from './maps/flow';
 import { openOf } from './maps/open';
@@ -10,7 +11,7 @@ import { RINGS, type Rings } from './rings';
 import { skyOf } from './sky/part';
 
 /** Numbers of `Lamps` in lib/lamps.wgsl. */
-const LAMPS = 12 + BORES * 8;
+const LAMPS = 12 + BORES * 8 + CARS * 8;
 
 export class Lights {
   readonly layout: GPUBindGroupLayout; private rings: GPUBuffer; private map: GPUTexture | null = null; private by: GPUSampler; private gloss: GPUTexture; private none: GPUBuffer; private lamps: GPUBuffer; private bores: readonly Bore4[] = []; private own = new Float32Array(LAMPS); private at = new THREE.Vector3(); private to = new THREE.Vector3();
@@ -32,7 +33,7 @@ export class Lights {
   send(r: Rings) {
     const { go, own, at, to } = this, { queue } = go.device, { headlight: h, camera } = go.f, m = lampsOf(go); queue.writeBuffer(this.rings, 0, r.numbers);
     to.copy(h.to).sub(h.at).normalize(); at.copy(h.at).sub(camera.getWorldPosition(this.eye)); own.fill(0); own.set([...m.mid, m.half, 0, at.x, at.y, at.z, h.power, to.x, to.y, to.z, 0]);
-    for (let i = 0; i < Math.min(BORES, this.bores.length); i++) { const [a, b] = this.bores[i]; own.set([a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w], 12 + i * 8); } queue.writeBuffer(this.lamps, 0, own);
+    for (let i = 0; i < Math.min(BORES, this.bores.length); i++) { const [a, b] = this.bores[i]; own.set([a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w], 12 + i * 8); } own.set(headlampsOf(go).numbers, 12 + BORES * 8); queue.writeBuffer(this.lamps, 0, own);
   }
   private eye = new THREE.Vector3();
   /** `own`: the small numbers of whoever draws, at binding 0 with an offset of its own; none for those who read light only. `past`: where the picture before lies; haze puts the new one into `hazed` and it is `hazedWas` from then on. */

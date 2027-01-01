@@ -71,6 +71,8 @@ fn lit(q: Surface, way: vec3f, at: vec2f) -> vec4f {
   // Lamps are not the sun's light, and small shadows do not dim them.
   let beam = helmet(way, n); let bl = saturate(dot(n, beam.l)) * beam.light; var lamp = whole * (streetAt(p, n) + bore.lamp) + bore.tube;
   if (max(bl.r, bl.b) > 0.0) { let vb = saturate(dot(v, normalize(beam.l + v))); lamp += bl * (dull * PER_PI * (1.0 - schlick(plain, f90, vb)) + mirrorOf(beam.l, v, n, f0, f90, s.rough) * again) * (1.0 - most * max(nap, napSky(saturate(dot(n, beam.l)), nap_.rough))); if (most > 0.0) { lamp += bl * napLit(sheen, nap_.rough, n, v, beam.l); } }
+  // Headlamps light leaves and blades from any side. Their light has met the face already.
+  let cars = headlamps(p, n, select(0.0, 1.0, grown)); if (max(cars.light.r, cars.red.r) > 0.0) { let vc = saturate(dot(v, normalize(cars.l + v))); lamp += cars.light * (dull * PER_PI * (1.0 - schlick(plain, f90, vc)) + select(mirrorOf(cars.l, v, n, f0, f90, s.rough) * again, vec3f(0.0), grown)) + whole * cars.red; }
   // Plates of signs throw light back so well that a lamp would burn them white after dark: `HELD` in src/world/signs.ts.
   if (s.model == PLATED) { let falls = dot(a + lamp, vec3f(1.0)) / max(dot(whole, vec3f(1.0)), 0.02); let held = mix(1.0, 1.0 / (1.0 + falls / 0.12), frame.lamps); a *= held; lamp *= held; }
   b = (b + c) * s.open + s.glow + lamp;

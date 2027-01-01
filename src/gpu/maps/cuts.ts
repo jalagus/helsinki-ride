@@ -32,6 +32,13 @@ export function cutsOf(e: Edge): Cuts {
     if (street) {
       along(420 - 200 * wear, (s) => { const side = (r() - 0.5) * Math.max(0, e.w - 2.6), half = 0.35 + 0.35 * r(), run = Math.min(long - END - s, 8 + 22 * r()), a = age * r(); for (let t = 0; t < run; t += 6) { const [x, z] = on(s + t, side), [u, v] = on(s + Math.min(run, t + 6), side); c!.cuts.push(x, z, u, v, half, a, 0, t ? 1 : 0); } });
       along(300 - 200 * wear, (s) => { const [x, z, dx, dz] = on(s, (r() - 0.5) * Math.max(0, e.w - 2.4)), h = 0.4 + 0.9 * r(); c!.cuts.push(x - dx * h, z - dz * h, x + dx * h, z + dz * h, 0.35 + 0.45 * r(), age * r(), 0, 0); });
+      // Where a house has its pipes and cables the street is opened again and again: a few cuts close together, from the kerb to the middle, of different years.
+      if (age > 0.4) along(150 - 85 * wear, (s) => {
+        const side = r() < 0.5 ? 1 : -1; for (let n = 2 + Math.floor(3 * r()), t = s; n > 0 && t < long - END; n--, t += 1.5 + 4 * r()) {
+          if (r() < 0.6) { const [a, b] = on(t, side * (e.w / 2 + 1.5)), [u, v] = on(t + 0.3 * (r() - 0.5), side * e.w * (r() < 0.3 ? -0.2 : 0.04)); c!.cuts.push(a, b, u, v, 0.3 + 0.3 * r(), age * r(), 0, 0); }
+          else { const [x, z, dx, dz] = on(t, side * Math.max(0, e.w / 2 - 1.1) * r()), h = 0.4 + 0.7 * r(); c!.cuts.push(x - dx * h, z - dz * h, x + dx * h, z + dz * h, 0.35 + 0.35 * r(), age * r(), 0, 0); }
+        }
+      });
     }
   }
   if (!street) { if (age > 0.5) along(45, (s) => { c!.seams.push(...across(s, (r() - 0.5) * 0.3), SEAM.crack + 30 + 60 * r(), 0, 0, 0); }); return c; }

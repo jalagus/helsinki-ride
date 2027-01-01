@@ -14,7 +14,9 @@ struct Flow { mean: vec3f, r: vec3f, g: vec3f, b: vec3f, real: f32 } struct Arou
 @group(0) @binding(0) var glossTable: texture_2d<f32>; @group(0) @binding(1) var skyBy: sampler;
 fn sunAt(p: vec3f, n: vec3f, at: vec2f) -> f32 { return 1.0; } fn sunThrough(p: vec3f, dim: vec3f, at: vec2f) -> vec3f { return vec3f(1.0); }
 fn skyLight(n: vec3f) -> vec3f { return vec3f(skies); } fn skyGloss(to: vec3f, n: vec3f, rough: f32) -> vec3f { return vec3f(skies); }
-fn boreAt(p: vec3f, n: vec3f) -> Bore { return Bore(1.0, vec3f(0.0), vec3f(0.0)); } fn streetAt(p: vec3f, n: vec3f) -> vec3f { return vec3f(0.0); } fn helmet(way: vec3f, n: vec3f) -> Beam { return Beam(frame.sun, vec3f(torch)); }
+fn boreAt(p: vec3f, n: vec3f) -> Bore { return Bore(1.0, vec3f(0.0), vec3f(0.0)); } fn streetAt(p: vec3f, n: vec3f) -> vec3f { return vec3f(0.0); } struct Cars { l: vec3f, light: vec3f, red: vec3f }
+fn headlamps(p: vec3f, n: vec3f, soft: f32) -> Cars { return Cars(vec3f(0.0, 1.0, 0.0), vec3f(0.0), vec3f(0.0)); }
+fn helmet(way: vec3f, n: vec3f) -> Beam { return Beam(frame.sun, vec3f(torch)); }
 fn aroundAt(p: vec3f) -> Around { var a: Around; return a; } fn along(f: Flow, d: vec3f) -> vec3f { return vec3f(0.0); } fn lessGreen(c: vec3f) -> vec3f { return c; }
 fn pastSeen() -> bool { return false; } fn mirrored(way: vec3f, d: vec3f, at: vec2f) -> vec4f { return vec4f(0.0); }
 `;
