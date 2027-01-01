@@ -1,5 +1,5 @@
 // Part of the dev server: keeps the spots reported in the game in `reports/`, one .json and one .jpg each. `tools/reports.mjs` reads them.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
@@ -21,6 +21,8 @@ export async function answer(dir: string, q: IncomingMessage, r: ServerResponse)
   const from = q.headers['sec-fetch-site']; if (from && from !== 'same-origin' && from !== 'none') { end(403); return; }
   const name = (q.url ?? '/').split('?')[0].slice(1), id = name.replace(/\.jpg$/, '');
   if (!name) { if (q.method === 'GET') end(200, listed(dir)); else end(405); return; }
+  // A lost card, with the last orders it was given (`src/gpu/core/recorder.ts`): all go into one file.
+  if (name === 'hang' && q.method === 'POST') { try { const said = await body(q); mkdirSync(dir, { recursive: true }); appendFileSync(join(dir, 'hangs.log'), `== ${new Date().toISOString()} ${said}\n`); end(204); } catch { end(400); } return; }
   if (!ID.test(id)) { end(404); return; }
   const text = join(dir, `${id}.json`), picture = join(dir, `${id}.jpg`);
   if (q.method === 'GET') { if (name === id || !existsSync(picture)) { end(404); return; } r.setHeader('content-type', 'image/jpeg'); r.setHeader('cache-control', 'no-store'); r.end(readFileSync(picture)); return; }
