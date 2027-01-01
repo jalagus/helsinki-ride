@@ -12,9 +12,9 @@ import { SOLID, SURFACE_COLOURS, SURFACES, WATER } from './surfaces';
 const SECONDS = 0.9, FAR_STEP = 2;
 /** Metres in a square of the rough world that goes as a whole. The blocks of all sheets begin on such squares. */
 const CELL = 50;
-/** What a house's height tells of it: in the map a workplace measures 0.8 m and 3.7 m a storey, a block of flats 1 m and 3 m, a small house 0.5 m and 2.9 m. That is right for 95% of all walls, so the drawing need not say it. Null for sheds, which have no windows. `from` is where the lowest storey begins, as in `addBuilding`. */
+/** What a house's height tells of it: in the map a workplace measures 0.8 m and 3.7 m a storey, a block of flats 1 m and 3 m, a small house 0.5 m and 2.9 m. That is right for 95% of all walls, so the drawing need not say it. Null for sheds and chimneys, which have no windows. `from` is where the lowest storey begins, as in `addBuilding`. */
 export function storeysOf(h: number, area: number): { work: boolean; storey: number; bay: number; from: number } | null {
-  if (h < 2.9 || (area < 45 && h < 4)) return null; const off = ([more, each]: number[]) => Math.abs((h - more) / each - Math.max(1, Math.round((h - more) / each))) * each, [work, flats, small] = [[0.8, 3.7], [1, 3], [0.5, 2.9]].map(off), near = 0.11, homely = Math.min(flats, small) < near;
+  if (h < 2.9 || (area < 45 && h < 4) || (h > 55 && area < 160)) return null; const off = ([more, each]: number[]) => Math.abs((h - more) / each - Math.max(1, Math.round((h - more) / each))) * each, [work, flats, small] = [[0.8, 3.7], [1, 3], [0.5, 2.9]].map(off), near = 0.11, homely = Math.min(flats, small) < near;
   if ((work < near && work < Math.min(flats, small)) || area > (homely ? 2500 : 1100)) return { work: true, storey: (h - 0.4) / Math.max(1, Math.round((h - 0.8) / 3.7)), bay: 2.9, from: 0.4 };
   return small < flats && h < 8 ? { work: false, storey: (h - 0.4) / Math.max(1, Math.round((h - 0.5) / 2.9)), bay: 3.3, from: 0.4 } : { work: false, storey: (h - 1) / Math.max(1, Math.round((h - 1) / 3)), bay: 3.3, from: 1 };
 }

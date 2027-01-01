@@ -47,5 +47,5 @@ it('reads use and storeys from the height of a house, as the map makes it', () =
   for (const [h, area, work, n] of [[8.2, 535, true, 2], [11.9, 900, true, 3], [15.6, 2000, true, 4], [10, 440, false, 3], [16, 440, false, 5], [3.4, 140, false, 1], [6.3, 140, false, 2], [30.2, 4000, true, 8]] as const) {
     const s = storeysOf(h, area)!; expect(s.work, `${h} m`).toBe(work); expect(Math.round((h - s.from) / s.storey), `${h} m`).toBe(n); expect(s.from + n * s.storey, `${h} m: the top storey ends at the eaves`).toBeCloseTo(h, 5);
   }
-  expect(storeysOf(2.3, 20)).toBeNull(); expect(storeysOf(3.4, 30)).toBeNull();
+  expect(storeysOf(2.3, 20)).toBeNull(); expect(storeysOf(3.4, 30)).toBeNull(); expect(storeysOf(150, 79), 'a chimney').toBeNull(); expect(storeysOf(70, 448), 'a tower of flats').not.toBeNull();
 });

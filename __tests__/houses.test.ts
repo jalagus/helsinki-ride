@@ -1,11 +1,16 @@
 // Ordinary houses on the real map: doors, balconies and roofs that agree with the walls and the neighbours.
 import { addBuilding, area, Mesher, Town } from '../src/world/buildings';
 import type { Building } from '../src/world/data';
-import { byHand } from '../src/world/landmarks';
+import { byHand, landmark } from '../src/world/landmarks';
 import { isVilla } from '../src/world/north/villa';
 import { STYLE } from '../src/world/styles';
 import { inRing, Terrain } from '../src/world/terrain';
 import { BUILT, mapOf } from './maps';
+
+it('draws a tower of flats as a house, but not a chimney that the register calls one', () => {
+  const b = { p: [[0, 0], [24, 0], [24, 20], [0, 20]], h: 73, f: 24, u: 'home', r: 'flat', y: 2017, m: '' } as Building, nowhere = null as unknown as Terrain; // neither needs the ground
+  expect(landmark(new Mesher(), b, nowhere)).toBe(false); expect(landmark(new Mesher(), { ...b, h: 150, f: 2, u: 'work' }, nowhere)).toBe(true);
+});
 
 describe.each(BUILT.map((a) => a.id))('ordinary houses of %s', (id) => {
 const map = mapOf(id), terrain = new Terrain(map), all = map.world.buildings, town = new Town(all, terrain);

@@ -128,7 +128,8 @@ export const byHand = (b: Building) => b.n != null && b.n in BY_NAME;
 /** Build it by hand if it is a landmark. Chimneys mapped as buildings are drawn with the other stacks, and the church's bell tower is in `src/areas/lauttasaari.ts`. */
 export function landmark(m: Mesher, b: Building, t: Terrain): boolean {
   const make = b.n ? BY_NAME[b.n] : undefined;
-  if (!make && b.h > 55) return true;
+  // Chimneys and masts that the register lists as houses of one or two storeys stand in `world.stacks`. Towers people live in are as high, and houses.
+  if (!make && b.h > 55 && b.f < 3) return true;
   make?.(m, b, t);
   return !!make;
 }
