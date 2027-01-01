@@ -31,7 +31,9 @@ fn surface(p: Point) -> Surface {
   }
   // Rougher where the leaves of the picture turn within a point: `done` sees only the flat card.
   let bent = max(abs(dpdx(s.normal)), abs(dpdy(s.normal))); s.rough = min(s.rough + max(bent.x, max(bent.y, bent.z)), 1.0);
-  s.shade = exp(-0.5 * crossed); s.open = 0.70 * exp(-0.75 * sunk);
+  s.shade = exp(-0.5 * crossed);
+  // Leaves close by lie in each other's small shadows, and so do those of the picture. On Low there are none, neither here nor there, and near crowns are judged by 0.70 (`LOW_SKY` in leaf.wgsl).
+  s.open = mix(0.70, 1.0, how.deep) * exp(-0.75 * sunk);
   // The picture that casts the shadow faces the sun and cuts through this one: half the crown would lie in its own shade, with a straight edge down the middle. So shade is asked for just before that picture, further up the same ray.
   let level = max(length(frame.sun.xz), 0.2); s.coat = saturate(max(0.0, 0.6 - dot(side.xz * p.more.x, frame.sun.xz) / level) / level / FAR_STEP); return s;
 }

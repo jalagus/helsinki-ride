@@ -2,7 +2,8 @@
 //   node tools/alike.mjs [out.json] [kinds…]      kinds as 'leaf 1'; GAME=… and CHROME=… as in look.mjs, GPU=1 for the renderer of our own
 // The same grove at the same place, drawn as leaves, as the middle model and as pictures: in full sun and in the shade of a cloud, with the sun behind the viewer, beside and behind the trees.
 //   QUALITY=low AWAY=17 compares them as that quality draws them at the distance where it changes from one to the other (Low 17 m, Medium 27): Low has a thinner tree of fewer, larger cards. Without them it is Ultra, at 60 m
-// Fails when a kind is off by more than KIND, or all together by more than ALL. The remedy is EVEN in src/world/plants.ts. With out.json the cut-outs are kept as well.
+//   With out.json each view of each kind is kept as soon as it is done, with its cut-outs; started again with the same file, it goes on where it stopped. After a change to the trees or the light take a new file
+// Fails when a kind is off by more than KIND, or all together by more than ALL. The remedy is EVEN in src/world/plants.ts.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,13 +34,16 @@ async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {
 }
 
 const [, , out, ...only] = process.argv, p = await open(QUALITY, { w: 1000, h: 570, dpr: DPR, extra: { fitted: true } });
-let failed = 0;
+const had = out && existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : [];
+let failed = 0, asking = true;
 try { await p.play(); await wait(1500);
   // People, plants and traffic come bit by bit after the start.
   for (let i = 0; i < 300 && !(await p.run(() => { const g = window.game, P = g?.town?.plants; return !!(g?.life && P?.near?.length && P.flora?.models?.length && g.town.settled(g.rider.x, g.rider.z)); })); i++) await wait(500);
   await p.run((dpr) => { const g = window.game, step = g.step.bind(g), h = (x, z) => g.terrain.ground(x, z); window.cancelAnimationFrame(g.frame); g.daylight = 'x'; g.measure = () => {}; g.pixels = dpr; g.resize(); g.life.amount = 0; g.life.group.visible = false; window.plain = step; window.h = h; g.town.plants.group.visible = false;
     g.step = (dt) => { step(dt); g.town.plants.group.visible = false; const v = window.view; if (!v) return; const c = g.camera; c.position.set(v[0], h(v[0], v[1]) + v[2], v[1]); c.up.set(0, 1, 0); c.fov = v[6]; c.updateProjectionMatrix(); c.lookAt(v[3], h(v[3], v[4]) + v[5], v[4]); c.updateMatrixWorld(); g.sky.update(c.position); g.town.follow(c.position, g.clock, dt, 0); g.bike.group.visible = false; g.town.plants.eye.value.copy(c.position); }; }, DPR);
-  const res = await p.run(async (only, AWAY, part) => {
+  const keyOf = (r) => `${r.light} ${r.hour} ${r.name} ${r.id}`, res = [...had], take = async () => { const l = await p.run(() => window.made?.splice(0) ?? []); if (!l.length) return; res.push(...l); if (out) writeFileSync(out, JSON.stringify(res)); };
+  (async () => { while (asking) { await wait(5000); if (asking) await take().catch(() => {}); } })();
+  await p.run(async (only, AWAY, part, SEEN, had) => {
     const g = window.game, P = g.town.plants, T = await import('/src/world/treeModels.ts');
     const { InstancedMesh, Matrix4 } = { InstancedMesh: P.near[0].mesh.mesh.constructor, Matrix4: g.camera.matrix.constructor }, MODELS = T.VARIANTS.flatMap(([k, n]) => Array.from({ length: n }, (_, v) => [k, v]));
     const up = (x, z) => window.h(x, z) - 0.05, tint = [0.78, 0.74, 0.62], sunOf = () => { const d = g.sky.dir; return [d.x, d.z]; };
@@ -48,7 +52,7 @@ try { await p.play(); await wait(1500);
     const cut = (d, box) => { const c = document.createElement('canvas'); c.width = box[2] - box[0]; c.height = box[3] - box[1]; const f = document.createElement('canvas'); f.width = d.width; f.height = d.height; f.getContext('2d').putImageData(d, 0, 0); c.getContext('2d').drawImage(f, -box[0], -box[1]); return c.toDataURL('image/jpeg', 0.92); };
     // Models stand only round the viewer; their shapes are kept in one stock.
     const F = P.flora, by = P.near.find((t) => t.half) ?? P.near[0], as = (geometry, like, per = 1) => geometry && { mesh: { geometry, material: like.mesh.material, customDepthMaterial: like.mesh.customDepthMaterial, instanceColor: like.mesh.instanceColor, instanceMatrix: { meshPerAttribute: per } } };
-    const find = (i) => ({ mesh: as(F.models[i], by.mesh), close: as(F.fine[i], by.close), half: F.halves[i] && by.half && as(F.halves[i], by.half, F.grown[i].table.length / 16) }), rows = [];
+    const find = (i) => ({ mesh: as(F.models[i], by.mesh), close: as(F.fine[i], by.close), half: F.halves[i] && by.half && as(F.halves[i], by.half, F.grown[i].table.length / 16) }), rows = window.made = [];
     /** Trees at the given places, as one of three looks. */
     const put = (i, at, look) => { const t = find(i); if (!t) return null; const [kind] = MODELS[i], H = 12, wide = H, made = [], m = new Matrix4();
       const fill = (mesh) => { at.forEach(([x, z], n) => { const a = n * 1.7 + 0.4, c = Math.cos(a) * wide, s = Math.sin(a) * wide; m.set(c, 0, s, x, 0, H, 0, up(x, z), -s, 0, c, z, 0, 0, 0, 1); mesh.setMatrixAt(n, m); mesh.instanceColor.array.set(tint, n * 3); }); mesh.count = at.length; mesh.frustumCulled = false; mesh.receiveShadow = true; g.town.scene.add(mesh); made.push(mesh); return mesh; };
@@ -67,20 +71,21 @@ try { await p.play(); await wait(1500);
       for (const [name, turn] of [['front', 0], ['side', Math.PI / 2], ['back', Math.PI]]) { if ((hour > 14 || light === 'cloud') && name === 'side') continue; const a = Math.atan2(sx / l, sz / l) + turn, D = AWAY, cx = X + Math.sin(a) * D, cz = Z + Math.cos(a) * D; window.view = [cx, cz, 1.7, X, Z, 6, D < 40 ? 60 : 40];
         const fx = Math.cos(a), fz = -Math.sin(a), bx = -Math.sin(a), bz = -Math.cos(a), grove = []; for (let r = 0; r < 3; r++) for (let q = -2; q <= 2; q++) grove.push([X + fx * (q * 5.2 + (r % 2) * 2.6) + bx * r * 5, Z + fz * (q * 5.2 + (r % 2) * 2.6) + bz * r * 5]);
         await frames(50); const empty = grab();
-        for (let i = 0; i < MODELS.length; i++) { const id = MODELS[i].join(' '); if (['log', 'snag', 'hedge', 'bush'].includes(MODELS[i][0]) || only.length && !only.includes(id)) continue;
+        for (let i = 0; i < MODELS.length; i++) { const id = MODELS[i].join(' '); if (['log', 'snag', 'hedge', 'bush'].includes(MODELS[i][0]) || only.length && !only.includes(id) || had.includes(`${light} ${hour} ${name} ${id}`)) continue;
           for (const [many, at] of [['grove', grove]]) { const seen = {}; for (const look of part === 'full' ? ['leaves', 'model', 'picture'] : ['model', 'picture']) { const away = put(i, at, look); if (!away) continue; await frames(36); seen[look] = grab(); away(); }
             if (!seen.model) continue; const W = empty.width, Hh = empty.height, E = empty.data, box = [Math.round(W * 0.2), 0, Math.round(W * 0.8), Math.round(Hh * 0.66)], differs = (d, o) => Math.abs(d[o] - E[o]) + Math.abs(d[o + 1] - E[o + 1]) + Math.abs(d[o + 2] - E[o + 2]) > 36;
             const row = { light, hour, name, id, many, seen: 0 }; for (const [look, img] of Object.entries(seen)) { const d = img.data; let n = 0, r = 0, gr = 0, b = 0, sq = 0, own = 0; const all = Object.values(seen); for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const o = (y * W + x) * 4; if (differs(d, o)) own++; if (!all.every((q) => differs(q.data, o))) continue; n++; r += d[o]; gr += d[o + 1]; b += d[o + 2]; const L = 0.3 * d[o] + 0.6 * d[o + 1] + 0.1 * d[o + 2]; sq += L * L; }
               const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row.seen = n / ((box[2] - box[0]) * (box[3] - box[1])); row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
-            rows.push(row); } } } }
-    [P.swap.value, P.shade.value, P.close.value] = keep; return rows;
-  }, only, AWAY, { low: 'low', medium: 'medium' }[QUALITY] ?? 'full');
-  if (out) writeFileSync(out, JSON.stringify(res));
+            // A house stands before this view: it will for the other kinds as well.
+            rows.push(row); if (row.seen < SEEN / 4) i = MODELS.length; } } } }
+    [P.swap.value, P.shade.value, P.close.value] = keep;
+  }, only, AWAY, { low: 'low', medium: 'medium' }[QUALITY] ?? 'full', SEEN, had.map(keyOf));
+  asking = false; await wait(500); await take();
   const mean = (a) => a.reduce((s, q) => s + q, 0) / a.length, off = {}, all = [], blind = new Set();
   for (const r of res) { if (r.many !== 'grove' || !r.model || !r.picture) continue; if (r.seen < SEEN) { blind.add(`${r.light} ${r.hour} h ${r.name}`); continue; } const by = r.picture.rgb.map((q, k) => q / (r.leaves ?? r.model).rgb[k]); ((off[r.light] ??= {})[r.id] ??= []).push(mean(by)); all.push(mean(by)); }
   for (const [light, kinds] of Object.entries(off)) for (const [id, a] of Object.entries(kinds)) { const by = mean(a), bad = Math.abs(by - 1) > KIND; if (bad) failed = 1; console.log(`${light.padEnd(6)} ${id.padEnd(9)} ${by.toFixed(2)}  (${a.map((q) => q.toFixed(2)).join(' ')})${bad ? '  <- off' : ''}`); }
   if (blind.size) console.log(`Not counted, hardly a tree in view: ${[...blind].join(', ')}`);
   const by = mean(all); if (!(Math.abs(by - 1) <= ALL)) failed = 1; console.log(`all together ${by.toFixed(3)}`);
   const said = [...new Set(p.log)].filter((l) => !/DevTools|non-indexed/.test(l)); if (said.length) console.log(said.slice(0, 5));
-} catch (e) { failed = 1; console.error(e.message ?? e); } finally { await p.close(); }
+} catch (e) { failed = 1; console.error(e.message ?? e); } finally { asking = false; await p.close(); }
 process.exit(failed);

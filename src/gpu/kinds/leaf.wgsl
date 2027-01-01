@@ -14,7 +14,7 @@ const TWIGS = 2u; // `FLAG.leaf.twigs`
 const SIZE = 1024.0 /* points up a picture at its finest, whatever lies on the card */; const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
 
 /** On Low: how much sun reaches leaves on the far and on the near side of the crown, how much sky those below and above, and how much of both the wood of conifers. One set for all kinds, measured with QUALITY=low AWAY=17 tools/alike.mjs. */
-const LOW_SUN = vec2f(0.19, 0.51); const LOW_SKY = vec2f(0.28, 0.61); const LOW_WOOD = vec2f(0.62, 0.52);
+const LOW_SUN = vec2f(0.19, 0.51); const LOW_SKY = vec2f(0.28, 0.61); const LOW_WOOD = vec2f(0.62, 0.52); const LOW_PINE = 1.18; /* tufts of pine are open, and let more of both in */
 
 /** `more`: metres round and up the wood, and round it as a whole; for leaves, x to z are not used. `own`: what it is (see `Wood`), a number of the tree's own, how high its foot stands, and how high the tree is. */
 fn laid(c: Corner, t: Thing, q: Point) -> Point {
@@ -46,7 +46,7 @@ fn surface(p: Point) -> Surface {
     s.normal = normalize(N + (T * tilt.x + B * tilt.y) * 0.95); s.colour *= t.rgb; s.alpha = 1.0;
     // On Low a crown has few, large cards and nobody works out how much sky they see: it lets light through that the leaves left out would have kept, and stood there twice as bright as on Ultra and as its own picture, a few metres on.
     // So the crown as a whole gives the shade: from where a leaf hangs in it, its normal points out of the crown.
-    if (how.deep < 0.5) { s.shade = mix(LOW_SUN.x, LOW_SUN.y, rise(-0.7, 0.8, dot(N, frame.sun))); s.open = mix(LOW_SKY.x, LOW_SKY.y, rise(-0.6, 0.9, N.y)); }
+    if (how.deep < 0.5) { s.shade = mix(LOW_SUN.x, LOW_SUN.y, rise(-0.7, 0.8, dot(N, frame.sun))); s.open = mix(LOW_SKY.x, LOW_SKY.y, rise(-0.6, 0.9, N.y)); if (brush && wrap1(column, 1.0) < 0.5) { s.shade *= LOW_PINE; s.open *= LOW_PINE; } }
     return s;
   }
   // The number of times the pattern goes round is chosen here: chosen at the corners, it would shear the bark wherever two rings of a tapering trunk differ. One number melts into the next.
