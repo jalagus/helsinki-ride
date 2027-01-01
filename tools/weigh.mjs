@@ -1,6 +1,6 @@
 // How much memory does the game hold, on the page and on the card? One way of weighing for everybody, so that two numbers can be compared. Needs the dev server (GAME= for another) and Chrome.
 //   node tools/weigh.mjs [ultra,low] [seconds]     weighs after a ride of 100 s from the first start, and again after 20 jumps to and fro between the densest places of the world
-//   JUMPS=0 leaves the jumps out; WEBGL=1 weighs the old graphics; AGAIN=1 loses the card afterwards and weighs the second game in the same page: more than some 30 MB on top is a leak; ALL=1 lists what lies on the card
+//   JUMPS=0 leaves the jumps out; WEBGL=1 weighs the old graphics; AGAIN=1 loses the card afterwards and weighs the second game in the same page: more than some 30 MB on top is a leak; ALL=1 lists what lies on the card and how full each page of shapes is
 // The page's number is what its objects take (`usedSize`) and its lists of numbers (`backingStorageSize`). The heap alone, or what the system says of the process, are other things.
 // Lists on their way to a worker or the card count until the next collection of garbage or the one after, up to 100 MB of them, so it collects several times and the least counts.
 // The card's number is the sum of all textures and buffers made and not given back, as asked for: what a driver adds is not in it.
@@ -27,6 +27,7 @@ let failed = 0; for (const quality of qualities.split(',')) failed += (await inP
     let least = null; for (let i = 0; i < TIMES; i++) { await send('HeapProfiler.collectGarbage'); await wait(700); const u = await send('Runtime.getHeapUsage'), all = u.usedSize + u.backingStorageSize; if (!least || all < least.all) least = { all, ...u }; }
     const at = await run(() => { const g = window.game, c = window.onCard, s = g.town.stream; return { quality: g.detail.quality, blocks: s.built.size, shapes: g.drawing ? g.drawing.times().megabytes : 0, card: c && { textures: c.textures, buffers: c.buffers, by: [...c.by].filter(([, n]) => n > 4e6).sort((a, b) => b[1] - a[1]) } }; });
     console.log(`${name}: page ${mb(least.all)} MB (${mb(least.usedSize)} objects + ${mb(least.backingStorageSize)} numbers)${at.shapes ? `, card ${mb(at.card.textures + at.card.buffers)} MB (${mb(at.card.textures)} textures + ${mb(at.card.buffers)} buffers; shapes ${Math.round(at.shapes)})` : ''}; ${at.quality}, ${at.blocks} blocks`);
+    if (process.env.ALL && at.shapes) console.log(`  pages for shapes, full of whole: ${await run(() => { const { heap } = window.game.drawing.world.adapter.shapes; return heap.rooms.filter(Boolean).map((r) => `${Math.round(r.used * 4e-6)} of ${Math.round(r.size * 4e-6)} MB (${r.gaps} gaps, the longest ${Math.round(Math.max(0, ...r.free.map(([, n]) => n)) * 4e-6)})`).join('; '); })}`);
     if (process.env.ALL && at.shapes) console.log(`  ${at.card.by.map(([k, n]) => `${k} ${mb(n)}`).join(', ')}`);
   };
   // Riding on along the road from the first start, at noon: the same stretch for everybody.

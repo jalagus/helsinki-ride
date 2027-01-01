@@ -1,6 +1,8 @@
 // The world's shapes in large buffers. A draw reads from one of them only, so there may be as many as the budget allows, however little one binding may hold.
 /** Words of 32 bits handed out at a time. */
 const GRAIN = 64;
+/** Words of a heap of 64 MB. */
+const LEAST = 2 ** 24;
 
 /** Stretches of a row of `size`, handed out and given back; neighbours that are free again join. */
 export class Room {
@@ -26,14 +28,15 @@ export class Heap {
   readonly buffers: (GPUBuffer | null)[] = []; private rooms: (Room | null)[] = []; private words: number; private most: number; private full = false; /** Bytes in use. */ used = 0;
   /** `most`: bytes of one heap. `budget`: what all of them should not go beyond. Blocks are let go of before that; what comes all the same still finds room in one more heap, for a hole in the world is worse. */
   constructor(private device: GPUDevice, most: number, public budget: number, private grown: () => void) { this.words = this.most = Math.floor(most / 4 / GRAIN) * GRAIN; }
-  /** Bytes of the next heaps: small ones leave less of the last one empty, but every one more takes draws of its own. */
+  /** Bytes of the first two heaps, and the most of those after them: small ones leave less of the last one empty, but every one more takes draws of its own. */
   set page(bytes: number) { this.words = Math.min(this.most, Math.floor(bytes / 4 / GRAIN) * GRAIN); }
   static size(words: number) { return Math.ceil(words / GRAIN) * GRAIN; }
   take(words: number): Spot | null {
     const n = Heap.size(words); if (n > this.most) { console.error(`A shape of ${(n * 4) / 1e6} MB is larger than a heap.`); return null; }
     const spot = (heap: number): Spot | null => { const at = this.rooms[heap]?.take(n) ?? null; if (at === null) return null; this.used += n * 4; return { heap, at }; };
     for (let i = 0; i < this.rooms.length; i++) { const s = spot(i); if (s) return s; }
-    const size = Math.max(n, this.words), most = (Math.ceil((this.budget * 1.25) / (size * 4)) + 1) * size * 4, { held } = this; if (held >= most) { if (!this.full) { this.full = true; console.error(`The memory for shapes is full (${Math.round(held / 1e6)} MB): some things will be missing.`); } return null; }
+    // What does not fit any more is often a few MB, and a whole page of 256 MB for it lay almost empty: from the third on a heap is an eighth of what there is, but no less than 64 MB, since each takes draws of its own. Where pages are of 128 MB or less they stay: smaller ones gained nothing there.
+    const size = Math.max(n, this.held < this.words * 8 || this.words <= LEAST * 2 ? this.words : Math.min(this.words, Math.max(LEAST, Heap.size(this.held / 32)))), most = (Math.ceil((this.budget * 1.25) / (size * 4)) + 1) * size * 4, { held } = this; if (held >= most) { if (!this.full) { this.full = true; console.error(`The memory for shapes is full (${Math.round(held / 1e6)} MB): some things will be missing.`); } return null; }
     let i = this.rooms.indexOf(null); if (i < 0) i = this.rooms.length; this.buffers[i] = this.device.createBuffer({ label: `heap ${i}`, size: size * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); this.rooms[i] = new Room(size); this.grown(); return spot(i);
   }
   /** A heap that is empty goes back to the card, but for one kept for what comes next. */

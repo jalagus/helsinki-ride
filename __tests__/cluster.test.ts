@@ -52,4 +52,8 @@ describe('room for shapes', () => {
     h.write(spots[1]!, new Uint32Array([1, 2, 3, 4]), 1, 2); expect(wrote).toEqual([[128 * 4, [2, 3]]]);
     h.give(spots[2]!, 100); h.give(spots[4]!, 100); h.give(spots[5]!, 100); expect(gone).toEqual(['heap 2']); expect(h.held).toBe(3 * 1024); expect(h.take(100)).toEqual({ heap: 1, at: 0 }); expect(h.take(100)?.heap).toBe(2); expect(h.used).toBe(7 * 512); told.mockRestore(); vi.unstubAllGlobals();
   });
+  it('adds small heaps to large ones, so that a few MB more do not cost a whole page', () => {
+    const sizes: number[] = [], device = { createBuffer: ({ size }: { size: number }) => { sizes.push(size / 2 ** 20); return { destroy() {} }; }, queue: {} }, MB = 2 ** 18; vi.stubGlobal('GPUBufferUsage', { STORAGE: 1, COPY_DST: 2 });
+    const h = new Heap(device as never, 256 * 2 ** 20, 1600 * 2 ** 20, () => {}); for (let i = 0; i < 90; i++) expect(h.take(10 * MB)).not.toBeNull(); expect(sizes).toEqual([256, 256, 64, 72, 81, 91.125, 102.515625]); expect(h.take(200 * MB)).not.toBeNull(); expect(h.held - h.used).toBeLessThan(0.2 * h.held); vi.unstubAllGlobals();
+  });
 });

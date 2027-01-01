@@ -14,9 +14,11 @@ export function shares(names: readonly string[], t: ArrayLike<bigint>, /** The l
 }
 
 interface Clock { set: GPUQuerySet; resolve: GPUBuffer; read: GPUBuffer; last: bigint }
+/** After these passes what there is so far goes to the card, and the frame goes on in an order of its own. It costs nothing, and a card that stands still ("The card hangs" in docs/webgpu.md) then names a part and not a whole frame. */
+const PARTS = /^(ring \d|mirror|matter|mirror of the water)$/;
 /** Records the passes of a frame and, where the card can tell, their times. */
 export class Frames {
-  private free: Clock[] = []; private clock: Clock | undefined; private names: string[] = []; private encoder!: GPUCommandEncoder;
+  private free: Clock[] = []; private clock: Clock | undefined; private names: string[] = []; /** What is being written just now: another one after each of `PARTS`. */ encoder!: GPUCommandEncoder;
   /** Milliseconds by pass (`shares`), evened out over the frames in which it ran: a pass that runs now and then keeps its last number. */
   readonly times: Record<string, number> = {};
   constructor(private device: GPUDevice, timed: boolean) {
@@ -24,7 +26,7 @@ export class Frames {
   }
   begin() { this.names = []; this.clock = this.free.pop(); this.encoder = this.device.createCommandEncoder({ label: 'frame' }); return this.encoder; }
   private stamps(name: string) { if (!this.clock || this.names.length >= MOST) return undefined; const n = this.names.push(name) - 1; return { querySet: this.clock.set, beginningOfPassWriteIndex: n * 2, endOfPassWriteIndex: n * 2 + 1 }; }
-  draw(name: string, targets: GPURenderPassDescriptor, what: (p: GPURenderPassEncoder) => void) { const p = this.encoder.beginRenderPass({ ...targets, label: name, timestampWrites: this.stamps(name) }); what(p); p.end(); }
+  draw(name: string, targets: GPURenderPassDescriptor, what: (p: GPURenderPassEncoder) => void) { const p = this.encoder.beginRenderPass({ ...targets, label: name, timestampWrites: this.stamps(name) }); what(p); p.end(); if (PARTS.test(name)) { this.device.queue.submit([this.encoder.finish()]); this.encoder = this.device.createCommandEncoder({ label: `after ${name}` }); } }
   /** All of one picture into another of its kind, after whatever this frame has drawn so far. */
   copy(from: GPUTexture, to: GPUTexture, size: GPUExtent3D) { this.encoder.copyTextureToTexture({ texture: from }, { texture: to }, size); }
   /** What was drawn into a square picture of four bytes a point, as plain numbers for shaders that have no room for one more picture. `side` is a multiple of 64. */
