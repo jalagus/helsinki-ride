@@ -31,7 +31,7 @@ export const FLAG = {
 /** What `layer` picks where one kind has several patterns. */
 export const LAYER = {
   mat: { line: 0, turf: 1, dyed: 2, rubber: 3, pitch: 4 }, platform: { paving: 0, concrete: 1, wood: 2, poolside: 3 }, decal: { contact: 0, ruts: 1 },
-  water: { pond: 0, pool: 1, brook: 2, tiled: 3 }, wire: { welded: 0, net: 1, orange: 2 }, roughLand: { map: 0, beyond: 1, bridge: 2 }, cloth: { jersey: 0, bib: 1, tape: 2 },
+  water: { pond: 0, pool: 1, brook: 2, tiled: 3 }, wire: { welded: 0, net: 1, orange: 2 }, roughLand: { map: 0, beyond: 1, bridge: 2 }, cloth: { jersey: 0, bib: 1, tape: 2, sock: 3, shoe: 4, bottle: 5 },
 } as const;
 
 /** What differs within a kind. `own` holds numbers only that kind knows; what they are stands in docs/webgpu.md, "Kinds". */

@@ -188,9 +188,10 @@ export class BikeModel {
     const mat = (color: string, roughness = 0.6, metalness = 0) => named(new THREE.MeshStandardMaterial({ color, roughness, metalness }), 'plain');
     const paint = named(new THREE.MeshPhysicalMaterial({ color: who.bike ?? '#15181e', roughness: 0.38, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 }), 'plain');
     const shell = named(new THREE.MeshPhysicalMaterial({ color: who.helmet ?? '#f0f0ec', roughness: 0.34, clearcoat: 0.6, clearcoatRoughness: 0.16 }), 'plain');
-    const steel = mat('#4c5054', 0.34, 0.9), black2 = mat('#1d1f23', 0.36, 0.55), rubber = mat('#1b1c1e', 0.88), alloy = mat('#b4b8bc', 0.26, 0.95), carbon = mat('#1a1c20', 0.42, 0.2), black = cloth('#17191d', 'bib'), white = mat('#e9e9e6', 0.38), dark = mat('#101114', 0.25, 0.3), tape = cloth('#1c1e22', 'tape');
+    const steel = mat('#4c5054', 0.34, 0.9), black2 = mat('#1d1f23', 0.36, 0.55), rubber = mat('#1b1c1e', 0.88), alloy = mat('#b4b8bc', 0.26, 0.95), carbon = mat('#1a1c20', 0.42, 0.2), black = cloth('#17191d', 'bib'), dark = mat('#101114', 0.25, 0.3), tape = cloth('#1c1e22', 'tape');
     const skin = skinMaterial(who);
-    const shoes = named(new THREE.MeshPhysicalMaterial({ color: '#dcdcd8', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 }), 'plain');
+    // The renderer of our own paints ribs, heel and lacing on these, and a print on the bottles; WebGL keeps them plain.
+    const shoes = named(new THREE.MeshPhysicalMaterial({ color: '#dcdcd8', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.25 }), 'cloth', { layer: LAYER.cloth.shoe }), worn = (color: string, roughness: number, part: 'sock' | 'bottle') => named(new THREE.MeshStandardMaterial({ color, roughness }), 'cloth', { layer: LAYER.cloth[part] }), flask = worn('#e9e9e6', 0.38, 'bottle');
     const add = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D = this.tilt) => {
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = mesh.receiveShadow = true;
@@ -216,7 +217,7 @@ export class BikeModel {
       // Two bottles on the frame's own lines.
       const bottle = (at: THREE.Vector3, along: THREE.Vector3) => new THREE.LatheGeometry([[0, -0.095], [0.034, -0.095], [0.037, -0.085], [0.037, 0.03], [0.033, 0.045], [0.037, 0.06], [0.035, 0.08], [0.02, 0.092], [0.014, 0.11], [0, 0.112]].map(([x, y]) => new THREE.Vector2(x, y)), 18)
         .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, along.clone().normalize())).translate(at.x, at.y, at.z);
-      add(bottle(V(0, 0.525, 0.13), V(0, 0.41, 0.47)), white); add(bottle(V(0, 0.52, -0.10), V(0, 0.51, -0.16)), white);
+      add(bottle(V(0, 0.525, 0.13), V(0, 0.41, 0.47)), flask); add(bottle(V(0, 0.52, -0.10), V(0, 0.51, -0.16)), flask);
     }
 
     // Steering parts turn about the head tube.
@@ -269,7 +270,7 @@ export class BikeModel {
     this.stand.visible = false;
 
     // Rider.
-    const before = this.tilt.children.length, looks: Record<Part, THREE.Material> = { jersey: this.jersey, bib: black, skin, sock: who.socks ? mat(who.socks, 0.95) : white, glove: black, upper: shoes, sole: carbon };
+    const before = this.tilt.children.length, looks: Record<Part, THREE.Material> = { jersey: this.jersey, bib: black, skin, sock: who.socks ? worn(who.socks, 0.95, 'sock') : worn('#e9e9e6', 0.38, 'sock'), glove: black, upper: shoes, sole: carbon };
     this.body = new Body((part) => looks[part], like?.body, coarse);
     this.looks = looks;
     this.tilt.add(this.body.group);

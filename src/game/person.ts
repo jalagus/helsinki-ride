@@ -385,7 +385,7 @@ export function personMaterial(l: Look) {
   const c = (s: string) => new THREE.Color(s), m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.8, sheen: 1, sheenRoughness: 0.5, sheenColor: '#ffffff' });
   const own = {
     uCol: { value: [c(l.skin), c(l.skin), c(l.eyes), c(l.hair), c(l.topColour), c(l.second), c(l.bottomColour), c(l.sock ?? (PANTS[l.bottom].end > 0 ? '#2c2e33' : '#d8d6cf')), c(l.shoe), c(l.soleColour ?? '#d9d7d0'), c(l.bag ?? '#2a2d33'), c(l.capColour ?? '#26364f'), c(l.skin)] },
-    uKind: { value: new THREE.Vector4(l.pattern ?? 0, l.top === 'jacket' ? 1 : l.top === 'coat' ? 2 : l.top === 'shirt' || l.top === 'blouse' ? 3 : 0, l.bottom === 'jeans' || l.bottom === 'slim' ? 1 : l.bottom === 'bibs' ? 2 : 0, l.gloves ? 1 : 0) },
+    uKind: { value: new THREE.Vector4(l.pattern ?? 0, l.top === 'jacket' ? 1 : l.top === 'coat' ? 2 : l.top === 'shirt' || l.top === 'blouse' ? 3 : 0, l.bottom === 'jeans' || l.bottom === 'slim' ? 1 : l.bottom === 'bibs' ? 2 : l.bottom === 'skirt' ? 0.5 : 0, l.gloves ? 1 : 0) },
     uFace: { value: new THREE.Vector4(l.beard ?? 0, l.f, l.age ?? 0, l.style && l.style !== 'fringe' ? 1 : 0) },
     /** Where the seam between sleeve and body runs. */
     uSeam: { value: new THREE.Vector2(...(joints(l.f).shoulder.slice(0, 2) as [number, number])) },
@@ -441,7 +441,7 @@ export function personMaterial(l: Look) {
              
               c = mix(c, vec3(0.03), smoothstep(0.979 + e, 0.979 - e, q.y - 0.016 * smoothstep(-0.06, 0.09, q.z)) * body); c = mix(c, c * 0.16, smoothstep(1.493 - e, 1.493 + e, q.y + 0.25 * (q.z + 0.03)) * smoothstep(0.084 + e, 0.084 - e, length(vec2(X, q.z + 0.036)))); gSheen = 0.5;
             }
-            if (uKind.y == 1.0) { gRough = 0.55; gSheen = 0.1; float seam = sleeve < 0.5 ? smoothstep(0.0022, 0.0008, abs(fract(q.y * 11.0) - 0.5) / 11.0) : smoothstep(0.0022, 0.0008, abs(fract(t * 3.2) - 0.5) / 11.0); gH -= 0.0020 * seam; c *= 1.0 - 0.18 * seam; }
+            if (uKind.y == 1.0) { gRough = 0.55; gSheen = 0.1; float seam = sleeve < 0.5 ? smoothstep(0.0022, 0.0008, abs(fract(q.y * 11.0) - 0.5) / 11.0) : smoothstep(0.0022, 0.0008, abs(fract(t * 3.2) - 0.5) / 11.0); gH -= 0.0015 * (sleeve < 0.5 ? smoothstep(0.0065, 0.0, abs(fract(q.y * 11.0) - 0.5) / 11.0) : smoothstep(0.0065, 0.0, abs(fract(t * 3.2) - 0.5) / 11.0)); /* a steeper groove turns its lip into the sun and glints */ c *= 1.0 - 0.18 * seam; }
             if (uKind.y == 2.0) { gRough = 0.92; gSheen = 0.35; gH = gH * 0.5 + 0.00025 * n3(q * 700.0) * near; c *= 0.9 + 0.2 * n3(q * vec3(500.0, 700.0, 500.0)) * near; }
             if (q.z > 0.0 && sleeve < 0.5) {
               if (uKind.y == 1.0) { float zip = smoothstep(0.0040, 0.0025, abs(q.x)); c = mix(c, vec3(0.20) * (0.6 + 0.4 * sin(q.y * 2400.0)), zip * near); }

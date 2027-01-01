@@ -1,6 +1,7 @@
 // The dark where something stands on the ground: no part of the sky reaches in under a car or beside a tyre. In mist and in shade, where nothing throws a shadow, this alone says that things touch the road.
 import { FLAG, LAYER, named } from '../draw/kinds';
 import * as THREE from 'three';
+import { pooled } from './pool';
 
 /** A sheet on the ground; `uv` counts from its middle, 1 at the edge of what stands there, and `reach` says how many metres that edge lies from the middle, across and along. */
 export function sheet(across: number, along: number, reach: number, x = 0, z = 0, y = 0.014): THREE.BufferGeometry {
@@ -19,4 +20,8 @@ export function contactMaterial(dark: number, soft: number, instanced = false) {
 /** The dark under the two tyres of a bike whose wheels stand at `front` and `rear`, metres along it. */
 export function underTyres(front: number, rear: number): THREE.Group {
   const g = new THREE.Group(), m = contactMaterial(0.62, 0.075); for (const z of [front, rear]) { const o = new THREE.Mesh(sheet(0.03, 0.12, 0.14, 0, z, 0.008), m); o.renderOrder = -1; o.userData.contact = true; g.add(o); } return g;
+}
+/** The dark under one shoe, its middle under the ball of the foot. One shape and one material serve everybody. */
+export function underSole(): THREE.Mesh {
+  const o = new THREE.Mesh(pooled('under a sole', () => sheet(0.075, 0.165, 0.17, 0, -0.05, 0.008)), pooled('under a sole, dark', () => contactMaterial(0.72, 0.085))); o.renderOrder = -1; o.userData.contact = true; return o;
 }

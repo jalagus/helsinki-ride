@@ -19,4 +19,4 @@ struct Halo { @builtin(position) at: vec4f, @location(0) p: vec2f, @location(1) 
   let corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)); let p = corners[i]; var way = spot.xyz - frame.eye;
   way -= normalize(way) * min(0.6, 0.3 * dot(way, frame.ahead)); way += (normalize(frame.across) * p.x + normalize(frame.up) * p.y) * spot.w; return Halo(frame.view * vec4f(way, 1.0), p, tint);
 }
-@fragment fn glow(v: Halo) -> @location(0) vec4f { let r = length(v.p); let f = max(1.0 - r, 0.0); return vec4f(v.tint * f * f * (0.10 + 0.9 * exp(-22.0 * r * r)), ADDED); }
+@fragment fn glow(v: Halo) -> @location(0) vec4f { let r = length(v.p); let f = max(1.0 - r, 0.0); return vec4f(v.tint * f * f * (0.07 + 0.55 * exp(-60.0 * r * r) + 0.9 * exp(-420.0 * r * r)), ADDED); }

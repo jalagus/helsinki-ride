@@ -29,7 +29,13 @@ function hull(length: number, cab: boolean): THREE.BufferGeometry {
   // The nose leans back: what is higher up ends sooner.
   stations.forEach(([z, w, lo, hi], i) => { const lean = cab && i > 1 ? (i - 1) / (stations.length - 2) : 0; for (const [x, y] of ring(w, lo, hi)) pos.push(x, y, z - lean * 0.62 * Math.max(0, (y - 1.0) / 2.3) ** 1.5); });
   for (let i = 1; i < stations.length; i++) for (let k = 0; k < m; k++) { const a = (i - 1) * m + k, b = (i - 1) * m + ((k + 1) % m); idx.push(a, b, b + m, a, b + m, a + m); }
-  for (const [i, flip] of [[0, true], [stations.length - 1, false]] as const) { const at = i * m, c = pos.length / 3; let y = 0, z = 0; for (let k = 0; k < m; k++) { y += pos[(at + k) * 3 + 1] / m; z += pos[(at + k) * 3 + 2] / m; } pos.push(0, y, z); for (let k = 0; k < m; k++) idx.push(...(flip ? [c, at + ((k + 1) % m), at + k] : [c, at + k, at + ((k + 1) % m)])); }
+  // The front is a net of its own, a little rounded: a fan about one middle point, as at the flat ends, creased the leaning screen crosswise from corner to corner.
+  if (cab) {
+    const at = (stations.length - 1) * m, rows = m / 2, n = 10, id = (k: number, j: number) => (j === 0 ? at + k : j === n ? at + m - 1 - k : from + k * (n - 1) + j - 1), from = pos.length / 3;
+    for (let k = 0; k < rows; k++) { const [x, y, z] = pos.slice((at + k) * 3, (at + k) * 3 + 3), out = 0.07 * Math.min(1, 1.6 * Math.sin((Math.PI * k) / (rows - 1))); for (let j = 1; j < n; j++) { const t = 1 - (2 * j) / n; pos.push(x * t, y, z + out * (1 - t * t)); } }
+    for (let k = 1; k < rows; k++) for (let j = 1; j <= n; j++) { const a = id(k - 1, j - 1), b = id(k, j - 1), c = id(k, j), d = id(k - 1, j); idx.push(a, b, c, a, c, d); }
+  }
+  for (const [i, flip] of [[0, true], ...(cab ? [] : [[stations.length - 1, false] as const])] as [number, boolean][]) { const at = i * m, c = pos.length / 3; let y = 0, z = 0; for (let k = 0; k < m; k++) { y += pos[(at + k) * 3 + 1] / m; z += pos[(at + k) * 3 + 2] / m; } pos.push(0, y, z); for (let k = 0; k < m; k++) idx.push(...(flip ? [c, at + ((k + 1) % m), at + k] : [c, at + k, at + ((k + 1) % m)])); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g.toNonIndexed();
 }
 /** `aPart`: 0 the painted hull, 1 dark parts, 2 grey boxes on the roof, 3 steel; the rest is inside, see `tramInside.ts`. */

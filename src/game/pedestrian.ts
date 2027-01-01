@@ -1,5 +1,6 @@
 // People on foot: how they walk, run, stand about and look round. Used for passers-by and for the rider off the bike.
 import { named } from '../draw/kinds';
+import { underSole } from '../world/contact';
 import * as THREE from 'three';
 import { glance, joint } from './body';
 import { mounting, shifted } from './mount';
@@ -147,12 +148,15 @@ export class Pedestrian {
   private headShown = true;
   private down = [false, false];
   private worn: THREE.Object3D[] = [];
+  /** The dark under each shoe, left first. */
+  private soles = [underSole(), underSole()];
+  private near = true;
 
   /** `gear` is a helmet and glasses, placed as on the rider; it is copied. */
   constructor(look: Look, manner: Manner = USUAL, gear?: THREE.Object3D) {
     this.manner = { ...manner, hold: look.hold }; this.body = new Person(look); this.gait.strides = (manner.from * 0.37) % 1;
     if (gear) { const g = gear.clone(); this.body.wear(g); this.worn.push(g); }
-    this.group.add(this.body.group);
+    this.group.add(this.body.group, ...this.soles);
     this.group.visible = false;
   }
 
@@ -169,7 +173,7 @@ export class Pedestrian {
   /** Called when a foot takes the ground: place, direction of the shoe, which foot, and how fast they go. */
   onStep?: (x: number, z: number, heading: number, side: number, speed: number) => void;
   /** Metres from the viewer, for how finely they are drawn. */
-  distance(d: number) { this.body.distance(d); }
+  distance(d: number) { this.body.distance(d); this.near = d < 40; }
 
   /** The head would be in the way of its own eyes, so it is left out of the picture there. Its shadow stays. */
   showHead(on: boolean) {
@@ -192,7 +196,7 @@ export class Pedestrian {
     const g = this.gait, s = Math.sin(b.heading), c = Math.cos(b.heading), under = (u: number, v: number) => ground(b.x + u * c + v * s, b.z + v * c - u * s) - b.y;
     g.time += dt; g.going = g.run = g.down = 0; g.shift = g.floor = g.raise = g.twist = undefined; this.planted = [null, null]; this.putting = null; this.moving = false;
     const y = under(left, ahead), end = shifted(walk(g, (u, v) => under(left + u, ahead + v) - y, this.body.rest, this.manner), V(left, y, ahead));
-    this.group.position.set(b.x, b.y, b.z); this.group.rotation.y = b.heading; this.body.set(mounting(t, end, this.body.rest, under));
+    this.group.position.set(b.x, b.y, b.z); this.group.rotation.y = b.heading; this.body.set(mounting(t, end, this.body.rest, under)); for (const o of this.soles) o.visible = false;
   }
 
   /** `ground` gives the height at a place on the map. */
@@ -250,6 +254,8 @@ export class Pedestrian {
       if (now == null ? next - y > 0.09 || Math.abs(under(a, b - 0.17) - y) > 0.09 : air || Math.abs(now - y) > 0.004 || Math.abs(under(a, b - 0.17) - y) > 0.09) g.floor[i] = limit((now ?? y) + (next - (now ?? y)) * (1 - Math.exp(-dt * (air ? 20 : 45)))); else g.floor[i] = null;
     }
     const pose = walk(g, under, this.body.rest, this.manner), head = pose.trunk[HEAD].at; this.body.set(pose);
+    // It shrinks away under a foot that rises, and is back before the heel lands.
+    pose.legs.forEach((l, i) => { const o = this.soles[i], y = under(l.shoe.x, l.shoe.z), k = Math.max(0, 1 - Math.max(0, l.shoe.y - this.body.rest.ball[1] - y) / 0.09); o.visible = this.near && k > 0.02; if (!o.visible) return; o.position.set(l.shoe.x * size, y * size, l.shoe.z * size); o.rotation.set(-Math.atan2(y - under(l.shoe.x, l.shoe.z - 0.17), 0.17), l.yaw, 0, 'YXZ'); o.scale.setScalar(size * k); });
     // Its slow part is the ground and the pace, not the stride.
     this.level = this.level ? near(this.level, head.y, 2.5) : head.y; this.bob.x = near(this.bob.x, head.x * g.going, 25); this.bob.y = near(this.bob.y, (head.y - this.level) * g.going, 25);
     // Eyes go ahead of the head when it turns, and blink now and then.
