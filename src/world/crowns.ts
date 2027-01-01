@@ -30,9 +30,9 @@ export const GROWN: Partial<Record<string, Spec>> = {
   'pine 2': { ...PINE, low: 0.40, top: 0.91, most: 1900, size: 0.0250, reach: 0.220, limbs: 18, light: 3000 },
   'pine 3': { ...PINE, low: 0.64, top: 0.92, most: 1400, size: 0.0230, reach: 0.170, limbs: 12, light: 1950 }, // from a closed stand
   'pine 4': { ...PINE, low: 0.07, top: 0.93, most: 1000, size: 0.0420, reach: 0.215, limbs: 26, lush: 0.6, young: true, light: 2600 },
-  'spruce 0': { ...SPRUCE, low: 0.035, most: 1990, size: 0.042, reach: 0.190, limbs: 34, light: 4600 },
-  'spruce 1': { ...SPRUCE, low: 0.05, most: 1900, size: 0.039, reach: 0.145, limbs: 37, light: 4900 },
-  'spruce 2': { ...SPRUCE, low: 0.19, most: 1850, size: 0.038, reach: 0.170, limbs: 32, hang: 0.72, light: 4100 }, // from the forest: its lower branches have died
+  'spruce 0': { ...SPRUCE, low: 0.035, most: 3100, size: 0.042, reach: 0.190, limbs: 34, light: 4600 },
+  'spruce 1': { ...SPRUCE, low: 0.05, most: 2900, size: 0.039, reach: 0.145, limbs: 37, light: 4900 },
+  'spruce 2': { ...SPRUCE, low: 0.19, most: 2800, size: 0.038, reach: 0.170, limbs: 32, hang: 0.72, light: 4100 }, // from the forest: its lower branches have died
   'leaf 0': { ...BROAD, twig: 'linden', low: 0.17, top: 0.82, most: 2200, size: 0.046, green: '#88a853', light: 3800, dome: { mid: 0.50, wide: 0.30, up: 0.44, down: 0.36, square: 2.2, limbs: 14, long: 0.150, steep: [0.35, 1.2], bulge: 0.06 } },
   'leaf 1': { ...BROAD, twig: 'maple', low: 0.20, top: 0.70, most: 2640, size: 0.044, gap: 0.25, deep: 0.16, green: '#87a44e', light: 3400, dome: { mid: 0.56, wide: 0.345, up: 0.390, down: 0.35, square: 2.7, limbs: 11, long: 0.165, steep: [0.32, 1.15], bulge: 0.06 } },
   'leaf 2': { ...BROAD, twig: 'aspen', low: 0.28, top: 0.88, most: 2300, size: 0.046, green: '#92ae69', bark: '#a5a896', light: 4000, dome: { mid: 0.60, wide: 0.24, up: 0.34, down: 0.32, square: 2.0, limbs: 15, long: 0.125, steep: [0.45, 1.0], bulge: 0.12 } },
@@ -118,10 +118,18 @@ export function twigShape(twig: Twig): TwigShape {
       shoot(v(0, 0.34, 0), v(wob(0.2), 1, wob(0.2)), 0.66, 0.42, 3, 1, 2);
       for (let i = 0; i < 4; i++) { const a = i * 1.571 + wob(0.7), at = v(0, 0.22 + 0.06 * i, 0), to = v(Math.cos(a) * 0.85, 0.62 + wob(0.4), Math.sin(a) * 0.85); shoot(at.clone().addScaledVector(to, 0.05), to, 0.46 + 0.12 * r(), 0.40, 2, 0.72 + 0.26 * r(), i < 3 ? 2 : 1); }
     } else {
-      // A few shoots hanging from both sides of a stem, each round with needles: three blades crossed.
-      stems.push({ from: v(0, 0, 0), to: v(0, 0.62, 0), wide: 0.016 }); shoot(v(0, 0.40, 0), v(wob(0.2), 1, -0.10), 0.60, 0.155, 3, 1, 2);
-      shoot(v(0, 0.02, 0), v(0, 1, 0), 0.52, 0.135, 2, 0.70, 1);
-      for (let i = 0; i < 5; i++) { const s = i % 2 ? 1 : -1; shoot(v(0, 0.10 + i * 0.115 + wob(0.05), 0), v(s * (0.62 + wob(0.35)), 0.72 + wob(0.35), -0.42 + wob(0.55)), (0.50 - 0.045 * i) * (0.75 + 0.45 * r()), 0.140, 3, 0.66 + 0.34 * r(), i < 4 ? 1 : 0); }
+      // A flat spray, as wide as it is long in nature half a metre: a thin stem in last year's needles, side shoots of every length on both sides, longest near the foot and sinking under their weight, and shorter ones on those. A brush is 3 cm thick. What grew this year, the outer end of each, is light and yellowish.
+      const grown_ = (from: number, tone: number, hue: number) => { for (const b of blades.slice(from)) { b.tone = tone * (0.90 + 0.20 * r()); b.hue = hue + wob(0.8); } };
+      /** Older wood and then this year's end, which bends down further: `thick` wide, in so many blades crossed. Returns where a side shoot may sit, `t` along it. */
+      const arm = (at: V3, dir: V3, long: number, thick: number, ways: number, keep: number, older = 0.55) => {
+        const d = dir.clone().normalize(), knee = at.clone().addScaledVector(d, long * older), end = d.clone().add(v(0, 0, -0.28)).normalize(); let from = blades.length; shoot(at, d, long * older * 1.12, thick, Math.max(1, ways - 1), 1, keep > 1 || long > 0.24 ? 1 : 0); grown_(from, 0.62 + 0.20 * older * r(), -0.6);
+        from = blades.length; shoot(knee, end, long * (1 - older) * 1.08, thick, ways, 1, keep); grown_(from, 1.10, 1.5); return (t: number) => (t < older ? at.clone().addScaledVector(d, long * t) : knee.clone().addScaledVector(end, long * (t - older)));
+      };
+      stems.push({ from: v(0, 0, 0), to: v(0, 0.50, 0), wide: 0.0065 }); arm(v(0, 0.04, 0), v(0, 1, 0.02), 0.50, 0.052, 2, 1, 0.90); arm(v(0, 0.50, 0), v(wob(0.1), 1, -0.04), 0.48, 0.056, 3, 2, 0.45);
+      for (let i = 0; i < 11; i++) {
+        const s = i % 2 ? 1 : -1, t = 0.07 + 0.062 * i + wob(0.03), long = (0.40 - 0.36 * t) * (0.55 + 0.75 * r()), dir = v(s * (0.80 + wob(0.25)), 0.66 + 0.25 * t + wob(0.25), -0.16 + wob(0.45)), seat = v(0, t, 0), on = arm(seat, dir, long, 0.054, 2, 1);
+        if (long > 0.17) for (const [k, u] of [0.34, 0.66].entries()) { if (r() < 0.15) continue; const q = k % 2 ? s : -s, from = blades.length; shoot(on(u), dir.clone().normalize().add(v(q * 0.62, -q * s * 0.55, wob(0.4) - 0.1)), long * (0.26 + 0.28 * r()), 0.054, 1, 1, 0); grown_(from, 0.98, 0.9); }
+      }
     }
   }
   return { blades, stems };
@@ -139,7 +147,7 @@ export function twigMesh(twig: Twig, from: number, many: number, half = false): 
       // The tip bends back a little, the sides stand up from the rib.
       p.copy(b.at).addScaledVector(b.y, big * t * b.long).addScaledVector(x, big * s * b.wide).addScaledVector(b.z, big * (Math.abs(s) * 2 * b.fold - 0.22 * b.fold * 4 * t * t) * b.wide); pos.push(p.x, p.y, p.z);
       const n = b.z.clone().addScaledVector(x, -Math.sign(s) * b.fold * 1.4).addScaledVector(b.y, b.fold * 1.2 * t).normalize(); nor.push(n.x, n.y, n.z); uv.push(u0 + (0.5 + s) * du, v0 + t * dv);
-      const h = twig === 'pine' || twig === 'spruce' ? b.hue * 0.4 : b.hue; col.push(b.tone * (1 + 0.11 * h), b.tone, b.tone * (1 - 0.18 * h)); skin.push(0, 0, 0, 9); foot.push(b.at.x, b.at.y, b.at.z, half ? 1 : b.keep ? LARGER(twig) : 0);
+      const h = twig === 'pine' ? b.hue * 0.4 : b.hue; col.push(b.tone * (1 + 0.11 * h), b.tone, b.tone * (1 - 0.18 * h)); skin.push(0, 0, 0, 9); foot.push(b.at.x, b.at.y, b.at.z, half ? 1 : b.keep ? LARGER(twig) : 0);
     };
     if (kite) { point(0, 0); point(-0.5, 0.36); point(0.5, 0.36); point(0, 1); idx.push(o, o + 3, o + 1, o, o + 2, o + 3); }
     else if (b.fold) { for (const t of [0, 1]) for (const s of [-0.5, 0, 0.5]) point(s, t); idx.push(o, o + 1, o + 4, o, o + 4, o + 3, o + 1, o + 2, o + 5, o + 1, o + 5, o + 4); }
@@ -157,7 +165,7 @@ export function twigMesh(twig: Twig, from: number, many: number, half = false): 
   g.setAttribute('aSoft', new THREE.Float32BufferAttribute(new Array(n).fill(1), 1)); g.setAttribute('aRows', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [from, many]).flat(), 2)); g.setIndex(idx); g.userData.lean = lean; return g;
 }
 /** Colour of the stems of each kind of twig. */
-const STEM: Record<Twig, [number, number, number]> = { birch: [0.075, 0.048, 0.036], maple: [0.16, 0.12, 0.08], pine: [0.24, 0.13, 0.065], spruce: [0.17, 0.10, 0.055], linden: [0.13, 0.10, 0.055], aspen: [0.15, 0.12, 0.08], oak: [0.13, 0.10, 0.075], rowan: [0.14, 0.095, 0.07], alder: [0.10, 0.075, 0.05], willow: [0.19, 0.16, 0.07], oval: [0.13, 0.095, 0.06] };
+const STEM: Record<Twig, [number, number, number]> = { birch: [0.075, 0.048, 0.036], maple: [0.16, 0.12, 0.08], pine: [0.24, 0.13, 0.065], spruce: [0.060, 0.050, 0.042], linden: [0.13, 0.10, 0.055], aspen: [0.15, 0.12, 0.08], oak: [0.13, 0.10, 0.075], rowan: [0.14, 0.095, 0.07], alder: [0.10, 0.075, 0.05], willow: [0.19, 0.16, 0.07], oval: [0.13, 0.095, 0.06] };
 
 /** Where a twig sits: its foot, the way it grows, where it faces, its length, colour, and the share of light that reaches it. */
 interface Place { p: V3; y: V3; z: V3; s: number; c: THREE.Color; light: number; /** the hanging twig it sits on, if it does */ on?: Limb; out: V3 }
@@ -246,7 +254,9 @@ export function grow(kind: Kind, variant: number): Grown & { places: Place[] } {
           if (long < 0.012) { put(f, way.clone().add(v(0, fall * 0.5 - 0.10 * hangs, 0)), v(0, 1, 0).addScaledVector(dir, 0.3), long_ * 0.85); continue; }
           // A side branch, and from it the comb of twigs that hangs straight down in old trees.
           const e = f.clone().addScaledVector(way, long).add(v(0, -long * (0.55 + 0.55 * hangs), 0)); const own = limb([f, f.clone().lerp(e, 0.5).add(v(0, long * 0.06, 0)), e], 0.0008, 0.0003, 3, BARK.scale); own.last = true; put(e, way.clone().add(v(0, -0.25 * hangs, 0)), UP, long_, own);
-          const m = Math.max(1, Math.round(long / 0.020)); for (let u = 0; u < m; u++) { const g = f.clone().lerp(e, (u + 0.5) / (m + 0.3)); put(g, way.clone().multiplyScalar(0.35).add(v(wob(0.3), -hangs, wob(0.3))).addScaledVector(dir, 0.25), dir.clone().addScaledVector(side, q * 0.7).add(v(0, 0.35, 0)), long_ * (0.85 + 0.65 * hangs), own); if (r() < 0.22) put(g, way.clone().addScaledVector(dir, 0.8).add(v(0, 0.05, 0)), UP, long_ * 0.8); }
+          // And one lying over the joint, which would be seen bare from above.
+          put(f, e.clone().sub(f), UP, long_ * (0.75 + 0.4 * r()), own);
+          const m = Math.max(1, Math.round(long / 0.020)); for (let u = 0; u < m; u++) { const g = f.clone().lerp(e, (u + 0.5) / (m + 0.3)); put(g, way.clone().multiplyScalar(0.35).add(v(wob(0.3), -hangs, wob(0.3))).addScaledVector(dir, 0.25), dir.clone().addScaledVector(side, q * 0.7).add(v(0, 0.35, 0)), long_ * (0.55 + 0.40 * hangs + 0.85 * r() * r() * hangs + 0.25 * r()), own); if (r() < 0.22) put(g, way.clone().addScaledVector(dir, 0.8).add(v(0, 0.05, 0)), UP, long_ * 0.8); }
         }
         put(at(0.93), dir.clone().add(v(0, fall + 2 * lift, 0)), UP, 0.028 * Math.min(1, 0.5 + 2 * (1 - t)));
       }
@@ -297,6 +307,7 @@ export function grow(kind: Kind, variant: number): Grown & { places: Place[] } {
   for (const q of places) { const i = cellAt(q.p); if (i >= 0) grid[i] += (q.s * q.s * area * share) / vol; }
   const ways = [v(0, 1, 0), ...Array.from({ length: 6 }, (_, i) => flat(i * 1.047).multiplyScalar(0.80).add(v(0, 0.60, 0))), ...Array.from({ length: 6 }, (_, i) => flat(i * 1.047 + 0.5).add(v(0, 0.12, 0)).normalize())], q2 = v(0, 0, 0);
   if (kind !== 'hedge') for (const q of places) { let sum = 0; for (const w of ways) { let deep = 0; for (let s = 1; s <= 9; s++) { const i = cellAt(q2.copy(q.p).addScaledVector(w, s * 0.036)); if (i >= 0) deep += grid[i] * 0.036; } sum += Math.exp(-0.55 * deep); } q.light = sum / ways.length; }
+  const born = new Map<Limb | undefined, number>(); for (const q of places) born.set(q.on, (born.get(q.on) ?? 0) + 1);
   const lots = twig === 'pine' ? 20 : 15 * Math.min(1, 0.044 / size + 0.2); if (kind !== 'hedge') places = places.filter((q) => q.p.y > 0.012 && gaps(q.p.x * lots, q.p.y * lots * 0.8, q.p.z * lots) + 0.35 * q.light > gap + 0.10);
   places = places.map((q) => [q.light * 0.8 + r(), q] as const).sort((a, b) => b[0] - a[0]).slice(0, most).map((a) => a[1]);
   // As wide as maps, woods and collisions take it to be.
@@ -304,7 +315,9 @@ export function grow(kind: Kind, variant: number): Grown & { places: Place[] } {
   const middle_ = (p: V3) => { const c = stem(Math.max(0, Math.min(top, p.y))); return v(c.x + (p.x - c.x) * k, p.y, c.z + (p.z - c.z) * k); };
   for (const q of places) q.p = middle_(q.p);
   // Twigs whose leaves have all died off have dropped.
-  { const alive = new Set(places.map((q) => q.on)); for (let i = limbs.length - 1; i >= 0; i--) if (limbs[i].last && !alive.has(limbs[i])) limbs.splice(i, 1); }
+  // On spruces also those with few left, which stood out of the crown like the teeth of a rake.
+  { const alive = new Map<Limb | undefined, number>(); for (const q of places) alive.set(q.on, (alive.get(q.on) ?? 0) + 1); const gone = new Set(limbs.filter((l) => l.last && (alive.get(l) ?? 0) < (twig === 'spruce' ? 0.45 * born.get(l)! : 1)));
+    for (let i = limbs.length - 1; i >= 0; i--) if (gone.has(limbs[i])) limbs.splice(i, 1); places = places.filter((q) => !q.on || !gone.has(q.on)); }
   for (const l of limbs) l.way = l.way.map(middle_);
   // In random order, so that any first part of them is a thinner tree of the same shape.
   for (let i = places.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [places[i], places[j]] = [places[j], places[i]]; }
@@ -324,9 +337,11 @@ export function grow(kind: Kind, variant: number): Grown & { places: Place[] } {
 
   const far = new Growth(), [u0, v0, du, dv] = cellOf(COLUMN.unit, twig), at = () => far.idx.length;
   // Fewer cards from here on, larger; places are in random order.
+  // Large cards at the tip would make the tree taller than it is (3 % for a spruce), and it would shrink as its picture takes over: they start lower instead.
+  const tip = places.reduce((t, q) => Math.max(t, q.p.y + q.y.y * q.s * 1.1), 0);
   const cards = (n: number, big: number, cross: boolean) => { for (const q of places.slice(0, n)) {
-    const s = q.s * big; far.card(q.p, q.y, q.z, s, u0, v0, du, dv, q.c, q.out);
-    if (cross) far.card(q.p, q.y, q.y.clone().cross(q.z), s, u0, v0, du, dv, q.c, q.out);
+    const s = q.s * big, over = q.p.y + q.y.y * s - tip, foot = big > 1.25 && over > 0 ? q.p.clone().add(v(0, -over, 0)) : q.p; far.card(foot, q.y, q.z, s, u0, v0, du, dv, q.c, q.out);
+    if (cross) far.card(foot, q.y, q.y.clone().cross(q.z), s, u0, v0, du, dv, q.c, q.out);
   } };
   // In this order each quality draws one unbroken stretch: all cards, small branches, trunk and limbs, few cards.
   // Needles stand round their twig, so it gets two cards across each other. The twigs of a spruce lie nearly level besides: with one card each, whoever rides past saw them from the edge, and a fifth of the tree was missing.

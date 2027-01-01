@@ -137,6 +137,11 @@ export function foliageTexture(): { colour: THREE.DataTexture; facing: THREE.Tex
   // The canvas counts rows from the top and the graphics card from the bottom, so flip as well.
   const flipped = new Uint8Array(d.length), row = c.width * 4;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 110) { d[i] = d[i + 1] = d[i + 2] = 168; }
+  // The open sprays of spruce are mostly empty, and smaller copies mix that ground into them: with the light grey they turned pale. Their cells are filled with the mean colour of their own needles.
+  for (const column of [COLUMN.single, COLUMN.unit]) {
+    const H = SIZE / 2, x0 = (column + (CELL.spruce >> 2)) * SIZE + (CELL.spruce % 2) * H, y0 = CELL.spruce % 4 < 2 ? 0 : H, each = (f: (o: number) => void) => { for (let y = y0; y < y0 + H; y++) for (let x = x0; x < x0 + H; x++) f((y * c.width + x) * 4); };
+    const sum = [0, 0, 0]; let n = 0; each((o) => { if (d[o + 3] >= 110) { n++; for (let k = 0; k < 3; k++) sum[k] += d[o + k]; } }); each((o) => { if (d[o + 3] < 110) for (let k = 0; k < 3; k++) d[o + k] = sum[k] / n; });
+  }
   for (let y = 0; y < SIZE; y++) flipped.set(d.subarray(y * row, (y + 1) * row), (SIZE - 1 - y) * row);
   const t = new THREE.DataTexture(flipped, c.width, c.height, THREE.RGBAFormat);
   t.wrapT = THREE.RepeatWrapping;

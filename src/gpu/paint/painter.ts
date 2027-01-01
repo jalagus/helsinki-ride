@@ -2,7 +2,7 @@
 // files beside this one. All of them keep to the floor of WebGPU. Seeds and noise are those of src/world/textures.ts: the ground looks the same as there.
 import * as THREE from 'three';
 import { LAYERS } from '../../world/textures';
-import { CELL, DEEP, FRAME, VIEWS } from '../../world/plants';
+import { CELL, DEEP, FRAME, MODELS, VIEWS } from '../../world/plants';
 import { SIZE } from '../../world/foliage';
 import type { Pictures } from '../core/pictures';
 import { program } from '../core/shader';
@@ -14,6 +14,8 @@ export interface Surfaces { colour: GPUTexture; relief: GPUTexture; lumps: GPUTe
 
 /** How often a small block has to be repeated, in bytes, for numbers of many draws in one buffer. */
 const STEP = 256;
+/** A twig with its leaves one by one, and the table of places of `Grown` (crowns.ts). */
+export interface Close { mesh: THREE.BufferGeometry; table: Float32Array }
 type Numbers = { layer: number; span: readonly [number, number]; depth: number };
 
 export class Painter {
@@ -56,32 +58,39 @@ export class Painter {
   /**
    * Pictures of trees from four sides, a layer for each model, the views above one another: colour (square roots; alpha 1 where something is), and facing (across, up, the nearest and the
    * farthest leaf). `even`: what the leaves are multiplied by, `map`: the strip of leaves. The models have to have their numbers still.
+   * `close`: for models whose cards are too coarse even for this, the twig with all its needles and where twigs sit; they take the place of the cards, and cost only the moment of painting.
    */
-  *trees(models: readonly THREE.BufferGeometry[], even: readonly number[], map: GPUTexture): Generator<void, { colour: GPUTexture; facing: GPUTexture }> {
+  *trees(models: readonly THREE.BufferGeometry[], even: readonly number[], map: GPUTexture, close: readonly (Close | null)[] = []): Generator<void, { colour: GPUTexture; facing: GPUTexture }> {
     const { device } = this, large = CELL * 2, module = program(device, 'paint/trees.wgsl'), levels = Math.floor(Math.log2(CELL * VIEWS)) + 1, usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
     const sheet = (label: string) => device.createTexture({ label, format: 'rgba8unorm', size: [CELL, CELL * VIEWS, models.length], mipLevelCount: levels, usage: usage | GPUTextureUsage.COPY_SRC }), out = [sheet('far trees'), sheet('far trees, facing')];
-    const draft = (format: GPUTextureFormat, sampleCount = 1) => device.createTexture({ label: 'draft', format, sampleCount, size: [large, large], usage }), many = draft('rgba8unorm', 4), deep4 = draft('depth32float', 4), seen = draft('rgba8unorm'), plain = draft('rgba8unorm'), deep = draft('depth32float'), rear = draft('r8unorm');
+    const draft = (format: GPUTextureFormat, sampleCount = 1, of = 1) => device.createTexture({ label: 'draft', format, sampleCount, size: [large * of, large * of], usage }), plain = draft('rgba8unorm'), deep = draft('depth32float'), rear = draft('r8unorm');
     const form = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, texture: {} }, { binding: 2, visibility: 2, sampler: {} }] }), layout = device.createPipelineLayout({ bindGroupLayouts: [form] });
     const buffers: GPUVertexBufferLayout[] = [{ arrayStride: 64, attributes: [[0, 3], [12, 3], [24, 2], [32, 4], [48, 4]].map(([offset, n], shaderLocation) => ({ shaderLocation, offset, format: `float32x${n}` as GPUVertexFormat })) }], less = { format: 'depth32float' as const, depthWriteEnabled: true, depthCompare: 'less-equal' as const };
-    const pipe = (entryPoint: string, format: GPUTextureFormat, count: number, depthStencil?: GPUDepthStencilState, blend?: GPUBlendState) => device.createRenderPipeline({ label: entryPoint, layout, vertex: { module, entryPoint: 'corner', buffers }, fragment: { module, entryPoint, targets: [{ format, blend }] }, multisample: { count }, depthStencil });
-    const least = { operation: 'min' as const, srcFactor: 'one' as const, dstFactor: 'one' as const }, colours = pipe('colours', 'rgba8unorm', 4, less), facings = pipe('facings', 'rgba8unorm', 1, less), behind = pipe('behind', 'r8unorm', 1, undefined, { color: least, alpha: least });
-    const smaller = ['halved', 'joined'].map((entryPoint) => device.createRenderPipeline({ label: entryPoint, layout: 'auto', vertex: { module, entryPoint: 'all' }, fragment: { module, entryPoint, targets: [{ format: 'rgba8unorm' }] } }));
+    const twigs: GPUVertexBufferLayout[] = [...buffers, { arrayStride: 64, stepMode: 'instance', attributes: [0, 1, 2, 3].map((k) => ({ shaderLocation: 5 + k, offset: k * 16, format: 'float32x4' as const })) }];
+    const pipes = (entryPoint: string, format: GPUTextureFormat, count: number, depthStencil?: GPUDepthStencilState, blend?: GPUBlendState) => [['corner', buffers], ['needle', twigs]].map(([corner, lists]) => device.createRenderPipeline({ label: entryPoint, layout, vertex: { module, entryPoint: corner as string, buffers: lists as GPUVertexBufferLayout[] }, fragment: { module, entryPoint, targets: [{ format, blend }] }, multisample: { count }, depthStencil }));
+    const least = { operation: 'min' as const, srcFactor: 'one' as const, dstFactor: 'one' as const }, colours = pipes('colours', 'rgba8unorm', 4, less), fine = pipes('colours', 'rgba8unorm', 1, less), facings = pipes('facings', 'rgba8unorm', 1, less), behind = pipes('behind', 'r8unorm', 1, undefined, { color: least, alpha: least });
+    const smaller = ['halved', 'joined', 'quartered'].map((entryPoint) => device.createRenderPipeline({ label: entryPoint, layout: 'auto', vertex: { module, entryPoint: 'all' }, fragment: { module, entryPoint, targets: [{ format: 'rgba8unorm' }] } }));
+    // What colours are first drawn on: twice as large and four times in every point, or for needles four times as large, which is as many bytes. Only one of the two is there at a time.
+    let real = false; const ground = () => (real ? [draft('rgba8unorm', 1, 2), draft('depth32float', 1, 2)] : [draft('rgba8unorm', 4), draft('depth32float', 4), draft('rgba8unorm')]); let on = ground();
     const by = device.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 8, addressModeV: 'repeat' }), own = device.createBuffer({ label: 'views', size: STEP * VIEWS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     for (const [i, g] of models.entries()) {
-      const { position: p, normal: n, uv, color: c, aSoft: soft, aBark: bark } = g.attributes, data = new Float32Array(p.count * 16); for (let k = 0; k < p.count; k++) data.set([p.getX(k), p.getY(k), p.getZ(k), n.getX(k), n.getY(k), n.getZ(k), uv.getX(k), uv.getY(k), c.getX(k), c.getY(k), c.getZ(k), soft.getX(k), bark ? bark.getY(k) : 0, bark ? bark.getZ(k) : 0, bark ? bark.getW(k) : 0, 0], k * 16);
-      const corners = device.createBuffer({ label: 'tree', size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(corners, 0, data); const order = g.index && Uint32Array.from(g.index.array), list = order && device.createBuffer({ label: 'tree', size: order.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); if (list) device.queue.writeBuffer(list, 0, order);
-      const first = g.drawRange.start, count = Math.min(g.drawRange.count, (g.index ?? p).count - first), numbers = new Float32Array((STEP / 4) * VIEWS); for (let v = 0; v < VIEWS; v++) { const a = (-v * Math.PI) / VIEWS; numbers.set([Math.cos(a), Math.sin(a), even[i], FRAME, DEEP, SIZE], (v * STEP) / 4); } device.queue.writeBuffer(own, 0, numbers);
+      const used: GPUBuffer[] = [], give = (data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>, usage: number) => { const b = device.createBuffer({ label: 'tree', size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); used.push(b); return b; };
+      const ready = (g: THREE.BufferGeometry) => { const { position: p, normal: n, uv, color: c, aSoft: soft, aBark: bark } = g.attributes, data = new Float32Array(p.count * 16); for (let k = 0; k < p.count; k++) data.set([p.getX(k), p.getY(k), p.getZ(k), n.getX(k), n.getY(k), n.getZ(k), uv.getX(k), uv.getY(k), c.getX(k), c.getY(k), c.getZ(k), soft.getX(k), bark ? bark.getY(k) : 0, bark ? bark.getZ(k) : 0, bark ? bark.getW(k) : 0, 0], k * 16); return { corners: give(data, GPUBufferUsage.VERTEX), list: g.index && give(Uint32Array.from(g.index.array), GPUBufferUsage.INDEX) }; };
+      const { corners, list } = ready(g), twig = close[i], needles = twig && { ...ready(twig.mesh), count: twig.mesh.index!.count, places: give(new Float32Array(twig.table), GPUBufferUsage.VERTEX), many: twig.table.length / 16 };
+      if (real === !needles) { for (const q of on) q.destroy(); real = !real; on = ground(); }
+      // The cards come first in a model, then its wood.
+      let first = g.drawRange.start; const last = first + Math.min(g.drawRange.count, (g.index ?? g.attributes.position).count - first); if (needles) while (first < last && g.attributes.aSoft.getX(g.index!.getX(first)) > 0.5) first++; const count = last - first, numbers = new Float32Array((STEP / 4) * VIEWS); for (let v = 0; v < VIEWS; v++) { const a = (-v * Math.PI) / VIEWS; numbers.set([Math.cos(a), Math.sin(a), even[i], FRAME, DEEP, SIZE, MODELS[i].kind === 'spruce' ? 1 : 0], (v * STEP) / 4); } device.queue.writeBuffer(own, 0, numbers);
       const e = device.createCommandEncoder(); for (let v = 0; v < VIEWS; v++) {
         const group = device.createBindGroup({ layout: form, entries: [{ binding: 0, resource: { buffer: own, offset: v * STEP, size: 32 } }, { binding: 1, resource: map.createView() }, { binding: 2, resource: by }] });
-        const draw = (with_: GPURenderPipeline, to: GPURenderPassColorAttachment, depth?: GPUTexture) => { const q = e.beginRenderPass({ colorAttachments: [to], depthStencilAttachment: depth && { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } }); q.setPipeline(with_); q.setBindGroup(0, group); q.setVertexBuffer(0, corners); if (list) { q.setIndexBuffer(list, 'uint32'); q.drawIndexed(count, 1, first); } else q.draw(count, 1, first); q.end(); };
-        draw(colours, { view: many.createView(), resolveTarget: seen.createView(), loadOp: 'clear', storeOp: 'discard' }, deep4); draw(facings, { view: plain.createView(), loadOp: 'clear', storeOp: 'store' }, deep); draw(behind, { view: rear.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 1, 1] });
-        for (const [k, from] of [[seen], [plain, rear]].entries()) {
-          const q = e.beginRenderPass({ colorAttachments: [{ view: layer(out[k], i), loadOp: v ? 'load' : 'clear', storeOp: 'store' }] }); q.setViewport(0, CELL * v, CELL, CELL, 0, 1); q.setScissorRect(0, CELL * v, CELL, CELL); q.setPipeline(smaller[k]);
-          q.setBindGroup(0, device.createBindGroup({ layout: smaller[k].getBindGroupLayout(0), entries: from.map((t, b) => ({ binding: 3 + b, resource: t.createView() })) })); q.draw(3); q.end();
+        const draw = ([with_, withTwigs]: GPURenderPipeline[], to: GPURenderPassColorAttachment, depth?: GPUTexture) => { const q = e.beginRenderPass({ colorAttachments: [to], depthStencilAttachment: depth && { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } }); q.setPipeline(with_); q.setBindGroup(0, group); q.setVertexBuffer(0, corners); if (list) { q.setIndexBuffer(list, 'uint32'); q.drawIndexed(count, 1, first); } else q.draw(count, 1, first); if (needles) { q.setPipeline(withTwigs); q.setVertexBuffer(0, needles.corners); q.setVertexBuffer(1, needles.places); q.setIndexBuffer(needles.list!, 'uint32'); q.drawIndexed(needles.count, needles.many); } q.end(); };
+        draw(real ? fine : colours, { view: on[0].createView(), resolveTarget: on[2]?.createView(), loadOp: 'clear', storeOp: real ? 'store' : 'discard' }, on[1]); draw(facings, { view: plain.createView(), loadOp: 'clear', storeOp: 'store' }, deep); draw(behind, { view: rear.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 1, 1] });
+        for (const [k, from] of [[real ? on[0] : on[2]], [plain, rear]].entries()) {
+          const by_ = smaller[k ? 1 : real ? 2 : 0], q = e.beginRenderPass({ colorAttachments: [{ view: layer(out[k], i), loadOp: v ? 'load' : 'clear', storeOp: 'store' }] }); q.setViewport(0, CELL * v, CELL, CELL, 0, 1); q.setScissorRect(0, CELL * v, CELL, CELL); q.setPipeline(by_);
+          q.setBindGroup(0, device.createBindGroup({ layout: by_.getBindGroupLayout(0), entries: from.map((t, b) => ({ binding: 3 + b, resource: t.createView() })) })); q.draw(3); q.end();
         }
-      } device.queue.submit([e.finish()]); corners.destroy(); list?.destroy(); yield;
+      } device.queue.submit([e.finish()]); for (const b of used) b.destroy(); yield;
     }
-    for (const t of out) { this.pictures.halve(t); yield; } for (const t of [many, deep4, seen, plain, deep, rear]) t.destroy(); own.destroy(); this.made.push(...out); return { colour: out[0], facing: out[1] };
+    for (const t of out) { this.pictures.halve(t); yield; } for (const t of [...on, plain, deep, rear]) t.destroy(); own.destroy(); this.made.push(...out); return { colour: out[0], facing: out[1] };
   }
 
   private draft(size: number, format: GPUTextureFormat) { return this.device.createTexture({ label: 'draft', format, size: [size, size], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }); }

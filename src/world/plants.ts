@@ -64,12 +64,16 @@ const MELT = (keep: boolean) => `
 /** As in gpu/paint/trees.wgsl, which says why: bark of far trees in the mean colours of the `bark*` layers, and how much of `under` goes into a trunk. `WOOD_FAR`: how much sun bark takes there, as in gpu/lib/light.wgsl. */
 /** How much darker the leaves of a picture are seen steeply from below, as in treePicture.wgsl. */
 const BELOW = 0.30;
+/** Sprays of spruce, as `sprayAt` in leaf.wgsl, and how much their alpha is lifted in each smaller copy, in their shade as well: they are open, and would let the sun through the crown. */
+const DENSE = 0.12, SPRAY = `(vMapUv.y < 0.5 && vMapUv.x * ${COLUMNS}.0 < ${COLUMN.bark}.0 && mod(vMapUv.x * ${COLUMNS}.0, ${COLUMN.unit}.0) >= 0.5 && mod(vMapUv.x * ${COLUMNS}.0, ${COLUMN.unit}.0) < 1.0)`;
 const SKY = 0.90, WOOD_FAR = 0.90, BARKS = `vec3 barkOf(int kind, float up, vec3 t) {
   const vec3 BARE[5] = vec3[5](vec3(0.202, 0.161, 0.132), vec3(0.280, 0.170, 0.125), vec3(0.133, 0.109, 0.088), vec3(0.142, 0.130, 0.111), vec3(0.575, 0.550, 0.507));
   vec3 c = BARE[kind]; if (kind == 0) c = mix(c, BARE[1], smoothstep(0.28, 0.62, up)); if (kind == 4) c = mix(BARE[3] * 0.6, c, smoothstep(0.0, 0.05, up)) * mix(vec3(0.83), vec3(0.66, 0.65, 0.60), smoothstep(0.05, 0.40, up)); if (up > 8.0) c *= kind == 0 ? 0.36 : 0.58;
   return c * mix(vec3(1.0), vec3(0.90, 0.96, 0.84), smoothstep(0.10, 0.0, up)) * mix(vec3(1.0), t / (kind == 4 && up < 8.0 ? 0.58 : 0.34), 0.6);
 }`;
 const UNDER = `float under(int kind, float up) { return kind < 3 || up > 8.0 ? 1.0 : mix(0.80, 0.30, smoothstep(0.02, 0.30, up)); }`;
+/** The same for the trunk of a spruce, in pictures only: close by the shade of every spray does it. */
+const BOUGHS = `float boughs(float up) { return mix(0.80, 0.25, smoothstep(0.02, 0.14, up)); }`;
 /** The same for shade, whose dots stay where they are: the blur of the shadow evens them out. `model` or else its picture. */
 const SHADE = (model: boolean) => `
   { float dot_ = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (${model ? 'dot_ >= vShare' : 'dot_ < 1.0 - vShare'}) discard; }`;
@@ -266,13 +270,13 @@ export class Plants {
       transformed.xz += vec2(sin(uTime * 1.1 + ph), cos(uTime * 0.9 + ph)) * 0.006 * gust * position.y * position.y;
       transformed += vec3(sin(uTime * 2.9 + position.y * 40.0 + ph), sin(uTime * 3.7 + position.x * 50.0 + ph), cos(uTime * 3.1 + position.z * 45.0)) * SOFT * gust * 0.022 / tall;
       GONE`;
-    const sharpen = `diffuseColor *= texture2D(map, vMapUv, -0.8); // sharper copies: frames are blended
+    const sharpen = `bool spray = ${SPRAY}; diffuseColor *= texture2D(map, vMapUv, spray ? -1.5 : -0.8); // sharper copies: frames are blended
       // Small copies of the texture average the gaps away; lift alpha so crowns do not thin out.
       // Pine needles stay loose, or their tufts would close up into leaves.
       bool brush = vMapUv.y < 0.5 && mod(vMapUv.x * ${COLUMNS}.0, ${COLUMN.unit}.0) < 1.0 && vMapUv.x * ${COLUMNS}.0 < ${COLUMN.bark}.0; // needles
-      float loose = 1.0 + (brush ? 0.16 : 0.20) * max(0.0, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0)) - 0.8);
+      float loose = 1.0 + (spray ? ${DENSE} : brush ? 0.16 : 0.20) * max(0.0, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0)) - 0.8);
       // Brushes of needles too small to see one by one have no edge: they thin out into the air.
-      gFeather = brush ? 0.85 * smoothstep(0.8, 2.2, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0))) : 0.0;
+      gFeather = brush && !spray ? 0.85 * smoothstep(0.8, 2.2, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0))) : 0.0;
       diffuseColor.a *= mix(loose, 1.0, gFeather);`;
     const make = (fine: boolean, real = false) => {
     const look = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.72, envMapIntensity: 0.85 }); look.defines = { ...look.defines, LEAFY: '', ...(real ? { REAL: '' } : {}) }; named(look, 'leaf', { flags: (fine ? FLAG.leaf.fine : 0) | (real ? FLAG.leaf.twigs : 0) });
@@ -362,7 +366,7 @@ export class Plants {
     });
     return look;
     };
-    const shadow = this.hook(new THREE.MeshDepthMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide }), begin.replace('SOFT', '0.0').replace('GONE', 'vShare = shades(at); if (vShare <= 0.0) transformed = vec3(0.0);'), SHADE(true));
+    const shadow = this.hook(new THREE.MeshDepthMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide }), begin.replace('SOFT', '0.0').replace('GONE', 'vShare = shades(at); if (vShare <= 0.0) transformed = vec3(0.0);'), SHADE(true), (s) => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n      if (${SPRAY}) diffuseColor.a *= 1.0 + ${DENSE} * max(0.0, log2(max(fwidth(vMapUv.y) * ${SIZE}.0, 1.0)) - 0.8);`); });
     return { look: make(false), close: make(true), leaves: make(true, true), shadow };
   }
 
@@ -420,7 +424,7 @@ export class Plants {
 
   /** Take pictures of every model from its sides: one of its colours (square roots, so that few bits do), one of its surface directions (across and up) with the nearest and the farthest leaf. */
   /** What a picture's leaves are multiplied by so that it is as bright as the tree it stands for. Measured by tools/alike.mjs, which fails when the two drift apart. */
-  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.00, 'pine 4': 0.87, 'spruce 0': 0.94, 'spruce 1': 0.96, 'spruce 2': 0.90, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
+  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.00, 'pine 4': 0.87, 'spruce 0': 1.12, 'spruce 1': 1.12, 'spruce 2': 1.12, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
 
   /** That number for the i-th of `MODELS`. */
   static even(i: number) { return Plants.EVEN[`${MODELS[i].kind} ${i - MODELS.findIndex((q) => q.kind === MODELS[i].kind)}`] ?? 1; }
@@ -441,8 +445,8 @@ export class Plants {
     const out = [0, 1].map((k) => {
       const t = new THREE.WebGLRenderTarget(CELL * models.length, CELL * VIEWS, { minFilter: THREE.LinearMipmapLinearFilter, depthBuffer: false });
       const look = (colour: string, more: THREE.ShaderMaterialParameters = {}) => new THREE.ShaderMaterial({
-        uniforms: { map: { value: map }, uEven: { value: 1 } }, side: THREE.DoubleSide, ...more,
-        vertexShader: `attribute vec3 color; attribute float aSoft; attribute vec4 aBark; varying float vUnder, vUp; flat varying int vKind; ${UNDER} varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft; void main() { vKind = clamp(int(aBark.z + 0.5), 0, 4); vUp = aBark.w < 0.0 ? aBark.y : 9.0; vUv = uv; vC = color; vSoft = aSoft; vUnder = aSoft < 0.5 && aBark.w < 0.0 ? mix(1.0, under(vKind, aBark.y), ${SKY}) : 1.0; vN = mat3(modelViewMatrix) * normal; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }`,
+        uniforms: { map: { value: map }, uEven: { value: 1 }, uSpruce: { value: 0 } }, side: THREE.DoubleSide, ...more,
+        vertexShader: `attribute vec3 color; attribute float aSoft; attribute vec4 aBark; uniform float uSpruce; varying float vUnder, vUp; flat varying int vKind; ${UNDER} ${BOUGHS} varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft; void main() { vKind = clamp(int(aBark.z + 0.5), 0, 4); vUp = aBark.w < 0.0 ? aBark.y : 9.0; vUv = uv; vC = color; vSoft = aSoft; vUnder = aSoft < 0.5 && aBark.w < 0.0 ? mix(1.0, uSpruce > 0.5 ? boughs(vUp) : under(vKind, aBark.y), ${SKY}) : 1.0; vN = mat3(modelViewMatrix) * normal; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }`,
         fragmentShader: `uniform sampler2D map; uniform float uEven; varying float vUnder, vUp; flat varying int vKind; ${BARKS} varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft;
           void main() { vec4 t = texture2D(map, vUv); t.a *= 1.0 + 0.20 * max(0.0, log2(max(fwidth(vUv.y) * ${SIZE}.0, 1.0))); if (t.a < 0.42 || vSoft > 0.5 && abs(normalize(cross(dFdx(vP), dFdy(vP))).z) < 0.15) discard; float deep = clamp((vP.z + 10.0) / ${2 * DEEP} + 0.5, 0.0, 1.0); gl_FragColor = vec4(${colour}, 1.0); }`,
       });
@@ -450,7 +454,7 @@ export class Plants {
       models.forEach((g, i) => {
         const mesh = new THREE.Mesh(g, m), c = new THREE.Color(0, 0, 0);
         if (!k) { const a = g.attributes.color; c.fromBufferAttribute(a, a.count - 1).multiplyScalar(0.35); c.setRGB(Math.sqrt(c.r), Math.sqrt(c.g), Math.sqrt(c.b)); }
-        m.uniforms.uEven.value = Plants.even(i);
+        m.uniforms.uEven.value = Plants.even(i); m.uniforms.uSpruce.value = MODELS[i].kind === 'spruce' ? 1 : 0;
         scene.add(mesh);
         for (let j = 0; j < VIEWS; j++) {
           mesh.rotation.y = -j * Math.PI / VIEWS;

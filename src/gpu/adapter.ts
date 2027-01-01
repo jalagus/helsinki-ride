@@ -1,5 +1,6 @@
 // Takes the world as its builders hang it together, Three's meshes in a tree, and keeps what stands for them on the graphics card up to date.
 import * as THREE from 'three';
+import type { Twig } from '../world/crowns';
 import { THIN } from '../world/thin';
 import { MIRRORED } from '../world/waterMirror';
 import { DRAWN } from './kinds/table';
@@ -213,5 +214,5 @@ const PAPER = 4;
 const bonesIn = (s: THREE.SkinnedMesh) => Math.ceil((s.skeleton.bones.length * 12) / THING);
 
 /** What the plants keep to themselves until the kinds of trees are drawn here: where pictures take over, and the pictures. */
-interface Woods { swap: { value: number }; shade: { value: number }; close: { value: number }; half: { value: THREE.Vector2 }; table: { value: THREE.Texture }; steps: { value: number }; flora: { pictures: THREE.Texture[]; models: THREE.BufferGeometry[]; grown: ({ parts: { full: [number, number] } } | null)[]; texture: THREE.Texture; facing: THREE.Texture } }
+interface Woods { swap: { value: number }; shade: { value: number }; close: { value: number }; half: { value: THREE.Vector2 }; table: { value: THREE.Texture }; steps: { value: number }; flora: { pictures: THREE.Texture[]; models: THREE.BufferGeometry[]; grown: ({ twig: Twig; table: Float32Array; parts: { full: [number, number] } } | null)[]; texture: THREE.Texture; facing: THREE.Texture } }
 export const woodsOf = (p: Plants) => p as unknown as Woods;

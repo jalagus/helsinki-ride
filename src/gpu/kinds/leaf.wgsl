@@ -11,7 +11,7 @@
 
 const TWIGS = 2u; // `FLAG.leaf.twigs`
 /** The strip of leaves: how many pictures side by side, how many of them have directions too, and where shoots of needles and bark begin (`COLUMN` in src/world/foliage.ts). */
-const SIZE = 1024.0 /* points up a picture at its finest, whatever lies on the card */; const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
+/** `DENSE` in plants.ts. */ const DENSE = 0.12; const SIZE = 1024.0 /* points up a picture at its finest, whatever lies on the card */; const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
 
 /** On Low: how much sun reaches leaves on the far and on the near side of the crown, how much sky those below and above, and how much of both the wood of conifers. One set for all kinds, measured with QUALITY=low AWAY=17 tools/alike.mjs. */
 const LOW_SUN = vec2f(0.19, 0.51); const LOW_SKY = vec2f(0.28, 0.61); const LOW_WOOD = vec2f(0.62, 0.52); const LOW_TRUNK = vec2f(0.92, 0.80); const LOW_PINE = 1.18; /* tufts of pine are open, and let more of both in */
@@ -23,17 +23,21 @@ fn laid(c: Corner, t: Thing, q: Point) -> Point {
 }
 fn moved(c: Corner, t: Thing, way: vec3f, time: f32) -> vec3f { return swayed(t, way, time, select(1.0, 0.0, c.wall.w > 0.5 && c.own.x < LEAFLET)); }
 /** As WebGL's shade has it: the bare picture, neither sharpened nor thickened. */
-fn holes(p: Point) -> f32 { return textureSample(map, smooth_, p.uv).a; }
+/** Only the sprays of spruce are so open that their small copies would let all the sun through. */
+fn holes(p: Point) -> f32 { let a = textureSample(map, smooth_, p.uv).a; let fine = log2(max(fwidth(p.uv.y) * SIZE, 1.0)); return a * (1.0 + select(0.0, DENSE * max(0.0, fine - 0.8), sprayAt(p.uv))); }
+/** A spray of spruce or one of its shoots, by its place in the strip: `SPRAY` in plants.ts. */
+fn sprayAt(uv: vec2f) -> bool { let c = uv.x * COLUMNS; return uv.y < 0.5 && c < BARK && wrap1(c, UNIT) >= 0.5 && wrap1(c, UNIT) < 1.0; }
 
 fn surface(p: Point) -> Surface {
   var s = plainSurface(p); let b = woodOf(p.own.x); let real = (looks[p.look].marks & TWIGS) != 0u; let tall = p.own.w; let away = length(p.way);
   // Everything that asks its neighbours comes first. Upwards counts up here, as in WebGL.
   let e1 = dpdx(p.way); let e2 = -dpdy(p.way); var q = select(p.more.xy, p.uv, b.soft); var px = dpdx(q); var py = -dpdy(q); let fine = log2(max(fwidth(p.uv.y) * SIZE, 1.0));
-  let t = textureSampleBias(map, smooth_, p.uv, -0.8); let tilt_ = textureSample(facing, smooth_, vec2f(p.uv.x * COLUMNS / LEAVES, p.uv.y)).xy * 2.0 - 1.0;
+  let spray = sprayAt(p.uv); let t = textureSampleBias(map, smooth_, p.uv, select(-0.8, -1.5, spray)); let tilt_ = textureSample(facing, smooth_, vec2f(p.uv.x * COLUMNS / LEAVES, p.uv.y)).xy * 2.0 - 1.0;
   // Small copies of the picture average the gaps away; lift alpha so crowns do not thin out. Needles stay loose, or their tufts would close up into leaves;
   // brushes of needles too small to see one by one have no edge: they thin out into the air.
-  let column = p.uv.x * COLUMNS; let brush = p.uv.y < 0.5 && wrap1(column, UNIT) < 1.0 && column < BARK; let feather = select(0.0, 0.85 * rise(0.8, 2.2, fine), brush);
-  let alpha = t.a * mix(1.0 + select(0.20, 0.16, brush) * max(0.0, fine - 0.8), 1.0, feather); let edge = saturate((alpha - 0.42) / max(fwidth(alpha), 1e-4) + 0.5);
+  // The flat sprays of spruce do have an edge, and it shows from afar where one bough ends and the next begins: feathered, the whole crown turned to gauze.
+  let column = p.uv.x * COLUMNS; let brush = p.uv.y < 0.5 && wrap1(column, UNIT) < 1.0 && column < BARK; let feather = select(0.0, 0.85 * rise(0.8, 2.2, fine), brush && !spray);
+  let alpha = t.a * mix(1.0 + select(select(0.20, 0.16, brush), DENSE, spray) * max(0.0, fine - 0.8), 1.0, feather); let edge = saturate((alpha - 0.42) / max(fwidth(alpha), 1e-4) + 0.5);
   if (mix(edge, min(1.0, alpha * 1.35), feather) <= drift(p.at.xy)) { discard; }
   // Sprays right before the eye melt away, and so do those seen from the edge, which would show that they are flat.
   if (b.soft && !real) { let clear_ = select(rise(0.3, 1.1, away), rise(1.0, 3.6, away), tall > 3.2) * rise(0.04, 0.30, abs(dot(normalize(cross(e1, e2)), p.way / away))); if (clear_ <= drift(p.at.yx + 31.7)) { discard; } }

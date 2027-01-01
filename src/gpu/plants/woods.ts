@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { alone } from '../core/alone';
 import { foliageTexture } from '../../world/foliage';
+import { twigMesh } from '../../world/crowns';
 import { CELL, Plants } from '../../world/plants';
 import { woodsOf } from '../adapter';
 import { Painter } from '../paint/painter';
@@ -17,6 +18,9 @@ export const farTrees = (go: Go) => made.get(go)!.far;
 export const facingOf = (go: Go) => (go.f.plants ? go.pictures.of(woodsOf(go.f.plants).flora.facing) : null);
 
 /** Hears of each shape before its numbers leave the page, and keeps those of trees until they are painted. */
+/** What needles painted one by one are multiplied by besides `Plants.even`, which was measured on cards. */
+const NEEDLES = 0.61;
+
 export function keepTree(go: Go, g: THREE.BufferGeometry) {
   const { kept } = made.get(go)!, a = g.attributes; if (!kept || !a.aSoft || !a.color || a.aRows || kept.has(g) || !a.position.count) return; const copy = new THREE.BufferGeometry(); if (g.index) copy.setIndex(new THREE.BufferAttribute(g.index.array, 1));
   // Lists that are already packed are read through what holds them now: that is emptied in place.
@@ -29,7 +33,9 @@ export function woods(go: Go): Part {
   const { device } = go, how = device.createBuffer({ label: 'woods', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), held: Held = { how, far: null, again: null, kept: new Map() }, painter = new Painter(device, go.pictures); made.set(go, held); let work: Generator<void, Far> | null = null, later: (() => void) | null = null;
   const begin = (p: Plants) => {
     const { flora } = woodsOf(p), { kept } = held; if (!go.pictures.of(flora.texture) || !kept) return null;
-    const models = flora.models.map((g, i) => { const m = kept.get(g) ?? g, parts = flora.grown[i]?.parts.full; if (parts) m.setDrawRange(...parts); return m; }); for (const g of kept.keys()) if (!flora.models.includes(g)) go.shapes.spare.delete(g); kept.clear(); /* the functions made here share one scope, and would hold on to all of it */ held.kept = null; held.again = () => painter.trees(models, models.map((_, i) => Plants.even(i)), go.pictures.of(flora.texture)!); let again: ReturnType<typeof foliageTexture> | null = null;
+    const models = flora.models.map((g, i) => { const m = kept.get(g) ?? g, parts = flora.grown[i]?.parts.full; if (parts) m.setDrawRange(...parts); return m; }); for (const g of kept.keys()) if (!flora.models.includes(g)) go.shapes.spare.delete(g); kept.clear(); /* the functions made here share one scope, and would hold on to all of it */ held.kept = null;
+    // Spruces are painted needle by needle: their cards, good enough to stand for needles on the screen, close up into clumps when painted small.
+    const close = flora.grown.map((g) => (g?.twig === 'spruce' ? { mesh: twigMesh('spruce', 0, g.table.length / 16), table: g.table } : null)); held.again = () => painter.trees(models, models.map((_, i) => Plants.even(i) * (close[i] ? NEEDLES : 1)), go.pictures.of(flora.texture)!, close); let again: ReturnType<typeof foliageTexture> | null = null;
     // From now on the leaves may lie here half as fine, for they can be painted again: both pictures come from one painting.
     const both = (k: 'colour' | 'facing') => () => { const l = again ?? foliageTexture(); again = again ? null : l; return l[k]; }; later = () => { flora.texture.userData.again = both('colour'); flora.facing.userData.again = both('facing'); go.pictures.several.add(flora.texture).add(flora.facing); }; return held.again();
   };
