@@ -10,6 +10,7 @@ import { toWorld } from '../src/world/plane';
 import type { World } from '../src/world/data';
 import { bytesOf } from '../tools/folder';
 import { whole } from '../tools/riding';
+import { plain, ring } from '../tools/outline';
 
 const folder = new URL('../public/world', import.meta.url).pathname, whole_ = readSketch(bytesOf(`${folder}/sketch.bin.gz`)), squares = whole_.tiles!.map(([i, j]) => readSketch(bytesOf(`${folder}/sketch/${tileName(i, j)}.bin.gz`)));
 const { terrain, blocks } = whole(folder);
@@ -40,6 +41,12 @@ it('tells the same from afar and from close by', () => {
   let n = 0, off = 0; const s = { ...whole_, near: new Map() }, fine = { ...whole_, near: new Map(whole_.tiles!.map(([i, j], k) => [squareOf(i, j), squares[k]])) };
   for (const [i, j] of whole_.tiles!.slice(0, 40)) for (let a = 90; a < 1200; a += 97) for (let b = 90; b < 1200; b += 97) { const x = i * 1200 + a, z = j * 1200 + b; if (classAt(fine, x, z) > 20 || classAt(s, x, z) > 20) continue; n++; if (Math.abs(heightAt(s, x, z) - heightAt(fine, x, z)) > 6) off++; }
   expect(n).toBeGreaterThan(1000); expect(off / n).toBeLessThan(0.02);
+});
+
+it('leaves out small corners of a house, but never a wing', () => {
+  // The first corner and the one halfway round lie on one line, and wings reach beyond both.
+  const p: [number, number][] = [[10, 10], [10, 0], [0, 0], [0, 10.1], [0, 30], [20, 30], [20, 20], [20, 10]], size = (q: readonly (readonly number[])[]) => Math.abs(q.reduce((s, [a, b], i) => { const [u, v] = q[(i + 1) % q.length]; return s + a * v - u * b; }, 0)) / 2;
+  for (let k = 0; k < p.length; k++) expect(size(ring([...p.slice(k), ...p.slice(0, k)], 0.8)) / size(p)).toBeCloseTo(1, 1); expect(plain([[0, 0], [5, 0.5], [10, 0]], 0.8)).toHaveLength(2); expect(plain([[0, 0], [15, 0.5], [10, 0]], 0.8)).toHaveLength(3);
 });
 
 it('reads use and storeys from the height of a house, as the map makes it', () => {

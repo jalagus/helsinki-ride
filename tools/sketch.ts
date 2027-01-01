@@ -9,12 +9,13 @@ import { landmark } from '../src/world/landmarks';
 import { squareOf } from '../src/world/nearWays';
 import { isVilla, villa } from '../src/world/north/villa';
 import { BLOCK, type BlockData, type Place } from '../src/world/blocks';
-import { BEYOND, short, type Sketch, type SketchHead, stepped, TILE, writeSketch } from '../src/world/sketch';
+import { BEYOND, hungAs, short, type Sketch, type SketchHead, stepped, TILE, writeSketch } from '../src/world/sketch';
 import { boxOf } from '../src/world/squares';
 import { STYLE } from '../src/world/styles';
 import { SOLID, WATER } from '../src/world/surfaces';
 import { inRing, type Terrain } from '../src/world/terrain';
 import { bytesOf, type FolderBlocks } from './folder';
+import { ring } from './outline';
 
 type P2 = [number, number];
 const FINE = 2.5, COARSE = 10, FAR = 20;
@@ -23,45 +24,54 @@ const WHOLE = { fine: 20, coarse: 40, tall: 12, large: 900 };
 /** Metres to which the land goes on beyond the end of the world where nobody has measured it, and the wood drawn on it. */
 const ONWARD = 3000, WOOD = 14;
 
-/** Leave out corners that lie within `off` metres of the line without them. */
-export function plain(p: readonly P2[], off: number): P2[] {
-  if (p.length < 3) return [...p]; const [ax, az] = p[0], [bx, bz] = p[p.length - 1], l = Math.hypot(bx - ax, bz - az); let far = 0, at = 0;
-  for (let i = 1; i < p.length - 1; i++) { const d = l < 0.01 ? Math.hypot(p[i][0] - ax, p[i][1] - az) : Math.abs((p[i][0] - ax) * (bz - az) - (p[i][1] - az) * (bx - ax)) / l; if (d > far) { far = d; at = i; } }
-  return far <= off ? [p[0], p[p.length - 1]] : [...plain(p.slice(0, at + 1), off).slice(0, -1), ...plain(p.slice(at), off)];
-}
-const ring = (p: readonly P2[], off: number): P2[] => { const [a, b] = [p[0], p[Math.floor(p.length / 2)]], k = p.indexOf(b); const q = [...plain(p.slice(0, k + 1), off).slice(0, -1), ...plain([...p.slice(k), a], off).slice(0, -1)]; return q.length < 3 ? [...p] : q; };
 const middle = (p: readonly P2[]): P2 => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
 
 /** Walls and roof of a house as the game paints them: drawn with its own code, whoever modelled it, and averaged over the faces. Glass counts only where there is little else. */
-function coloursOf(b: Building, t: Terrain, town: Town): [string, string] {
-  const m = new Mesher(); m.lived = new Mesher(); /* what people keep on balconies is no colour of the wall */ if (!landmark(m, b, t)) { if (isVilla(b)) villa(m, b, t, town); else addBuilding(m, b, t, true, town); }
-  const { pos: p, nor, col, style } = m, sums = [0, 1, 2].map(() => [0, 0, 0, 0]);
+function looksOf(b: Building, t: Terrain, town: Town): { wall: string; roof: string; hung: NonNullable<Mesher['hung']> } {
+  const m = new Mesher(), hung: NonNullable<Mesher['hung']> = (m.hung = []); m.lived = new Mesher(); /* what people keep on balconies is no colour of the wall */ if (!landmark(m, b, t)) { if (isVilla(b)) villa(m, b, t, town); else addBuilding(m, b, t, true, town); }
+  const { pos: p, nor, col, style } = m, sums = [0, 1, 2, 3].map(() => [0, 0, 0, 0]);
   for (let k = 0; k * 3 < p.length; k += 3) {
-    const i = k * 3, up = nor[i + 1], to = up > 0.3 ? 1 : up < -0.3 ? -1 : style[i] === STYLE.glazed ? 2 : 0; if (to < 0) continue;
+    const i = k * 3, up = nor[i + 1]; if (hung.length && style[i] === STYLE.balcony) continue; /* The floors of balconies are pale and together as large as the roof: they are no colour of it. */ const to = up > 0.3 ? (hung.length && style[i] === STYLE.plain ? 3 : 1) : up < -0.3 ? -1 : style[i] === STYLE.glazed ? 2 : 0; if (to < 0) continue;
     const u = [0, 1, 2].map((q) => p[i + 3 + q] - p[i + q]), v = [0, 1, 2].map((q) => p[i + 6 + q] - p[i + q]), size = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]), sum = sums[to];
     for (let q = 0; q < 3; q++) sum[q] += size * col[i + q]; sum[3] += size;
   }
   if (sums[2][3] > 3 * sums[0][3]) sums[2].forEach((v, q) => { sums[0][q] += v; });
+  if (sums[3][3] > 3 * sums[1][3]) sums[1] = sums[3];
   // Few shades, so that houses share them.
   const hex = ([r, g, l, n]: number[], other: string) => (n ? `#${new THREE.Color(r / n / 255, g / n / 255, l / n / 255).getHexString().replace(/../g, (h) => Math.min(255, Math.round(parseInt(h, 16) / 6) * 6).toString(16).padStart(2, '0'))}` : other);
-  return [hex(sums[0], '#c4b8a6'), hex(sums[1], '#6b655f')];
+  return { wall: hex(sums[0], '#c4b8a6'), roof: hex(sums[1], '#6b655f'), hung };
 }
 
 /** A quarter of a block's width, on which every sheet's blocks begin: whose numbers count there, or null where nobody has any. */
 interface Cell { p: Place; d: BlockData; x: number; z: number }
 const CELL = 50, N = BLOCK / 4;
 
-interface House { p: P2[]; foot: number; top: number; wall: string; roof: string; pitched: boolean }
+interface House { p: P2[]; foot: number; top: number; wall: string; roof: string; pitched: boolean; /** Sides with balconies: which, the colour of the parapets, and `hungAs`. */ hung: [side: number, paint: string, as: number][] }
 type Tree = [x: number, z: number, tall: number, conifer: number];
 /** A fine square with what the whole takes from it. */
 interface Tile { sketch: Sketch; houses: House[]; /** Share of each 40 m square under crowns, times their height. */ wood: Float32Array }
 const area = (p: readonly P2[]) => Math.abs(p.reduce((s, [a, b], i) => { const [u, v] = p[(i + 1) % p.length]; return s + a * v - u * b; }, 0)) / 2;
 
+/** Which sides of the simpler outline carry the balconies of the real house, and how. */
+function sidesOf(p: readonly P2[], all: NonNullable<Mesher['hung']>, rows: number): House['hung'] {
+  const by = new Map<number, typeof all>(); for (const q of all) {
+    let best = -1, off = 8; p.forEach(([ax, az], i) => { const [bx, bz] = p[(i + 1) % p.length], l = Math.hypot(bx - ax, bz - az); if (l < 4) return; const dx = (bx - ax) / l, dz = (bz - az) / l, u = (q.x - ax) * dx + (q.z - az) * dz, d = Math.abs((q.x - ax) * dz - (q.z - az) * dx); if (Math.abs(dx * q.dx + dz * q.dz) > 0.9 && u > -1 && u < l + 1 && d < off) { off = d; best = i; } }); // the outline may run metres beside a wall with many corners
+    if (best >= 0) by.set(best, [...(by.get(best) ?? []), q]);
+  }
+  return [...by].map(([i, q]) => {
+    const [a, b] = [p[i], p[(i + 1) % p.length]], { every, wide, front, glass } = q[0], from = Math.max(1, Math.min(...q.map((v) => v.f))), bays = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / ROUGH_BAY), places = Math.ceil((bays - 1.5) / every) * Math.max(1, rows - from);
+    return [i, step6(front), hungAs(every, from, wide, q.length / Math.max(1, places), q.filter((v) => v.shut).length / q.length, glass)];
+  });
+}
+/** Width of a window bay in the drawing, as in `storeysOf`. */
+const ROUGH_BAY = 3.3;
+const step6 = (c: THREE.Color) => `#${c.getHexString().replace(/../g, (h) => Math.min(255, Math.round(parseInt(h, 16) / 6) * 6).toString(16).padStart(2, '0'))}`;
+
 /** Puts houses into numbers. */
 function listed(at: Pick<Sketch, 'x' | 'z' | 'steps'>, list: readonly House[]) {
-  const houses: number[] = [], corners: number[] = [], paints: string[] = [], known = new Map<string, number>(), paintOf = (c: string) => { let k = known.get(c); if (k === undefined) known.set(c, (k = paints.push(c) - 1)); return k; };
-  for (const h of list) { houses.push(Math.max(0, Math.round(h.foot * 10)), Math.max(0, Math.round(h.top * 10)), paintOf(h.wall), (h.pitched ? 1 : 0) + 2 * paintOf(h.roof), corners.length / 2, h.p.length); for (const [x, z] of h.p) corners.push(...stepped(at, x, z)); }
-  return { houses: Uint32Array.from(houses), corners: short(corners), paints };
+  const houses: number[] = [], hung: number[] = [], corners: number[] = [], paints: string[] = [], known = new Map<string, number>(), paintOf = (c: string) => { let k = known.get(c); if (k === undefined) known.set(c, (k = paints.push(c) - 1)); return k; };
+  for (const h of list) { for (const [i, c, as] of h.hung) hung.push(houses.length / 6, i, paintOf(c), as); houses.push(Math.max(0, Math.round(h.foot * 10)), Math.max(0, Math.round(h.top * 10)), paintOf(h.wall), (h.pitched ? 1 : 0) + 2 * paintOf(h.roof), corners.length / 2, h.p.length); for (const [x, z] of h.p) corners.push(...stepped(at, x, z)); }
+  return { hung: short(hung), houses: Uint32Array.from(houses), corners: short(corners), paints };
 }
 const NOWHERE = { x: 0, z: 0, step: FAR, w: 0, h: 0 };
 
@@ -99,7 +109,7 @@ export function tileOf(blocks: FolderBlocks, i: number, j: number): Tile | null 
       const t = rough ? LEVEL(blocks) : blocks.of(own), town = new Town(d.things.buildings!, t);
       for (const { o } of mine) {
         const ring_ = ring(o.p, rough ? 1.2 : 0.8).map(([m, n]): P2 => [m + ox, n + oz]); if (ring_.length > 200) continue; const foot = Math.min(...ring_.map(([m, n]) => cell(m, n) ? heightOf(m, n) : Infinity)); if (!Number.isFinite(foot)) continue;
-        const [wall, roof] = coloursOf(o, t, town); houses.push({ p: ring_, foot: foot + (o.lo ?? 0), top: foot + o.h, wall, roof, pitched: o.r !== 'flat' });
+        const { wall, roof, hung } = looksOf(o, t, town); houses.push({ p: ring_, foot: foot + (o.lo ?? 0), top: foot + o.h, wall, roof, pitched: o.r !== 'flat', hung: sidesOf(ring_, hung.map((q) => ({ ...q, x: q.x + ox, z: q.z + oz })), o.f) });
       }
     }
     for (const [m, n, kind, tall, r] of d.things.trees ?? []) {

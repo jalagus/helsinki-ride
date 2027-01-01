@@ -12,7 +12,7 @@ export const HEAD = 12;
 export const HAS = { uv: 1, half: 2, wall: 4, bed: 8, bark: 16, side: 32, fine: 64 } as const;
 const BESIDE: Record<Family, number> = { still: 0, skin: 2, twig: 6, picture: 0 };
 /** Lists that only their own kind reads, in the order in which a corner has them. How they are kept: `whole` 32 bits each, `half` 16, `byte` as aStuff needs it: two shares of 1 and a small number. `alpha` is the fourth number of a colour. */
-export const MINE = { aPart: 'whole', aMoved: 'whole', aLook: 'whole', aHub: 'whole', aPlain: 'whole', aMark: 'whole', aDoor: 'whole', aStuff: 'byte', aThin: 'half', aHome: 'whole', aMore: 'whole', aAt: 'whole', aEdge: 'whole', aRut: 'whole', aGlow: 'whole', aPower: 'whole', aYard: 'half', aKin: 'half', aRow: 'half', aHouse: 'half', alpha: 'half' } as const;
+export const MINE = { aPart: 'whole', aMoved: 'whole', aLook: 'whole', aHub: 'whole', aPlain: 'whole', aMark: 'whole', aDoor: 'whole', aStuff: 'byte', aThin: 'half', aHome: 'whole', aMore: 'whole', aAt: 'whole', aEdge: 'whole', aRut: 'whole', aGlow: 'whole', aPower: 'whole', aYard: 'half', aKin: 'half', aRow: 'half', aHouse: 'half', aHung: 'half', alpha: 'half' } as const;
 
 /** One list: numbers, how many lie between two corners, where the first is, and by what to multiply them. */
 export interface List { a: ArrayLike<number>; step: number; from: number; k: number; /** How many of them belong to a corner; `step`, if left out. */ n?: number }

@@ -33,15 +33,20 @@ await withPage(async (send, run) => {
         const jpg = (await send('Page.captureScreenshot', { format: 'jpeg', quality: 93 })).data; (taken[hour] ??= {})[kind] = jpg; writeFileSync(join(folder, `${name}_${hour}_${kind}.jpg`), Buffer.from(jpg, 'base64'));
       }
     }
-    for (const hour of hours) { const r = await run(compare, taken[hour].real, taken[hour].rough), pc = (v) => `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)} %`; console.log(`${name.padEnd(12)} ${String(hour).padStart(4)} h  whole ${pc(r.mean)}, worst field ${pc(r.field)} at ${r.at}, contrast ${r.rough.toFixed(3)} for ${r.real.toFixed(3)}`); } console.log(`${name}: ${taken.real} blocks, then ${taken.rough}`);
+    for (const hour of hours) { const r = await run(compare, taken[hour].real, taken[hour].rough, beyond(VIEWS[name])), pc = (v) => `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)} %`; console.log(`${name.padEnd(12)} ${String(hour).padStart(4)} h  whole ${pc(r.mean)},${r.far === null ? '' : ` beyond 300 m ${pc(r.far)},`} worst field ${pc(r.field)} at ${r.at}, contrast ${r.rough.toFixed(3)} for ${r.real.toFixed(3)}`); } console.log(`${name}: ${taken.real} blocks, then ${taken.rough}`);
   }
 });
 
+/** Which rows of the picture, as shares of its height, show level ground from 300 m off to the horizon: there the rough world has to pass for the real one. Nearer to the eye it never stands beside it, and houses are cut where the kept blocks begin. Null for eyes too low to tell. */
+function beyond([x, z, y, a, b, c]) {
+  if (y < 30) return null; const f = 0.5 / Math.tan((20 * Math.PI) / 180), pitch = Math.atan((y - c) / Math.hypot(a - x, b - z)), row = (down) => 0.5 + f * Math.tan(down - pitch); return [row(0), row(Math.atan((y - 5) / 300))];
+}
+
 /** In the page: how much brighter the second picture is, of 1, and how strongly neighbouring points differ in each. */
-async function compare(...two) {
-  const all = []; for (const s of two) {
-    const i = document.createElement('img'); i.src = `data:image/jpeg;base64,${s}`; await i.decode(); const c = document.createElement('canvas'), w = (c.width = i.width), h = (c.height = i.height), f = c.getContext('2d', { willReadFrequently: true }); f.drawImage(i, 0, 0); const { data } = f.getImageData(0, 0, w, h), field = new Float64Array(48), at = (x, y) => { const k = (y * w + x) * 4; return (data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11) / 255; }; let step = 0;
-    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) { const v = at(x, y); field[Math.floor((y / h) * 6) * 8 + Math.floor((x / w) * 8)] += v / ((w / 8) * (h / 6)); step += Math.abs(v - at(x + 1, y)) + Math.abs(v - at(x, y + 1)); } all.push({ field, step: step / w / h });
+async function compare(a, b, rows) {
+  const all = [], [y0, y1] = rows ?? [0, 0]; for (const s of [a, b]) {
+    const i = document.createElement('img'); i.src = `data:image/jpeg;base64,${s}`; await i.decode(); const c = document.createElement('canvas'), w = (c.width = i.width), h = (c.height = i.height), f = c.getContext('2d', { willReadFrequently: true }); f.drawImage(i, 0, 0); const { data } = f.getImageData(0, 0, w, h), field = new Float64Array(48), at = (x, y) => { const k = (y * w + x) * 4; return (data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11) / 255; }; let step = 0, far = 0;
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) { const v = at(x, y); field[Math.floor((y / h) * 6) * 8 + Math.floor((x / w) * 8)] += v / ((w / 8) * (h / 6)); step += Math.abs(v - at(x + 1, y)) + Math.abs(v - at(x, y + 1)); if (y >= y0 * h && y < y1 * h) far += v; } all.push({ field, step: step / w / h, far: far / w / h / (y1 - y0) });
   }
-  const off = [...all[1].field].map((v, i) => v - all[0].field[i]), worst = off.reduce((m, v, i) => (Math.abs(v) > Math.abs(off[m]) ? i : m), 0); return { mean: off.reduce((s, v) => s + v, 0) / 48, field: off[worst], at: `${(worst % 8) + 1}/${Math.floor(worst / 8) + 1}`, real: all[0].step, rough: all[1].step };
+  const off = [...all[1].field].map((v, i) => v - all[0].field[i]), worst = off.reduce((m, v, i) => (Math.abs(v) > Math.abs(off[m]) ? i : m), 0); return { far: rows && all[1].far - all[0].far, mean: off.reduce((s, v) => s + v, 0) / 48, field: off[worst], at: `${(worst % 8) + 1}/${Math.floor(worst / 8) + 1}`, real: all[0].step, rough: all[1].step };
 }

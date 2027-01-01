@@ -63,6 +63,8 @@ export class Mesher {
   fine?: Mesher;
   /** And where that goes which Low leaves out and Medium shows near by only: what people keep on balconies, downpipes. */
   lived?: Mesher;
+  /** For the drawing from afar (tools/sketch.ts): every balcony of an ordinary house, with its middle on the wall, which way the wall runs, its storey counted from 0, how much of its bay it fills and of how many bays one has a balcony. */
+  hung?: { x: number; z: number; dx: number; dz: number; f: number; wide: number; every: number; shut: boolean; glass: boolean; front: THREE.Color }[];
   /** `wall`: metres along, metres up, window bay width (0 = none), floor height. `style`: kind, texture, seed. */
   vertex(p: number[], n: number[], c: THREE.Color, w: number[], s: number[]) {
     if (this.count === this.room) this.size(Math.max(96, Math.ceil(this.room * 1.5)));
@@ -279,7 +281,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
         if (f === start && town && doors && !town.hang(w.ax + w.dx * mid + w.dz * out_ / 2, w.az + w.dz * mid - w.dx * out_ / 2, b)) break;
         w.out.add(k);
         const own_ = doors ? hash(w.ax + k, w.az + f, 12) : seed, shut = doors ? hash(w.ax + k, w.az + f, 21) < glazing : era >= 3 && r(8) < 0.75, on = (u: number, o: number, h: number) => [w.ax + w.dx * u + w.dz * o, y + h, w.az + w.dz * u - w.dx * o];
-        balcony(m, on, u0, u1, out_, what!, front_, colour, own_, shut, doors && f === rows - 1);
+        m.hung?.push({ x: w.ax + w.dx * mid, z: w.az + w.dz * mid, dx: w.dx, dz: w.dz, f, wide, every, shut, glass: what!.startsWith('glass'), front: front_ }); balcony(m, on, u0, u1, out_, what!, front_, colour, own_, shut, doors && f === rows - 1);
         if (doors) { belongings(m, on, u0 + 0.1, u1 - 0.1, out_, own_, what!.startsWith('glass'), shut); if (era === 1 || era === 2) hungOut(m, on, u0 + 0.05, u1 - 0.05, out_, own_, cloth, shut); }
       }
     }

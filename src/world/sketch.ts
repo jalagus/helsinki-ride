@@ -28,7 +28,7 @@ export interface SketchHead {
   bridges: { o: [number, number][]; p: [number, number, number][] }[];
   /** Colours of houses. */
   paints: string[];
-  parts: Record<'ground' | 'heights' | 'canopy' | 'far' | 'cover' | 'houses' | 'corners' | 'trees', Part>;
+  parts: Record<'ground' | 'heights' | 'canopy' | 'far' | 'cover' | 'houses' | 'corners' | 'trees', Part> & { /** Not in files from before 2027. */ hung?: Part };
 }
 export interface Sketch extends Omit<SketchHead, 'parts' | 'v'> {
   /** The fine squares that are here, by `squareOf` their numbers. */
@@ -42,12 +42,14 @@ export interface Sketch extends Omit<SketchHead, 'parts' | 'v'> {
   /** Land beyond the maps: metres above the sea (0 is sea) and what grows there, as in farShore.ts. */
   farHeights: Uint8Array; cover: Uint8Array;
   /** Six numbers a house: foot and eaves in tenths of a metre, colour of the walls, twice the colour of the roof and 1 more for a pitched one, first corner, corners. The corners are in steps from the north-west, `STEPS` to a metre. */
-  houses: Uint32Array; corners: Uint16Array;
+  houses: Uint32Array; corners: Uint16Array; /** Walls with balconies, `HUNG` numbers each: house, which of its sides, paint of the parapets, and `hungAs`. */ hung: Uint16Array;
   /** Four numbers a tree: x and z in steps from the north-west, height in tenths, 1 for a conifer. */
   trees: Uint16Array;
 }
 
-export const HOUSE = 6, TREE = 4;
+export const HOUSE = 6, TREE = 4, HUNG = 4;
+/** How balconies hang on a wall, in one number below 2048, which a half float holds exactly: every second or third bay, the lowest storey with one (1 to 4), how much of a bay each fills, the share of places that have one, the share of those behind glass, and whether the parapets are glass, too. `roughHouse.wgsl` takes it apart. */
+export const hungAs = (every: number, from: number, wide: number, there: number, shut: number, glass: boolean) => { const q = (v: number, lo: number, hi: number, n: number) => Math.round(Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * n); return (every > 2 ? 1 : 0) + 2 * q(from, 1, 4, 3) + 8 * q(wide, 0.6, 0.96, 3) + 32 * q(there, 0.25, 1, 3) + 128 * q(shut, 0, 1, 7) + (glass ? 1024 : 0); };
 /** Metres in a fine square, and how far houses may stand out over the edge of what is drawn. */
 export const TILE = 1200, MARGIN = 400;
 /** A place in numbers of 16 bits, and back. */
@@ -58,11 +60,11 @@ export function short(a: readonly number[]): Uint16Array { for (const v of a) if
 
 /** Pack as a list of heads and numbers. Numbers of 16 bits are kept as differences from one to the next, low bytes first: that halves the file. */
 export function writeSketch(s: Sketch): Uint8Array {
-  const { ground, heights, canopy, farHeights, cover, houses, corners, trees, ...more } = s, blocks: Uint8Array[] = [], parts = {} as SketchHead['parts']; let at = 0;
+  const { ground, heights, canopy, farHeights, cover, houses, corners, trees, hung, ...more } = s, blocks: Uint8Array[] = [], parts = {} as SketchHead['parts']; let at = 0;
   const rest: Partial<typeof more> = { ...more }; delete rest.near; delete rest.gw; delete rest.gh; delete rest.hw; delete rest.hh; // they follow from the others
   const put = (name: keyof SketchHead['parts'], b: Uint8Array, count: number) => { parts[name] = [at, count]; blocks.push(b); at += b.length; };
   put('ground', ground, ground.length); put('heights', packed(heights, 1), heights.length); put('canopy', canopy, canopy.length); put('far', farHeights, farHeights.length); put('cover', cover, cover.length);
-  put('houses', new Uint8Array(houses.buffer, houses.byteOffset, houses.byteLength), houses.length); put('corners', packed(corners, 2), corners.length); put('trees', packed(trees, TREE), trees.length);
+  put('houses', new Uint8Array(houses.buffer, houses.byteOffset, houses.byteLength), houses.length); put('corners', packed(corners, 2), corners.length); put('trees', packed(trees, TREE), trees.length); put('hung', packed(hung, HUNG), hung.length);
   const head: SketchHead = { v: 2, ...(rest as Omit<SketchHead, 'v' | 'parts'>), parts }, text = new TextEncoder().encode(JSON.stringify(head)), out = new Uint8Array(4 + text.length + at);
   new DataView(out.buffer).setUint32(0, text.length, true); out.set(text, 4); let to = 4 + text.length; for (const b of blocks) { out.set(b, to); to += b.length; }
   return out;
@@ -77,10 +79,11 @@ function unpack<T extends Int16Array | Uint16Array>(b: Uint8Array, n: number, la
 
 export function readSketch(file: ArrayBuffer): Sketch {
   const size = new DataView(file).getUint32(0, true), { v, parts, ...rest } = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, size))) as SketchHead; if (v !== 2) throw new Error('Could not load the sketch: another version');
-  const bytes = (name: keyof typeof parts, each: number) => new Uint8Array(file, 4 + size + parts[name][0], parts[name][1] * each), n = (name: keyof typeof parts) => parts[name][1];
+  const bytes = (name: keyof typeof parts, each: number) => new Uint8Array(file, 4 + size + (parts[name]?.[0] ?? 0), n(name) * each), n = (name: keyof typeof parts) => parts[name]?.[1] ?? 0;
   return {
     ...rest, gw: rest.wide / rest.fine, gh: rest.high / rest.fine, hw: rest.wide / rest.coarse + 1, hh: rest.high / rest.coarse + 1, near: new Map(), ground: bytes('ground', 1), canopy: bytes('canopy', 1), farHeights: bytes('far', 1), cover: bytes('cover', 1),
     heights: unpack(bytes('heights', 2), n('heights'), 1, new Int16Array(n('heights'))), corners: unpack(bytes('corners', 2), n('corners'), 2, new Uint16Array(n('corners'))), trees: unpack(bytes('trees', 2), n('trees'), TREE, new Uint16Array(n('trees'))),
+    hung: unpack(bytes('hung', 2), n('hung'), HUNG, new Uint16Array(n('hung'))),
     houses: new Uint32Array(bytes('houses', 4).slice().buffer),
   };
 }
