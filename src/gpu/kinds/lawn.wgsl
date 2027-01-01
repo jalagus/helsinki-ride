@@ -2,7 +2,7 @@
 // WebGL has none of it: there a lawn is the even one of land.wgsl, and over some ten metres both have the same colour on average (`EVEN_LAWN`).
 struct Yard { /** Metres to what a mower goes round, up to 1; to worn ground, up to 2. */ kept: f32, worn: f32, /** 1 under the middle of a crown. */ shade: f32, /** Metres to a strip of gravel along a house, up to 2. */ gravel: f32, /** Metres to a street, a house and a path, up to 40. */ street: f32, home: f32, path: f32 }
 const AWAY = Yard(1.0, 2.0, 0.0, 2.0, 40.0, 40.0, 40.0);
-const PITCHES = 8; const TOWN = 68; const TOWN_SIDE = 256; const NEAR_SIDE = 1024;
+const PITCHES = 8; const TOWN = 16452; const TOWN_SIDE = 256; const NEAR_SIDE = 1024;
 fn four(i: i32) -> vec4f { return unpack4x8unorm(yards[i]); }
 /** Blended between four points of a map that is `n` wide. */
 fn between(first: i32, n: i32, at: vec2f) -> vec4f { let p = clamp(at * f32(n) - 0.5, vec2f(0.0), vec2f(f32(n) - 1.001)); let i = vec2i(p); let f = p - vec2f(i); let o = first + i.y * n + i.x; return mix(mix(four(o), four(o + 1), f.x), mix(four(o + n), four(o + n + 1), f.x), f.y); }

@@ -31,7 +31,7 @@ const LEVEL = 0.02; // the still sea, metres
 override WIND_X = 0.62; override WIND_Z = -0.7846;
 /** Squares of waves laid out turned (cosine, sine), 1 / metres, and how much steeper they get by being pressed together: the long ones at 83 and 121 m, those of the middle at 21 and 34, the short ones at 5.3, 8.6 and 1.6. */
 const LONG1 = vec4f(0.985585, -0.169182, 0.0120482, 1.0); const LONG2 = vec4f(0.973666, 0.227978, 0.0082645, 0.685950);
-const MID1 = vec4f(0.9689, -0.2474, 0.047619, 1.0); const MID2 = vec4f(0.9211, 0.3894, 0.029412, 0.6176); const SHORT1 = vec4f(0.9553, 0.2955, 0.188679, 1.0); const SHORT2 = vec4f(0.9801, -0.1987, 0.116279, 0.6163); const TINY = vec4f(0.8253, 0.5646, 0.625, 3.3125);
+const MID1 = vec4f(0.9690, -0.2470, 0.047619, 1.0); const MID2 = vec4f(0.9063, 0.4226, 0.029412, 0.6176); const SHORT1 = vec4f(0.9553, 0.2957, 0.188679, 1.0); const SHORT2 = vec4f(0.8910, -0.4540, 0.116279, 0.6163); const TINY = vec4f(0.8251, 0.5650, 0.625, 3.3125);
 
 /** How far the place on the water moves from one point of the picture to the next, to the right and down. */
 var<private> px: vec2f; var<private> py: vec2f;
@@ -57,6 +57,37 @@ fn surfAt(p: vec2f, land: vec2f, time: f32) -> f32 {
 }
 fn surf(p: vec2f, land: vec2f) -> f32 { return surfAt(p, land, shot.time); }
 
+/** How much of the slopes too small to see lies between one flash and the next, and not within each. */
+const TILTED = 0.96;
+/** Small faces flash one by one. So each patch of water a few points wide has a tilt of its own, by chance but with the spread that such waves have: the sun's path falls apart into flashes, close together in its middle and single ones at its sides.
+ * Once the sheet of light as a whole was broken up by a pattern, and on calm water, where it is strongest, it stayed a solid white beam. Two sizes blend into each other with distance. Each part has a mean square of 1. */
+fn facets(p: vec2f, time: f32) -> vec2f {
+  let o = log2(max(sqrt(length(px) * length(py)) * 3.2, 0.03)); let k = floor(o); let f1 = exp2(-k) * 0.040; let t = o - k; let go = vec2f(time * 0.16, -time * 0.11); var sum = vec2f(0.0);
+  for (var i = 0; i < 2; i++) { let f = f1 * select(1.0, 0.5, i == 1); let drift = go * select(1.0, 0.7, i == 1); let a = textureSampleLevel(noise, round_, p * f + drift, 0.0); let b = textureSampleLevel(noise, round_, p.yx * f * 1.31 - drift + 0.37, 0.0); sum += vec2f(a.g - 0.49 + a.b - 0.498, b.g - 0.49 + b.b - 0.498) * select(1.0 - t, t, i == 1); }
+  return sum / (0.216 * sqrt(1.0 - 2.0 * t + 2.0 * t * t));
+}
+/** What a light is worth on water of slope `s`, whose smaller waves have slopes with the mean square `wide`. `h`: halfway between the ways to the light and to the eye. */
+fn flash(h: vec3f, v: vec3f, s: vec2f, wide: f32, sigma: f32) -> f32 {
+  let tilt = -h.xz / max(h.y, 0.02) - s; return exp(-dot(tilt, tilt) / wide) / (3.14159 * wide) * (0.02 + 0.98 * pow(1.0 - saturate(dot(h, v)), 5.0)) / (4.0 * max(v.y, 0.35 * sigma + 0.02) * pow(max(h.y, 0.1), 4.0));
+}
+/** What lies under a place on the water, `rel` from the eye: where it is in the picture, metres of water on the way there, and below the surface.
+ * Light bends on entering, so that even far off one looks down at half a right angle at least. Followed straight on, a low line of sight ran through metres of water above a bed that lay a hand's breadth down, and the shallows were as dark as the deep a step from the shore. */
+fn sunk(rel: vec3f, v: vec3f, s: vec2f, hit: f32, deep: f32, land: f32, fine: bool) -> vec4f {
+  var t = 0.0; var was = 0.0; var gap0 = 0.0; var c = spotOf(rel);
+  // At the foot of the picture the bed it would show lies below the edge: there, little by little, the line goes straight on.
+  let d = normalize(mix(refract(-v, normalize(vec3f(-s.x * 0.7, 1.0, -s.y * 0.7)), 0.75), -v, ramp(0.58, 0.92, c.y))); if (land > 90.0) { return vec4f(c.xy, 60.0, 40.0); }
+  let many = select(6, 11, fine); let grow = select(2.4, 1.6, fine); t = 0.05;
+  for (var i = 0; i < min(many, 11); i++) {
+    let p = rel + d * t; c = spotOf(p); let there = bedAt(c.xy); let gap = c.z - there;
+    if (gap >= 0.0 || c.y > 1.0) {
+      // Something before the water, and not in it: what lies behind is not in the picture, nor what is below its edge, so here it is taken as if light did not bend.
+      if (c.y > 1.0 || there * length(rel) / max(dot(rel, shot.ahead.xyz), 1e-3) < hit * 0.985 - 0.02) { c = spotOf(rel); let u = min(deep, max(was, 0.5 * deep)); return vec4f(c.xy, u, max(-d.y * u, 0.0)); }
+      let u = mix(was, t, clamp(gap0 / max(gap0 + gap, 1e-5), 0.0, 1.0)); c = spotOf(rel + d * u); return vec4f(c.xy, u, max(-d.y * u, 0.0));
+    }
+    gap0 = -gap; was = t; t *= grow;
+  }
+  return vec4f(c.xy, max(t, 3.0), max(-d.y * t, 2.0));
+}
 /** What boats leave behind them: slopes, foam, and how much smaller waves are flattened. */
 fn wakes(p: vec2f) -> vec4f {
   var sum = vec4f(0.0);
@@ -105,7 +136,7 @@ struct Wet { @location(0) lit: vec4f, @builtin(frag_depth) depth: f32 }
 
   // Stone and sand stay dark where the waves have just been.
   if (damp) {
-    let place = ground.xz + eye.xz; c *= mix(0.72, 1.0, ramp(0.05, 0.17, height + 0.05 * (textureSampleGrad(noise, round_, place * 0.23, gx * 0.23, gy * 0.23).b - 0.5)));
+    let place = ground.xz + eye.xz; c *= mix(0.86, 1.0, ramp(0.05, 0.17, height + 0.05 * (textureSampleGrad(noise, round_, place * 0.23, gx * 0.23, gy * 0.23).b - 0.5)));
     // Where a wave has just drawn back a film of water is left, which mirrors the sky until it has sunk in.
     if (dist < 120.0 && height > 0.0) {
       let land = shoreAt(place); var film = 0.0; for (var k = 0; k < 5; k++) { let ago = f32(k) * 0.55; film = max(film, ramp(-0.004, 0.012, 0.022 + surfAt(place, land, time - ago) - height) * (1.0 - ago / 2.9)); }
@@ -131,15 +162,16 @@ struct Wet { @location(0) lit: vec4f, @builtin(frag_depth) depth: f32 }
   let gust = ramp(0.34, 0.66, 0.65 * speck((p - wind * time * 4.0) * 0.00147, 0.00147).r + 0.35 * speck((p.yx - wind.yx * time * 3.0) * 0.0051, 0.0051).r);
   let streak = ramp(0.30, 0.52, textureSampleLevel(noise, round_, vec2f(dot(p, wind) * 0.0009, dot(p, across) * 0.0063) + 0.3 * textureSampleLevel(noise, round_, p * 0.0011, 2.0).rg, 1.0).r);
   let open = ramp(20.0, 1500.0, land.y); var blow = mix(0.6, 1.0, open) * (0.50 + 0.70 * gust) * mix(mix(0.45, 0.8, open), 1.0, streak);
-  blow *= 1.0 - 0.80 * calm * (1.0 - ramp(250.0, 2200.0, land.y)); // towards evening and until the morning the wind dies down where land is near
+  // Towards evening and until the morning the wind dies down where land is near. A breath of it still wanders over the smooth water and leaves patches of ripples.
+  let breath = ramp(0.50, 0.58, 0.62 * speck((p - wind * time * 0.7) * vec2f(0.0052, 0.0088), 0.0088).g + 0.38 * speck((p.yx - wind.yx * time * 0.9) * 0.027, 0.027).b); let lee = 1.0 - ramp(250.0, 2200.0, land.y); blow *= 1.0 - mix(0.86, 0.35, breath) * calm * lee;
   tall = swell(land.x, land.y); let wake = wakes(p);
   let mid = (0.16 + 0.84 * ramp(60.0, 1300.0, land.y)) * ramp(-1.0, 9.0, land.x) * mix(1.0, blow, 0.6) * (1.0 - 0.6 * wake.w); let small = (0.30 + 0.70 * ramp(0.0, 400.0, land.y)) * ramp(-2.0, 3.0, land.x) * blow * (1.0 - wake.w);
   let a = laid(0, p, LONG1); let a2 = laid(0, p, LONG2); let b = laid(1, p, MID1); let c1 = laid(2, p, SHORT1); var s = (a.yz + a2.yz) * tall + b.yz * mid + c1.yz * small;
   // Waves too small to be seen one by one still scatter light: this is the mean square of their slopes.
   var blur = (max(a.w - dot(a.yz, a.yz), 0.0) + max(a2.w - dot(a2.yz, a2.yz), 0.0)) * tall * tall + max(b.w - dot(b.yz, b.yz), 0.0) * mid * mid + max(c1.w - dot(c1.yz, c1.yz), 0.0) * small * small + 0.0005 + 0.0045 * blow * blow * (1.0 - wake.w);
   if (fine) {
-    let b2 = laid(1, p, MID2); let c2 = laid(2, p, SHORT2); s = (a.yz + a2.yz) * tall + (b.yz + b2.yz) * mid * 0.8 + (c1.yz + c2.yz) * small * 0.8; blur += max(b2.w - dot(b2.yz, b2.yz), 0.0) * mid * mid * 0.6 + max(c2.w - dot(c2.yz, c2.yz), 0.0) * small * small * 0.6;
-    if (hit < 60.0) { let e = laid(2, p, TINY); let k = 0.30 * small * ramp(60.0, 25.0, hit); s += e.yz * k; blur += max(e.w - dot(e.yz, e.yz), 0.0) * k * k * 0.7; }
+    let b2 = laid(1, p, MID2); let c2 = laid(2, p, SHORT2); s = (a.yz + a2.yz) * tall + (b.yz * 0.9 + b2.yz * 0.6) * mid + (c1.yz * 0.92 + c2.yz * 0.62) * small; blur += max(b2.w - dot(b2.yz, b2.yz), 0.0) * mid * mid * 0.36 + max(c2.w - dot(c2.yz, c2.yz), 0.0) * small * small * 0.38;
+    if (hit < 60.0) { let e = laid(2, p, TINY); let k = 0.50 * small * ramp(60.0, 25.0, hit); s += e.yz * k; blur += max(e.w - dot(e.yz, e.yz), 0.0) * k * k * 0.7; }
   }
   if (hit < 70.0) { s += paddled(p) * ramp(70.0, 40.0, hit) * ramp(0.10, 0.03, max(length(px), length(py))); }
   var run = 0.0;
@@ -164,25 +196,24 @@ struct Wet { @location(0) lit: vec4f, @builtin(frag_depth) depth: f32 }
       }
     }
   }
-  // Baltic water: greenish brown, clear for a metre or two; the bed is out of sight long before it ends.
-  let deep = select(max(0.0, dist - hit), 60.0, sky); var bend = uv + vec2f(s.x, -s.y) * 0.05 * min(1.0, deep) / (1.0 + hit * 0.1); if (bedAt(bend) * len < hit) { bend = uv; }
-  let clear = exp(-deep * vec3f(1.20, 1.02, 1.45)); let light = skyAt(vec3f(0.0, 1.0, 0.0), 6.0) * 0.9 + shot.light * max(shot.sun.y, 0.0) * 0.30; var body = mix(vec3f(0.050, 0.055, 0.026), vec3f(0.022, 0.031, 0.025), ramp(2.0, 45.0, land.x)) * light;
+  // Baltic water: olive near land, darker further out. Stones show through it for some metres from the shore.
+  let deep = select(max(0.0, dist - hit), 60.0, sky); let light = skyAt(vec3f(0.0, 1.0, 0.0), 6.0) * 0.9 + shot.light * max(shot.sun.y, 0.0) * 0.30; var body = mix(vec3f(0.042, 0.046, 0.019), vec3f(0.022, 0.030, 0.021), ramp(3.0, 60.0, land.x)) * light;
   // The sun shines through the backs of crests.
-  body += vec3f(0.016, 0.028, 0.012) * shot.light * clamp((level - LEVEL) * 5.0 + dot(s, shot.sun.xz) * 0.5, 0.0, 1.0) * 0.35 * ramp(0.0, 0.2, shot.sun.y);
-  // Wet stones are dark, a brown film grows on them, and a little of the murk lies in front of even the nearest.
-  var under = dryAt(bend); under = mix(vec3f(dot(under, vec3f(0.3, 0.5, 0.2))), under, 0.8) * mix(vec3f(0.62, 0.56, 0.46), vec3f(0.40, 0.355, 0.255), ramp(0.02, 0.35, deep)); var seen = mix(body, under, clear * mix(1.0, 0.86, ramp(0.0, 0.25, deep)));
+  body += vec3f(0.018, 0.026, 0.009) * shot.light * clamp((level - LEVEL) * 5.0 + dot(s, shot.sun.xz) * 0.5, 0.0, 1.0) * 0.35 * ramp(0.0, 0.2, shot.sun.y);
+  let down = sunk(rel, v, s, hit, deep, land.x, fine);
+  // Wet stones are dark, a brown film grows on them, and a little of the murk lies in front of even the nearest. Light is dimmed on its way down and on its way back.
+  let clear = exp(-(down.z + 1.2 * down.w) * vec3f(0.72, 0.56, 1.25)); var under = dryAt(down.xy); under = mix(vec3f(dot(under, vec3f(0.3, 0.5, 0.2))), under, 0.8) * mix(vec3f(0.66, 0.62, 0.53), vec3f(0.56, 0.53, 0.34), ramp(0.02, 0.35, down.w)); var seen = mix(body, under, clear * mix(1.0, 0.90, ramp(0.0, 0.25, down.w)));
   // The sun on all those slopes: each point shows the share of its small waves that are tilted just so.
-  let h = normalize(shot.sun + v); let tilt = -h.xz / max(h.y, 0.02) - s; let wide = blur + 0.0012; let spread = exp(-dot(tilt, tilt) / wide) / (3.14159 * wide);
-  var glint = min(spread * (0.02 + 0.98 * pow(1.0 - saturate(dot(h, v)), 5.0)) / (4.0 * max(v.y, 0.35 * sigma + 0.02) * pow(max(h.y, 0.1), 4.0)), mix(2.5, 9.0, ramp(0.3, 4.0, shot.light.g))) * (1.0 - hidden);
-  // Small faces flash one by one: a sheet of sun breaks up into sparkles a few points wide, that come and go as the water moves.
-  { let o = log2(max(max(length(px), length(py)) * 5.0, 0.02)); let k = floor(o); let f1 = exp2(-k) * 0.045; let f2 = f1 * 0.5; let go = vec2f(time * 0.11, -time * 0.07);
-    let g1 = textureSampleLevel(noise, round_, p * f1 + go, 0.0).b * 0.6 + textureSampleLevel(noise, round_, p.yx * f1 * 1.7 - go, 0.0).g * 0.4; let g2 = textureSampleLevel(noise, round_, p * f2 + go * 0.5, 0.0).b * 0.6 + textureSampleLevel(noise, round_, p.yx * f2 * 1.7 - go * 0.5, 0.0).g * 0.4;
-    glint *= mix(1.0, 0.015 + 2.2 * ramp(0.56, 0.74, mix(g1, g2, o - k)), 0.97); }
-  seen = mix(seen, image, saturate(f)) + shot.light * glint * ramp(0.0, 0.05, shot.sun.y);
+  let facet = facets(p, time); let close = ramp(120.0, 4.0, hit); let much_ = blur * (1.0 + 0.8 * close) + 0.0030 + 0.012 * close * (1.0 - 0.55 * calm * lee * (1.0 - breath)); // close by every smallest ripple flashes by itself, and the path grows broad
+  let glint = min(flash(normalize(shot.sun + v), v, s + facet * sqrt(much_ * 0.5 * TILTED), much_ * (1.0 - TILTED) + 0.0003, sigma), mix(6.0, 14.0, ramp(0.3, 4.0, shot.light.g)) * (1.0 + 4.0 * close)) * (1.0 - hidden);
+  seen = mix(seen, image, saturate(f)) + shot.light * glint * 1.3 /* what the brightest flashes lose to the limit above */ * ramp(0.0, 0.05, shot.sun.y);
   // Lamps of boats draw long streaks on the water.
   for (var i = 0; i < min(i32(water.how.z), WAKES); i++) {
-    let l = water.boatLamp[i]; if (l.r + l.g + l.b < 0.02) { continue; } let to = vec3f(water.boatAt[i].x, l.a, water.boatAt[i].y) - eye - rel; let d2 = dot(to, to); let g = normalize(to / sqrt(d2) + v); let q = -g.xz / max(g.y, 0.02) - s;
-    seen += l.rgb * min(4.0 / d2 * exp(-dot(q, q) / wide) / (3.14159 * wide) * (0.02 + 0.98 * pow(1.0 - saturate(dot(g, v)), 5.0)) / (4.0 * max(v.y, 0.35 * sigma + 0.02) * pow(max(g.y, 0.1), 4.0)), 1.5);
+    let l = water.boatLamp[i]; if (l.r + l.g + l.b < 0.02) { continue; } let to = vec3f(water.boatAt[i].x, l.a, water.boatAt[i].y) - eye - rel; let d2 = dot(to, to); seen += l.rgb * min(4.0 / d2 * flash(normalize(to / sqrt(d2) + v), v, s + facet * sqrt(much_ * 0.5 * TILTED), much_ * (1.0 - TILTED) + 0.0012, sigma), 1.5);
+  }
+  // So do street lamps along the shore.
+  for (var i = 0; i < min(i32(water.still.z), LAMPS); i++) {
+    let l = water.lamps[i]; let to = l.xyz - eye - rel; let d2 = dot(to, to); seen += vec3f(1.0, 0.66, 0.36) * min(l.w / d2 * flash(normalize(to / sqrt(d2) + v), v, s + facet * sqrt(much_ * 0.5 * TILTED), much_ * (1.0 - TILTED) + 0.0012, sigma), 1.2) * (1.0 - hidden);
   }
   // Foam: wakes, a thin broken edge where water meets land, the fronts of waves running up, and here and there a crest that breaks where it is open and gusty.
   let upright = deep * -ray.y; let lace = speck(p * 0.33 + s * 0.3, 0.33).b * 0.55 + speck(p * 1.13 - time * 0.012, 1.13).b * 0.45; var foam = wake.z;

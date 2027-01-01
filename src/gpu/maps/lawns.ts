@@ -8,6 +8,8 @@ import { MAPS } from '../../world/groundMap';
 import { nearWays } from '../../world/nearWays';
 import { shapeOf } from '../../world/treeModels';
 import { program } from '../core/shader';
+import * as THREE from 'three';
+import type { Shelter } from '../../world/waves';
 import type { Go, Part } from '../part';
 import { aroundOf } from './around';
 
@@ -62,8 +64,20 @@ export function shortcuts(edges: readonly Pick<Edge, 'a' | 'b' | 'p' | 'w'>[]): 
   return out;
 }
 
-/** Points across the near map, 12 cm each, and the one of the town, 2.5 m; metres around a line that still hear of it. The order in the buffer: pitches, town, near. Low has no blades and sees no such detail: there the near one is left out. */
-const FINE = 1024, COARSE = 256, PITCHES = 8, HEAD = 4 + PITCHES * 8;
+/** Points across the near map, 12 cm each, and the one of the town, 2.5 m; metres around a line that still hear of it. The order in the buffer: pitches, coast (5 m), town, near. Low has no blades and sees no such detail: there the near one is left out. */
+const FINE = 1024, COARSE = 256, PITCHES = 8, COAST = 128, LINES = 4 + PITCHES * 8, HEAD = LINES + COAST ** 2;
+/** How the sea lies round a place, for kinds/coast.wgsl: metres to it, up to 20, and how open it is there, as four bytes a point. Open is where one looks far across water, whichever way the wind blows today: that decides how high a shore is bare. */
+export function coastOf({ texels, data, n, step, half, mid = [0, 0] }: Shelter, x0: number, z0: number, side = COAST, span = 640): Uint32Array {
+  const out = new Uint32Array(side * side).fill(255), last = n - 1.001, num = texels ? (o: number) => THREE.DataUtils.fromHalfFloat(texels[o]) : (o: number) => data[o];
+  const at = (x: number, z: number) => { const u = Math.max(0, Math.min(last, (x - mid[0] + half) / step - 0.5)), v = Math.max(0, Math.min(last, (z - mid[1] + half) / step - 0.5)), i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j, o = (j * n + i) * 2; return (num(o) * (1 - s) + num(o + 2) * s) * (1 - t) + (num(o + 2 * n) * (1 - s) + num(o + 2 * n + 2) * s) * t; };
+  for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
+    // The first row is the one furthest south, as in the other maps.
+    const x = x0 + ((i + 0.5) / side - 0.5) * span, z = z0 - ((j + 0.5) / side - 0.5) * span, off = -at(x, z); if (off > 20) continue;
+    let open = 0; for (let a = 0; a < 16; a++) { const c = Math.cos(a * 0.3927), s = Math.sin(a * 0.3927); let way = 0; for (const r of [40, 110, 240, 420]) { const d = at(x + c * r, z + s * r); if (d < 0) break; way = r + d; } open = Math.max(open, way); }
+    const far = Math.max(0, Math.min(1, (open - 60) / 640)); out[j * side + i] = Math.round(Math.max(0, off) * 12.75) | (Math.round(far * 255) << 8);
+  }
+  return out;
+}
 const made = new WeakMap<Go, { buffer: GPUBuffer }>();
 export const lawnsOf = (go: Go) => made.get(go)!.buffer;
 
@@ -77,7 +91,9 @@ export function lawns(go: Go): Part {
   const layout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }] }); let pipe: GPURenderPipeline; const least: GPUBlendComponent = { operation: 'min', srcFactor: 'one', dstFactor: 'one' };
   const ready = device.createRenderPipelineAsync({ label: 'lawns', layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), primitive: { topology: 'triangle-strip' }, fragment: { module, entryPoint: 'mark', targets: [{ format: 'rgba8unorm', blend: { color: least, alpha: least } }] },
     vertex: { module, entryPoint: 'strip', buffers: [{ arrayStride: EACH * 4, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x2' }] }] } }).then((p) => { pipe = p; });
+  let sea: Shelter | null = null; /** What the coast in the buffer was worked out for. */ let told: unknown[] = [];
   go.told.hear({
+    shore(s) { sea = s.texels ? { ...s, data: new Float32Array(0) } : s; stale[0] = true; },
     streets(l) { ways = l; stale.fill(true); },
     stands(name, block) { if (block) { const { x, z, things, yards } = block; feet.set(name, { ...footOf(things, ...block.at), x, z, pitches: pitchesOf(yards, ...block.at) }); } else feet.delete(name); stale.fill(true); },
   });
@@ -92,7 +108,7 @@ export function lawns(go: Go): Part {
   };
   const draw = (i: number, x: number, z: number) => {
     const l = near(i, x, z), many = l.length / EACH; if (many > room) { while (room < many) room *= 2; for (const [k, b] of lists.entries()) { gone.push(b); lists[k] = list(); stale[k] = true; } } at[i] = [x, z]; stale[i] = false; drawn[i] = performance.now(); if (many) device.queue.writeBuffer(lists[i], 0, l);
-    if (!i) { const p = [...feet.values()].flatMap((f) => f.pitches).filter(([u, v]) => Math.hypot(u - x, v - z) < 400).slice(0, PITCHES); device.queue.writeBuffer(held.buffer, 0, new Float32Array([p.length, 0, 0, 0, ...p.flat()])); }
+    if (!i) { const p = [...feet.values()].flatMap((f) => f.pitches).filter(([u, v]) => Math.hypot(u - x, v - z) < 400).slice(0, PITCHES); device.queue.writeBuffer(held.buffer, 0, new Float32Array([p.length, 0, 0, 0, ...p.flat()])); const now = [x, z, held.buffer, sea]; if (now.some((v, k) => v !== told[k])) { told = now; device.queue.writeBuffer(held.buffer, LINES * 4, sea ? coastOf(sea, x, z) : new Uint32Array(COAST ** 2).fill(255)); } }
     go.frames.draw('lawns', { colorAttachments: [{ view: go.view(sheets[i]), loadOp: 'clear', clearValue: [1, 1, 1, 1], storeOp: 'store' }] }, (p) => { p.setPipeline(pipe); p.setBindGroup(0, device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: own[i] } }] })); p.setVertexBuffer(0, lists[i]); if (many) p.draw(4, many); });
     go.frames.keep(sheets[i], held.buffer, (HEAD + (i ? COARSE ** 2 : 0)) * 4, sizes[i]);
   };

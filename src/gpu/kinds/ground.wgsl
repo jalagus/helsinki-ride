@@ -11,6 +11,7 @@
 #include "kinds/relief.wgsl"
 #include "kinds/land.wgsl"
 #include "kinds/lawn.wgsl"
+#include "kinds/coast.wgsl"
 
 /** The point at hand: its place in the world and what that changes by to the next point across and down; `aBed`. */
 var<private> place: vec3f; var<private> gx: vec3f; var<private> gy: vec3f; var<private> bed: vec3f;
@@ -216,9 +217,14 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
   else if (k == 5) { let slid = rise(0.986, 0.955, N.y); let lum = dot(c, vec3f(0.3, 0.6, 0.1)); // a bank is crushed grey stone, not stone dust
     c *= vec3f(1.38, 1.32, 1.23) * (0.72 + 0.44 * mid.r + 0.25 * (big.r - 0.5)); c = mix(c, lum * vec3f(1.02, 1.0, 0.97) * (0.62 + 0.40 * mid.r + 0.5 * grain.g), slid);
     // On the shore the waves have washed the sand out and left pebbles as large as fists.
-    var washed = rise(1.3, 0.7, place.y + 0.5 * (mid.g - 0.5));
+    var washed = rise(1.3, 0.7, place.y + 0.5 * (mid.g - 0.5)); if (washed > 0.0) { washed *= rise(15.0, 6.0, coastAt(place.xz).off); } // low ground inland has never seen a wave
     if (washed > 0.0) {
-      let at = p / 4.6 + 0.05 * (mid.gb - 0.5); let stones = textureSampleGrad(colours, smooth_, at, i32(22.0), px / 4.6, py / 4.6); let r2 = textureSampleGrad(reliefs, smooth_, at, i32(22.0), px / 4.6, py / 4.6).xyw;
+      let at = p / 4.6 + 0.05 * (mid.gb - 0.5); var stones = textureSampleGrad(colours, smooth_, at, i32(22.0), px / 4.6, py / 4.6); var r2 = textureSampleGrad(reliefs, smooth_, at, i32(22.0), px / 4.6, py / 4.6).xyw;
+      // Waves leave no two stones alike: small ones fill the gaps, and here and there large ones stand out above them. One size alone looked like cracked mud.
+      let turned = mat2x2f(0.766, 0.643, -0.643, 0.766); let p1 = turned * p / 1.75; let fill = textureSampleGrad(colours, smooth_, p1, i32(22.0), turned * px / 1.75, turned * py / 1.75); var f2 = textureSampleGrad(reliefs, smooth_, p1, i32(22.0), turned * px / 1.75, turned * py / 1.75).xyw; f2 = vec3f((f2.xy * 2.0 - 1.0) * turned * 0.5 + 0.5, f2.z);
+      let few = rise(0.44, 0.58, stones.a + 0.55 * (fine.g - 0.5) + 0.35 * (mid.b - 0.5)); stones = mix(fill, stones, few); r2 = mix(f2, r2, few);
+      let back = mat2x2f(0.940, -0.342, 0.342, 0.940); let p3 = back * p / 11.5 + 0.31; let big_ = textureSampleGrad(colours, smooth_, p3, i32(22.0), back * px / 11.5, back * py / 11.5); var b2 = textureSampleGrad(reliefs, smooth_, p3, i32(22.0), back * px / 11.5, back * py / 11.5).xyw; b2 = vec3f((b2.xy * 2.0 - 1.0) * back * 0.5 + 0.5, b2.z);
+      let out_ = rise(0.60, 0.68, big_.a + 0.9 * (fine.b - 0.56) + 0.5 * (mid.a - 0.5)); stones = mix(stones * vec4f(vec3f(1.0 - 0.35 * rise(0.48, 0.60, big_.a + 0.9 * (fine.b - 0.56) + 0.5 * (mid.a - 0.5))), 1.0), big_, out_); r2 = mix(r2, b2, out_);
       washed *= rise(0.44, 0.62, mid.b * 0.4 + big.g * 0.3 + fine.r * 0.3 + 0.20 * stones.a);
       c = mix(c, stones.rgb * stones.rgb * (0.70 + 0.35 * mid.r) * (0.75 + 0.4 * grain.b), washed); s.normal = normalize(mix(s.normal, vec3f((r2.xy * 2.0 - 1.0) * 1.1, 0.75), washed)); s.open = mix(s.open, r2.z, washed);
     } }
@@ -229,8 +235,9 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
     // Grains of quartz and dark mica, seen close by.
     { let n_ = 1.0 - rise(2.0, 9.0, away); let g1 = fleck(p * 4.1, px * 4.1, py * 4.1); let g2 = fleck(p * 11.3, px * 11.3, py * 11.3); c *= 1.0 + n_ * ((g1.b - 0.5) * 0.35 + (g2.a - 0.5) * 0.30); s.normal = vec3f(s.normal.xy + n_ * (vec2f(g2.a, g1.a) - 0.5) * 0.22, s.normal.z); }
     // By the water it is dark, smooth and firm; the highest waves leave a line of weed and twigs.
-    let up = place.y + 0.16 * (mid.g - 0.5) + 0.05 * (fine.r - 0.5); let damp = rise(0.34, 0.12, up); let weed = rise(0.035, 0.0, abs(up - 0.40)) * rise(0.50, 0.66, fine.g * 0.5 + grain.b * 0.5);
-    c *= mix(vec3f(1.0), vec3f(0.56, 0.52, 0.47), damp); rough = mix(rough, 0.50, damp); s.normal = vec3f(s.normal.xy * (1.0 - 0.85 * damp), s.normal.z); s.lit = mix(s.lit, 1.0, 0.7 * damp); c = mix(c, vec3f(0.045, 0.038, 0.022) * (0.5 + grain.b), 0.75 * weed); press = 1.0;
+    let up = place.y + 0.16 * (mid.g - 0.5) + 0.05 * (fine.r - 0.5); let damp = rise(0.34, 0.12, up); // how far the waves reach is for the strip along the sea to say, in surface()
+   
+    c *= mix(vec3f(1.0), vec3f(0.56, 0.52, 0.47), damp); rough = mix(rough, 0.50, damp); s.normal = vec3f(s.normal.xy * (1.0 - 0.85 * damp), s.normal.z); s.lit = mix(s.lit, 1.0, 0.7 * damp); press = 1.0;
   }
   else { c *= 0.76 + 0.44 * mid.r + 0.2 * (big.r - 0.5); }
   if (kind == 3) { c *= (1.0 - 0.55 * bumps.w) * (0.85 + 2.2 * bumps.z); }
@@ -374,15 +381,49 @@ if (class_ == 9 && !loose && bed.z < 0.5 && how.deep > 0.0) {
     s.colour = mix(s.colour, vec3f(0.050, 0.068, 0.018) * (0.5 + 1.3 * q2.b), moss); s.rough = mix(s.rough, 1.0, moss);
   }
 }
-// The waterline: black lichen and weed on stone and walls, damp ground above the reach of the waves.
-if (place.y < 0.75 && place.y > -0.7) {
-  let q = fleck((place.xz + place.y * 0.7) * 0.19, (gx.xz + gx.y * 0.7) * 0.19, (gy.xz + gy.y * 0.7) * 0.19); let q2 = fleck((place.xz + place.y) * 1.3, (gx.xz + gx.y) * 1.3, (gy.xz + gy.y) * 1.3); let h = place.y + 0.34 * (q.g - 0.5) + 0.16 * (q2.g - 0.5);
-  let stone_ = class_ == 9 || abs(N.y) < 0.5; let damp = rise(0.30, 0.05, h);
-  if (stone_) {
-    s.colour *= mix(vec3f(1.0), vec3f(0.40, 0.40, 0.38), rise(0.40, 0.22, h) * 0.85);
-    s.colour = mix(s.colour, vec3f(0.050, 0.062, 0.020) * (0.5 + q2.b), 0.75 * rise(0.12, -0.02, h) * rise(0.30, 0.55, q.r * 0.5 + q2.r * 0.5));
-    s.rough = mix(s.rough, 0.34, rise(0.26, 0.05, h));
-  } else if (class_ != 10) { s.colour *= mix(1.0, 0.74, damp); s.rough = mix(s.rough, 0.45, rise(0.22, 0.05, h)); }
+// The waterline, as far up as waves and ice reach, which an open shore has higher than a sheltered one.
+if (place.y < 2.6) {
+  let coast = coastAt(place.xz); let near_ = rise(15.0, 6.0, coast.off);
+  if (near_ > 0.0) {
+    let wall = abs(N.y) < 0.5; var q = fleck((place.xz + place.y * 0.7) * 0.19, (gx.xz + gx.y * 0.7) * 0.19, (gy.xz + gy.y * 0.7) * 0.19); var q2 = fleck((place.xz + place.y) * 1.3, (gx.xz + gx.y) * 1.3, (gy.xz + gy.y) * 1.3); if (wall) { q = fleck(p * vec2f(0.37, 0.19), px * vec2f(0.37, 0.19), py * vec2f(0.37, 0.19)); q2 = fleck(p * 1.7, px * 1.7, py * 1.7); }
+    let e = select(coast.open, max(coast.open, 0.55), wall); /* ships keep the water by a quay moving */ /* spray runs up a flat back further than up a steep one */ let h = place.y + select(0.09 * coast.off, 0.0, wall) + select(mix(0.14, 0.34, e), 0.14, wall) * (q.g - 0.5) + 0.12 * (q2.g - 0.5); let stone_ = class_ == 9 || wall; let grey = dot(s.colour, vec3f(0.3, 0.5, 0.2));
+    if (stone_) {
+      // From the water up: a skin of green and brown algae, dark wet stone, then a band that ice and spray keep bare and pale. Only above it lichen and moss hold on.
+      if (class_ == 9) { let bare = near_ * rise(mix(0.56, 0.86, e), mix(0.42, 0.60, e), h); s.colour = mix(s.colour, mix(vec3f(grey), vec3f(0.238, 0.207, 0.172), 0.62) * (0.80 + 0.40 * q2.b), 0.88 * bare); }
+      let wet = near_ * rise(mix(0.34, 0.50, e), mix(0.24, 0.38, e), h); s.colour *= mix(vec3f(1.0), mix(vec3f(0.27, 0.26, 0.235), vec3f(0.85), rise(0.02, -0.07, place.y)), wet); s.rough = mix(s.rough, 0.70, wet); // smoother, it would mirror the sky from every dent and turn pale instead of dark
+     
+      let grown = near_ * rise(mix(0.19, 0.42, e), mix(0.06, 0.17, e), h) * rise(0.22, 0.46, 0.5 * q.r + 0.5 * q2.r) * mix(0.45, 1.0, rise(-0.12, 0.0, place.y)); s.colour = mix(s.colour, mix(vec3f(0.046, 0.054, 0.016), vec3f(0.052, 0.040, 0.018), rise(0.4, 0.6, q.b)) * (0.5 + q2.b), 0.85 * grown);
+    } else if (class_ != 10) {
+      if (green(class_) && !loose) {
+        // A lawn does not end at the water like a cut carpet: a strip of bare earth, washed stones and sedge lies between.
+        let w = strandAt(place.xz, place.y, coast, fleck(place.xz * 0.045 + 0.37, gx.xz * 0.045, gy.xz * 0.045), fleck(place.xz * 0.31, gx.xz * 0.31, gy.xz * 0.31));
+        if (w.strip > 0.0) {
+          let earth = mix(EARTH * (0.55 + 0.7 * q2.b + 0.3 * (q.r - 0.5)), vec3f(0.060, 0.070, 0.026) * (0.5 + q2.r), 0.55 * w.sedge); s.colour = mix(s.colour, earth, w.strip); s.normal = normalize(vec3f(s.normal.xy * (1.0 - 0.5 * w.strip), s.normal.z)); face = mix(face, N, 0.5 * w.strip);
+          for (var k = 0; k < 2; k++) {
+            let size = select(0.085, 0.23, k == 1); let c_ = mat2x2f(0.85, 0.53, -0.53, 0.85) * place.xz / size + 11.0 * f32(k); let i = floor(c_); let f = fract(c_) - 0.5 - 0.30 * (vec2f(lot(i + 1.7), lot(i + 5.3)) - 0.5); let r = 0.24 + 0.20 * lot(i + 3.9); let blur = clamp(away * 0.0012 / size, 0.02, 0.5);
+            let there = w.strip * step(lot(i + 9.1), (select(0.85, 0.34, k == 1)) * w.stones * (0.35 + 0.65 * rise(1.6, 0.2, coast.off))) * (1.0 - 0.7 * w.sedge); let d = length(f * vec2f(1.0, 0.75 + 0.5 * lot(i + 4.4))); let lies = there * rise(r + blur * 0.5, r - blur * 0.5, d);
+            s.colour = mix(s.colour * (1.0 - 0.35 * there * rise(r + 0.16, r, d)), mix(vec3f(0.235, 0.220, 0.200), vec3f(0.170, 0.128, 0.110), lot(i + 6.4)) * (0.55 + 0.75 * lot(i + 2.2)), lies); let out_ = f * (1.5 / r) * 0.5 * lies * rise(40.0, 15.0, away); face = normalize(face + T * dot(vec3f(out_.x * 0.85 + out_.y * 0.53, 0.0, -out_.x * 0.53 + out_.y * 0.85), T) + B * dot(vec3f(out_.x * 0.85 + out_.y * 0.53, 0.0, -out_.x * 0.53 + out_.y * 0.85), B)); s.lit = mix(s.lit, 1.0, lies); s.rough = mix(s.rough, 0.8, lies);
+          }
+        }
+      }
+      s.colour *= mix(1.0, 0.58, near_ * rise(0.30, 0.05, place.y + 0.12 * (q2.g - 0.5)) * rise(-0.12, 0.0, place.y)); s.rough = mix(s.rough, 0.45, near_ * rise(0.20, 0.03, place.y));
+    } else if (!loose) {
+      // Sand: dark and firm as far as the last waves ran, and a broken line of weed, reed and twigs where the highest of them turned.
+      let reach = 1.9 + 0.9 * (q.g - 0.5); let damp = near_ * rise(reach + 0.25, reach - 0.25, coast.off) * rise(-0.10, 0.02, place.y); s.colour *= mix(vec3f(1.0), vec3f(0.50, 0.46, 0.40), damp); s.rough = mix(s.rough, 0.66, damp);
+      // Bladder wrack gone brown, reed and bark, in loose tufts along the last line of the waves and thinner along an older one.
+      let d1 = coast.off - reach - 0.28 - 0.25 * (q2.b - 0.5); let d2 = d1 - 1.1 - 0.8 * (q.b - 0.5); let tufts = fleck(place.xz * 0.21 + 0.7, gx.xz * 0.21, gy.xz * 0.21); let clump = near_ * (0.85 * exp(-d1 * d1 / 0.030) * rise(0.44, 0.56, tufts.g) + 0.20 * exp(-d2 * d2 / 0.050) * rise(0.50, 0.60, tufts.b));
+      if (clump > 0.01) {
+        s.colour = mix(s.colour, vec3f(0.115, 0.086, 0.050), 0.40 * clump * rise(9.0, 20.0, away)); // further off their mean
+        for (var k = 0; k < 3; k++) {
+          if (away > 20.0) { break; } let size = select(select(0.042, 0.070, k == 1), 0.022, k == 2); let c_ = place.xz / size + 23.0 * f32(k); let i = floor(c_); if (lot(i + 6.1) > clump * select(1.0, 0.45, k == 1)) { continue; } var f = fract(c_) - 0.5 - 0.3 * (vec2f(lot(i + 1.9), lot(i + 8.8)) - 0.5); let a = 6.28 * lot(i + 3.7); f = mat2x2f(cos(a), sin(a), -sin(a), cos(a)) * f; f.x += 0.5 * f.y * f.y * (lot(i + 5.2) * 4.0 - 2.0);
+          let slim = 0.07 + 0.15 * lot(i + 4.9); let blur = clamp(0.0012 * away / size, 0.02, 0.3); let bit = rise(blur, -blur, abs(f.x) - slim * (1.0 - pow(abs(f.y) / 0.46, 2.0))) * step(abs(f.y), 0.46) * rise(20.0, 9.0, away);
+          s.colour = mix(s.colour * (1.0 - 0.25 * bit), mix(vec3f(0.088, 0.062, 0.034), vec3f(0.215, 0.165, 0.098), step(0.55, lot(i + 7.3))) * (0.6 + 0.8 * lot(i + 2.6)), bit); s.rough = mix(s.rough, 0.85, bit); s.lit = mix(s.lit, 1.0, bit);
+        }
+      }
+    }
+  }
+  // What lies in the water shines from the surface alone, not by itself.
+  s.rough = mix(s.rough, 1.0, rise(0.01, -0.05, place.y) * max(near_, step(0.99, bed.z)));
 }
 var c = s.colour;
 if (loose) { c *= p0.colour / max(how.kinds[class_].rgb, vec3f(1e-3)); } // boulders, each its own shade

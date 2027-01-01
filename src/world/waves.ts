@@ -20,7 +20,7 @@ export const LAID = [[-0.17, 83], [0.23, 121]] as const;
 
 export interface Train { nx: number; nz: number; k: number; high: number; speed: number; phase: number }
 /** Whole numbers of waves across the square, so that its sides meet. */
-function trains({ side, from, to, spread, steep }: (typeof SQUARES)[number], seed: number): Train[] {
+export function trains({ side, from, to, spread, steep }: (typeof SQUARES)[number], seed: number): Train[] {
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }, main = Math.atan2(WIND[1], WIND[0]), out: Train[] = [], used = new Set<string>();
   for (let i = 0; out.length < TRAINS && i < 999; i++) {
     const long = from * (to / from) ** ((out.length + rand()) / TRAINS), a = main + (rand() + rand() + rand() - 1.5) * 1.4 * spread, nx = Math.round((side / long) * Math.cos(a)), nz = Math.round((side / long) * Math.sin(a)), n = Math.hypot(nx, nz);

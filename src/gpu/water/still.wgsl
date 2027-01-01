@@ -11,8 +11,10 @@ fn stillAt(w: vec3f, far: f32, r: vec3f, sigma: f32) -> vec4f {
   let away = clamp(select((near / c.z - 1.0) * far, 2000.0, near >= 1e9), 0.3, 3000.0);
   // Smeared upright by the small waves, the more the further it stands from the water's edge.
   var sum = vec4f(0.0); var all_ = 0.0; let step_ = 0.65 * sigma; let dot_ = 1.0 / vec2f(textureDimensions(mirror));
+  // The five looks lie a little elsewhere in each frame, which blend into one: lit windows used to come out as a row of blocks.
+  let stir = ign(vec2f(c.x, 1.0 - c.y) * shot.size.xy, shot.frame) - 0.5;
   for (var i = -2; i <= 2; i++) {
-    var q = r; q.y = abs(q.y + f32(i) * step_) + 0.0005; let p = mirrorSpot(w + normalize(q) * away); if (p.z <= 0.0) { continue; }
+    var q = r; q.y = abs(q.y + (f32(i) + stir) * step_) + 0.0005; let p = mirrorSpot(w + normalize(q) * away); if (p.z <= 0.0) { continue; }
     let smear = step_ * away / p.z * 0.8; let k = select(select(0.07, 0.24, abs(i) == 1), 0.38, i == 0); all_ += k; let at = clamp(p.xy, vec2f(0.002), vec2f(0.998));
     // Bent upwards by a ripple, this may point at the near bank, which lies before the water there and cannot be in its mirror image: then it is sky.
     let z = mirrorMetres(at); if (z <= 0.0 || z > c.z * 0.92) { sum += textureSampleGrad(mirror, mirrorBy, at, vec2f(max(dot_.x, smear * 0.15), 0.0), vec2f(0.0, max(dot_.y, smear))) * k; } // sideways it stays sharp

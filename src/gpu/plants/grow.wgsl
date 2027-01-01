@@ -5,6 +5,7 @@
 #include "plants/blade.wgsl"
 #include "kinds/land.wgsl"
 #include "kinds/lawn.wgsl"
+#include "kinds/coast.wgsl"
 /** `mid`, `half`, `grid`, `size`: middle, half width and mesh of the heights. `bores`: two rows each, as in src/world/lamplight.ts. `treads`: feet and wheels, x, y, z, radius. */
 struct Field { mid: vec2f, half: f32, grid: f32, size: f32, treading: u32, bores: array<vec4f, 32>, treads: array<vec4f, 16> }
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -149,9 +150,16 @@ fn one(cell: vec2f, b: f32) {
     tall = (1.35 + 0.75 * r0) * (0.70 + 0.55 * mid.b); thin = 0.0050; lean = 0.05 + 0.08 * r0; own = vec3f(0.60, 0.80, 0.42);
     if (r1 > 0.42) { begins = tall * (0.12 + 0.62 * r2); tall *= 0.34; lean = 0.55 + 0.5 * r0; thin = 0.0085; } else if (r1 < 0.13) { own = vec3f(1.15, 1.0, 0.72); }
   }
+  // By the sea the strip of kinds/coast.wgsl: clumps of sedge, single stalks on bare earth and among stones.
+  let coast = coastAt(root); let strand = strandAt(root, ground, coast, mid, fine);
+  if (strand.strip > 0.0 && kind != 14 && r0 * 0.9 + 0.05 < strand.strip) {
+    let clump = h1(floor(root * 3.1) + 4.7); let tuft = strand.sedge * step(0.30, clump);
+    if (f > tuft && f < 0.93 + 0.05 * strand.stones) { return; } leaf = 0.0; bloom = vec3f(0.0); flower = 0; narrow = false; frond = -1.0; stalk = f <= tuft && r2 > 0.90; rises = 0.0;
+    if (f <= tuft) { tall = (0.24 + 0.40 * r1) * (0.65 + 0.6 * clump); thin = select(0.0062, 0.0034, stalk); lean = 0.35 + 0.55 * r2; own = vec3f(0.74, 0.86, 0.66); } else { tall = 0.07 + 0.20 * r1; lean = 0.4 + 0.5 * r2; own = vec3f(1.05, 0.95, 0.80); }
+  }
   // Trodden and cut short beside anything that is not green.
   m.z = abs(m.z); var over = lies;
-  if (beside > 0 && beside != 6 && beside != 7 && beside != 8 && beside != 11 && beside != 14) {
+  if (strand.strip <= 0.0 && beside > 0 && beside != 6 && beside != 7 && beside != 8 && beside != 11 && beside != 14) {
     // At kerbs and walls it is the other way round: no mower comes that close, and here and there the grass hangs over the edge.
     let held = kind == 6 && (beside == 12 || beside == 3 || beside == 4 || beside >= 18); let hangs = rise(0.45, 0.55, 0.65 * fine.b + 0.35 * mid.g);
     if (held) { if (leaf == 0.0) { tall = mix(tall, max(tall, (0.08 + 0.20 * r0) * (0.20 + 1.1 * hangs)), rise(0.24, 0.10, m.z + 0.05 * (r1 - 0.5))); } }
