@@ -68,7 +68,8 @@ const OCCLUSION = `${DEPTH}
         float a = (float(s) + turn) * 1.0471976; vec2 w = vec2(cos(a), sin(a));
         vec3 dir = vec3(w, 0.0), ortho = dir - dot(dir, v) * v, axis = normalize(cross(dir, v)), pn = n - axis * dot(n, axis);
         float pl = max(length(pn), 1e-4), nn = sign(dot(ortho, pn)) * acos(clamp(dot(pn, v) / pl, 0.0, 1.0));
-        vec2 h = vec2(cos(nn + 1.5708), cos(nn - 1.5708));
+        // Where the surface itself ends the view: the first looks against w, a right angle before the normal, the second along it. The other way round level ground shades itself (hollow.test.ts). The same in src/gpu/picture/hollow.wgsl.
+        vec2 h = vec2(cos(nn - 1.5708), cos(nn + 1.5708));
         for (int k = 0; k < 5; k++) {
           float q = (float(k) + jitter) / 5.0; q = q * q + 0.012;
           for (int e = 0; e < 2; e++) {
@@ -76,7 +77,8 @@ const OCCLUSION = `${DEPTH}
             vec3 o = viewAt(uv, depthAt(uv)) - p; float len = length(o);
             float c = dot(o / len, v);
             c = mix(c, e == 0 ? h.x : h.y, smoothstep(radius * 0.5, radius * 1.3, len));
-            if (e == 0) h.x = max(h.x, c); else h.y = max(h.y, c);
+            // Only what rises above the surface's own plane hides sky: the reads are snapped to whole pixels and fall a little beside w, so that level ground far off would hide itself.
+            if (dot(o, n) > 0.0) { if (e == 0) h.x = max(h.x, c); else h.y = max(h.y, c); }
           }
         }
         float h0 = nn + max(-acos(clamp(h.x, -1.0, 1.0)) - nn, -1.5708), h1 = nn + min(acos(clamp(h.y, -1.0, 1.0)) - nn, 1.5708);

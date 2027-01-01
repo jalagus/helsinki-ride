@@ -10,14 +10,16 @@
     // A wider search further away, where small creases are below a point anyway.
     let radius = 1.1 + z * 0.035; var vis = 0.0; let span = min(radius / (z * tans() * 2.0), vec2f(0.16));
     for (var s = 0; s < 3; s++) {
+      // `h` begins where the surface itself ends the view: side 0 looks against `w`, a right angle before the normal (`nn`), side 1 along it, a right angle after. The other way round level ground shades itself (`hollow.test.ts`). The same in src/world/post.ts.
       let a = (f32(s) + turn) * 1.0471976; let w = vec2f(cos(a), sin(a)); let dir = vec3f(w, 0.0); let ortho = dir - dot(dir, v) * v; let axis = normalize(cross(dir, v)); let pn = n - axis * dot(n, axis);
-      let pl = max(length(pn), 1e-4); let nn = sign(dot(ortho, pn)) * acos(clamp(dot(pn, v) / pl, 0.0, 1.0)); let least = vec2f(cos(nn + 1.5708), cos(nn - 1.5708)); var h = least;
+      let pl = max(length(pn), 1e-4); let nn = sign(dot(ortho, pn)) * acos(clamp(dot(pn, v) / pl, 0.0, 1.0)); var h = vec2f(cos(nn - 1.5708), cos(nn + 1.5708));
       for (var k = 0; k < 5; k++) {
         var q = (f32(k) + jitter) / 5.0; q = q * q + 0.012;
         for (var side = 0; side < 2; side++) {
           let uv = snap(here + select(1.0, -1.0, side == 0) * w * span * q); let o = viewAt(uv, depthAt(uv)) - p; let len = length(o);
           // The first limit moves as the search goes on, as in WebGL.
-          let c = mix(dot(o / len, v), h[side], smoothstep(radius * 0.5, radius * 1.3, len)); h[side] = max(h[side], c);
+          // Only what rises above the surface's own plane hides sky: the reads are snapped to whole points and fall a little beside `w`, so that level ground far off would hide itself.
+          let c = mix(dot(o / len, v), h[side], smoothstep(radius * 0.5, radius * 1.3, len)); if (dot(o, n) > 0.0) { h[side] = max(h[side], c); }
         }
       }
       let h0 = nn + max(-acos(clamp(h.x, -1.0, 1.0)) - nn, -1.5708); let h1 = nn + min(acos(clamp(h.y, -1.0, 1.0)) - nn, 1.5708);
