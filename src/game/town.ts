@@ -41,6 +41,8 @@ import type { Signals } from '../world/signals';
 
 /** Metres of real blocks round the viewer, how many may stay from earlier, and how far beyond the first number the others go. What stays is drawn too: with 30 and 300 m a place came to half as many milliseconds again after a ride. Only with the renderer of our own; WebGL keeps to `REACH`. */
 const SPREAD: Record<Settings['quality'], [out: number, most: number, spare: number]> = { low: [600, 0, 100], medium: [800, 0, 100], high: [1000, 0, 100], ultra: [1000, 0, 100] };
+/** How far off one sees what stands on balconies, and the downpipes. */
+const LIVED: Record<Settings['quality'], number> = { low: 0, medium: 130, high: 260, ultra: 260 };
 /** Where things are drawn finely and how far they show, by the quality of the picture. */
 export interface Detail { quality: Settings['quality']; life: boolean; near: number; far: number; grass: Parameters<Grass['setRings']>[0]; post: PostQuality }
 
@@ -160,7 +162,7 @@ export class Town {
   }
   private waiting: { p: Spot; q: Quarter }[] = []; private moved = new THREE.Vector3();
   private unveil(p: Spot, q: Quarter) {
-    const { scene } = q, { group } = scene; q.shown = true; group.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); }); for (const l of [scene.parts, scene.props.fences]) l.onAdd = (o) => o.traverse((m) => { if (m.layers.mask === 1) m.layers.enable(MIRRORED); });
+    const { scene } = q, { group } = scene; q.shown = true; group.traverse((o) => { if (o.layers.mask === 1 && !o.userData.pond) o.layers.enable(MIRRORED); }); for (const l of [scene.parts, scene.lived, scene.props.fences]) l.onAdd = (o) => o.traverse((m) => { if (m.layers.mask === 1) m.layers.enable(MIRRORED); });
     for (const s of scene.scenes) if (s.small) s.group.traverse((o) => { o.userData.small = true; });
     const reach = new THREE.Box3().setFromCenterAndSize(this.moved.set(p.mx, 50, p.mz), new THREE.Vector3(BLOCK + 80, 160, BLOCK + 80)), part = new THREE.Box3(), ball = new THREE.Sphere();
     group.traverse((o) => { const m = o as THREE.InstancedMesh, s = m.boundingSphere ?? m.geometry?.boundingSphere; if (s && s.radius > 0) reach.union(ball.copy(s).applyMatrix4(o.matrixWorld).getBoundingBox(part)); }); gated(group, () => reach);
@@ -187,7 +189,7 @@ export class Town {
     if (plants) { plants.grain = d.post.samples === 0; plants.nearDistance = d.near; plants.farDistance = d.far; } boulders.reach = Math.min(420, d.far * 0.18);
     if (this.far) this.far.share = low ? 0.4 : d.quality === 'medium' ? 0.7 : 1; this.grass.setRings(d.grass, d.near >= 70); for (const q of this.stream.built.values()) this.reached(q.t.scene); this.lamplight.reach(this.scene); this.bounce.on = !low;
   }
-  private reached(s: BlockScene) { const d = this.detail; if (!d) return; s.props.leaves = d.far * 0.2; s.reeds.reach = d.grass.length ? 260 : 0; for (const q of s.scenes) if (q.reach !== undefined) q.reach = Math.min(150, d.near * 1.6); }
+  private reached(s: BlockScene) { const d = this.detail; if (!d) return; s.props.leaves = d.far * 0.2; s.lived.spread(LIVED[d.quality]); s.reeds.reach = d.grass.length ? 260 : 0; for (const q of s.scenes) if (q.reach !== undefined) q.reach = Math.min(150, d.near * 1.6); }
   /** What burns by the clock. */
   light({ look }: Sky) { this.facade.emissive.setScalar(look.windows); this.lamplight.power = look.lamps; if (this.far) this.far.night = look.lamps; for (const q of this.stream.built.values()) q.t.scene.props.light(look.lamps); }
 

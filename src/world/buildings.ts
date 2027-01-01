@@ -13,6 +13,7 @@ import { LAYER, SHADED, SURFACE_GLSL } from './textures';
 import { byHand, landmark } from './landmarks';
 import { underpass } from './underpass';
 import { doorway, reveal, stairWindow, type Way } from './doors';
+import { belongings, downpipe, hungOut } from './livedIn';
 import { gates } from './gates';
 import { isVilla, villa } from './north/villa';
 import { resized } from './pile';
@@ -60,6 +61,8 @@ export class Mesher {
   free() { this.size(0); }
   /** Where small parts go that are only drawn near by. */
   fine?: Mesher;
+  /** And where that goes which Low leaves out and Medium shows near by only: what people keep on balconies, downpipes. */
+  lived?: Mesher;
   /** `wall`: metres along, metres up, window bay width (0 = none), floor height. `style`: kind, texture, seed. */
   vertex(p: number[], n: number[], c: THREE.Color, w: number[], s: number[]) {
     if (this.count === this.room) this.size(Math.max(96, Math.ceil(this.room * 1.5)));
@@ -250,6 +253,9 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   if (b.u === 'home' && b.f >= 3 && b.y !== 0) {
     const usual = era === 0 ? ['concrete', null] : era === 1 ? (r(5) < 0.5 ? ['concrete', '#d9d6cc'] : ['metal', null]) : era === 2 ? (r(5) < 0.6 ? ['concrete', null] : ['glass', '#6f8a94']) : ['glass', '#93a6ab'];
     const [what, tint] = b.b ?? usual, front_ = new THREE.Color(tint ?? '#c9c6bd'); if (!tint) front_.lerp(colour, 0.6);
+    // Where the map says nothing, one house in three of these years has parapets in a colour of its own, and many had their balconies glazed later: the whole house at once, or each flat as it liked. New ones come with glass.
+    const retro = doors && !b.b && (era === 1 || era === 2), dyed = ['#8b9da6', '#b08a55', '#8a5546', '#7f8a6e', '#dedbd0', '#66717a']; if (retro && what === 'concrete' && r(17) < 0.34) front_.set(pick(dyed, r(18))).lerp(colour, 0.45);
+    const glazing = !doors ? 0 : era === 3 ? (r(8) < 0.82 ? 1 : 0) : !retro ? 0 : r(16) < (era === 2 ? 0.30 : 0.10) ? 1 : r(16) < (era === 2 ? 0.68 : 0.28) ? 0.25 + 0.4 * r(19) : 0, cloth = new THREE.Color(pick(['#b5793c', '#5d7f6b', '#8f4a3c', '#54708a'], r(20)));
     const wide = era === 0 ? 0.62 : era === 1 ? 0.88 : 0.96, out_ = era === 0 ? 0.95 : era === 1 ? 1.25 : 1.6, every = era >= 2 ? 2 : r(6) < 0.5 ? 2 : 3;
     // The lowest storey from which nothing is in the way of a balcony: no other part, no corner of this one, no hillside.
     const from = (w: Wall, k: number) => {
@@ -272,7 +278,9 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
         if (doors && f < hid) { start++; continue; }
         if (f === start && town && doors && !town.hang(w.ax + w.dx * mid + w.dz * out_ / 2, w.az + w.dz * mid - w.dx * out_ / 2, b)) break;
         w.out.add(k);
-        balcony(m, (u, o, h) => [w.ax + w.dx * u + w.dz * o, y + h, w.az + w.dz * u - w.dx * o], u0, u1, out_, what!, front_, colour, doors ? hash(w.ax + k, w.az + f, 12) : seed, era >= 3 && r(8) < 0.75);
+        const own_ = doors ? hash(w.ax + k, w.az + f, 12) : seed, shut = doors ? hash(w.ax + k, w.az + f, 21) < glazing : era >= 3 && r(8) < 0.75, on = (u: number, o: number, h: number) => [w.ax + w.dx * u + w.dz * o, y + h, w.az + w.dz * u - w.dx * o];
+        balcony(m, on, u0, u1, out_, what!, front_, colour, own_, shut, doors && f === rows - 1);
+        if (doors) { belongings(m, on, u0 + 0.1, u1 - 0.1, out_, own_, what!.startsWith('glass'), shut); if (era === 1 || era === 2) hungOut(m, on, u0 + 0.05, u1 - 0.05, out_, own_, cloth, shut); }
       }
     }
   }
@@ -341,6 +349,18 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
         if (i) stairWindow(m, s, h.y0, h.y1, way, floor); else doorway(m, s, h.y0, h.y1, g, way);
       });
       gaps.push([holes[0].u0, holes[0].u1]);
+    }
+    // Rain comes down from the gutters in pipes: at the ends of a wall and every 18 m, never across a balcony or a way through, and not under a gable.
+    if (doors && q === walls && b.r && b.r !== 'flat' && b.u !== 'shed' && b.u !== 'cabin' && !b.lo && len > 6 && b.h > 3) {
+      const way = rectangle(ring); if (b.r === 'hipped' || b.o || Math.abs(dx * way.ux + dz * way.uz) > 0.9) {
+        const n = Math.max(1, Math.round(len / 18)), zinc = hash(sx, sz, 14) < 0.5 ? new THREE.Color('#7c8183') : colour.clone().multiplyScalar(0.86), under_ = top - (b.u === 'home' ? 0.34 : 0.62) * 0.45 - 0.12;
+        for (let i = 0; i <= n; i++) {
+          if (n === 1 && i === (hash(ax, az, 15) < 0.5 ? 0 : 1) && len < 14) continue;
+          const k = Math.round((i / n) * bays), u = i === 0 ? 0.24 : i === n ? len - 0.24 : k * bay; if (i && i < n && era > 0 && (hung.has(k) || hung.has(k - 1))) continue;
+          const [x, , z] = out(u, 0.12, 0), g = terrain.ground(x, z); if (gaps.some(([p, o]) => u > p - 0.25 && u < o + 0.25) || town?.filled(x, z, g + 1, top - 1, b)) continue;
+          downpipe(m, (v, o, y) => out(v, o, y), u, under_, g, Math.max(2.6, floor || 3), zinc, seed);
+        }
+      }
     }
     if (b.r === 'flat' && b.h > 2.6) {
       // Older houses have an eave that throws a shadow; later ones a metal-capped edge.
@@ -579,11 +599,12 @@ function cutRoof(m: Mesher, b: Building, ring: [number, number][], q: ReturnType
 const frameOf = (seed: number, era: number) => { const way = (seed * 53) % 1; return new THREE.Color().setRGB(...(era === 3 ? [0.06, 0.063, 0.068] : way < (era === 2 ? 0.25 : 0.62) ? [0.64, 0.63, 0.60] : way < 0.8 ? [0.21, 0.12, 0.065] : [0.10, 0.075, 0.06]) as [number, number, number]); };
 
 /** A slab with an upright front, a handrail, and sometimes glass up to the ceiling. */
-export function balcony(m: Mesher, at: (u: number, o: number, h: number) => number[], u0: number, u1: number, out: number, what: string, front: THREE.Color, wall: THREE.Color, seed: number, closed: boolean) {
-  const slab = new THREE.Color('#b9b6ad').lerp(wall, 0.35), plain = [STYLE.plain, 0, seed], rail = [STYLE.metal, 0, seed], dark = new THREE.Color('#3a3d3f');
+export function balcony(m: Mesher, at: (u: number, o: number, h: number) => number[], u0: number, u1: number, out: number, what: string, front: THREE.Color, wall: THREE.Color, seed: number, closed: boolean, top = false) {
+  const body = m, slab = new THREE.Color('#b9b6ad').lerp(wall, 0.35), plain = [STYLE.plain, 0, seed], rail = [STYLE.metal, 0, seed], dark = new THREE.Color('#3a3d3f');
+  // Glass is told how long it is and how high it begins: the new renderer shows what stands behind it (`lounge` in homes.wgsl).
   const brick = (a0: number, a1: number, o0: number, o1: number, h0: number, h1: number, c: THREE.Color, s: number[], ends = true) => {
-    const L = a1 - a0, H = h1 - h0;
-    m.face([at(a0, o1, h1), at(a1, o1, h1), at(a1, o1, h0), at(a0, o1, h0)], c, s, false, [[0, H], [L, H], [L, 0], [0, 0]]);
+    const L = a1 - a0, H = h1 - h0, t = s[0] === STYLE.balcony && s[1] === 8 ? [L, 0] : [0, 3];
+    m.face([at(a0, o1, h1), at(a1, o1, h1), at(a1, o1, h0), at(a0, o1, h0)], c, s, false, [[0, H, ...t], [L, H, ...t], [L, 0, ...t], [0, 0, ...t]]);
     m.face([at(a0, o0, h1), at(a1, o0, h1), at(a1, o1, h1), at(a0, o1, h1)], c, s);
     m.face([at(a0, o0, h0), at(a0, o1, h0), at(a1, o1, h0), at(a1, o0, h0)], c, s, false);
     if (ends) for (const a of [a0, a1]) m.face([at(a, o0, h1), at(a, o1, h1), at(a, o1, h0), at(a, o0, h0)], c, s, false, [[0, H], [o1 - o0, H], [o1 - o0, 0], [0, 0]]);
@@ -593,10 +614,14 @@ export function balcony(m: Mesher, at: (u: number, o: number, h: number) => numb
   brick(u0, u1, out - t, out, lift, 1.02, front, s);
   for (const [a, b] of [[u0, u0 + t], [u1 - t, u1]]) { m.face([at(a, 0, 1.02), at(a, out, 1.02), at(a, out, lift), at(a, 0, lift)], front, s, false, [[0, 1], [out, 1], [out, 0], [0, 0]]); m.face([at(b, 0, 1.02), at(b, out, 1.02), at(b, out, lift), at(b, 0, lift)], front, s, false, [[0, 1], [out, 1], [out, 0], [0, 0]]); }
   brick(u0 - 0.02, u1 + 0.02, out - t - 0.02, out + 0.02, 1.04, 1.09, dark, rail);
-  if (closed) for (const [p, q] of [[at(u0, out - 0.03, 0), at(u1, out - 0.03, 0)], [at(u0, 0, 0), at(u0, out - 0.03, 0)], [at(u1, out - 0.03, 0), at(u1, 0, 0)]]) {
-    const L = Math.hypot(q[0] - p[0], q[2] - p[2]);
-    m.face([[p[0], p[1] + 2.6, p[2]], [q[0], q[1] + 2.6, q[2]], [q[0], q[1] + 1.09, q[2]], [p[0], p[1] + 1.09, p[2]]], new THREE.Color('#9fb0b3'), [STYLE.balcony, 8, seed], false, [[0, 1.5], [L, 1.5], [L, 0], [0, 0]]);
-  }
+  if (!closed) return;
+  // Panes without frames hang above the parapet; in one balcony of three some are slid aside and stand in a stack at one end, and one looks straight in. On the highest floor a light roof goes with them.
+  const pale = new THREE.Color('#9fb0b3'), pane = [STYLE.balcony, 8, seed], r = (k: number) => (seed * k) % 1, L = u1 - u0, n = Math.max(2, Math.round(L / 0.75)), open = r(37.7) < 0.36 ? 1 + Math.floor(r(43.3) * (n - 1)) : 0, left = r(61.1) < 0.5, a = left ? u0 + (open * L) / n : u0, c = left ? u1 : u1 - (open * L) / n, o = out - 0.03;
+  const sheet = (p: number[], q: number[], from: number, long: number, tall = L) => { const t = tall > 1.9 ? [tall, 1.09] : [0, 3]; m.face([[p[0], p[1] + 2.6, p[2]], [q[0], q[1] + 2.6, q[2]], [q[0], q[1] + 1.09, q[2]], [p[0], p[1] + 1.09, p[2]]], pale, pane, false, [[from, 1.51, ...t], [from + long, 1.51, ...t], [from + long, 0, ...t], [from, 0, ...t]]); };
+  if (c - a > 0.1) sheet(at(a, o, 0), at(c, o, 0), a - u0, c - a); sheet(at(u0, 0, 0), at(u0, o, 0), 0, o, 0); sheet(at(u1, o, 0), at(u1, 0, 0), 0, o, 0);
+  for (let i = 0; i < open; i++) { const u = left ? u0 + 0.05 + 0.045 * i : u1 - 0.05 - 0.045 * i; sheet(at(u, o - 0.72, 0), at(u, o - 0.02, 0), 0, 0.7, 0); }
+  const f = m.fine; if (f) { m = f; brick(u0, u1, out - 0.06, out, 2.58, 2.62, new THREE.Color('#9b9d9c'), rail); }
+  if (top) { m = body; brick(u0 - 0.05, u1 + 0.05, 0, out + 0.08, 2.62, 2.72, slab, plain); }
 }
 
 /** Natural stone cut from the same picture at the same spot shows the same crack in every block: each gets a place of its own in it. Whole numbers of a seed say whether it has its own colour, and stay. */
@@ -1066,9 +1091,9 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
 }
 
 /** `own` is what an area adds by hand where the map has no building, and the chimneys of another colour. */
-export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): Parts<{ group: THREE.Group; parts: SmallParts }> {
+export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): Parts<{ group: THREE.Group; parts: SmallParts; lived: SmallParts }> {
   const group = new THREE.Group();
-  const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), later = new Map<string, ((m: Mesher) => void)[]>(), parts = new SmallParts(material), nothing = new Mute(), town = new Town(world.buildings, terrain);
+  const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), later = new Map<string, ((m: Mesher) => void)[]>(), parts = new SmallParts(material), lived = new SmallParts(material), nothing = new Mute(), town = new Town(world.buildings, terrain);
   const mesher = ([x, z]: [number, number]) => {
     const key = `${Math.floor(x / world.tile)},${Math.floor(z / world.tile)}`;
     let m = tiles.get(key);
@@ -1076,7 +1101,7 @@ export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.
     const at = `${Math.floor(x / NEAR)},${Math.floor(z / NEAR)}`; if (!near.has(at)) near.set(at, new Mesher()); m.fine = near.get(at); return m;
   };
   /** Its small parts are left out now and made by the same means when the viewer comes near. */
-  const twice = (p: [number, number], make: (m: Mesher) => void) => { const m = mesher(p), at = `${Math.floor(p[0] / NEAR)},${Math.floor(p[1] / NEAR)}`; m.fine = nothing; make(m); const l = later.get(at); if (l) l.push(make); else later.set(at, [make]); };
+  const twice = (p: [number, number], make: (m: Mesher) => void) => { const m = mesher(p), at = `${Math.floor(p[0] / NEAR)},${Math.floor(p[1] / NEAR)}`; m.fine = m.lived = nothing; make(m); m.lived = undefined; const l = later.get(at); if (l) l.push(make); else later.set(at, [make]); };
   for (const { at, make } of own.build ?? []) { make(mesher(at), terrain); yield; }
   for (const b of world.buildings) {
     yield;
@@ -1116,8 +1141,9 @@ export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.
   }
   for (const [key, makes] of later) {
     const [i, j] = key.split(',').map(Number);
-    parts.add(i, j, function* () { const body = new Mute(), t = body.fine = new Mesher(); for (const make of makes) { body.fine = t; make(body); yield; } if (!t.pos.length) return null; const g = t.geometry().translate(-(i + 0.5) * NEAR, 0, -(j + 0.5) * NEAR); t.free(); return g; });
+    parts.add(i, j, function* () { const body = new Mute(), t = new Mesher(); for (const make of makes) { body.fine = t; body.lived = nothing; make(body); yield; } if (!t.pos.length) return null; const g = t.geometry().translate(-(i + 0.5) * NEAR, 0, -(j + 0.5) * NEAR); t.free(); return g; });
+    lived.add(i, j, function* () { const body = new Mute(), t = new Mesher(); for (const make of makes) { body.fine = nothing; body.lived = t; make(body); yield; } if (!t.pos.length) return null; const g = t.geometry().translate(-(i + 0.5) * NEAR, 0, -(j + 0.5) * NEAR); t.free(); return g; });
   }
-  group.add(parts.group);
-  return { group, parts };
+  group.add(parts.group, lived.group);
+  return { group, parts, lived };
 }

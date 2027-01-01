@@ -49,7 +49,7 @@ function* thingsOf(hand: Hand): Parts<() => Iterable<Thing>> {
 export class BlockScene {
   /** In the world's metres: the block's own are those of its sheet. */
   readonly group = new THREE.Group();
-  props!: Props; parts!: SmallParts; reeds!: Reeds;
+  props!: Props; parts!: SmallParts; /** What people keep on balconies, and downpipes: how far off these show is set by quality. */ lived!: SmallParts; reeds!: Reeds;
   /** What moves or changes with the distance by itself. */
   scenes: Scene[] = [];
   /** Copies that share the shapes: the ground as the map of classes sees it, and the houses as the light does. */
@@ -67,7 +67,7 @@ export class BlockScene {
     const shore = yield* raiseShore(data, t, stuff.ground); yield;
     const bridges = yield* raiseBridges({ ...data, world: { ...world, bridges: world.bridges.filter((b) => t.holds(...middle(b.o))) } }, t, stuff.ground, stuff.rail); yield;
     const extras = buildGround(data, t, stuff.ground); yield;
-    const { group: houses, parts } = yield* raiseBuildings(world, t, stuff.facade, { build: hand.build?.filter(({ at }) => t.holds(...at)), chimneys: hand.chimneys, toilets: hand.toilets?.filter(({ at }) => t.holds(...at)) }); s.parts = parts;
+    const { group: houses, parts, lived } = yield* raiseBuildings(world, t, stuff.facade, { build: hand.build?.filter(({ at }) => t.holds(...at)), chimneys: hand.chimneys, toilets: hand.toilets?.filter(({ at }) => t.holds(...at)) }); s.parts = parts; s.lived = lived;
     s.props = new Props(world, t, stuff.noise, stuff.ground, { ...hand, things: yield* thingsOf(hand) }, later); yield* later.rest!;
     // What rules make of the map's lists.
     for (const make of [() => sportsMats(world, t, hand.floods), () => skatePlaces(world, t), () => padelCourts(world, t), () => pitches(world, t), () => tramStops(world, t), () => parkedBikes(world, t, s.props.fences), () => treePits(world, t, stuff.ground), () => terraces(world, t, stuff.ground, stuff.facade)]) { yield; const made = make(); s.take(made && 'next' in made ? yield* made : made, t); }
@@ -89,11 +89,11 @@ export class BlockScene {
 
   /** What is near is made finely and what is far is left out. True while something is still being made. */
   update(x: number, z: number, renderer?: THREE.WebGLRenderer): boolean {
-    const u = x - this.dx, v = z - this.dz; this.props.update(u, v); this.reeds.update(u, v); for (const s of this.scenes) s.update?.(u, v); return this.parts.update(u, v, renderer) || this.props.fences.update(u, v, renderer);
+    const u = x - this.dx, v = z - this.dz; this.props.update(u, v); this.reeds.update(u, v); for (const s of this.scenes) s.update?.(u, v); return this.parts.update(u, v, renderer) || this.lived.update(u, v, renderer) || this.props.fences.update(u, v, renderer);
   }
   /** A maker whose things all stand on other blocks leaves nothing here: its closures would hold on to every shape it made. */
   private take(scene: Scene | null, t: { holds: (x: number, z: number) => boolean }) { if (!scene) return; keepHeld(scene.group, (x, z) => t.holds(x, z)); let any = false; scene.group.traverse((o) => { any ||= 'geometry' in o || 'isLight' in o; }); if (any) this.scenes.push(scene); }
-  settled(x: number, z: number) { return this.parts.settled(x - this.dx, z - this.dz) && this.props.fences.settled(x - this.dx, z - this.dz); }
+  settled(x: number, z: number) { return this.parts.settled(x - this.dx, z - this.dz) && this.lived.settled(x - this.dx, z - this.dz) && this.props.fences.settled(x - this.dx, z - this.dz); }
   /** Frees the shapes, but for lists of numbers that other blocks use as well, and pictures painted for this block alone. Materials stay: others are drawn with the same. */
   dispose() {
     this.group.removeFromParent(); const done = new Set<unknown>();

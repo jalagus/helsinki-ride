@@ -3,6 +3,7 @@
 // Saves name0.png …: colour by WebGL, by WebGPU, four times the difference; below it the same of the directions and, for facades, of the light they give (rooms, lamps). Prints a line for each class, style or model in view, in 255ths; fails where a mean is off by more than BOUND.
 // Both are drawn in one page (?gpu=1&floor) with one camera, so whatever differs is the shader's doing. GAME=http://localhost:5191 takes another server.
 // CAST as for tools/both.mjs puts people, riders or cars before the camera.
+// QUALITY=low for facades: above it homes look different from WebGL's on purpose (src/gpu/kinds/homes.wgsl).
 // TRACKS=1 first walks and rolls from under the eye towards what is looked at, to see tracks in sand.
 import { writeFileSync } from 'node:fs';
 import { game, wait, withPage } from './page.mjs';
@@ -14,7 +15,7 @@ const PLACES = [[32, -247, 1.8, 24, -205, 0.5], [330, -613, 1.7, 350, -635, 1], 
 const CAST = JSON.parse(process.env.CAST ?? 'null'), cast = (i) => (Array.isArray(CAST) ? CAST[i % CAST.length] : CAST);
 await withPage(async (send, run) => {
   await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 570, deviceScaleFactor: 1.5, mobile: false }); let failed = false;
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('settings.v3', ${JSON.stringify(JSON.stringify({ mode: 'road', quality: 'ultra', life: false }))})` }); await send('Page.navigate', { url: `${game}/?gpu=1&webgl&floor` });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('settings.v3', ${JSON.stringify(JSON.stringify({ mode: 'road', quality: process.env.QUALITY ?? 'ultra', life: false }))})` }); await send('Page.navigate', { url: `${game}/?gpu=1&webgl&floor` });
   for (let i = 0; !(await run(() => !!document.querySelector('.places button') && !!window.game?.trams).catch(() => false)); i++) { if (i > 400) throw new Error('The game did not start in two minutes.'); await wait(300); }
   await run(() => { document.querySelector('.places [aria-current=true]').click(); const g = window.game; g.daylight = 'x'; g.measure = () => {}; g.pixels = 1.5; g.resize(); });
   for (const [i, v] of (list ? JSON.parse(list) : PLACES).entries()) {

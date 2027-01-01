@@ -14,7 +14,7 @@ interface Square { x: number; z: number; into: THREE.Object3D; make: Make<THREE.
 export class Nearby {
   private squares: Square[] = []; private going: { q: Square; work: Parts<THREE.Object3D | null> } | null = null;
   /** `drop` frees what a square had on the graphics card. */
-  constructor(private seen: number, private made: number, private gone: number, private drop: (o: THREE.Object3D) => void = (s) => s.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); })) {}
+  constructor(protected seen: number, private made: number, private gone: number, private drop: (o: THREE.Object3D) => void = (s) => s.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); })) {}
   /** Called for each new thing. */
   onAdd: (o: THREE.Object3D) => void = () => {};
 
@@ -36,6 +36,8 @@ export class Nearby {
     do { const s = work.next(); if (s.done) { this.going = null; q.shape = s.value; if (q.shape) { q.into.add(q.shape); q.shape.updateWorldMatrix(true, true); this.onAdd(q.shape); if (renderer) send(renderer, q.shape); } break; } } while (performance.now() < until);
     return true;
   }
+  /** How far they are seen from now on; 0 for not at all. What was made for another distance goes. */
+  spread(seen: number) { if (seen === this.seen) return; this.seen = seen; this.made = seen ? seen + 70 : 0; this.gone = seen ? seen + 170 : 0; this.going = null; for (const q of this.squares) { if (q.shape) { q.into.remove(q.shape); this.drop(q.shape); } q.shape = undefined; } }
   /** Is all there that can be seen from here? */
   settled(x: number, z: number) { return this.squares.every((q) => q.shape !== undefined || this.far(q, x, z) > this.seen); }
 }
@@ -50,7 +52,7 @@ export class SmallParts extends Nearby {
   add(i: number, j: number, make: Make<THREE.BufferGeometry> | null, ready?: THREE.BufferGeometry): THREE.LOD | null {
     const x = (i + 0.5) * NEAR, z = (j + 0.5) * NEAR, hang = (g: THREE.BufferGeometry) => {
       const mesh = new THREE.Mesh(g, this.material), lod = new THREE.LOD(); mesh.castShadow = mesh.receiveShadow = true; mesh.userData.small = true;
-      lod.addLevel(mesh, 0); lod.addLevel(new THREE.Object3D(), SEEN); lod.position.set(x, 0, z); return lod;
+      lod.addLevel(mesh, 0); lod.addLevel(new THREE.Object3D(), this.seen); lod.position.set(x, 0, z); return lod;
     };
     if (make) this.square(x, z, this.group, function* () { const g = yield* make(); return g && hang(g); });
     if (!ready) return null; const lod = hang(ready); lod.updateMatrixWorld(true); this.group.add(lod); return lod;

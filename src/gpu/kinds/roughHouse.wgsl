@@ -22,7 +22,9 @@ fn surface(p: Point) -> Surface {
   let far = smoothstep(0.35, 1.3, max(w.x, w.y)); let on = mix(step(0.55, fract(id * 13.7)) * mix(0.55, 1.45, fract(id * 29.0)), 0.45, far);
   let warm = mix(vec3f(1.0, 0.60, 0.29), vec3f(1.0, 0.75, 0.48), mix(fract(id * 19.0), 0.5, far)); let day = clamp(1.18 - frame.lamps, 0.05, 1.0);
   s.colour = mix(s.colour, mix(vec3f(0.012), select(vec3f(0.26, 0.22, 0.19), vec3f(0.055, 0.06, 0.065), work), bars), open);
-  s.glow += glass * ROOM * (vec3f(0.105, 0.12, 0.135) * day + select(warm, vec3f(1.0, 0.76, 0.50) * 0.72, work) * on * frame.lamps);
+  // By day, as in homes.wgsl: a third of the flats light with blinds and nets, a third half drawn, a third dark, and all the mean once several share a point. The sun adds to what hangs behind the glass.
+  let flat_ = fract(chance(vec2f(floor(x.x / 2.5), cell.y) + floor(p.more.w * 97.0)) * 131.0); let pale = mix(select(select(0.09, 0.21, flat_ < 0.68), 0.49, flat_ < 0.35), 0.265, far) * f32(!work && frame.melts.y > 0.5); let hung = pale * (vec3f(0.640, 0.650, 0.650) * day + 0.50 * max(dot(p.normal, frame.sun), 0.0) * saturate(1.15 - frame.lamps));
+  s.glow += glass * (hung + select(1.0, 0.0, pale > 0.0) * ROOM * vec3f(0.105, 0.12, 0.135) * day + ROOM * ( select(warm, vec3f(1.0, 0.76, 0.50) * 0.72, work) * on * frame.lamps));
   // A window lies deep in its wall: less sun and sky reach its frame.
   s.shade = mix(1.0, 0.55, open); s.open = mix(1.0, 0.72, open); s.metal = glass; s.rough = mix(s.rough, 0.05, glass); return glazed(s, vec3f(0.13, 0.14, 0.15));
 }

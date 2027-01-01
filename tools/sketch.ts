@@ -34,7 +34,7 @@ const middle = (p: readonly P2[]): P2 => [p.reduce((s, q) => s + q[0], 0) / p.le
 
 /** Walls and roof of a house as the game paints them: drawn with its own code, whoever modelled it, and averaged over the faces. Glass counts only where there is little else. */
 function coloursOf(b: Building, t: Terrain, town: Town): [string, string] {
-  const m = new Mesher(); if (!landmark(m, b, t)) { if (isVilla(b)) villa(m, b, t, town); else addBuilding(m, b, t, true, town); }
+  const m = new Mesher(); m.lived = new Mesher(); /* what people keep on balconies is no colour of the wall */ if (!landmark(m, b, t)) { if (isVilla(b)) villa(m, b, t, town); else addBuilding(m, b, t, true, town); }
   const { pos: p, nor, col, style } = m, sums = [0, 1, 2].map(() => [0, 0, 0, 0]);
   for (let k = 0; k * 3 < p.length; k += 3) {
     const i = k * 3, up = nor[i + 1], to = up > 0.3 ? 1 : up < -0.3 ? -1 : style[i] === STYLE.glazed ? 2 : 0; if (to < 0) continue;

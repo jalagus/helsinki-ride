@@ -180,6 +180,14 @@ A function `(go: Go) => Part` with a line in `parts.ts`; `passes/simple.ts` has 
 - Glass is told to the light as metal (`metal` 1), and its colour is what it mirrors, `gTint`: the light pass must take the colour of metal for its mirror, as WebGL does with `specularColor`. What is seen behind the pane is `glow`.
 - `looks[…].glow.r` is no light here but the dial for lit windows, as `emissive` is in WebGL.
 - A roof seen from its back shows boards (`turnedAway`), as in WebGL.
+- **Homes differ from WebGL's on purpose, above Low** (`how.deep`): `kinds/homes.wgsl` has what hangs and stands in windows, balconies behind glass and the marks of use on walls. `tools/kinds.mjs name facade` therefore agrees only with `QUALITY=low`, where both draw the same; the rest is judged on pictures.
+  `home()` sorts windows by flat (two or three bays) into light, middle and dark ones, about a third each, as photos of such houses show from across a street; 28 % go their own way. `id` and the lamp it decides are the same as before, so the same flats have light at night.
+  `lounge()` shows a balcony through its glass. It repeats the draws of `belongings()` in `src/world/livedIn.ts` and the open panes of `balcony()` in `buildings.ts`: change them together.
+  `roughHouse.wgsl` has the same three tones, switched by `frame.melts.y`. Walls keep their mean colour (`wallOf()` ends with the factor that holds it).
+- What stands on balconies, downpipes, awnings and dishes are triangles and go to `Mesher.lived`, in squares of their own (`BlockScene.lived`): not on Low, 130 m on Medium, 260 m above (`LIVED` in `town.ts`). Balconies glazed later and coloured parapets belong to the house and show everywhere, also in WebGL.
+  Cost on an M3 Pro, 1500 × 855, before a wall of windows at 25 and 80 m: nothing that stands out of the spread between rounds (`matter` 4.5 to 10 ms, at most 0.6 ms more at 80 m). Shapes there: 35 to 55 MB more on High and Ultra, 15 to 25 on Medium, 3 on Low.
+  Open: by day light in windows does not know the shadow of the house opposite, so pale blinds in such a shadow are a little too light; rough houses have no glazed balconies yet and are up to 2 % too light where there are many (Matinkylä).
+  None of this is surveyed: it is drawn by lot from age and place. What the map says of a balcony (`b.b`) goes first.
 
 ### People, cars and things
 

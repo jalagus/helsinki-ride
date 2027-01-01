@@ -15,7 +15,7 @@ struct Frame {
   size: vec4f, // of the picture as it is drawn, in points, and 1 over that
   shake: vec2f, cut: f32, lamps: f32, // the shift of this frame in -1 to 1; 1 if nothing of the frame before can be used; street lamps, 0 to 1
   seat: vec3f, level: f32, gaze: vec3f, bank: f32, // bank of fog, per metre; for the view from below the water (mirror.ts): from the eye the shadows are laid round to this one, below which height nothing is drawn, and where the former looks
-  melts: vec4f, // x: at which share of its distance a tree begins to melt into its picture (lean.ts); the rest is free
+  melts: vec4f, // x: at which share of its distance a tree begins to melt into its picture (lean.ts); y: 1 where homes show curtains and blinds by day (kinds/homes.wgsl), 0 on Low; the rest is free
 }
 /** A ring of the sun's shadow is drawn: `view` and `sides` of its `Frame` are the ring's, all else the picture's. */
 override SHADE = false;

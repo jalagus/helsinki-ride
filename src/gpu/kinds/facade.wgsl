@@ -76,16 +76,17 @@ fn room(q: vec2f, d: vec3f, size: vec2f, id: f32, pool: ptr<function, f32>) -> v
     // In some homes a bookcase stands there instead.
     if (fract(id * 43.0) > 0.55 && h.y < 2.05 && abs(h.x - size.x * 0.5) < 0.95) { let b = vec2f(h.x / 0.055, h.y / 0.34); let r = rnd(floor(b) + id); c = select(select(mix(mix(vec3f(0.40, 0.14, 0.10), vec3f(0.14, 0.24, 0.32), step(0.4, r)), vec3f(0.55, 0.50, 0.40), step(0.7, r)), vec3f(0.13, 0.10, 0.08), fract(b.y) > 0.62 + 0.3 * r), vec3f(0.42, 0.31, 0.20), fract(b.y) < 0.08 || fract((h.x - size.x * 0.5) / 0.95 + 0.5) < 0.03); }
   }
-  // Halfway in, a table with a lamp on a cord above it.
+  // Halfway in, a table with a lamp on a cord above it: a cone, a ball, a wide flat shade or a drum.
   let bulb = vec3f(size.x * (0.35 + 0.3 * fract(id * 61.0)), min(1.62, size.y - 0.7), depth * 0.45); (*pool) = 0.30 + 1.25 / (1.0 + 0.9 * dot(h - bulb, h - bulb));
   let reach = bulb.z * inv.z; if (reach < t && d.z > 0.05) {
-    let g = q + d.xy * reach - bulb.xy; let w = 0.07 + 0.55 * (0.10 - g.y);
-    if (g.y < 0.10 && g.y > -0.12 && abs(g.x) < w) { c = mix(vec3f(0.95, 0.90, 0.80), mix(vec3f(0.70, 0.28, 0.16), vec3f(0.30, 0.38, 0.34), step(0.5, fract(id * 73.0))), step(0.45, fract(id * 87.0)) * 0.75); (*pool) = select(1.9, 3.2, g.y < -0.085); h.z = 0.0; }
+    let g = q + d.xy * reach - bulb.xy; let sort = select(0.0, fract(id * 197.0), how.deep > 0.5); let w = select(select(select(0.07 + 0.55 * (0.10 - g.y), sqrt(max(0.0121 - g.y * g.y, 0.0)), sort > 0.40), 0.05 + 1.9 * max(0.0, 0.03 - g.y) * step(-0.08, g.y), sort > 0.62), 0.13, sort > 0.82);
+    if (g.y < 0.10 && g.y > -0.12 && abs(g.x) < w) { c = mix(vec3f(0.95, 0.90, 0.80), mix(vec3f(0.70, 0.28, 0.16), vec3f(0.30, 0.38, 0.34), step(0.5, fract(id * 73.0))), step(0.45, fract(id * 87.0)) * 0.75) * select(1.0, 0.72 + 0.28 * sqrt(max(1.0 - g.x * g.x / (w * w + 1e-5), 0.0)), how.deep > 0.5); (*pool) = select(1.9, 3.2, g.y < -0.085); h.z = 0.0; }
     else if (abs(g.x) < 0.007 && g.y > 0.0) { c = vec3f(0.05); h.z = 0.0; }
     else { let y = q.y + d.y * reach; if (abs(y - 0.73) < 0.022 && abs(g.x) < 0.62) { c = vec3f(0.46, 0.33, 0.20); (*pool) = 1.35; h.z = bulb.z; } else if ((y < 0.73 && abs(abs(g.x) - 0.55) < 0.022) || (y > 0.42 && y < 0.92 && abs(abs(g.x) - 0.80) < 0.018)) { c = vec3f(0.20, 0.14, 0.09); (*pool) = 0.7; h.z = bulb.z; } }
   }
-  return c * (0.25 + 0.75 * exp(-h.z * 0.55));
+  gHit = vec4f(h, select(select(select(3.0, 1.0, t == tx), 2.0, t == ty), 0.0, abs(h.z - d.z * t) > 1e-3)); return c * (0.25 + 0.75 * exp(-h.z * 0.55));
 }
+#include "kinds/homes.wgsl"
 /** One large room behind a whole front of glass (kind glazed, texture 1): a bar along the back wall, tables and chairs, lamps on cords. q in metres along the front. In w, how much of it is a lamp. */
 fn hall(q: vec2f, d: vec3f, size: vec2f) -> vec4f {
   let DEPTH = 4.2; let inv = 1.0 / (abs(d) + 1e-4);
@@ -279,9 +280,14 @@ fn surface(p0: Point) -> Surface {
       c = mix(c, vec3f(0.20, 0.095, 0.045), 0.16 * rise(0.70, 0.78, fleck(vec2f(p.x * 0.6, p.y * 0.05) + style_.z, vec2f(px.x * 0.6, px.y * 0.05), vec2f(py.x * 0.6, py.y * 0.05)).g)); } if (tex == 8) {
       // Glazing in panes, with the pale balcony behind it.
       let joint = rise(0.012 + fw, 0.006, abs(fract(p.x / 0.8) - 0.5) * 0.8) * saturate(1.0 - fw * 8.0); let depth = 0.35 + 0.65 * fract(sin(floor(p.x / 0.8) * 7.1 + style_.z * 60.0) * 43.0);
-      gGlass = 0.9 * (1.0 - joint); gGlow = c * (1.0 - joint) * mix(0.10, 0.34, depth) * (0.6 + 0.4 * clamp(p.y, 0.0, 1.5)) * vec3f(0.95, 1.0, 1.02) * clamp(1.0 - lamps, 0.03, 1.0); c *= 0.10; gRough = 0.05;
+      gGlass = 0.9 * (1.0 - joint); gGlow = c * (1.0 - joint) * mix(0.10, 0.34, depth) * (0.6 + 0.4 * clamp(p.y, 0.0, 1.5)) * vec3f(0.95, 1.0, 1.02) * clamp(1.0 - lamps, 0.03, 1.0); 
+      var behind = vec3f(1.0); if (how.deep > 0.5 && wall_.z > 0.5) { // clear glass, a little tinted, with the balcony to be seen behind it; every fourth is frosted
+        let clear_ = step(0.25, fract(style_.z * 3.1)); let seen_ = lounge(vec2f(p.x, p.y + wall_.w), e, wall_.z, style_.z, rise(0.03, 0.12, fw), wall_.w); gGlow = mix(gGlow, seen_ * mix(vec3f(1.0), c * 1.9, select(0.55, 0.15, wall_.w > 0.5)) * (1.0 - joint) * select(vec3f(0.36, 0.385, 0.40), vec3f(0.82, 0.83, 0.82), wall_.w > 0.5) * clamp(1.0 - lamps, 0.03, 1.0), clear_ * 0.92);
+        // A lamp on the balcony shows what stands there; where panes are slid open (as balcony() in buildings.ts has it) none is lit, for the wall behind would stay dark.
+        behind = mix(behind, seen_ * 2.1, clear_ * 0.92) * select(1.0, 0.0, wall_.w > 0.5 && fract(style_.z * 37.7) < 0.36); }
+      c *= 0.10; gRough = 0.05;
       // After dark a few have a lamp on, brightest low down where the room behind lights them.
-      let lit_ = fract(style_.z * 91.7); gGlow += (1.0 - joint) * vec3f(1.0, 0.62, 0.30) * lamps * step(0.80, lit_) * (0.06 + 0.13 * fract(lit_ * 37.0)) * (0.6 + 0.4 * depth);
+      let lit_ = fract(style_.z * 91.7); gGlow += behind * (1.0 - joint) * vec3f(1.0, 0.62, 0.30) * lamps * step(0.80, lit_) * (0.06 + 0.13 * fract(lit_ * 37.0)) * (0.6 + 0.4 * depth);
     } }
   else if (kind == 7) { c *= 0.88 + 0.16 * fine.r; gRough = 0.42; if (tex == 1) { gGlow = vec3f(1.0, 0.72, 0.42) * lamps * 2.2; gRough = 0.3; } }
   else if (kind == 10) {
@@ -381,7 +387,7 @@ fn surface(p0: Point) -> Surface {
     let open = rect(q, mid, h) * (select(1.0, 1.0 - rect(q, vec2f(mid.x + h.x + 5.0 - (mid.x + h.x - leaf), ledge * 0.5 - 2.0), vec2f(5.0, ledge * 0.5 + 2.0)), out_)); let deep = select(select(0.19, 0.07, tex == 3), 0.12, kind == 2);
     let g = q + d.xy / d.z * deep; let w = abs(g - mid);
     let pane = w.x < h.x && w.y < h.y;
-    var seen: vec3f; var turned = wn; var glass = 0.0; var lit: f32;
+    var seen: vec3f; var turned = wn; var glass = 0.0; var shutGlass = 1.0; var lit: f32;
     if (!pane) {
       // The sides, head and sill of the opening, each facing its own way.
       let t = (h - (q - mid) * sign(d.xy)) / (abs(d.xy) + 1e-4);
@@ -418,15 +424,24 @@ fn surface(p0: Point) -> Surface {
       let bushy = length((pot - vec2f(0.0, 0.10 + 0.13 * sort)) * vec2f(1.0, 0.95 - 0.35 * sort)) - 0.075 - 0.07 * sort + 0.16 * ragged; let blades = max(abs(fract(pot.x * 24.0 + pot.y * (1.5 - 3.0 * step(0.0, pot.x)) * abs(pot.x) * 30.0) - 0.5) - 0.34 + pot.y * 0.55, max(abs(pot.x) - 0.075, max(0.08 - pot.y, pot.y - 0.40)));
       let leaves = leafy * step(select(bushy, blades, sort > 0.75), 0.0); let clay = leafy * step(abs(pot.x), 0.065 + 0.15 * pot.y) * step(0.0, pot.y) * step(pot.y, 0.12);
       inside = mix(inside, mix(vec3f(0.035, 0.060, 0.028), vec3f(0.085, 0.115, 0.050), saturate(0.5 + ragged * 2.0)), leaves); inside = mix(inside, vec3f(0.36, 0.18, 0.10), clay); hung = max(hung, max(leaves, clay));
-      let lamp = step(0.55, fract(id * 13.7));
-      gGlow = glass * open * inside * ((vec3f(0.105, 0.12, 0.135) + hung * vec3f(0.075, 0.085, 0.095)) * clamp(1.18 - lamps, 0.05, 1.0) + hung * lit * max(sd.z, 0.0) * 0.55 * saturate(1.15 - lamps) + (select(mix(vec3f(1.0, 0.60, 0.29), vec3f(1.0, 0.75, 0.48), fract(id * 19.0)) * mix(0.55, 1.45, fract(id * 29.0)) * mix(pool, 1.0, hung), vec3f(1.0, 0.76, 0.50) * 0.62 + tube, kind == 2)) * lamp * lamps + (select(vec3f(0.0), step(0.93, fract(id * 83.0)) * (1.0 - lamp) * lamps * vec3f(0.055, 0.085, 0.145), kind == 1)));
+      let lamp = step(0.55, fract(id * 13.7)); var sky = vec3f(0.105, 0.12, 0.135) + hung * vec3f(0.075, 0.085, 0.095); var sunny = vec3f(0.0); var gap = 0.0;
+      if (kind == 1 && how.deep > 0.5) {
+        let post_ = mid.x - h.x * 0.42; let vent = select(vec2f(0.0), select(vec2f(mid.x - h.x + bar * 0.6, post_ - half_), vec2f(mid.x - h.x + bar * 0.6, mid.x - half_), era == 0), !out_ && !(era == 3 && h.x <= 0.9)); let bare_ = room(g, d, wall_.zw, id, &pool); let hit = gHit;
+        let o = home(g, d, mid, h, wall_.z, cell, house, id, era, vent, out_, fw, bare_); inside = o.inside; hung = o.hung; gap = o.gap; sky = mix(vec3f(0.100, 0.103, 0.102) * (1.0 + 3.0 * exp(-0.75 * hit.z)), vec3f(0.640, 0.650, 0.650), hung); lit *= 1.45;
+        // The sun falls through the window onto floor, wall and furniture. A balcony above keeps it off: only its slab is known here, not the houses across the street.
+        if (sd.z > 0.02) { let in_ = hit.xy + sd.xy / sd.z * hit.z; let cosine = select(select(select(0.6, abs(sd.x), hit.w == 1.0), step(d.y, 0.0) * sd.y, hit.w == 2.0), sd.z, hit.w == 3.0); let soft = vec2f(0.01 + 0.03 * hit.z); let in2 = rise2(-soft, soft, h - 0.08 - abs(in_ - mid)); sunny = bare_ * in2.x * in2.y * cosine * 0.42 * (1.0 - hung); if (out_) { let slab = wall_.w - 0.28 - (select(select(1.6, 1.25, era == 1), 0.95, era == 0)) * sd.y / sd.z; lit *= rise(0.03, -0.03, g.y - slab); sunny *= rise(0.05, -0.05, in_.y - slab); } }
+        sunny = sunny * saturate(1.15 - lamps) + (frameC + 0.03) * o.sash * 0.5 * saturate(1.15 - lamps); inside *= 1.0 - o.sash;
+      }
+      if (kind == 2 && how.deep > 0.5) { sky = mix(sky * 1.25, vec3f(0.50, 0.51, 0.513), blind); }
+      gGlow = glass * open * (sunny + inside * (sky * clamp(1.18 - lamps, 0.05, 1.0) + hung * lit * max(sd.z, 0.0) * select(0.55, 0.76, how.deep > 0.5) * saturate(1.15 - lamps) + (select(mix(vec3f(1.0, 0.60, 0.29), vec3f(1.0, 0.75, 0.48), fract(id * 19.0)) * mix(0.55, 1.45, fract(id * 29.0)) * mix(pool, 1.0, hung), vec3f(1.0, 0.76, 0.50) * 0.62 + tube, kind == 2)) * lamp * lamps + (select(vec3f(0.0), step(0.93, fract(id * 83.0)) * (1.0 - lamp) * lamps * vec3f(0.055, 0.085, 0.145), kind == 1))));
       gGlow *= (1.0 - 0.4 * rise(0.32, 0.0, mid.y + h.y - g.y)) * (0.55 + 0.45 * rise(0.0, 0.05, rim));
       // Glass bends in long waves only: with the noise's finer grain whatever a pane mirrors had torn edges.
       gTilt = (vec2f(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.035 + (fleck(g * 0.12 + id, vec2f(0.05, 0.0), vec2f(0.0, 0.05)).rg - 0.5) * 0.02;
-      seen = mix(vec3f(0.012), frameC, frame);
+      seen = mix(vec3f(0.012), frameC, frame); shutGlass = 1.0 - gap;
       // Frames are thinner than the opening is deep, so their edges catch the light.
       gOpen = mix(gOpen, 0.72, open);
     }
+    if (kind == 1 && how.deep > 0.5 && part != 2 && (tex <= 3 || tex == 5 || tex == 9)) { c = wallOf(c, p, q, cell, wall_.zw, mid, h, house, style_.z, era, tex, out_, fw); }
     // Sheet metal sill sticking out below, with its shadow and the marks of run-off under it.
     let sills = f32((kind == 1 || (kind == 2 && !shop)) && !out_); let sill = sills * rect(q, vec2f(mid.x, mid.y - h.y - 0.025), vec2f(h.x + 0.06, 0.028));
     if (sd.z > 0.0) { gLit *= 1.0 - sills * rect(q, vec2f(mid.x - sd.x / sd.z * 0.05, mid.y - h.y - 0.05 - sd.y / sd.z * 0.03), vec2f(h.x + 0.06, sd.y / sd.z * 0.03 + 0.012)); }
@@ -440,7 +455,7 @@ fn surface(p0: Point) -> Surface {
     // Painted surround on old render, white boards round the windows of wooden houses.
     let round_ = select(0.0, rect(q, mid, h + 0.12), tex == 3); c = mix(c, vec3f(0.68, 0.67, 0.64), round_); n = mix(n, vec3f(0.0, 0.0, 1.0), max(round_, max(sill, open)));
     c = mix(c, vec3f(0.40, 0.41, 0.42), sill); gRough = mix(gRough, 0.45, sill);
-    c = mix(c, seen, open); gGlass = glass * open; gRough = mix(gRough, 0.55, open); gLit = mix(gLit, lit, open);
+    c = mix(c, seen, open); gGlass = glass * open * shutGlass; gRough = mix(gRough, 0.55, open); gLit = mix(gLit, lit, open);
     if (open > 0.5) { N = turned; n = vec3f(0.0, 0.0, 1.0); }
   }
   gColour = max(c, vec3f(0.0));

@@ -62,7 +62,7 @@ class Gpu implements Drawing {
     // The sides of the view, each as the way inwards.
     const x = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 0), y = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 1), z = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 2).negate(), v = new THREE.Vector3(), sides: [THREE.Vector3, number][] = [[x, side], [x, -side], [y, up], [y, -up]];
     sides.forEach(([a, k], i) => { v.copy(z).multiplyScalar(Math.abs(k)).addScaledVector(a, -Math.sign(k)).normalize().toArray(data, 52 + i * 4); });
-    data.set(this.still.elements, 68); eye.clone().sub(this.stood).toArray(data, 84); data.set([f.dt, w, h, 1 / w, 1 / h, shake[0], shake[1], f.cut || first ? 1 : 0, look.lamps, 0, 0, 0, 0, -m[8], -m[9], -m[10], f.bank, go.lean.melts, 0, 0, 0], 87); this.still.copy(still); this.stood.copy(eye); this.card.device.queue.writeBuffer(this.numbers, 0, data);
+    data.set(this.still.elements, 68); eye.clone().sub(this.stood).toArray(data, 84); data.set([f.dt, w, h, 1 / w, 1 / h, shake[0], shake[1], f.cut || first ? 1 : 0, look.lamps, 0, 0, 0, 0, -m[8], -m[9], -m[10], f.bank, go.lean.melts, f.quality === 'low' ? 0 : 1, 0, 0], 87); this.still.copy(still); this.stood.copy(eye); this.card.device.queue.writeBuffer(this.numbers, 0, data);
   }
 
   /** Tables of numbers that the page made once at start, brought over. */
