@@ -46,7 +46,7 @@ try { await p.play(); await wait(1500);
   const keyOf = (r) => `${r.light} ${r.hour} ${r.name} ${r.id}`, res = [...had], take = async () => { const l = await p.run(() => window.made?.splice(0) ?? []); if (!l.length) return; res.push(...l); if (out) writeFileSync(out, JSON.stringify(res)); };
   (async () => { while (asking) { await wait(5000); if (asking) await take().catch(() => {}); } })();
   await p.run(async (only, AWAY, part, SEEN, had, HOURS) => {
-    const g = window.game, P = g.town.plants, T = await import('/src/world/treeModels.ts');
+    const g = window.game, P = g.town.plants, T = await import('/src/world/treeModels.ts'), ends = (g.modern ? g.drawing.world.rings : g.sky.sun.shadow).near, given = [...ends];
     const { InstancedMesh, Matrix4 } = { InstancedMesh: P.near[0].mesh.mesh.constructor, Matrix4: g.camera.matrix.constructor }, MODELS = T.VARIANTS.flatMap(([k, n]) => Array.from({ length: n }, (_, v) => [k, v]));
     const up = (x, z) => window.h(x, z) - 0.05, tint = [0.78, 0.74, 0.62], sunOf = () => { const d = g.sky.dir; return [d.x, d.z]; };
     const frames = async (n) => { for (let i = 0; i < n; i++) { g.step(0.033); g.draw(); if (i % 5 === 0) await new Promise((ok) => setTimeout(ok, 4)); } };
@@ -55,10 +55,12 @@ try { await p.play(); await wait(1500);
     // Models stand only round the viewer; their shapes are kept in one stock.
     const F = P.flora, by = P.near.find((t) => t.half) ?? P.near[0], as = (geometry, like, per = 1) => geometry && { mesh: { geometry, material: like.mesh.material, customDepthMaterial: like.mesh.customDepthMaterial, instanceColor: like.mesh.instanceColor, instanceMatrix: { meshPerAttribute: per } } };
     const find = (i) => ({ mesh: as(F.models[i], by.mesh), close: as(F.fine[i], by.close), half: F.halves[i] && by.half && as(F.halves[i], by.half, F.grown[i].table.length / 16) }), rows = window.made = [];
-    /** Trees at the given places, as one of three looks. */
+    const keep = [P.swap.value, P.shade.value, P.close.value];
+    /** Trees at the given places, as one of three looks. Trees of leaves cast their own shade, in a ring as fine as close by: in the widest, leaves fall between the points of the map, and under the shade of their picture the front half of a crown has none. Both look 10 to 15 % too bright. A picture is seen with the rings of the game. */
     const put = (i, at, look) => { const t = find(i); if (!t) return null; const [kind] = MODELS[i], H = 12, wide = H, made = [], m = new Matrix4();
       const fill = (mesh) => { at.forEach(([x, z], n) => { const a = n * 1.7 + 0.4, c = Math.cos(a) * wide, s = Math.sin(a) * wide; m.set(c, 0, s, x, 0, H, 0, up(x, z), -s, 0, c, z, 0, 0, 0, 1); mesh.setMatrixAt(n, m); mesh.instanceColor.array.set(tint, n * 3); }); mesh.count = at.length; mesh.frustumCulled = false; mesh.receiveShadow = true; g.town.scene.add(mesh); made.push(mesh); return mesh; };
       const make = (geometry, material, shadow, per = 1) => { const mesh = new InstancedMesh(geometry, material, at.length); mesh.instanceColor = new t.mesh.mesh.instanceColor.constructor(new Float32Array(at.length * 3), 3); if (per > 1) mesh.instanceMatrix.meshPerAttribute = mesh.instanceColor.meshPerAttribute = per; fill(mesh); mesh.count = at.length * per; if (shadow) { mesh.castShadow = true; mesh.customDepthMaterial = shadow; } return mesh; };
+      ends.splice(0, 2, ...(look === 'picture' || AWAY < 50 ? given : [AWAY * 0.75, AWAY + 45]));
       if (look === 'picture') { const list = at.map(([x, z]) => [x, z, kind, H, up(x, z)]), mesh = P.beyond(list), k = mesh.geometry.attributes.aModel; k.array.fill(i); k.needsUpdate = true; mesh.renderOrder = 1; fill(mesh); mesh.castShadow = true; mesh.customDepthMaterial = P.far[0].mesh.customDepthMaterial; P.swap.value = 0.01; P.shade.value = 0.01; P.close.value = 0; }
       else { P.swap.value = 1e4; P.shade.value = 1e4; P.close.value = look === 'leaves' ? 1e4 : 0; if (F.grown[i]) F.models[i].setDrawRange(...F.grown[i].parts[part]); make(t.mesh.mesh.geometry, t.mesh.mesh.material, t.mesh.mesh.customDepthMaterial);
         if (look === 'leaves') { make(t.close.mesh.geometry, t.close.mesh.material); if (t.half) { const n = t.half.mesh.instanceMatrix.meshPerAttribute; make(t.half.mesh.geometry, t.half.mesh.material, null, n); } } }
@@ -68,14 +70,13 @@ try { await p.play(); await wait(1500);
     /** Points of bare trunks: 1 the lower half, 2 the upper one. */
     const trunks = (i, at, W, Hh) => { const m = new Uint8Array(W * Hh), t = F.grown[i]?.table; if (!t) return m; const ends = []; for (let k = 0; k < t.length; k += 16) ends.push(t[k + 1] - t[k + 3]); ends.sort((a, b) => a - b); const low = ends[ends.length >> 6] * 12; if (low < 1.6) return m;
       for (const [x, z] of at.slice(0, 5)) { const y = up(x, z), [u0, v0] = onto(x, y + 0.5, z, W, Hh), [u1, v1] = onto(x, y + low, z, W, Hh), wide = 0.6 * Math.abs(v0 - v1) / (low - 0.5); for (let v = Math.ceil(v1); v < v0; v++) { const k = (v0 - v) / (v0 - v1), u = u0 + (u1 - u0) * k; for (let q = Math.ceil(u - wide); q <= u + wide; q++) if (q >= 0 && q < W && v >= 0 && v < Hh) m[v * W + q] = k < 0.5 ? 1 : 2; } } return m; };
-    const keep = [P.swap.value, P.shade.value, P.close.value];
     // The second place, a sports field, lies wholly under a cloud: `cloudShade` in src/gpu/lib/clouds.wgsl is 0.20 there, and depends on the place alone.
     for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8, 20.7]], [-226, -154, 'cloud', [13.6]]]) for (const hour of hours) { if (HOURS.length && !HOURS.includes(hour)) continue; window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0);
       // The game shows a jump from the air first and then fades in from black: neither is to be measured. New blocks go to the card with the frames, so it has to draw.
       for (let k = 0, from = Date.now(); Date.now() - from < 300000 && (k < 10 || g.arriving || g.veil > 0 || !g.town.settled(X, Z, 300)); k++) { window.plain(0.05); g.draw(); await new Promise((ok) => setTimeout(ok, 10)); }
       if (g.arriving || g.veil > 0) throw new Error(`The place never came: ${JSON.stringify({ arriving: !!g.arriving, veil: g.veil, plants: !!g.town.plants, there: g.town.arrived(X, Z + 60, 20), calm: g.town.calm, stuck: g.town.stream.stuck })}`);
       const [sx, sz] = sunOf(), l = Math.hypot(sx, sz);
-      for (const [name, turn] of [['front', 0], ['side', Math.PI / 2], ['back', Math.PI]]) { if ((hour > 14 || light === 'cloud') && name === 'side') continue; const a = Math.atan2(sx / l, sz / l) + turn, D = AWAY, cx = X + Math.sin(a) * D, cz = Z + Math.cos(a) * D; window.view = [cx, cz, 1.7, X, Z, 6, D < 40 ? 60 : 40];
+      for (const [name, turn] of [['front', 0], ['side', Math.PI / 2], ['back', Math.PI]]) { if ((hour > 14 || light === 'cloud') && name === 'side') continue; const a = Math.atan2(sx / l, sz / l) + turn, D = AWAY, cx = X + Math.sin(a) * D, cz = Z + Math.cos(a) * D; window.view = [cx, cz, /* houses and rises stand before trees further off */ D < 90 ? 1.7 : D * 0.12, X, Z, 6, D < 40 ? 60 : 40];
         const fx = Math.cos(a), fz = -Math.sin(a), bx = -Math.sin(a), bz = -Math.cos(a), grove = []; for (let r = 0; r < 3; r++) for (let q = -2; q <= 2; q++) grove.push([X + fx * (q * 5.2 + (r % 2) * 2.6) + bx * r * 5, Z + fz * (q * 5.2 + (r % 2) * 2.6) + bz * r * 5]);
         await frames(50); const empty = grab();
         for (let i = 0; i < MODELS.length; i++) { const id = MODELS[i].join(' '); if (['log', 'snag', 'hedge', 'bush'].includes(MODELS[i][0]) || only.length && !only.includes(id) || had.includes(`${light} ${hour} ${name} ${id}`)) continue;
@@ -85,7 +86,7 @@ try { await p.play(); await wait(1500);
               const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row.seen = n / ((box[2] - box[0]) * (box[3] - box[1])); row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own, wood: wood.map(([n, ...c]) => n > 30 ? { n, rgb: c.map((q) => +(q / n).toFixed(1)) } : null) }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
             // A house stands before this view: it will for the other kinds as well.
             rows.push(row); if (row.seen < SEEN / 4) i = MODELS.length; } } } }
-    [P.swap.value, P.shade.value, P.close.value] = keep;
+    [P.swap.value, P.shade.value, P.close.value] = keep; ends.splice(0, 2, ...given);
   }, only, AWAY, { low: 'low', medium: 'medium' }[QUALITY] ?? 'full', SEEN, had.map(keyOf), HOURS);
   asking = false; await wait(500); await take();
   const mean = (a) => a.reduce((s, q) => s + q, 0) / a.length, off = {}, all = [], blind = new Set();

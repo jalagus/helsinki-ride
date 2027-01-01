@@ -7,7 +7,7 @@
 @group(2) @binding(2) var facings: texture_2d_array<f32>; // across, up, the nearest leaf, the farthest
 
 /** `FRAME`, `DEEP` and `CELL` in src/world/plants.ts: width of a picture in tree heights, depth before and behind the trunk, points across. */
-const FRAME = 1.12; const DEEP = 0.6; const CELL = 448.0;
+const FRAME = 1.12; const DEEP = 0.6; const CELL = 448.0; /** As in plants.ts. */ const BELOW = 0.30;
 /** Where on its layer a place on a view lies. The other half of the way round are the same four, mirrored. */
 fn spot(p: vec2f, view: f32) -> vec2f { return vec2f(select(p.x, 1.0 - p.x, view > VIEWS - 0.5), (view % VIEWS + p.y) / VIEWS); }
 
@@ -16,10 +16,14 @@ fn holes(p: Point) -> f32 { return textureSample(trees, smooth_, spot(p.uv, sele
 
 fn surface(p: Point) -> Surface {
   var s = plainSurface(p); let model = i32(p.own.w + 0.5); let large = p.more.zw; let view = select(p.own.x, p.own.y, drift(p.at.xy + 23.0) < p.own.z); let at = spot(p.uv, view); let back = view > VIEWS - 0.5;
-  let px = dpdx(p.uv) * vec2f(0.57, 0.57 / VIEWS); let py = dpdy(p.uv) * vec2f(0.57, 0.57 / VIEWS); let t = textureSampleGrad(trees, smooth_, at, model, px, py); let nd = textureSampleGrad(facings, smooth_, at, model, px, py);
-  let alpha = t.a * (1.0 + 0.22 * max(0.0, log2(max(fwidth(p.uv.y) * CELL, 1.0)) - 0.8)); if (saturate((alpha - 0.4) / max(fwidth(alpha), 1e-4) + 0.5) <= drift(p.at.xy)) { discard; }
+  let px = dpdx(p.uv) * vec2f(0.57, 0.57 / VIEWS); let py = dpdy(p.uv) * vec2f(0.57, 0.57 / VIEWS); let t = textureSampleGrad(trees, smooth_, at, model, px, py); let raw = textureSampleGrad(facings, smooth_, at, model, px, py);
+  // In the smaller copies leaves are mixed with the empty ground between them, dark and facing nowhere: as far as those are read it is taken out again by how much is covered. Not all of it, for at its finest that dark stands for the depth of the crown, and `EVEN` is fitted to it.
+  let points = max(fwidth(p.uv.y) * CELL, 1.0); let small = saturate(log2(points * 0.57)); let filled = pow(max(t.a, 0.15), -small); let nd = saturate((raw - 0.5) * filled + 0.5);
+  let alpha = t.a * (1.0 + 0.22 * max(0.0, log2(points) - 0.8)); if (saturate((alpha - 0.4) / max(fwidth(alpha), 1e-4) + 0.5) <= drift(p.at.xy)) { discard; }
   // Light sent on from leaf to leaf grows greener. Wood has neither that nor the colour a tree's leaves have of their own.
-  let c = t.rgb * t.rgb; let leafy = rise(1.0, 1.25, c.g / max(c.r, 1e-3)); s.colour = c * mix(vec3f(1.0), s.colour * vec3f(0.94, 1.04, 0.66), leafy); s.alpha = 1.0; s.thin = leafy; s.model = FARLEAF;
+  let c = min(t.rgb * t.rgb * pow(filled, 1.2), vec3f(1.0));
+  // It was painted from straight ahead. Whoever stands close by looks up into the crown and sees the shaded undersides of its branches, which are not on it.
+  let under = 1.0 - BELOW * rise(0.10, 0.36, p.way.y / length(p.way)); let leafy = rise(1.0, 1.25, c.g / max(c.r, 1e-3)); s.colour = c * mix(vec3f(1.0), s.colour * vec3f(0.94, 1.04, 0.66) * under, leafy); s.alpha = 1.0; s.thin = leafy; s.model = FARLEAF;
   var nl = vec3f(nd.xy * 2.0 - 1.0, 0.0); nl.z = sqrt(max(0.0, 1.0 - dot(nl.xy, nl.xy))); if (back) { nl.x = -nl.x; } let side = p.normal; let toward = cross(side, vec3f(0.0, 1.0, 0.0)); s.normal = normalize(side * nl.x + vec3f(0.0, nl.y, 0.0) + toward * nl.z);
   // The picture knows how deep the crown is at every point, before and behind: from the leaf one sees the light is followed towards the sun, and the metres of leaves it has crossed are added up.
   let way = vec3f(dot(frame.sun, side), frame.sun.y, dot(frame.sun, toward)) / large.xyx; let here = vec3f(p.uv, (nd.b * 2.0 - 1.0) * DEEP); let turn = drift(p.at.xy + 61.0); var last = 0.0; var crossed = 0.0;

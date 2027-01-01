@@ -62,6 +62,8 @@ const MELT = (keep: boolean) => `
   #endif`;
 /** A broad crown takes the sky from its own trunk, the more the nearer to the leaves: lit alike from foot to crown, a birch shone white in the deepest shade and seemed cut off where its leaves began. */
 /** As in gpu/paint/trees.wgsl, which says why: bark of far trees in the mean colours of the `bark*` layers, and how much of `under` goes into a trunk. `WOOD_FAR`: how much sun bark takes there, as in gpu/lib/light.wgsl. */
+/** How much darker the leaves of a picture are seen steeply from below, as in treePicture.wgsl. */
+const BELOW = 0.30;
 const SKY = 0.90, WOOD_FAR = 0.90, BARKS = `vec3 barkOf(int kind, float up, vec3 t) {
   const vec3 BARE[5] = vec3[5](vec3(0.202, 0.161, 0.132), vec3(0.280, 0.170, 0.125), vec3(0.133, 0.109, 0.088), vec3(0.142, 0.130, 0.111), vec3(0.575, 0.550, 0.507));
   vec3 c = BARE[kind]; if (kind == 0) c = mix(c, BARE[1], smoothstep(0.28, 0.62, up)); if (kind == 4) c = mix(BARE[3] * 0.6, c, smoothstep(0.0, 0.05, up)) * mix(vec3(0.83), vec3(0.66, 0.65, 0.60), smoothstep(0.05, 0.40, up)); if (up > 8.0) c *= kind == 0 ? 0.36 : 0.58;
@@ -386,13 +388,13 @@ export class Plants {
           // The picture that casts the shadow faces the sun and cuts through this one: half the crown would lie in its own shade, with a straight edge down the middle.
           // So shade is asked for just before that picture, further up the same ray.
           { float level = max(length(uSunward.xz), 0.2); worldPosition.xyz += uSunward * max(0.0, 0.6 - dot(transformed.xz, uSunward.xz) / level) / level; }`);
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vSide; flat varying vec2 vLarge; uniform vec3 uSunward; uniform sampler2D uDirection; uniform float uSteps; float gCrossed = 0.0, gLeafy = 1.0, gSunk = 0.0; ${spot}`)
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vSide; flat varying vec2 vLarge; uniform vec3 uSunward; uniform sampler2D uDirection; uniform float uSteps; float gCrossed = 0.0, gLeafy = 1.0, gSunk = 0.0, gFilled = 1.0; ${spot}`)
         .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n${THROUGH_LEAVES}`)
         .replace('#include <map_fragment>', `float view = dots(gl_FragCoord.xy + 23.0) < vPick.z ? vPick.y : vPick.x; bool back = view > ${VIEWS}.0 - 0.5; vec2 at = spot(back, view), px = dFdx(vSpot) * vec2(${(0.57 / MODELS.length).toFixed(5)}, ${(0.57 / VIEWS).toFixed(5)}), py = dFdy(vSpot) * vec2(${(0.57 / MODELS.length).toFixed(5)}, ${(0.57 / VIEWS).toFixed(5)});
-          { vec4 t = textureGrad(map, at, px, py); t.rgb *= t.rgb; gLeafy = smoothstep(1.0, 1.25, t.g / max(t.r, 1e-3)); diffuseColor *= vec4(t.rgb * mix(vec3(1.0), vec3(0.94, 1.04, 0.66), gLeafy), t.a); } // light sent on from leaf to leaf grows greener; wood has neither that nor the colour a tree's leaves have of their own
+          { vec4 t = textureGrad(map, at, px, py); gFilled = pow(max(t.a, 0.15), -clamp(log2(max(fwidth(vSpot.y) * ${CELL}.0, 1.0) * 0.57), 0.0, 1.0)); t.rgb = min(t.rgb * t.rgb * pow(gFilled, 1.2), vec3(1.0)); gLeafy = smoothstep(1.0, 1.25, t.g / max(t.r, 1e-3)); float under = 1.0 - ${BELOW.toFixed(2)} * smoothstep(0.10, 0.36, dot(viewMatrix[1].xyz, normalize(-vViewPosition))); diffuseColor *= vec4(t.rgb * mix(vec3(1.0), vec3(0.94, 1.04, 0.66) * under, gLeafy), t.a); } // light sent on from leaf to leaf grows greener; wood has neither that nor the colour a tree's leaves have of their own
           diffuseColor.a *= 1.0 + 0.22 * max(0.0, log2(max(fwidth(vSpot.y) * ${CELL}.0, 1.0)) - 0.8);`)
         .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, gLeafy);')
-        .replace('#include <normal_fragment_begin>', `vec4 nd = textureGrad(uDirection, at, px, py); vec3 nl = vec3(nd.xy * 2.0 - 1.0, 0.0); nl.z = sqrt(max(0.0, 1.0 - dot(nl.xy, nl.xy))); if (back) nl.x = -nl.x;
+        .replace('#include <normal_fragment_begin>', `vec4 nd = clamp((textureGrad(uDirection, at, px, py) - 0.5) * gFilled + 0.5, 0.0, 1.0); /* see treePicture.wgsl */ vec3 nl = vec3(nd.xy * 2.0 - 1.0, 0.0); nl.z = sqrt(max(0.0, 1.0 - dot(nl.xy, nl.xy))); if (back) nl.x = -nl.x;
           vec3 toward = cross(vSide, vec3(0.0, 1.0, 0.0));
           // The picture knows how deep the crown is at every point, before and behind: from the leaf one sees the light is followed towards the sun, and the metres of leaves it has crossed are added up.
           { vec3 way = vec3(dot(uSunward, vSide), uSunward.y, dot(uSunward, toward)) / vLarge.xyx, from = vec3(vSpot, (nd.b * 2.0 - 1.0) * ${DEEP}); float turn_ = dots(gl_FragCoord.xy + 61.0), last = 0.0;
@@ -418,7 +420,7 @@ export class Plants {
 
   /** Take pictures of every model from its sides: one of its colours (square roots, so that few bits do), one of its surface directions (across and up) with the nearest and the farthest leaf. */
   /** What a picture's leaves are multiplied by so that it is as bright as the tree it stands for. Measured by tools/alike.mjs, which fails when the two drift apart. */
-  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.20, 'pine 4': 0.87, 'spruce 0': 0.94, 'spruce 1': 0.96, 'spruce 2': 0.90, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
+  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.00, 'pine 4': 0.87, 'spruce 0': 0.94, 'spruce 1': 0.96, 'spruce 2': 0.90, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
 
   /** That number for the i-th of `MODELS`. */
   static even(i: number) { return Plants.EVEN[`${MODELS[i].kind} ${i - MODELS.findIndex((q) => q.kind === MODELS[i].kind)}`] ?? 1; }
