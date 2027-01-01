@@ -8,7 +8,7 @@ import { SunLightShadow } from 'three/addons/lights/SunLightShadow.js';
 export const RINGS = 3;
 const FADE = 0.12;
 /** Where each ring ends, in metres, how soft its edges are, in metres, and its share of the depth bias. */
-const ENDS = [14, 70], SOFT = [0.022, 0.060, 0.22], BIAS = [0.18, 0.45, 1];
+const SOFT = [0.022, 0.060, 0.22], BIAS = [0.18, 0.45, 1];
 /** Blur of a shadow's edge per metre from what casts it. */
 const BLUR = 0.0085;
 
@@ -98,6 +98,7 @@ export class WideFrustum extends THREE.Frustum { intersectsObject(o: THREE.Objec
 
 export class RingShadow extends SunLightShadow {
   private turns = 0; private drawing = false;
+  /** Where the first two rings end, metres: tools/alike.mjs moves them. */ readonly near = [14, 70];
   /** The rings that are drawn anew in this frame. */
   now = [0, 1, 2];
   private drawn = Array.from({ length: RINGS }, () => ({ centre: new THREE.Vector3(1e9, 0, 0), size: 0 }));
@@ -138,7 +139,7 @@ export class RingShadow extends SunLightShadow {
     const corners = (d: number) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => new THREE.Vector3(x * tx * d, y * ty * d, -d).applyMatrix4(back));
     const ceiling = Math.max(...[...corners(view.near), ...corners(far)].map((c) => c.z)) + far;
     const rings = Array.from({ length: RINGS }, (_, i) => {
-      const start = i ? s._cascadeData[i - 1].z : view.near, end = i < RINGS - 1 ? Math.min(ENDS[i], far) : far, all = [...corners(start), ...corners(end)], from = i ? Math.min(ENDS[i - 1], far) : view.near;
+      const start = i ? s._cascadeData[i - 1].z : view.near, end = i < RINGS - 1 ? Math.min(this.near[i], far) : far, all = [...corners(start), ...corners(end)], from = i ? Math.min(this.near[i - 1], far) : view.near;
       const centre = all.reduce((a, c) => a.add(c), new THREE.Vector3()).divideScalar(8), need = Math.max(...all.map((c) => c.distanceTo(centre)));
       const r = Math.ceil(((need * SPARE[i]) / (1 - 1 / inner)) * 16) / 16, texel = (2 * r) / inner;
       s._cascadeData[i].set(i ? start : -1e10, end, end - FADE * (end - from), Math.min(8, Math.max(1, SOFT[i] / texel)));

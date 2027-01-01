@@ -30,5 +30,5 @@ fn boreAt(p: vec3f, n: vec3f) -> Bore {
 struct Beam { l: vec3f, light: vec3f }
 fn helmet(way: vec3f, n: vec3f) -> Beam {
   if (lamps.power <= 0.0) { return Beam(vec3f(0.0, 1.0, 0.0), vec3f(0.0)); } let to = lamps.head - way - frame.seat; let d = max(length(to), 1e-3); let l = to / d; let fade = saturate(1.0 - pow(d / 80.0, 4.0));
-  let c = vec3f(1.0, 0.8796, 0.7157) * (lamps.power * smoothstep(0.78999, 1.0, dot(-l, lamps.ahead)) * fade * fade / max(pow(d, 1.5), 0.01)); return Beam(l, c / (1.0 + max(0.0, dot(n, l)) * c.r / 3.0));
+  let beam = saturate((dot(-l, lamps.ahead) - 0.78999) / 0.21001); let c = vec3f(1.0, 0.8796, 0.7157) * (lamps.power * beam * beam * beam * beam * fade * fade / max(pow(d, 1.5), 0.01)); return Beam(l, c / (1.0 + max(0.0, dot(n, l)) * c.r / 3.0));
 }

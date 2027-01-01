@@ -1,6 +1,7 @@
 // Pictures of the running game from any place, to compare with photos of the real one. Needs `npm run dev` and Chrome.
 //   node tools/look.mjs name '[[x, z, height, towards x, towards z, towards height, hour, field of view], …]' [ultra|high|medium|low] [area]
 // Places are in the world's metres. `area` is the id of a map in src/areas/index.ts: with it (or AREA=…) they are in the metres of that map. GAME=http://localhost:5191 takes another server, CHROME=… another browser.
+// GPU=1 draws with the renderer of our own on WebGPU, otherwise it is WebGL; the last line says which.
 // A ninth number of 1 puts a tram there, where there are tracks. BARE=1 leaves out the trees, to judge buildings.
 // Heights are above the ground. Saves name0.png, name1.png, …
 // Every run also fails when a material in the world has not said what it is (`named` in src/draw/kinds.ts); KINDS=1 lists all kinds there with their numbers and lists of corners.
@@ -12,7 +13,8 @@ import { turn } from './turn.mjs';
 
 const [, , name, list, quality = 'ultra', area = process.env.AREA ?? ''] = process.argv; if (!list) { console.error("use: node tools/look.mjs name '[[x,z,h,tx,tz,th,hour,fov]]' [quality] [area]"); process.exit(1); }
 const OFF = { kuusisaari: [1300, 2650], munkkiniemi: [200, 4550], otaniemi: [2900, 2700], leppavaara: [2400, 6800], tapiola: [4800, 2000], espoo: [9600, 8400] }[area] ?? [0, 0]; // as in src/world/crossings.ts
-const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', url = process.env.GAME ?? 'http://localhost:5173', dir = mkdtempSync(join(tmpdir(), 'look-')), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', url = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : '/?webgl'), // which renderer is never left to chance: a picture of the wrong one proves nothing
+  dir = mkdtempSync(join(tmpdir(), 'look-')), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 await turn();
 const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1000,570', 'about:blank'], { stdio: 'ignore' });
 process.once('exit', () => browser.kill()); // never leave a browser behind
@@ -59,7 +61,7 @@ try {
       } catch (e) { if (tries > 3) throw e; await wait(1500); }
     }
   }
-  failed = bad ? 1 : 0;
+  console.log('drawn by', await run(() => (window.game.drawing ? 'WebGPU' : 'WebGL'))); failed = bad ? 1 : 0;
 } catch (e) { console.error(e.message ?? e); } finally {
   // Its profile takes some 100 MB: wait until Chrome has let go of it, then remove it.
   await new Promise((ok) => { browser.once('exit', ok); browser.kill(); setTimeout(ok, 5000); }); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

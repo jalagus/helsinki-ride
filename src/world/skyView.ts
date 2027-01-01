@@ -89,13 +89,25 @@ const MIRROR = `#ifndef MIRROR_MOST
       if (gap > max(0.02, far / 1024.0) && gap < max(0.6, (t - was) * 1.6)) {
         float lo = was, hi = t;
         for (int k = 0; k < 5; k++) { float m = (lo + hi) * 0.5; q = p + d * m; c = uLastView * vec4(q, 1.0); uv = c.xy / c.w * 0.5 + 0.5; if (distance(q, uLastEye) > textureLod(uLast, uv, 0.0).a) hi = m; else lo = m; }
-        vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return vec4(bleached(textureLod(uLast, uv, 0.0).rgb), e.x * e.y);
+        vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); vec4 s = textureLod(uLast, uv, 0.0); float met = 1.0;
+        #ifndef STILL_WATER
+          met -= smoothstep(1.0, 2.0, (distance(q, uLastEye) - s.a) / ((t - was) * 0.06 + 0.05 + far / 512.0)); // what goes by behind something may not take that one's colour
+        #endif
+        return vec4(bleached(s.rgb), e.x * e.y * met);
       }
       was = t; t *= 1.36;
     }
     // Nothing in the way: the sky, if that part of it is in the picture.
     vec4 c = uLastView * vec4(d, 0.0); vec2 uv = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
-    vec4 s = textureLod(uLast, uv, 0.0); vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); float sky = e.x * e.y;
+    vec4 s = textureLod(uLast, uv, 0.0);
+    #ifndef STILL_WATER
+      // Or something further off than the steps went, as in past.wgsl: left out, panes showed a bright stand-in for the sky there, torn along the outline of far houses and trees.
+      if (s.a <= 29000.0) {
+        for (int k = 0; k < 2; k++) { c = uLastView * vec4(p + d * min(s.a, 30000.0), 1.0); uv = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.1 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0); s = textureLod(uLast, uv, 0.0); }
+        vec2 o = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); return vec4(bleached(s.rgb), o.x * o.y * smoothstep(50.0, 75.0, s.a));
+      }
+    #endif
+    vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(1.0), vec2(0.90), uv); float sky = e.x * e.y;
     #ifdef STILL_WATER
       sky = -sky; // whether something stands in front of it is not known here
     #endif

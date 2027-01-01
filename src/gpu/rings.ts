@@ -5,8 +5,8 @@ import type { Frame } from '../draw/frame';
 export const RINGS = 3;
 /** Points across a ring's map, and how far from the eye there is shade. */
 const FINE: Record<Frame['quality'], readonly [pixels: number, reach: number]> = { low: [1024, 160], medium: [2048, 260], high: [3072, 420], ultra: [4096, 420] };
-/** Where each ring ends, metres; how soft its edges are, metres; its share of the bias; how much wider than the view it is drawn, and every how many frames. */
-const ENDS = [14, 70], SOFT = [0.022, 0.060, 0.22], BIAS = [0.18, 0.45, 1], SPARE = [1, 1.10, 1.14], EVERY = [1, 2, 4], FADE = 0.12, BLUR = 0.0085, DEEP = 0.00012;
+/** How soft the edges of each ring are, metres; its share of the bias; how much wider than the view it is drawn, and every how many frames. */
+const SOFT = [0.022, 0.060, 0.22], BIAS = [0.18, 0.45, 1], SPARE = [1, 1.10, 1.14], EVERY = [1, 2, 4], FADE = 0.12, BLUR = 0.0085, DEEP = 0.00012;
 
 /** What a view sees: planes looking inwards (four numbers each, in the world's metres), and the same for whoever asks with a box. */
 export interface Sight { sides: Float64Array; box: THREE.Frustum }
@@ -17,6 +17,7 @@ export interface Ring extends Sight {
 
 export class Rings {
   readonly all: Ring[] = Array.from({ length: RINGS }, () => ({ now: false, turn: new THREE.Matrix4(), mid: new THREE.Vector3(1e9, 0, 0), r: 0, low: 0, high: 1, ends: [0, 0, 0], sides: new Float64Array(24), box: new THREE.Frustum() }));
+  /** Where the first two rings end, metres: tools/alike.mjs moves them. */ readonly near = [14, 70];
   pixels = 0; private turns = 0; private eye = new THREE.Vector3();
   /** For the shaders: `Rings` in lib/sun.wgsl. */ readonly numbers = new Float32Array(RINGS * 24 + 4);
 
@@ -26,7 +27,7 @@ export class Rings {
     const turn = new THREE.Matrix4().lookAt(f.sun, new THREE.Vector3(), Math.abs(f.sun.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0)), back = turn.clone().transpose(), seen = back.clone().multiply(view.matrixWorld), ty = Math.tan((view.fov * Math.PI) / 360) / view.zoom, tx = ty * view.aspect;
     const corners = (d: number) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => new THREE.Vector3(x * tx * d, y * ty * d, -d).applyMatrix4(seen)), high = Math.max(...[...corners(view.near), ...corners(far)].map((c) => c.z)) + far;
     this.all.forEach((q, i) => {
-      const start = i ? this.all[i - 1].ends[2] : view.near, end = i < RINGS - 1 ? Math.min(ENDS[i], far) : far, from = i ? Math.min(ENDS[i - 1], far) : view.near, all = [...corners(start), ...corners(end)], mid = all.reduce((a, c) => a.add(c), new THREE.Vector3()).divideScalar(8), need = Math.max(...all.map((c) => c.distanceTo(mid)));
+      const start = i ? this.all[i - 1].ends[2] : view.near, end = i < RINGS - 1 ? Math.min(this.near[i], far) : far, from = i ? Math.min(this.near[i - 1], far) : view.near, all = [...corners(start), ...corners(end)], mid = all.reduce((a, c) => a.add(c), new THREE.Vector3()).divideScalar(8), need = Math.max(...all.map((c) => c.distanceTo(mid)));
       const r = Math.ceil(((need * SPARE[i]) / (1 - 1 / pixels)) * 16) / 16, point = (2 * r) / pixels, was = q.mid.clone().applyMatrix4(q.turn).applyMatrix4(back); q.ends = [i ? start : -1e10, end, end - FADE * (end - from)];
       // Still wide enough for where we look now?
       const late = anew || q.r !== r || Math.hypot(was.x - mid.x, was.y - mid.y) > r - need - 2 * point; q.now = late || t % EVERY[i] === (i === 2 ? 1 : 0); if (!q.now) return;

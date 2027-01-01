@@ -1,6 +1,6 @@
 // From the lit scene to the screen, by WebGL's src/world/post.ts and by src/gpu/picture: the same small scene through both for ten frames, each pass compared by numbers. Needs a running dev server and Chrome.
 //   node tools/picture.mjs name [floor]     name-day.png and so on: WebGL, WebGPU, four times the difference round grey
-// Fails where the mean of a channel differs by more than BOUNDS. The alpha of `steady`, how much has been gathered for a point, may differ more: it does at 1 to 9 % of points, why is not known, while the colours agree within 0.03 %.
+// Fails where the mean of a channel differs by more than BOUNDS. The alpha of `steady`, how much has been gathered for a point, may differ more: it does at 2 to 29 % of points, in part because only WebGPU blends the rider by its own movement, while the colours agree within 0.3 %.
 import { writeFileSync } from 'node:fs';
 import { game, withPage } from './page.mjs';
 

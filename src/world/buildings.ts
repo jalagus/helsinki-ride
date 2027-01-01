@@ -1028,7 +1028,8 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
               float lamp = step(0.55, fract(id * 13.7));
               gGlow = glass * open * inside * ((vec3(0.105, 0.12, 0.135) + hung * vec3(0.075, 0.085, 0.095)) * clamp(1.18 - emissive.r, 0.05, 1.0) + hung * lit * max(sd.z, 0.0) * 0.55 * clamp(1.15 - emissive.r, 0.0, 1.0) + (kind == 2 ? vec3(1.0, 0.76, 0.50) * 0.62 + tube : mix(vec3(1.0, 0.60, 0.29), vec3(1.0, 0.75, 0.48), fract(id * 19.0)) * mix(0.55, 1.45, fract(id * 29.0)) * mix(pool, 1.0, hung)) * lamp * emissive.r + (kind == 1 ? step(0.93, fract(id * 83.0)) * (1.0 - lamp) * emissive.r * vec3(0.055, 0.085, 0.145) : vec3(0.0)));
               gGlow *= (1.0 - 0.4 * smoothstep(0.32, 0.0, mid.y + h.y - g.y)) * (0.55 + 0.45 * smoothstep(0.0, 0.05, rim));
-              gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.035 + (texture2D(uNoise, g * 0.12 + id).rg - 0.5) * 0.02;
+              // Glass bends in long waves only: with the noise's finer grain whatever a pane mirrors had torn edges.
+              gTilt = (vec2(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.035 + (textureGrad(uNoise, g * 0.12 + id, vec2(0.05, 0.0), vec2(0.0, 0.05)).rg - 0.5) * 0.02;
               seen = mix(vec3(0.012), frameC, frame);
               // Frames are thinner than the opening is deep, so their edges catch the light.
               gOpen = mix(gOpen, 0.72, open);

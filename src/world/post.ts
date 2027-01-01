@@ -24,6 +24,9 @@ THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace('g
   #endif
   gl_FragColor =`);
 
+// Its beam runs out as a real one does, ever more slowly towards the rim: with a plain edge the road just ahead of the wheel showed half a disc as if cut out. As `helmet` in src/gpu/lib/lamps.wgsl.
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('return smoothstep( coneCosine, penumbraCosine, angleCosine );', 'float beam = saturate( ( angleCosine - coneCosine ) / ( penumbraCosine - coneCosine ) ); return beam * beam * beam * beam;');
+
 // The rider's lamp is met by eyes that narrow: what faces it from close by (a birch, a road sign) grows brighter ever more slowly instead of burning out; the road, lit at a slant, hardly changes.
 THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace('getSpotLightInfo( spotLight, geometryPosition, directLight );', `$&
 		directLight.color /= 1.0 + max( 0.0, dot( geometryNormal, directLight.direction ) ) * directLight.color.r / 3.0;`);
@@ -146,14 +149,13 @@ const STEADY = `varying vec2 vUv; uniform float uBusy, uRollUp[${ROLLERS}]; unif
   vec3 release(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3) / (uExposure * 1.5); }
   vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
   vec3 fromY(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
+  float lobe(float x) { float a = abs(x), p = 3.14159265 * a; return a < 1e-4 ? 1.0 : a >= 3.0 ? 0.0 : 3.0 * sin(p) * sin(p / 3.0) / (p * p); }
   vec3 before(vec2 uv) {
-    // Sharp sampling with five reads, so that repeated blending does not soften the picture.
-    vec2 size = 1.0 / uOut, at = uv * size, m = floor(at - 0.5) + 0.5, f = at - m;
-    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
-    vec2 t0 = (m - 1.0) * uOut, t3 = (m + 2.0) * uOut, t12 = (m + w2 / w12) * uOut;
-    vec4 c = vec4(texture2D(uBefore, vec2(t12.x, t0.y)).rgb, 1.0) * w12.x * w0.y + vec4(texture2D(uBefore, vec2(t0.x, t12.y)).rgb, 1.0) * w0.x * w12.y + vec4(texture2D(uBefore, t12).rgb, 1.0) * w12.x * w12.y
-      + vec4(texture2D(uBefore, vec2(t3.x, t12.y)).rgb, 1.0) * w3.x * w12.y + vec4(texture2D(uBefore, vec2(t12.x, t3.y)).rgb, 1.0) * w12.x * w3.y;
-    return max(c.rgb / c.a, 0.0);
+    // Sharp sampling (Lanczos, six points a side) in thirteen reads, so that blending over and over does not soften the picture: why, stands in src/gpu/picture/steady.wgsl.
+    vec2 at = uv / uOut, m = floor(at - 0.5) + 0.5, f = at - m, w[6]; for (int i = 0; i < 6; i++) w[i] = vec2(lobe(float(i - 2) - f.x), lobe(float(i - 2) - f.y));
+    vec2 mid = w[2] + w[3], go[5] = vec2[5](vec2(-2.0), vec2(-1.0), w[3] / mid, vec2(2.0), vec2(3.0)), k[5] = vec2[5](w[0], w[1], mid, w[4], w[5]); vec3 low = vec3(1e9), high = vec3(0.0); vec4 c = vec4(0.0);
+    for (int y = 0; y < 5; y++) for (int x = 0; x < 5; x++) { if (abs(x - 2) + abs(y - 2) > 2) continue; vec3 s = texture2D(uBefore, (m + vec2(go[x].x, go[y].y)) * uOut).rgb; c += vec4(s, 1.0) * k[x].x * k[y].y; if (abs(x - 2) < 2 && abs(y - 2) < 2) { low = min(low, s); high = max(high, s); } }
+    vec3 more = (high - low) * 0.15; return clamp(c.rgb / c.a, max(low - more, 0.0), high + more);
   }
   vec3 now(vec2 uv) { return toY(squeeze(texture2D(uNow, uv).rgb)); }
   void main() {
@@ -188,8 +190,10 @@ const STEADY = `varying vec2 vUv; uniform float uBusy, uRollUp[${ROLLERS}]; unif
     }
     // At rest the rider keeps still like everything else, and may be built up as finely.
     float limb = body * uBusy;
+    // The further a point moves from one frame to the next, the more each reading of the past costs: gather fewer frames there, each drawn a little sharper. At rest nothing changes. (KEPT and SHARPER in steady.wgsl.)
+    float run = smoothstep(0.0, 4.0, length((uv - vUv) / uOut)); had = min(had, mix(uKeep, 3.0, run));
     // With nothing to build on, spread this frame's points smoothly; otherwise each point counts only right around itself.
-    float narrow = mix(1.9, 1.5 * zoom.x * zoom.x + 0.6, clamp(had / 1.5, 0.0, 1.0)), all = 0.0, wide = 0.0; vec3 c = vec3(0.0), smooth_ = c;
+    float narrow = mix(1.9, 1.5 * zoom.x * zoom.x + 0.6 + run * 1.0, clamp(had / 1.5, 0.0, 1.0)), all = 0.0, wide = 0.0; vec3 c = vec3(0.0), smooth_ = c;
     for (int i = 0; i < 9; i++) { vec2 d = off + vec2(float(i % 3 - 1), float(i / 3 - 1)); float r2 = dot(d, d), k = exp(-r2 * narrow), g = exp(-r2 * 1.7); c += near9[i] * k; all += k; smooth_ += near9[i] * g; wide += g; }
     c /= all; smooth_ /= wide;
     // One frame alone has stairs along its edges: average along the edge instead of across it.
@@ -204,15 +208,14 @@ const STEADY = `varying vec2 vUv; uniform float uBusy, uRollUp[${ROLLERS}]; unif
     vec2 o = off * zoom; float got = max(exp(-dot(o, o) * 1.6), 0.03), sum = got;
     if (had > 0.0) {
       // What was there before must be believable now. A picture that stands still may keep finer things than one frame can show.
-      float still = 1.0 - smoothstep(0.0, 6.0, length((uv - vUv) / uOut));
-      vec3 h = toY(squeeze(before(uv))), d = h - mean, r = abs(d) / max(dev * mix(1.35, 2.1, still), vec3(1e-4)); float out_ = max(r.x, max(r.y, r.z));
+      vec3 h = toY(squeeze(before(uv))), d = h - mean, r = abs(d) / max(dev * mix(2.1, 1.35, run), vec3(1e-4)); float out_ = max(r.x, max(r.y, r.z));
       // Something moved here: start again from a smooth picture of this frame.
       if (out_ > 1.0) { float gone = clamp((out_ - 1.0) * mix(0.6, 1.6, limb), 0.0, 1.0); // Limbs swing by themselves, so there the past is no guide at all; leaves need it, being made of grain.
         h = mix(mean + d / out_, smooth_, mix(0.5, 1.0, limb) * gone); had *= mix(1.0, 0.55, gone); c = mix(c, smooth_, gone); }
       // On the rider an edge may look believable and yet be where the leg was a moment ago.
       if (limb > 0.0) { float off_ = smoothstep(0.03, 0.12, abs(h.x - smooth_.x)); h = mix(h, smooth_, off_); c = mix(c, smooth_, off_); }
       sum = had + got; c = mix(h, c, got / sum);
-    }
+    } else c = smooth_; // beside the rider's outline the road was hidden a moment ago: one frame alone, so at least averaged along the edge
     gl_FragColor = vec4(min(release(max(fromY(c), 0.0)), vec3(80.0)), min(sum, uKeep));
   }`;
 

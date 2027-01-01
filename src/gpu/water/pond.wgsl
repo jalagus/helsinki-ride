@@ -68,7 +68,7 @@ fn bleached(c: vec3f) -> vec3f { let k = min(c, vec3f(4.0)); let l = luma(k); re
   image = bleached(image) * bank;
   // Water has one surface: only the clear coat mirrors. First the sky, bright where the picture shows that part of it open; before it what stands round the water, from the view below its surface; and before that what is near on the screen.
   // On the screen that is the finished picture of the frame before, as in WebGL: raw light lacks its small shadows, and a house in the pond was too bright.
-  var near = Found(vec3f(0.0), 0.0, false); if (water.how.y > 0.0) { near = seek(p.way + n * 0.06, r, p.at.xy, 24); } if (near.sky) { image = mix(image, bleached(near.light) * bank, near.sure); }
+  var near = Found(vec3f(0.0), 0.0, false, 0.0); if (water.how.y > 0.0) { near = seek(p.way + n * 0.06, r, p.at.xy, 24); } if (near.sky) { image = mix(image, bleached(near.light) * bank, near.sure); }
   if (known) { let m = stillAt(p.way, far, r, 0.012); image = image * (1.0 - m.a) + bleached(m.rgb); }
   if (!near.sky) { image = mix(image, bleached(near.light), near.sure); }
   let below = s.colour * sun * PER_PI * (1.0 - schlick(vec3f(0.04), 1.0, saturate(dot(v, normalize(l + v))))) + soft + sun * mirrorOf(l, v, n, vec3f(0.04), 1.0, s.rough);
