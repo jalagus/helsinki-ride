@@ -37,14 +37,36 @@ fn blocks(p: vec3f, n: vec3f, size: vec3f, side: ptr<function, vec4f>, open_: pt
   let across = length(cross((*side).xyz, n)); (*open_) *= rise(0.35, 0.60, across);
   return vec4f(JOINTS * (lots(c0 + 19.0) - 0.5), (d1 - d0) * min(size.x, min(size.y, size.z)) / max(across, 0.3));
 }
+/** Mean of the asphalt as painted, and what keeps the mean over all streets where the light was fitted to it. */
+const ROAD = vec3f(0.1546, 0.1508, 0.1466); const EVEN = 1.335; const LOST = 0.0165;
+/** Metres to the middle of the nearest lane, age of the street and of the path here, and how much cars stand still here (maps/streets.ts); x is 4 or more where no lane is near, below 0 where nobody knows. */
+var<private> street: vec4f; var<private> spread: f32;
+/** Of what has been cut and laid into the road: metres to the edge of a patch, metres across a seam, its age, what kind of seam. And its irons: metres to a cover, metres along the street to a drain. `wideAt` says how wide a point of the picture is for each. */
+struct Laid { cut: f32, seam: f32, age: f32, kind: f32, iron: f32, drain: f32 }
+var<private> laidIn: Laid; var<private> wideAt: vec4f;
+fn roadAt(p: vec2f) -> vec4f {
+  laidIn = Laid(1.0, 1.0, 0.5, 0.0, 1.0, 1.0); if (textureNumLayers(groundMap) < 3u) { return vec4f(-1.0, 0.5, 0.5, 0.0); } var q = p - how.near; var span = 128.0; var half_ = 0.0;
+  if (max(abs(q.x), abs(q.y)) >= 62.0) { q = p - how.far; span = 640.0; half_ = 0.5; if (max(abs(q.x), abs(q.y)) >= 316.0) { return vec4f(-1.0, 0.5, 0.5, 0.0); } }
+  let uv = 0.5 * (vec2f(q.x, -q.y) / span + 0.5);
+  if (half_ == 0.0) {
+    let a = textureSampleLevel(groundMap, smooth_, uv + vec2f(0.0, 0.5), 2, 0.0); let b = textureSampleLevel(groundMap, smooth_, uv + vec2f(0.5, 0.5), 2, 0.0); let i = vec2i(floor(uv * 2048.0)); let n = textureLoad(groundMap, i + vec2i(0, 1024), 2, 0);
+    let seam = select(1.0, a.b - 0.5, n.a > 0.0); let drain = select(1.0, b.b - 0.5, textureLoad(groundMap, i + vec2i(1024, 1024), 2, 0).a > 0.0); laidIn = Laid(a.r - 0.5, seam, n.g, n.a * 255.0, b.r - 0.5, drain);
+  }
+  return textureSampleLevel(groundMap, smooth_, uv + vec2f(half_, 0.0), 2, 0.0) * vec4f(4.0, 1.0, 1.0, 1.0);
+}
+/** How much of a point `wide` metres across a band covers that is `half_` to each side of 0: at any distance as much as there is of it, never more. */
+fn band(d: f32, half_: f32, wide: f32) -> f32 { let w = max(wide, 0.002); return saturate((half_ - abs(d)) / w + 0.5) * min(1.0, 2.0 * half_ / w); }
+fn w_iron(p: vec2f) -> f32 { return lot(floor(p / 1.7) + 4.0); }
+fn strongly(crack: bool) -> f32 { return select(1.0, 0.3, crack); }
 struct Skin { colour: vec3f, normal: vec3f, rough: f32, height: f32, open: f32, lit: f32 }
 /** Everything about surface 'k' at 'p' metres across it. */
 fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3f, away: f32) -> Skin { var p = p0;
   let wall = k == 4 && N.y < 0.5; let layer = select(i32(how.layers[k].x), 9, wall); let laid = k == 3 || (k == 4 && !wall) || k == 15;
   if (k == 18) { p += bed.xy * vec2f(61.0, 47.0); } // no stain or crack runs on from one stone into the next
   let roam = fleck(p * 0.017 + 0.63, px * 0.017, py * 0.017);
-  var s = readSurface(layer, p, px, py, e, sun, away, vec2f(select(roam.r, -1.0, laid)));
-  p += s.shift;
+  let fit = select(1.0, 1.35, k == 2); // paths are laid with smaller stones
+  var s = readSurface(layer, p * fit, px * fit, py * fit, e, sun, away, vec2f(select(roam.r, -1.0, laid)));
+  p += s.shift / fit;
   let big = fleck(p * 0.006, px * 0.006, py * 0.006); let mid = fleck(p * 0.045 + 0.37, px * 0.045, py * 0.045); let fine = fleck(p * 0.31, px * 0.31, py * 0.31); let grain = fleck(p * 1.7, px * 1.7, py * 1.7);
   var c = s.colour; var rough = s.rough; var press = 0.0;
   // Relief larger than single stones: dents and wear, clods, split rock.
@@ -52,23 +74,31 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
   let much = select(select(select(select(select(select(select(select(select(select(0.85, 0.45, k == 5), 0.22, k == 10), 0.55, k == 6), 0.0, k == 15 || k == 17), 0.0, k > 17), 0.22, k == 18), 0.10, k == 4 || k == 12), 0.22, k == 3), 1.0, kind == 3), 0.42, kind == 0);
   var bumps = lump(kind, p, px, py) * much; if (k == 18) { bumps.w = 0.0; }
   if (layer == ASPHALT && k != 17) {
-    // Seen from the saddle single stones hardly show: the sharp ones are worn off and the pores are full of dust.
-    { let even = textureSampleLevel(colours, smooth_, p / SPAN[layer].xy, layer, f32(textureNumLevels(colours)) - 5.0).rgb; c = mix(c, even * even, select(0.45, 0.35, k == 13)); s.normal = vec3f(s.normal.xy * 0.80, s.normal.z); }
-    c *= select(select(vec3f(1.75, 1.75, 1.72), vec3f(2.35, 2.30, 2.22), k == 2), vec3f(1.62, 1.62, 1.60), k == 1);
-    c *= 0.84 + 0.18 * mid.r + 0.26 * (big.r - 0.5) + 0.12 * (fine.g - 0.5);
-    // Old oil and water marks, a little new asphalt, and cracks, some of them sealed with tar.
-    let stain = rise(0.55, 0.85, fleck(p * 0.052 + 0.11, px * 0.052, py * 0.052).g); let fresh = rise(0.62, 0.66, fleck(p * 0.0075 + 0.7, px * 0.0075, py * 0.0075).g);
-    // How worn the street is changes from block to block.
-    let worn_ = rise(0.46, 0.66, fleck(p * 0.0052 + 0.4, px * 0.0052, py * 0.0052).r) * (1.0 - fresh); var split = lump(1, p, px, py); let fix = select(vec4f(0.0), repairs(p, px, py) * rise(60.0, 30.0, away), k == 1);
-    split *= worn_ * (1.0 - fix.z); { let part = bumps.xy + split.xy * 1.2 - fix.xy; bumps.x = part.x; bumps.y = part.y; } bumps.w = max(bumps.w * (0.5 + 0.5 * worn_) * (1.0 - fix.z), split.w);
-    c *= (1.0 - 0.36 * split.w) * (1.0 - 0.26 * bumps.w) * (1.0 + 5.0 * bumps.z); c = mix(c, vec3f(0.050, 0.050, 0.053) + 0.35 * c, fix.z * 0.55) * (1.0 - 0.55 * fix.w); rough = mix(rough, 0.55, fix.w * 0.7);
-    c *= (1.0 - 0.11 * stain) * (1.0 - 0.18 * fresh); rough -= 0.10 * stain;
+    // One shade for a street, by its age: new asphalt is a dark film over all stones; traffic and frost take it off, the stones stand out and go grey, and in the end it cracks. What was cut out and filled in has an age of its own.
+    let near_ = rise(56.0, 40.0, away); let filled = saturate(0.5 - laidIn.cut / max(wideAt.x, 0.004)) * near_; let old = mix(select(street.y, street.z, k == 2 || k == 13), laidIn.age, filled); let film = rise(0.34, 0.08, old); let bare_ = rise(0.15, 0.85, old);
+    // Smaller copies were made of square roots, which loses a little of the light as the stones run together.
+    let size = log2(max(max(length(px), length(py)) * fit * how.fine / 0.00195, 1.0)); c *= 1.0 + LOST * rise(0.5, 4.5, size);
+    c = ROAD + (c - ROAD) * mix(0.80, 1.05, bare_); c = mix(c, 0.66 * ROAD + 0.22 * c, film);
+    c *= select(select(vec3f(0.97, 0.97, 0.955), vec3f(1.312, 1.283, 1.243), k == 2), vec3f(0.925, 0.925, 0.915), k == 1) * EVEN * mix(0.93, 1.08, bare_) * (1.0 - 0.11 * filled * rise(0.6, 0.1, laidIn.age)) * (1.0 + 0.05 * (big.r - 0.5) + 0.05 * (mid.r - 0.5));
+    // Without the map of cuts there are patches here and there; with it, cracks follow the wheels of old streets, seams and frost.
+    let known_ = street.x >= 0.0; let worn_ = rise(0.55, 0.80, old) * select(0.6, mix(0.12, 1.0, exp(-pow((street.x - 0.76) / 0.42, 2.0))), known_ && k == 1); var split = lump(1, p, px, py); let fix = select(vec4f(0.0), repairs(p, px, py) * rise(60.0, 30.0, away), k == 1 && !known_);
+    split *= worn_ * (1.0 - fix.z); { let part = bumps.xy * 0.35 + split.xy * 1.2 - fix.xy; bumps.x = part.x; bumps.y = part.y; } bumps.w = split.w;
+    c *= 1.0 - 0.45 * split.w; c = mix(c, vec3f(0.050, 0.050, 0.053) + 0.35 * c, fix.z * 0.55) * (1.0 - 0.55 * fix.w); rough = mix(rough, 0.55, fix.w * 0.7); s.normal = vec3f(s.normal.xy * mix(0.85, 1.05, bare_), s.normal.z);
+    if (known_ && near_ > 0.0 && k != 16) {
+      // The edge of a cut is sawn straight and sealed with tar, or left as a thin dark line.
+      let sealed = step(0.45, fract(laidIn.age * 37.0)); let ragged = 0.010 * (fine.g - 0.5) + 0.006 * (grain.g - 0.5); var tar = band(laidIn.cut + ragged, mix(0.004, 0.020, sealed), wideAt.x); var gap = tar * (1.0 - sealed); tar *= sealed;
+      // A seam between strips runs nearly straight, a crack wanders; some cracks have been sealed.
+      let crack = laidIn.kind > 100.5; let shut = laidIn.kind > 200.5; let strong = select(laidIn.kind, laidIn.kind - 100.0, crack) / 100.0 * (1.0 - filled) * rise(0.40, 0.56, fine.b * 0.6 + mid.b * 0.4 + 0.10 * strongly(crack));
+      let wander = select(0.014, 0.30, crack) * (fine.r - 0.5) + select(0.006, 0.07, crack) * (grain.r - 0.5); let line = band(laidIn.seam + wander, select(select(0.0035, 0.0045, crack), 0.022, shut), wideAt.y) * (1.0 - filled) * step(0.5, laidIn.kind) * rise(0.48, 0.40, abs(laidIn.seam));
+      if (shut) { tar = max(tar, line); } else { gap = max(gap, line * min(strong * 1.3, 1.0)); }
+      c = mix(c, vec3f(0.036, 0.036, 0.038), 0.80 * tar * near_); rough = mix(rough, 0.62, 0.8 * tar * near_); s.normal = vec3f(s.normal.xy * (1.0 - 0.7 * tar * near_), s.normal.z); c *= 1.0 - 0.78 * gap * near_; s.open *= 1.0 - 0.5 * gap * near_;
+    }
     if (k == 16) {
       // Paint sits on the stones and has worn off their neighbours.
-      let worn = rise(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.22 - 0.10);
+      let worn = rise(0.30, 0.52, s.height * 0.55 + fine.b * 0.35 + mid.g * 0.22 - 0.125 - 0.07 * select(0.0, exp(-pow((street.x - 0.76) / 0.35, 2.0)) - 0.35, street.x >= 0.0));
       c = mix(c, vec3f(0.66, 0.66, 0.64) * (0.80 + 0.20 * grain.b), worn * 0.95); rough = mix(rough, 0.62, worn); s.normal = vec3f(s.normal.xy * 0.7, s.normal.z);
     }
-  } else if (k == 17) { c = how.kinds[17].rgb * (0.55 + 0.9 * s.height) * (0.85 + 0.25 * mid.r); }
+  } else if (k == 17) { c = how.kinds[17].rgb * (0.53 + 0.86 * s.height) * (0.85 + 0.25 * mid.r); }
   else if (layer == TURF || k == 11) {
     // The texture gives the blades, the shared colour gives the lawn its overall tone.
     let tone = greenColour(k, big, mid, fine, grain); let own = c / max(dot(c, vec3f(0.3, 0.6, 0.1)), 0.02);
@@ -167,7 +197,7 @@ fn green(k: i32) -> bool { return k == 0 || k == 6 || k == 7 || k == 8 || k == 1
 
 fn surface(p0: Point) -> Surface {
   var s0 = plainSurface(p0); let way = p0.way; let class_ = i32(p0.own.x + 0.5); let up_ = turnedAway; /* on a bank that falls away from the viewer the direction of its smooth corners may point away too: turned round it would be a ceiling */ let loose = (looks[p0.look].flags & LOOSE) != 0u;
-  place = p0.place; gx = dpdx(way); gy = dpdy(way); bed = p0.more.xyz; var face: vec3f;
+  place = p0.place; gx = dpdx(way); gy = dpdy(way); bed = p0.more.xyz; street = roadAt(place.xz); spread = min(fwidth(street.x), 4.0); wideAt = fwidth(vec4f(laidIn.cut, laidIn.seam, laidIn.iron, laidIn.drain)); var face: vec3f;
 var N = normalize(up_); var T = vec3f(1.0, 0.0, 0.0); var B = vec3f(0.0, 0.0, 1.0); let even_ = N; var look_ = N;
 // Rock shows its broken faces. Laid walls are straight, so their courses follow them; on uneven ground that would swing the pattern about.
 if (class_ == 9) { var flat_ = normalize(cross(gx, gy)); flat_ *= sign(dot(flat_, N)); look_ = normalize(mix(N, flat_, rise(0.88, 0.62, dot(N, flat_)))); N = normalize(mix(N, flat_, 0.28)); }
@@ -216,25 +246,38 @@ if (!loose && bed.z < 0.5 && (up_.y > 0.5 || (class_ != 4 && class_ != 12 && cla
       if (!g0 && g1 && class_ != 9) { s.colour = mix(s.colour, vec3f(0.120, 0.098, 0.068) * (0.6 + 0.8 * q.b), 0.62 * exp(-m.z / 0.22) * rise(0.30, 0.65, q.g)); }
       if (class_ == 9 && g1) { s.colour = mix(s.colour, vec3f(0.060, 0.082, 0.026) * (0.6 + q.b), 0.75 * rise(1.7, 0.1, m.z + 1.6 * (q.r - 0.5)) * rise(0.35, 0.6, q.g + 0.2 * (0.5 - s.height)) * rise(0.55, 0.9, N.y)); s.open *= 1.0 - 0.30 * exp(-m.z / 0.35); }
       // Sand and grit washed to the kerb, and a damp line right in the corner.
-      if (class_ == 1 && other == 12) { let dusty = exp(-m.z / 0.30) * rise(0.22, 0.62, q.g + 0.3 * (q.b - 0.5)); s.colour = mix(s.colour, vec3f(0.30, 0.265, 0.215) * (0.6 + 0.8 * q.b), 0.55 * dusty); s.colour *= 1.0 - 0.45 * exp(-m.z / 0.035); }
+      if (class_ == 1 && other == 12) { let q2 = fleck(place.xz * 1.1, gx.xz * 1.1, gy.xz * 1.1); let reach = 0.10 + 0.55 * rise(0.35, 0.70, q.r); let dusty = rise(reach, 0.02, m.z + 0.10 * (q2.g - 0.5)) * rise(0.25, 0.55, q.g + 0.3 * (q2.b - 0.5)); s.colour = mix(s.colour, vec3f(0.27, 0.240, 0.198) * (0.6 + 0.8 * q2.b), 0.62 * dusty); s.normal = vec3f(s.normal.xy * (1.0 - 0.5 * dusty), s.normal.z); s.colour *= 1.0 - 0.45 * exp(-m.z / 0.035); }
       // Grit and crumbs from the path lie in the worn edge, on both sides of it.
-      if (away < 16.0 && m.z < 0.6 && frayed(class_, other)) { for (var k = 0; k < 2; k++) {
+      let gutter = class_ == 1 && other == 12; if (away < 16.0 && m.z < 0.6 && (gutter || frayed(class_, other))) { for (var k = 0; k < 2; k++) {
           let c_ = place.xz / (select(0.052, 0.030, k == 0)) + 17.0 * f32(k); let i = floor(c_); let f = fract(c_) - 0.5 - 0.35 * (vec2f(lot(i + 1.7), lot(i + 5.3)) - 0.5); let one = lot(i + 9.1); let size = 0.16 + 0.20 * lot(i + 3.9);
           let stone = step(one, (select(0.30, 0.42, g0)) * exp(-m.z / (select(0.20, 0.13, g0))) * rise(0.30, 0.55, q.b)) * rise(size, size - 0.10, length(f * vec2f(1.0, 0.8 + 0.6 * lot(i + 4.4)))) * rise(16.0, 8.0, away);
           s.colour = mix(s.colour, vec3f(0.190, 0.178, 0.160) * (0.55 + 0.9 * lot(i + 2.2)), stone); s.normal = normalize(vec3f(mix(s.normal.xy, f * 1.6, stone), s.normal.z)); s.lit = mix(s.lit, 1.0, stone);
         }
       }
       if (class_ == 1) {
-        // Wheels keep to the same two bands of every lane and polish them; oil drips between them. The strip along the kerb keeps its grit.
-        let w1 = fleck(place.xz * 0.011 + 0.4, gx.xz * 0.011, gy.xz * 0.011); let w2 = fleck(place.xz * 0.05, gx.xz * 0.05, gy.xz * 0.05); let d = broad(place.xz) + 0.35 * (w1.r - 0.5) + 0.10 * (w2.g - 0.5); let lane = wrap1(d, 3.4); let use_ = rise(7.8, 6.6, d) * rise(0.30, 0.55, w1.g * 0.5 + w1.b * 0.2 + 0.18) * rise(140.0, 60.0, away);
-        let track = use_ * (exp(-pow((lane - 0.98) / 0.27, 2.0)) + exp(-pow((lane - 2.48) / 0.27, 2.0))); let oil = use_ * exp(-pow((lane - 1.73) / 0.22, 2.0)) * rise(0.35, 0.65, w2.r);
-        s.colour *= (1.0 - 0.23 * track) * (1.0 - 0.20 * oil); s.colour = mix(s.colour, vec3f(dot(s.colour, vec3f(0.33))) * vec3f(0.98, 1.0, 1.03), 0.5 * track); s.rough -= 0.20 * track + 0.08 * oil; s.normal = vec3f(s.normal.xy * (1.0 - 0.60 * track), s.normal.z);
+        // Wheels keep to the same two bands of every lane: on new asphalt they take the dark film off, old asphalt they polish and blacken. Oil drips between them. Without a map of the lanes they are counted from the kerb.
+        let w1 = fleck(place.xz * 0.011 + 0.4, gx.xz * 0.011, gy.xz * 0.011); let w2 = fleck(place.xz * 0.05, gx.xz * 0.05, gy.xz * 0.05); let d = broad(place.xz) + 0.35 * (w1.r - 0.5) + 0.10 * (w2.g - 0.5); let mapped_ = street.x >= 0.0;
+        let side = select(abs(wrap1(d, 3.4) - 1.73), street.x + 0.16 * (w1.r - 0.5) + 0.08 * (w2.g - 0.5), mapped_); let use_ = select(rise(7.8, 6.6, d) * rise(0.30, 0.55, w1.g * 0.5 + w1.b * 0.2 + 0.18) * rise(140.0, 60.0, away), rise(3.4, 2.4, side), mapped_);
+        // A band narrower than a point of the picture goes over into its mean. Nobody drives quite the same line, and where cars wait or turn the bands run out and oil and rubber darken the middle.
+        let stop = street.w * f32(mapped_); let uneven = mix(0.45, 1.0, rise(0.34, 0.60, 0.6 * w1.g + 0.4 * w2.b)) * (1.0 - 0.75 * stop);
+        let wide = sqrt(0.0784 + 0.25 * spread * spread); let track = use_ * uneven * mix(0.28 / wide * exp(-pow((side - 0.76) / wide, 2.0)), 0.29, rise(0.5, 1.6, spread)); let oil = use_ * mix(0.35, 1.0, stop) * 0.30 / wide * exp(-pow(side / wide, 2.0)) * rise(0.30 - 0.25 * stop, 0.65, w2.r * 0.7 + w1.b * 0.3);
+        s.colour *= (1.0 + mix(0.10, -0.13, rise(0.15, 0.55, street.y)) * track) * (1.0 - 0.24 * oil); s.colour = mix(s.colour, vec3f(dot(s.colour, vec3f(0.33))) * vec3f(0.98, 1.0, 1.03), 0.5 * track); s.rough -= 0.12 * track + 0.10 * oil; s.normal = vec3f(s.normal.xy * (1.0 - 0.40 * track), s.normal.z);
         // Hollows near the kerb that dry last.
-        let damp = rise(0.57, 0.68, w2.r * 0.55 + w1.b * 0.45) * rise(2.6, 0.6, d); s.colour *= 1.0 - 0.42 * damp; s.rough = mix(s.rough, 0.42, 0.8 * damp); s.normal = vec3f(s.normal.xy * (1.0 - 0.6 * damp), s.normal.z);
+        let damp = max(rise(0.57, 0.68, w2.r * 0.55 + w1.b * 0.45) * rise(2.6, 0.6, d), f32(other == 12) * rise(0.9, 0.2, m.z + 0.5 * (q.g - 0.5)) * rise(0.5, 0.1, abs(laidIn.drain)) * 0.8); s.colour *= 1.0 - 0.42 * damp; s.rough = mix(s.rough, 0.42, 0.8 * damp); s.normal = vec3f(s.normal.xy * (1.0 - 0.6 * damp), s.normal.z);
+      }
+      // Cast iron: covers in the lanes, and by the kerb the grates that the gutter runs to. Worn bright where wheels pass, and sunk a little below the asphalt round them.
+      if ((class_ == 1 || class_ == 16) && away < 48.0 && min(laidIn.iron, abs(laidIn.drain)) < 0.45) {
+        let seen = rise(48.0, 32.0, away); let size = max(length(gx.xz), length(gy.xz)); let bright = 0.75 + 0.5 * w_iron(place.xz);
+        let cover = saturate(0.5 - laidIn.iron / max(wideAt.z, 0.004)) * seen; let ring = band(laidIn.iron + 0.045, 0.007, wideAt.z); let rim = band(laidIn.iron, 0.012, wideAt.z) * seen; let stud = abs(fract(place.xz * mat2x2f(0.8, 0.6, -0.6, 0.8) / 0.048) - 0.5); let raised = mix(0.55, rise(0.36, 0.30, max(stud.x, stud.y)), rise(0.030, 0.012, size)) * step(laidIn.iron, -0.05);
+        s.colour = mix(s.colour, vec3f(0.118, 0.110, 0.102) * bright * (0.70 + 0.45 * raised) * (1.0 - 0.75 * ring), cover); s.colour *= 1.0 - 0.55 * rim; s.rough = mix(s.rough, 0.58 - 0.12 * raised, cover); s.normal = normalize(vec3f(mix(s.normal.xy, vec2f(0.0), 0.9 * cover), s.normal.z)); s.open *= 1.0 - 0.5 * max(ring * cover, rim);
+        if (class_ == 1 && other == 12) {
+          let at = vec2f(laidIn.drain, m.z - 0.27); let e = max(abs(at.x), abs(at.y)) - 0.21; let grate = saturate(0.5 - e / max(wideAt.w, 0.004)) * seen; let wide = max(wideAt.w, 0.002); let bar = mix(0.5, saturate((abs(fract(at.x / 0.044) - 0.5) - 0.24) * 0.044 / wide + 0.5), rise(0.040, 0.016, wide)) * step(e, -0.03);
+          s.colour = mix(s.colour, mix(vec3f(0.120, 0.108, 0.096) * bright, vec3f(0.010, 0.010, 0.010), bar), grate); s.colour *= 1.0 - 0.45 * band(e, 0.014, wideAt.w) * seen; s.rough = mix(s.rough, 0.6, grate); s.open *= 1.0 - 0.7 * bar * grate; s.normal = normalize(vec3f(s.normal.xy * (1.0 - 0.9 * grate), s.normal.z));
+        }
       }
       // Fallen leaves, seeds and catkins: a few anywhere, more where the wind drops them against a kerb.
       if (!g0 && away < 26.0 && class_ != 9 && class_ != 10) {
-        let drift = (select(select(0.0, 0.14 * exp(-m.z / 0.30), g1), 0.60 * exp(-m.z / 0.13), other == 12)) * rise(0.40, 0.62, q.r) + 0.008 * rise(0.5, 0.7, q.g);
+        let drift = (select(select(0.0, 0.14 * exp(-m.z / 0.30), g1), 0.72 * exp(-m.z / 0.15), other == 12)) * rise(0.40, 0.62, q.r) + 0.008 * rise(0.5, 0.7, q.g);
         for (var k = 0; k < 2; k++) {
           let c_ = place.xz / 0.060 + 31.0 * f32(k); let i = floor(c_); if (lot(i + 6.6) > drift) { continue; } var f = fract(c_) - 0.5 - 0.4 * (vec2f(lot(i + 1.3), lot(i + 8.2)) - 0.5); let a = 6.28 * lot(i + 2.9); f = mat2x2f(cos(a), sin(a), -sin(a), cos(a)) * f;
           let half_ = (0.15 + 0.08 * lot(i + 4.1)) * (1.0 - pow(abs(f.y) / 0.40, 1.6)); let leaf = rise(0.0, -0.03 - (abs(dot(vec2f(cos(a), -sin(a)), gx.xz)) + abs(dot(vec2f(cos(a), -sin(a)), gy.xz))) / 0.060, abs(f.x) - half_) * step(abs(f.y), 0.40) * rise(26.0, 14.0, away); let sort = lot(i + 5.5);

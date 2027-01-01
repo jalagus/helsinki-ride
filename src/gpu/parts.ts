@@ -4,6 +4,7 @@ import { flow } from './maps/flow';
 import { ground } from './maps/ground';
 import { lamps } from './maps/lamps';
 import { open } from './maps/open';
+import { streets } from './maps/streets';
 import { tracks } from './maps/tracks';
 import { paint } from './passes/paint';
 import { light } from './passes/simple';
@@ -18,4 +19,4 @@ import { veils } from './air/veils';
 import { top } from './water/top';
 import { sea, waves } from './water/water';
 
-export const PARTS: readonly ((go: Go) => Part)[] = [sky, paint, around, tracks, ground, lamps, open, flow, woods, grass, blades, light, waves, top, hollow, bounce, sea, behind, air, haze, veils, steady, finish];
+export const PARTS: readonly ((go: Go) => Part)[] = [sky, paint, around, streets, tracks, ground, lamps, open, flow, woods, grass, blades, light, waves, top, hollow, bounce, sea, behind, air, haze, veils, steady, finish];

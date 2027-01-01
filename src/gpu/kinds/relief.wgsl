@@ -27,7 +27,11 @@ fn readSurface(layer: i32, p: vec2f, px: vec2f, py: vec2f, eye: vec3f, sun: vec3
     }
   }
   var c = textureSampleGrad(colours, smooth_, uv + a, i32(l), dx, dy); var r = textureSampleGrad(reliefs, smooth_, uv + a, i32(l), dx, dy);
-  if (mixed > 0.01) { c = mix(c, textureSampleGrad(colours, smooth_, uv + b, i32(l), dx, dy), mixed); r = mix(r, textureSampleGrad(reliefs, smooth_, uv + b, i32(l), dx, dy), mixed); }
+  if (mixed > 0.01) {
+    let c2 = textureSampleGrad(colours, smooth_, uv + b, i32(l), dx, dy); let r2 = textureSampleGrad(reliefs, smooth_, uv + b, i32(l), dx, dy);
+    // Of asphalt each stone is one or the other whole: half of both would be a cloud without stones.
+    if (layer == ASPHALT) { mixed = rise(-0.06, 0.06, mixed - 0.5 + 0.9 * (c2.a - c.a) * min(mixed * 4.0, 1.0)); } c = mix(c, c2, mixed); r = mix(r, r2, mixed);
+  }
   let n = r.xy * 2.0 - 1.0; s.normal = vec3f(n, sqrt(max(1.0 - dot(n, n), 0.05))); s.colour = c.rgb * c.rgb; s.height = c.a; s.rough = r.z; s.open = r.w;
   return s;
 }

@@ -14,6 +14,16 @@ export interface At { x: number; z: number; dx: number; dz: number }
 /** How far to the right of the line each keeps where the map has not measured the lane. */
 const SIDE: Record<Kind, (e: Edge) => number> = { car: (e) => (e.o ? 0 : e.k === 'residential' || e.k === 'unclassified' ? Math.min(1.3, e.w * 0.22) : Math.min(3.2, e.w * 0.25)), bike: (e) => (WAYS.car.has(e.k) ? Math.min(2.8, e.w * 0.3) : e.w * 0.22), foot: (e) => e.w * 0.5 + 0.1 };
 export const footSide = SIDE.foot;
+/** The line cars drive along one way of a street, as `Ways.lane` has it: with a point every few metres, for where the lane was measured it may drift. */
+export function laneOf(e: Edge, dir: 1 | -1): [number, number][] {
+  const m = e.l?.[dir > 0 ? 0 : 1], p = e.p, far = [0]; for (let i = 1; i < p.length; i++) far.push(far[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); const long = far[far.length - 1] || 1, out: [number, number][] = [];
+  const side = (s: number) => { if (!m) return SIDE.car(e); const u = Math.max(0, Math.min(1, s / long)) * (m.length - 1), i = Math.floor(u), j = Math.min(m.length - 1, i + 1); return (m[i] + (m[j] - m[i]) * (u - i)) / 100; };
+  for (let i = 1; i < p.length; i++) {
+    const [ax, az] = p[i - 1], dx = p[i][0] - ax, dz = p[i][1] - az, l = Math.hypot(dx, dz); if (l < 1e-6) continue;
+    for (let k = 0, n = Math.ceil(l / 6); k <= n; k++) { const o = side(far[i - 1] + (l * k) / n) * dir; out.push([ax + (dx * k) / n - (dz / l) * o, az + (dz * k) / n + (dx / l) * o]); }
+  }
+  return out;
+}
 /** Ways that link two of one's own, and the most metres one goes along them: across a street to the next path, or down a main road to the next quiet one. */
 const LINKS: Record<Kind, Record<string, number>> = { car: {}, foot: { residential: 80, living_street: 120, unclassified: 80, tertiary: 40, service: 90 }, bike: { secondary: 400, service: 110, track: 110, footway: 60, path: 60 } };
 /** Cars that come this near the edge of the map, metres, drive on out of it. */

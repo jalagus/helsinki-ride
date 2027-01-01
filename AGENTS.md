@@ -64,6 +64,8 @@ Run lint, typecheck and tests before declaring any task done.
   `src/gpu/plants/`, `kinds/leaf.wgsl`, `treePicture.wgsl`, `reed.wgsl`, `flower.wgsl` and `hedge.wgsl` do what `plants.ts`, `grass.ts`, `reeds.ts`, `flowers.ts` and `speckled` in `props.ts` do: change both together; `GPU=1 node tools/alike.mjs` checks far trees there, with `QUALITY=low AWAY=17` (Medium 27) where they change on that quality.
   `src/gpu/kinds/roughHouse.wgsl` gives houses of the rough world windows, only with WebGPU: after changing windows, roofs or lights in `facade.wgsl` run `node tools/rough.mjs folder`, which compares them with real blocks.
   `src/gpu/kinds/ground.wgsl` and the maps in `src/gpu/maps/` do what `surfaces.ts`, `groundMap.ts` and `tracks.ts` do, `kinds/facade.wgsl` what `facadeMaterial` in `buildings.ts` does: change both together and run `node tools/kinds.mjs name ground` or `facade`, which compares them class by class.
+  `src/gpu/maps/streets.ts` and `cuts.ts` give the asphalt of the new renderer its lanes, ages, patches, cracks, covers and drains (Medium and up): all made up by rule from the map's lines, not surveyed. `laneOf` in `ways.ts` is the line cars drive: change it and the wheel tracks follow.
+  Asphalt in `ground.wgsl` and `paint/surface.wgsl` no longer does what `surfaces.ts` and `textures.ts` do: only its mean brightness must stay (`EVEN`, within 2 % in `tools/kinds.mjs`).
 - `tools/turn.mjs`: every tool that opens a browser on the game calls `await turn()` first, so that at most two run at once (6 to 12 GB each); `ALONE=1` takes both places, for measuring times.
 - For pictures `Game.fixed` holds the camera at a place; `tools/look.mjs` uses it, in the world's metres, or in a sheet's own with its name as the last word.
 

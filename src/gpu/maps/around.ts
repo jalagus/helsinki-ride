@@ -9,15 +9,15 @@ import type { Shape } from '../shapes';
 /** Bytes between two pieces of ground in the list of numbers: no card asks for more. */
 const STEP = 256;
 interface Piece { g: THREE.BufferGeometry; x: number; y: number; z: number }
-export interface AroundMap { /** Two layers of 2048²: near and far. r, g: classes + 1, of 255; b: metres to the other one, of `FAR`; a: the same of `BROAD`. */ map: GPUTexture; /** Middles of both. */ at: readonly [THREE.Vector2, THREE.Vector2] }
+export interface AroundMap { /** Two layers of 2048²: near and far. r, g: classes + 1, of 255; b: metres to the other one, of `FAR`; a: the same of `BROAD`. Above Low a third one belongs to maps/streets.ts, which may change the texture for another: the ground has no room for one more picture. */ map: GPUTexture; /** For whoever draws into it: depth of the same size, good for one pass. */ readonly depth: GPUTexture; /** Middles of both. */ at: readonly [THREE.Vector2, THREE.Vector2] }
 const made = new WeakMap<Go, AroundMap>();
 export const aroundOf = (go: Go) => made.get(go)!;
 
 export function around(go: Go): Part {
   const { device } = go, U = GPUTextureUsage, n = MAPS[0].pixels, module = program(device, 'maps/around.wgsl');
-  const sheet = (label: string, format: GPUTextureFormat, layers = 1) => device.createTexture({ label, format, size: [n, n, layers], usage: U.RENDER_ATTACHMENT | U.TEXTURE_BINDING });
-  const raw = sheet('classes', 'r8unorm'), high = sheet('classes, height', 'depth32float'), seeds = [sheet('borders', 'rgba8unorm'), sheet('borders', 'rgba8unorm')], map = sheet('ground round the viewer', 'rgba8unorm', MAPS.length);
-  const at = [new THREE.Vector2(1e6, 1e6), new THREE.Vector2(1e6, 1e6)] as const; made.set(go, { map, at });
+  const sheet = (label: string, format: GPUTextureFormat, layers = 1) => device.createTexture({ label, format, size: [n, n, layers], usage: U.RENDER_ATTACHMENT | U.TEXTURE_BINDING | (layers > 1 ? U.COPY_SRC : 0) });
+  const raw = sheet('classes', 'r8unorm'), high = sheet('classes, height', 'depth32float'), seeds = [sheet('borders', 'rgba8unorm'), sheet('borders', 'rgba8unorm')];
+  const at = [new THREE.Vector2(1e6, 1e6), new THREE.Vector2(1e6, 1e6)] as const, held: AroundMap = { map: sheet('ground round the viewer', 'rgba8unorm', MAPS.length), depth: high, at }; made.set(go, held);
   const V = GPUShaderStage.VERTEX, form = device.createBindGroupLayout({ label: 'classes', entries: [{ binding: 0, visibility: V, buffer: { hasDynamicOffset: true, minBindingSize: 32 } }, { binding: 2, visibility: V, buffer: { type: 'read-only-storage' } }, { binding: 4, visibility: V, buffer: { type: 'read-only-storage' } }] });
   let classes: GPURenderPipeline; const whole: Record<string, GPURenderPipeline> = {};
   const ready = Promise.all([
@@ -53,7 +53,7 @@ export function around(go: Go): Part {
     const pass = (what: string, to: GPUTextureView, step: number, from?: GPUTexture) => { const pipe = whole[what]; frames.draw('ground map', { colorAttachments: [{ view: to, loadOp: 'clear', storeOp: 'store' }] }, (p) => {
       p.setPipeline(pipe); p.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 1, resource: go.view(raw) }, ...(from ? [{ binding: 0, resource: { buffer: steps[i], offset: step * STEP, size: 16 } }, { binding: 2, resource: go.view(from) }] : [])] })); p.draw(3);
     }); };
-    pass('seed', go.view(seeds[0]), 0); m.jumps.forEach((_, k) => { pass('jump', go.view(seeds[1]), k + 1, seeds[0]); seeds.reverse(); }); pass('far', go.view(map, { dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }), 0, seeds[0]);
+    pass('seed', go.view(seeds[0]), 0); m.jumps.forEach((_, k) => { pass('jump', go.view(seeds[1]), k + 1, seeds[0]); seeds.reverse(); }); pass('far', go.view(held.map, { dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }), 0, seeds[0]);
   };
   const eye = new THREE.Vector3();
   return {
@@ -64,6 +64,6 @@ export function around(go: Go): Part {
       const i = MAPS.findIndex((m, k) => Math.hypot(eye.x - at[k].x, eye.z - at[k].y) >= m.step || (stale[k] && performance.now() - drawn[k] > 100 + k * 300)); if (i < 0) return;
       const jumped = Math.hypot(eye.x - at[1].x, eye.z - at[1].y) > 200; draw(i, eye); if (i === 0 && jumped) draw(1, eye);
     },
-    dispose() { for (const t of [raw, high, ...seeds, map]) t.destroy(); for (const b of [...steps, ...places]) b.destroy(); pieces.clear(); },
+    dispose() { for (const t of [raw, high, ...seeds, held.map]) t.destroy(); for (const b of [...steps, ...places]) b.destroy(); pieces.clear(); },
   };
 }

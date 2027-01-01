@@ -2,6 +2,7 @@
 import type * as THREE from 'three';
 import type { Settings } from '../game/settings';
 import type { Around } from '../world/around';
+import type { Edge } from '../world/data';
 import type { Look, Weather } from '../world/daylight';
 import type { Bore4, Spot } from '../world/lamplight';
 import type { Parts } from '../world/parts';
@@ -68,6 +69,8 @@ export interface Fields {
   bores(list: readonly Bore4[]): void;
   /** How the sea lies round the player. */
   shore(s: Shelter): void;
+  /** All ways of the world, in lists that stay as they are: once, when there is a world. */
+  streets(lists: readonly (readonly Edge[])[]): void;
   /** Once for each picture. */
   press(p: Press): void;
 }

@@ -4,19 +4,25 @@
 #include "lib/painting.wgsl"
 #include "lib/whole.wgsl"
 
+/** What a stone in asphalt is made of, by its random number: mostly grey granite, some dark hornblende, a few red ones and a few of white quartz. */
+fn chip(r: f32) -> vec3f {
+  let k = fract(r * 13.0); let t = fract(r * 41.0); if (k < 0.10) { return vec3f(0.102, 0.103, 0.106) * (0.85 + 0.4 * t); } if (k < 0.15) { return vec3f(0.215, 0.172, 0.152) * (0.85 + 0.3 * t); } if (k > 0.985) { return vec3f(0.33, 0.325, 0.31); }
+  return mix(vec3f(0.150, 0.148, 0.146), vec3f(0.228, 0.223, 0.214), t);
+}
 /** Colour, and height from 0 to 1. Roughness goes out separately. */
 fn surface(uv: vec2f, rough: ptr<function, f32>) -> vec4f {
   var c = vec3f(0.5); var h = 0.5; (*rough) = 0.9;
   let m = uv * own.span;
   let mottle = fbm(uv, 5.0, 1.0); let grain = vn(uv, vec2f(512.0), 2.0); let fine = vn(uv, vec2f(210.0), 5.0);
   if (own.layer == ASPHALT) {
-    let a = cells(uv, vec2f(150.0), 1.0, 0.95); let b = cells(uv, vec2f(290.0), 4.0, 0.95);
-    let big = rise(0.0, 0.30, a.y) * step(0.35, a.z); let small = rise(0.0, 0.28, b.y);
-    h = 0.28 + 0.26 * small * (0.5 + b.z) + 0.44 * big * (0.55 + 0.45 * fract(a.z * 7.0)) + 0.10 * (mottle - 0.5);
-    var stone = mix(vec3f(0.20, 0.195, 0.19), vec3f(0.34, 0.31, 0.285), fract(a.z * 13.0)); stone = mix(stone, vec3f(0.30, 0.215, 0.19), step(0.86, fract(a.z * 29.0)));
-    c = mix(vec3f(0.085, 0.084, 0.085), vec3f(0.17, 0.167, 0.163), small * b.z);
-    c = mix(c, stone, big * rise(0.40, 0.75, h) * 0.85) * (0.86 + 0.28 * mottle);
-    (*rough) = 0.93 - 0.20 * big;
+    // Stones of 8 to 11 mm packed in grey binder with few larger ones, their tops rolled into one plane and worn flat. Close in tone: what one sees is their relief in the light more than their colour. Not as WebGL paints it.
+    let a = cells(uv, vec2f(122.0), 1.0, 0.95); let b = cells(uv, vec2f(196.0), 4.0, 0.95); let d = cells(uv, vec2f(370.0), 9.0, 0.95);
+    let big = rise(0.04, 0.15, a.y - 0.08 * fract(a.z * 5.0)) * step(0.80, a.z); let small = rise(0.04, 0.17, b.y - 0.07 * fract(b.z * 5.0)) * step(0.16, b.z); let tiny = rise(0.03, 0.22, d.y) * step(0.30, d.z);
+    h = 0.20 + 0.12 * grain; c = vec3f(0.106, 0.104, 0.102) * (0.8 + 0.4 * grain);
+    c = mix(c, chip(d.z), tiny * 0.75); h = mix(h, 0.44 + 0.14 * fract(d.z * 7.0), tiny);
+    c = mix(c, chip(b.z), small * 0.90); h = mix(h, 0.70 + 0.16 * fract(b.z * 7.0), small);
+    c = mix(c, chip(a.z), big * 0.95); h = mix(h, 0.82 + 0.10 * fract(a.z * 7.0), big); c *= 0.93 + 0.14 * grain;
+    (*rough) = 0.94 - 0.16 * max(big, 0.8 * small);
   } else if (own.layer == COBBLE) {
     // Granite setts in rows, no two quite the same width.
     let n = vec2f(12.0, 13.0); var p = uv * n; let row = floor(p.y); p.x += h21(vec2f(wrap1(row, 13.0), 3.0));

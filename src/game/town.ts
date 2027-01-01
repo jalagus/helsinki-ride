@@ -70,7 +70,7 @@ export class Town {
 
   constructor(readonly head: Everywhere, readonly sketch: Sketch, private facts: Facts, private kit: Kit) {
     emptyPool(); const { noise, surfaces, sky } = kit; this.sky = sky; this.blocks = new Blocks(head, sketch); this.terrain = this.blocks.ground; this.rough = new RoughLand(sketch, noise, (x, z) => { const q = this.blocks.placeOf(x, z); return !!q && !!this.stream?.built.get(nameOf(q))?.t.shown; }); this.rough.onCome = (g, x, z) => { if (!this.lamplight) return; this.lamplight.reach(g); if (Math.max(Math.abs(x - this.mid[0]), Math.abs(z - this.mid[1])) < HALF + TILE / 2) this.stale = true; };
-    this.tracks = new Tracks(this.terrain); this.maps = new Maps(kit.renderer, sky, this.tracks, kit.waves, kit.alone); this.heard = kit.fields ? [this.maps, kit.fields] : [this.maps];
+    this.tracks = new Tracks(this.terrain); this.maps = new Maps(kit.renderer, sky, this.tracks, kit.waves, kit.alone); this.heard = kit.fields ? [this.maps, kit.fields] : [this.maps]; this.tell((f) => f.streets([head.edges, head.drives ?? []]));
     const ground = groundMaterial(noise, surfaces, this.maps.around.uniforms, this.tracks.uniforms); this.facade = facadeMaterial(noise, surfaces);
     this.stuff = { ground, facade: this.facade, rail: named(new THREE.MeshStandardMaterial({ color: '#59666b', roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }), 'rail'), noise, time: this.time };
     this.boulders = new Boulders([], this.terrain, ground);

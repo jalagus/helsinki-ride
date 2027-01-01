@@ -3,6 +3,7 @@ import type * as THREE from 'three';
 import type { Fields, Press } from '../draw/frame';
 import type { Around } from '../world/around';
 import type { Bore4, Spot } from '../world/lamplight';
+import type { Edge } from '../world/data';
 import type { Parts } from '../world/parts';
 import type { Shelter } from '../world/waves';
 
@@ -21,6 +22,7 @@ export class Told implements Fields {
   lamps(spots: readonly Spot[], half: number, mid: readonly [number, number]) { for (const f of this.all) f.lamps?.(spots, half, mid); }
   bores(list: readonly Bore4[]) { for (const f of this.all) f.bores?.(list); }
   shore(s: Shelter) { for (const f of this.all) f.shore?.(s); }
+  streets(lists: readonly (readonly Edge[])[]) { for (const f of this.all) f.streets?.(lists); }
   /** `p` is good for this call only: whoever needs it later copies it. */
   press(p: Press) { for (const f of this.all) f.press?.(p); }
 }

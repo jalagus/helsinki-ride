@@ -25,6 +25,8 @@ export class Frames {
   begin() { this.names = []; this.clock = this.free.pop(); this.encoder = this.device.createCommandEncoder({ label: 'frame' }); return this.encoder; }
   private stamps(name: string) { if (!this.clock || this.names.length >= MOST) return undefined; const n = this.names.push(name) - 1; return { querySet: this.clock.set, beginningOfPassWriteIndex: n * 2, endOfPassWriteIndex: n * 2 + 1 }; }
   draw(name: string, targets: GPURenderPassDescriptor, what: (p: GPURenderPassEncoder) => void) { const p = this.encoder.beginRenderPass({ ...targets, label: name, timestampWrites: this.stamps(name) }); what(p); p.end(); }
+  /** All of one picture into another of its kind, after whatever this frame has drawn so far. */
+  copy(from: GPUTexture, to: GPUTexture, size: GPUExtent3D) { this.encoder.copyTextureToTexture({ texture: from }, { texture: to }, size); }
   compute(name: string, what: (p: GPUComputePassEncoder) => void) { const p = this.encoder.beginComputePass({ label: name, timestampWrites: this.stamps(name) }); what(p); p.end(); }
   end() {
     const { clock: c, names } = this, size = names.length * 16; if (c && size) { this.encoder.resolveQuerySet(c.set, 0, names.length * 2, c.resolve, 0); this.encoder.copyBufferToBuffer(c.resolve, 0, c.read, 0, size); }

@@ -40,5 +40,6 @@ export class Maps implements Fields {
   lamps(spots: readonly Spot[], half: number, mid: readonly [number, number]) { if (this.idle) return; this.lamplight.renew(spots, half, mid); this.bounce.lamps = this.lamplight.map; }
   bores(list: readonly Bore4[]) { this.lamplight.bores(list); this.grass.bores(list); }
   shore(s: Shelter) { this.waves.enter(s); }
+  streets() {} // WebGL's asphalt wears by the distance to the kerb
   press(p: Press) { this.tracks.draw(p, this.renderer); }
 }
