@@ -760,6 +760,14 @@ B to G can run at once after the trial. H to J follow. The names `ground.wgsl` a
 **What would change the design as a whole**: multi-draw in Chrome without a flag (then real clusters with index lists), bindless textures (then a layer per material and larger pictures), or ray tracing in WebGPU (then it replaces the voxels).
 
 ### The card hangs
+### A page that was closed
+
+On 1 January 2027 the tab crashed when the game was opened for the fourth time in it (Ultra, each time with a jump to the middle of Espoo). The card was idle; the tab's process had grown from 3.4 to 4.2 and 6.1 GB. Nothing ended a game when its page was closed, and two things outlived the page and kept all of it:
+- `device.lost.then(…)`. When the page goes, Chrome puts whoever waits into a queue that never runs again. Emptying what the function knows is not enough, for through its module it still holds the rest. `hear()` in `src/gpu/index.ts` therefore feels the card's pulse once a second and asks for `device.lost` only when that fails. Tried by ending Chrome's process for the card: the game came back by itself after 4 s.
+- `AbortSignal.timeout()` on the blocks' downloads, which runs on after the page.
+
+Since then twelve openings in a row went well, and the tab levelled off at 7 to 7.5 GB. Open: why so much. After a forced clearing some 0.4 GB a page are still there for a minute or so and then go by themselves; without WebGPU it is under 0.1 GB. Snapshots of the heap show what holds them (`HeapProfiler.takeHeapSnapshot`, then the shortest way from a root). In dev the recorder waits for every order and so keeps closed pages too: measure with `&unrecorded`.
+
 
 On 30 and 31 December 2026 the graphics card of the owner's computer (M3 Pro, macOS 27.2.1, Chrome 159) was reset several times without anyone asking for it. **The cause is not known.** It happened with the new renderer and once with the old one alone, so the state of that computer, the system or the browser may be behind it as well: it had been up for five days with 12 GB swapped out. No other machine has been tried.
 

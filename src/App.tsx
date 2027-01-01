@@ -71,7 +71,10 @@ export function App({ settings, update }: { settings: Settings; update: (p: Part
       };
       if (import.meta.env.DEV) Object.assign(window, { game: made }); // for poking at from the console
     }).catch((e) => { if (e instanceof Again) { if (live) again(); return; } console.error(e); if (live) { if (wrong.lost && /webgl/i.test(String(e))) { rest(); return; } setError({ text: explain(e), download: isDownload(e) }); } });
-    return () => { live = false; made?.dispose(); };
+    // A tab that loads the page again keeps the old one's memory for a while: gigabytes, and the third or fourth time the browser ends it. So nothing is left to wait for. A page brought back from the browser's store starts afresh.
+    const close = () => { live = false; made?.dispose(); made = null; if (import.meta.env.DEV) Object.assign(window, { game: undefined }); }, back = (e: PageTransitionEvent) => { if (e.persisted) location.reload(); };
+    window.addEventListener('pagehide', close); window.addEventListener('pageshow', back);
+    return () => { window.removeEventListener('pagehide', close); window.removeEventListener('pageshow', back); live = false; made?.dispose(); };
   }, [round, again, update]);
 
   useEffect(() => { game?.apply(settings); }, [game, settings]);

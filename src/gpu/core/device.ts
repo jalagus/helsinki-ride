@@ -26,7 +26,7 @@ export async function openCard(floor: boolean, without: readonly string[] = []):
   const has = new Set<Wish>(floor ? [] : WISHES.filter((w) => adapter.features.has(w) && !without.includes(w))), requiredLimits: Record<string, number> = {};
   if (!floor) for (const [k, most] of Object.entries(MORE)) if (!without.includes(k)) requiredLimits[k] = Math.min(most, adapter.limits[k as keyof typeof MORE]);
   let device: GPUDevice; try { device = await adapter.requestDevice({ requiredFeatures: [...has] as GPUFeatureName[], requiredLimits }); } catch (e) { return `the graphics card refuses: ${(e as Error).message}`; }
-  const { info } = adapter, last = import.meta.env.DEV ? record(device) : undefined;
+  const { info } = adapter, last = import.meta.env.DEV && !new URLSearchParams(location.search).has('unrecorded') ? record(device) : undefined;
   // The same fault comes with every frame: each is told once.
   const told = new Set<string>(); device.addEventListener('uncapturederror', (e) => { const { message } = (e as GPUUncapturedErrorEvent).error; if (told.size > 30 || told.has(message)) return; told.add(message); console.error(`Shader Error: ${message}`); });
   const l = device.limits; return {

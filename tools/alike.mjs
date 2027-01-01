@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { end } from './gently.ts';
+import { end, mind } from './gently.ts';
 import { turn } from './turn.mjs';
 
 const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, WOOD = 0.10, HOURS = (process.env.HOURS ?? '').split(',').filter(Boolean).map(Number), SEEN = 0.04 * Math.min(1, 60 / AWAY) ** 2 /* share of the view that has to be trees: with less a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : '/?webgl'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,6 +22,7 @@ async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {
   const port = join(dir, 'DevToolsActivePort'); for (let i = 0; i < 200 && !existsSync(port); i++) await wait(100); await wait(200);
   const page = (await (await fetch(`http://127.0.0.1:${readFileSync(port, 'utf8').split('\n')[0]}/json`)).json()).find((t) => t.type === 'page');
   const ws = new WebSocket(page.webSocketDebuggerUrl), waiting = new Map(), log = []; let id = 0; await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  await mind(dir);
   ws.onmessage = ({ data }) => { const m = JSON.parse(data); if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type !== 'debug') log.push(`${m.params.type}: ${m.params.args.map((q) => q.value ?? q.description).join(' ').slice(0, 900)}`); else if (m.method === 'Runtime.exceptionThrown') log.push(`EXC: ${m.params.exceptionDetails.exception?.description?.slice(0, 800) ?? m.params.exceptionDetails.text}`); else if (m.method === 'Log.entryAdded') log.push(`LOG ${m.params.entry.level}: ${m.params.entry.text.slice(0, 500)}`); };
   const send = (method, params = {}) => new Promise((ok, no) => { waiting.set(++id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))); ws.send(JSON.stringify({ id, method, params })); });
   const run = async (f, ...a) => { const r = await send('Runtime.evaluate', { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };

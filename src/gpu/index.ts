@@ -24,8 +24,17 @@ const PAGE = 7.5, MOST = 5, LEAST = 1.5;
 const BUDGET: Record<Frame['quality'], number> = { low: 700, medium: 800, high: 1000, ultra: 1600 };
 const NEAR = 0.2; // metres, as in `wayTo`
 
+interface Ears { tell?: (why: GPUDeviceLostInfo) => void; stop?: () => void }
+const PULSE = 1000; // milliseconds
+/** Tells `ears` when the card is lost, by asking for its pulse: it fails at once on a card that is gone. Nobody may simply wait for `device.lost`: when a page is closed Chrome puts whoever waits into a queue that never runs again, and keeps all of the page for it, half a gigabyte each time it is loaded. After the third or fourth time it ended the tab. */
+function hear(device: GPUDevice, ears: Ears) {
+  const b = device.createBuffer({ label: 'pulse', size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); let next: ReturnType<typeof setTimeout>;
+  const feel = () => { b.mapAsync(GPUMapMode.READ).then(() => { b.unmap(); next = setTimeout(feel, PULSE); }, () => { if (ears.tell) void device.lost.then((why) => ears.tell?.(why)); }); };
+  feel(); ears.stop = () => { ears.tell = undefined; clearTimeout(next); b.destroy(); };
+}
+
 class Gpu implements Drawing {
-  readonly name = 'webgpu'; readonly ready: Promise<unknown>; private gone = false; private hears?: () => void;
+  readonly name = 'webgpu'; readonly ready: Promise<unknown>; private gone = false; private hears?: () => void; private ears: Ears = {};
   /** Also tells whoever asks only after it has happened: a card may go while the game is still starting. */
   set onLost(f: (() => void) | undefined) { this.hears = f; if (this.gone) f?.(); } get onLost() { return this.hears; }
   private go: Go; private world: World; private parts: Part[]; private numbers: GPUBuffer; private data = new Float32Array(FRAME); private page = 0; private longest = 0; private over = false; private asked = 0; private table: GPUTexture; private tableOf: THREE.Texture | null = null;
@@ -34,7 +43,7 @@ class Gpu implements Drawing {
   private still = new THREE.Matrix4(); private stood = new THREE.Vector3();
   constructor(private canvas: HTMLCanvasElement, readonly card: Card, quality?: Frame['quality']) {
     const { device, format } = card, context = canvas.getContext('webgpu')!; context.configure({ device, format, viewFormats: [`${format}-srgb` as GPUTextureFormat], alphaMode: 'opaque' });
-    void device.lost.then((why) => { if (why.reason !== 'destroyed' && !this.over) { const last = card.last?.(); console.error(`The graphics card is lost: ${why.message}${last ? `\n${last}` : ''}`); if (last) void fetch('/reports/hang', { method: 'POST', keepalive: true, body: `${location.search} ${document.title} ${why.message}\n${last}` }).catch(() => {}); this.gone = true; this.hears?.(); } });
+    this.ears.tell = (why) => { if (why.reason !== 'destroyed' && !this.over) { const last = card.last?.(); console.error(`The graphics card is lost: ${why.message}${last ? `\n${last}` : ''}`); if (last) void fetch('/reports/hang', { method: 'POST', keepalive: true, body: `${location.search} ${document.title} ${why.message}\n${last}` }).catch(() => {}); this.gone = true; this.hears?.(); } }; hear(device, this.ears);
     const pictures = new Pictures(device), go = this.go = new Go(card, pictures, new URLSearchParams(location.search).has('full'), quality); go.frames = new Frames(device, card.has.has('timestamp-query') && new URLSearchParams(location.search).has('times')); /* asking for the times costs 3 ms a frame on an M3 Pro */ go.screen = () => context.getCurrentTexture().createView({ format: `${format}-srgb` as GPUTextureFormat });
     this.numbers = device.createBuffer({ label: 'frame', size: FRAME * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.table = pictures.numbers(new Float32Array(16), 4, 1, 'rgba32float');
     const asked = new URLSearchParams(location.search); this.world = new World(go, (this.asked = Number(asked.get('budget'))) * 1e6 || BUDGET.ultra * 1e6); go.shapes = this.world.adapter.shapes; go.shapes.heap.page = go.lean.page; pictures.small = go.lean.leaves; pictures.swapped = (old, now) => { go.drop(old); this.world.adapter.swapped(old, now); }; const all = [...this.world.parts, ...PARTS.map((make) => make(go))]; for (const p of all) go.announce(p.makes); this.parts = STAGES.flatMap((s) => all.filter((p) => p.stage === s));
@@ -88,5 +97,5 @@ class Gpu implements Drawing {
   get spare() { return Object.fromEntries(this.world.adapter.spare); }
   get lists() { return this.world.chooser.lists; }
   set lists(on: boolean) { this.world.chooser.lists = on; }
-  dispose() { this.over = true; for (const p of this.parts) p.dispose?.(); this.world.dispose(); this.go.dispose(); this.go.pictures.dispose(); this.card.device.destroy(); }
+  dispose() { this.over = true; this.ears.stop?.(); for (const p of this.parts) p.dispose?.(); this.world.dispose(); this.go.dispose(); this.go.pictures.dispose(); this.card.device.destroy(); }
 }

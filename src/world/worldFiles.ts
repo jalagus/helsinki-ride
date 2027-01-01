@@ -12,5 +12,7 @@ export async function loadWorld(cache: RequestCache = 'default'): Promise<Everyw
   try { return readEverywhere(head, ways); } catch (e) { if (e instanceof OtherWorld && cache === 'default') return loadWorld('reload'); throw e; }
 }
 export async function loadBlock(p: Place, stamp: number | string | undefined): Promise<BlockData> {
-  const res = await fetch(`${FOLDER}blocks/${p.sheet.head.area}_${p.key}.bin.gz?v=${stamp}`, { signal: AbortSignal.timeout(PATIENCE) }); if (!res.ok) throw new NoFile(`Could not load a block (${res.status})`); return readBlock(await unpacked(await res.blob()));
+  // No `AbortSignal.timeout`: it runs on when the page is closed, and with it Chrome keeps the whole page.
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(new DOMException('Loading a block took too long', 'TimeoutError')), PATIENCE);
+  try { const res = await fetch(`${FOLDER}blocks/${p.sheet.head.area}_${p.key}.bin.gz?v=${stamp}`, { signal: stop.signal }); if (!res.ok) throw new NoFile(`Could not load a block (${res.status})`); return readBlock(await unpacked(await res.blob())); } finally { clearTimeout(late); }
 }
