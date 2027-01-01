@@ -61,6 +61,12 @@ const MELT = (keep: boolean) => `
     if (${keep ? 'vShare < 0.5' : 'vShare >= 0.5'}) discard;
   #endif`;
 /** A broad crown takes the sky from its own trunk, the more the nearer to the leaves: lit alike from foot to crown, a birch shone white in the deepest shade and seemed cut off where its leaves began. */
+/** As in gpu/paint/trees.wgsl, which says why: bark of far trees in the mean colours of the `bark*` layers, and how much of `under` goes into a trunk. `WOOD_FAR`: how much sun bark takes there, as in gpu/lib/light.wgsl. */
+const SKY = 0.90, WOOD_FAR = 0.90, BARKS = `vec3 barkOf(int kind, float up, vec3 t) {
+  const vec3 BARE[5] = vec3[5](vec3(0.202, 0.161, 0.132), vec3(0.280, 0.170, 0.125), vec3(0.133, 0.109, 0.088), vec3(0.142, 0.130, 0.111), vec3(0.575, 0.550, 0.507));
+  vec3 c = BARE[kind]; if (kind == 0) c = mix(c, BARE[1], smoothstep(0.28, 0.62, up)); if (kind == 4) c = mix(BARE[3] * 0.6, c, smoothstep(0.0, 0.05, up)) * mix(vec3(0.83), vec3(0.66, 0.65, 0.60), smoothstep(0.05, 0.40, up)); if (up > 8.0) c *= kind == 0 ? 0.36 : 0.58;
+  return c * mix(vec3(1.0), vec3(0.90, 0.96, 0.84), smoothstep(0.10, 0.0, up)) * mix(vec3(1.0), t / (kind == 4 && up < 8.0 ? 0.58 : 0.34), 0.6);
+}`;
 const UNDER = `float under(int kind, float up) { return kind < 3 || up > 8.0 ? 1.0 : mix(0.80, 0.30, smoothstep(0.02, 0.30, up)); }`;
 /** The same for shade, whose dots stay where they are: the blur of the shadow evens them out. `model` or else its picture. */
 const SHADE = (model: boolean) => `
@@ -383,8 +389,9 @@ export class Plants {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vSide; flat varying vec2 vLarge; uniform vec3 uSunward; uniform sampler2D uDirection; uniform float uSteps; float gCrossed = 0.0, gLeafy = 1.0, gSunk = 0.0; ${spot}`)
         .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>\n${THROUGH_LEAVES}`)
         .replace('#include <map_fragment>', `float view = dots(gl_FragCoord.xy + 23.0) < vPick.z ? vPick.y : vPick.x; bool back = view > ${VIEWS}.0 - 0.5; vec2 at = spot(back, view), px = dFdx(vSpot) * vec2(${(0.57 / MODELS.length).toFixed(5)}, ${(0.57 / VIEWS).toFixed(5)}), py = dFdy(vSpot) * vec2(${(0.57 / MODELS.length).toFixed(5)}, ${(0.57 / VIEWS).toFixed(5)});
-          { vec4 t = textureGrad(map, at, px, py); t.rgb *= t.rgb; gLeafy = smoothstep(1.0, 1.25, t.g / max(t.r, 1e-3)); diffuseColor *= vec4(t.rgb * mix(vec3(1.0), vec3(0.94, 1.04, 0.66), gLeafy), t.a); } // light sent on from leaf to leaf grows greener
+          { vec4 t = textureGrad(map, at, px, py); t.rgb *= t.rgb; gLeafy = smoothstep(1.0, 1.25, t.g / max(t.r, 1e-3)); diffuseColor *= vec4(t.rgb * mix(vec3(1.0), vec3(0.94, 1.04, 0.66), gLeafy), t.a); } // light sent on from leaf to leaf grows greener; wood has neither that nor the colour a tree's leaves have of their own
           diffuseColor.a *= 1.0 + 0.22 * max(0.0, log2(max(fwidth(vSpot.y) * ${CELL}.0, 1.0)) - 0.8);`)
+        .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, gLeafy);')
         .replace('#include <normal_fragment_begin>', `vec4 nd = textureGrad(uDirection, at, px, py); vec3 nl = vec3(nd.xy * 2.0 - 1.0, 0.0); nl.z = sqrt(max(0.0, 1.0 - dot(nl.xy, nl.xy))); if (back) nl.x = -nl.x;
           vec3 toward = cross(vSide, vec3(0.0, 1.0, 0.0));
           // The picture knows how deep the crown is at every point, before and behind: from the leaf one sees the light is followed towards the sun, and the metres of leaves it has crossed are added up.
@@ -398,7 +405,7 @@ export class Plants {
             } }
           vec3 normal = normalize((viewMatrix * vec4(vSide * nl.x + vec3(0.0, nl.y, 0.0) + toward * nl.z, 0.0)).xyz), nonPerturbedNormal = normal; float faceDirection = 1.0;`)
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.18; material.specularColorBlended *= 0.18; material.specularF90 = 0.30;')
-        .replace('#include <lights_fragment_begin>', THROUGH('(0.7 * gLeafy)', `(mix(vec3(1.3), 0.62 * ${SUNLIT}, gLeafy) * exp(-mix(0.7, 1.75, gLeafy) * gCrossed))`, `sunLight.color * sunThrough(uSunward, ${DIM}) * exp(-${DIM} * gCrossed)`))
+        .replace('#include <lights_fragment_begin>', THROUGH('(0.7 * gLeafy)', `(mix(vec3(${WOOD_FAR.toFixed(2)}), 0.62 * ${SUNLIT}, gLeafy) * exp(-mix(0.7, 1.75, gLeafy) * gCrossed))`, `sunLight.color * sunThrough(uSunward, ${DIM}) * exp(-${DIM} * gCrossed)`))
         // As in treePicture.wgsl. Three steps are Low, which has no small shadows.
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= (uSteps < 3.5 ? 0.70 : 1.0) * exp(-0.75 * gSunk);');
     });
@@ -411,7 +418,7 @@ export class Plants {
 
   /** Take pictures of every model from its sides: one of its colours (square roots, so that few bits do), one of its surface directions (across and up) with the nearest and the farthest leaf. */
   /** What a picture's leaves are multiplied by so that it is as bright as the tree it stands for. Measured by tools/alike.mjs, which fails when the two drift apart. */
-  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.30, 'pine 4': 0.87, 'spruce 0': 0.94, 'spruce 1': 0.96, 'spruce 2': 0.90, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
+  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.20, 'pine 4': 0.87, 'spruce 0': 0.94, 'spruce 1': 0.96, 'spruce 2': 0.90, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
 
   /** That number for the i-th of `MODELS`. */
   static even(i: number) { return Plants.EVEN[`${MODELS[i].kind} ${i - MODELS.findIndex((q) => q.kind === MODELS[i].kind)}`] ?? 1; }
@@ -420,10 +427,12 @@ export class Plants {
     const camera = new THREE.OrthographicCamera(-FRAME / 2, FRAME / 2, FRAME - 0.04, -0.04, 0.1, 20);
     camera.position.set(0, 0, 10);
     const scene = new THREE.Scene(), before = renderer.getClearColor(new THREE.Color()).clone(), alpha = renderer.getClearAlpha();
-    // Each is drawn twice as large first and then halved.
+    // Each is drawn twice as large first and then halved. Beside a trunk its colour goes on, as `halved` in gpu/paint/trees.wgsl says.
     const large = new THREE.WebGLRenderTarget(CELL * 2, CELL * 2, { samples: 4 }), plain = new THREE.WebGLRenderTarget(CELL * 2, CELL * 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), behind = new THREE.WebGLRenderTarget(CELL * 2, CELL * 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
     const quad = (uniforms: Record<string, THREE.IUniform>, fragmentShader: string) => new FullScreenQuad(new THREE.ShaderMaterial({ uniforms, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader, depthTest: false, depthWrite: false }));
-    const copy = quad({ map: { value: large.texture } }, 'uniform sampler2D map; varying vec2 vUv; void main() { gl_FragColor = texture2D(map, vUv); }');
+    const copy = quad({ map: { value: large.texture } }, `uniform sampler2D map; varying vec2 vUv; void main() { gl_FragColor = texture2D(map, vUv); if (gl_FragColor.a > 0.99) return; vec4 bark = vec4(0.0);
+      for (int k = 1; k <= 8; k++) for (int s = 0; s < 2; s++) { vec4 t = texture2D(map, vUv + vec2(float(k * (2 * s - 1)) / ${CELL}.0, 0.0)); if (t.a > 0.0 && t.g > t.r) return; if (t.a > 0.99 && bark.a == 0.0) bark = t; }
+      if (bark.a > 0.0) gl_FragColor.rgb = bark.rgb; }`);
     // Only leaves count where some are found; where there are none it is as if a leaf without thickness hung at the trunk.
     const join = quad({ map: { value: plain.texture }, uBack: { value: behind.texture } }, `uniform sampler2D map, uBack; varying vec2 vUv;
       void main() { ivec2 i = ivec2(vUv * ${CELL}.0) * 2; vec4 s = vec4(0.0); float n = 0.0; for (int k = 0; k < 4; k++) { ivec2 p = i + ivec2(k & 1, k >> 1); vec4 t = texelFetch(map, p, 0); if (t.a > 0.5) { s += vec4(t.rgb, texelFetch(uBack, p, 0).r); n += 1.0; } } gl_FragColor = n > 0.0 ? s / n : vec4(0.5); }`);
@@ -431,11 +440,11 @@ export class Plants {
       const t = new THREE.WebGLRenderTarget(CELL * models.length, CELL * VIEWS, { minFilter: THREE.LinearMipmapLinearFilter, depthBuffer: false });
       const look = (colour: string, more: THREE.ShaderMaterialParameters = {}) => new THREE.ShaderMaterial({
         uniforms: { map: { value: map }, uEven: { value: 1 } }, side: THREE.DoubleSide, ...more,
-        vertexShader: `attribute vec3 color; attribute float aSoft; attribute vec4 aBark; varying float vUnder; ${UNDER} varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft; void main() { vUv = uv; vC = color; vSoft = aSoft; vUnder = aSoft < 0.5 && aBark.w < 0.0 ? under(int(aBark.z + 0.5), aBark.y) * (aBark.z > 3.5 ? 0.85 : 1.0) : 1.0; vN = mat3(modelViewMatrix) * normal; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }`,
-        fragmentShader: `uniform sampler2D map; uniform float uEven; varying float vUnder; varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft;
+        vertexShader: `attribute vec3 color; attribute float aSoft; attribute vec4 aBark; varying float vUnder, vUp; flat varying int vKind; ${UNDER} varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft; void main() { vKind = clamp(int(aBark.z + 0.5), 0, 4); vUp = aBark.w < 0.0 ? aBark.y : 9.0; vUv = uv; vC = color; vSoft = aSoft; vUnder = aSoft < 0.5 && aBark.w < 0.0 ? mix(1.0, under(vKind, aBark.y), ${SKY}) : 1.0; vN = mat3(modelViewMatrix) * normal; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }`,
+        fragmentShader: `uniform sampler2D map; uniform float uEven; varying float vUnder, vUp; flat varying int vKind; ${BARKS} varying vec2 vUv; varying vec3 vC, vN, vP; varying float vSoft;
           void main() { vec4 t = texture2D(map, vUv); t.a *= 1.0 + 0.20 * max(0.0, log2(max(fwidth(vUv.y) * ${SIZE}.0, 1.0))); if (t.a < 0.42 || vSoft > 0.5 && abs(normalize(cross(dFdx(vP), dFdy(vP))).z) < 0.15) discard; float deep = clamp((vP.z + 10.0) / ${2 * DEEP} + 0.5, 0.0, 1.0); gl_FragColor = vec4(${colour}, 1.0); }`,
       });
-      const m = look(k ? 'normalize(vN).xy * 0.5 + 0.5, deep' : 'sqrt(min(vec3(1.0), t.rgb * vC * vUnder * mix(1.0, uEven, step(0.5, vSoft))))'), rear = k ? look('vec3(deep)', { depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MinEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }) : null;
+      const m = look(k ? 'normalize(vN).xy * 0.5 + 0.5, deep' : 'sqrt(min(vec3(1.0), vSoft > 0.5 ? t.rgb * vC * uEven : barkOf(vKind, vUp, t.rgb) * vUnder))'), rear = k ? look('vec3(deep)', { depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MinEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }) : null;
       models.forEach((g, i) => {
         const mesh = new THREE.Mesh(g, m), c = new THREE.Color(0, 0, 0);
         if (!k) { const a = g.attributes.color; c.fromBufferAttribute(a, a.count - 1).multiplyScalar(0.35); c.setRGB(Math.sqrt(c.r), Math.sqrt(c.g), Math.sqrt(c.b)); }

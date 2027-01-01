@@ -5,7 +5,7 @@ const PER_PI = 0.31830988618;
 /** Sun on leaves: they are thin, and what shines through one side adds to what the other gives back. `DIM` is lost per metre of crown. As in src/world/plants.ts. */
 const SUNLIT = vec3f(2.08, 1.92, 1.66); const DIM = vec3f(0.62, 0.46, 1.25);
 /** Metres that `coat` = 1 stands for on a tree's picture. */
-const FAR_STEP = 16.0;
+const FAR_STEP = 16.0; /** How much sun the bark of a pictured tree takes: what its relief leaves of it close by. */ const WOOD_FAR = 0.90;
 
 fn schlick(f0: vec3f, f90: f32, vh: f32) -> vec3f { let f = exp2((-5.55473 * vh - 6.98316) * vh); return f0 * (1.0 - f) + f90 * f; }
 fn mirrorOf(l: vec3f, v: vec3f, n: vec3f, f0: vec3f, f90: f32, rough: f32) -> vec3f {
@@ -31,7 +31,7 @@ fn lit(q: Surface, way: vec3f, at: vec2f) -> vec4f {
   let far = s.model == FARLEAF; let leaf = far || s.model == LEAF; let blade = s.model == GRASS; let bloom = s.model == BLOOM; let grown = leaf || blade || bloom; var plain = vec3f(0.04); var f90 = 1.0; var takes = vec3f(s.shade); var place = way; var crossed = 0.0; var through = 0.0;
   if (grown) { plain *= select(0.18, 0.35, bloom); f90 = select(select(mix(1.0, 0.30, s.thin), 0.18, blade), 1.0, bloom); through = s.thin; }
   if (s.model == LEAF) { takes = s.shade * mix(vec3f(1.0), SUNLIT, s.thin); through *= s.shade; }
-  if (far) { f90 = 0.30; crossed = -2.0 * log(max(s.shade, 0.004)); takes = mix(vec3f(1.3), 0.62 * SUNLIT, s.thin) * exp(-mix(0.7, 1.75, s.thin) * crossed); through = 0.7 * s.thin; place += l * s.coat * FAR_STEP; }
+  if (far) { f90 = 0.30; crossed = -2.0 * log(max(s.shade, 0.004)); takes = mix(vec3f(WOOD_FAR), 0.62 * SUNLIT, s.thin) * exp(-mix(0.7, 1.75, s.thin) * crossed); through = 0.7 * s.thin; place += l * s.coat * FAR_STEP; }
   let pane = s.model == GLAZED; let tint = select(s.colour, tintOf(q), pane); let f0 = mix(plain, tint, s.metal); let dull = s.colour * (1.0 - select(s.metal, 0.0, pane)); let g = glossAt(s.rough, nv); let coat = select(s.coat, 0.0, grown); let sun = frame.light * sunAt(place, n, at); let vh = saturate(dot(v, normalize(l + v)));
   let again = 1.0 + f0 * (1.0 / max(g.x + g.y, 1e-3) - 1.0); // a rough mirror throws some of it on to itself once more
   var flat_ = nl * sun * takes; var a = flat_ * mirrorOf(l, v, n, f0, f90, s.rough) * again;

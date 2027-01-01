@@ -14,7 +14,7 @@ const TWIGS = 2u; // `FLAG.leaf.twigs`
 const SIZE = 1024.0 /* points up a picture at its finest, whatever lies on the card */; const COLUMNS = 8.0; const LEAVES = 6.0; const UNIT = 3.0; const BARK = 6.0;
 
 /** On Low: how much sun reaches leaves on the far and on the near side of the crown, how much sky those below and above, and how much of both the wood of conifers. One set for all kinds, measured with QUALITY=low AWAY=17 tools/alike.mjs. */
-const LOW_SUN = vec2f(0.19, 0.51); const LOW_SKY = vec2f(0.28, 0.61); const LOW_WOOD = vec2f(0.62, 0.52); const LOW_PINE = 1.18; /* tufts of pine are open, and let more of both in */
+const LOW_SUN = vec2f(0.19, 0.51); const LOW_SKY = vec2f(0.28, 0.61); const LOW_WOOD = vec2f(0.62, 0.52); const LOW_TRUNK = vec2f(0.92, 0.80); const LOW_PINE = 1.18; /* tufts of pine are open, and let more of both in */
 
 /** `more`: metres round and up the wood, and round it as a whole; for leaves, x to z are not used. `own`: what it is (see `Wood`), a number of the tree's own, how high its foot stands, and how high the tree is. */
 fn laid(c: Corner, t: Thing, q: Point) -> Point {
@@ -72,5 +72,5 @@ fn surface(p: Point) -> Surface {
   c = mix(c, c * vec3f(0.66, 0.86, 0.42), rise(0.10, 0.0, up) * rise(0.75, 0.25, w.height) * (0.35 + 0.45 * rise(0.3, -0.6, -N.z)));
   s.colour = c; s.alpha = 1.0; s.rough = w.rough; s.shade = w.lit; s.open = mix(1.0, w.open, 0.9) * under(b.kind, up); s.normal = normalize(N * w.normal.z + T * w.normal.x * 1.2 + B * w.normal.y * 1.2);
   // `under` shades the wood of broad crowns; for conifers the sky view does that, which Low has not.
-  if (how.deep < 0.5 && b.kind < 3) { s.shade *= LOW_WOOD.x; s.open *= LOW_WOOD.y; } return s;
+  if (how.deep < 0.5 && b.kind < 3) { let by = select(LOW_WOOD, LOW_TRUNK, b.trunk); s.shade *= by.x; s.open *= by.y; } return s;
 }

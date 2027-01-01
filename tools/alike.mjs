@@ -3,6 +3,8 @@
 // The same grove at the same place, drawn as leaves, as the middle model and as pictures: in full sun and in the shade of a cloud, with the sun behind the viewer, beside and behind the trees.
 //   QUALITY=low AWAY=17 compares them as that quality draws them at the distance where it changes from one to the other (Low 17 m, Medium 27): Low has a thinner tree of fewer, larger cards. Without them it is Ultra, at 60 m
 //   With out.json each view of each kind is kept as soon as it is done, with its cut-outs; started again with the same file, it goes on where it stopped. After a change to the trees or the light take a new file
+// Crowns and bare trunks are measured apart: a trunk fills so little of the view that nobody would see it in one mean. The trunk, in two halves (`foot`, `top`), is what stands within 0.6 m of a tree of the first row, below its lowest leaves.
+//   HOURS=13.6 takes the views of that hour only
 // Fails when a kind is off by more than KIND, or all together by more than ALL. The remedy is EVEN in src/world/plants.ts.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { turn } from './turn.mjs';
 
-const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, SEEN = 0.04 /* share of the view that has to be trees: with less a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, WOOD = 0.10, HOURS = (process.env.HOURS ?? '').split(',').filter(Boolean).map(Number), SEEN = 0.04 * Math.min(1, 60 / AWAY) ** 2 /* share of the view that has to be trees: with less a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
   await turn();
   const dir = mkdtempSync(join(tmpdir(), 'alike-'));
@@ -43,7 +45,7 @@ try { await p.play(); await wait(1500);
     g.step = (dt) => { step(dt); g.town.plants.group.visible = false; const v = window.view; if (!v) return; const c = g.camera; c.position.set(v[0], h(v[0], v[1]) + v[2], v[1]); c.up.set(0, 1, 0); c.fov = v[6]; c.updateProjectionMatrix(); c.lookAt(v[3], h(v[3], v[4]) + v[5], v[4]); c.updateMatrixWorld(); g.sky.update(c.position); g.town.follow(c.position, g.clock, dt, 0); g.bike.group.visible = false; g.town.plants.eye.value.copy(c.position); }; }, DPR);
   const keyOf = (r) => `${r.light} ${r.hour} ${r.name} ${r.id}`, res = [...had], take = async () => { const l = await p.run(() => window.made?.splice(0) ?? []); if (!l.length) return; res.push(...l); if (out) writeFileSync(out, JSON.stringify(res)); };
   (async () => { while (asking) { await wait(5000); if (asking) await take().catch(() => {}); } })();
-  await p.run(async (only, AWAY, part, SEEN, had) => {
+  await p.run(async (only, AWAY, part, SEEN, had, HOURS) => {
     const g = window.game, P = g.town.plants, T = await import('/src/world/treeModels.ts');
     const { InstancedMesh, Matrix4 } = { InstancedMesh: P.near[0].mesh.mesh.constructor, Matrix4: g.camera.matrix.constructor }, MODELS = T.VARIANTS.flatMap(([k, n]) => Array.from({ length: n }, (_, v) => [k, v]));
     const up = (x, z) => window.h(x, z) - 0.05, tint = [0.78, 0.74, 0.62], sunOf = () => { const d = g.sky.dir; return [d.x, d.z]; };
@@ -61,9 +63,14 @@ try { await p.play(); await wait(1500);
       else { P.swap.value = 1e4; P.shade.value = 1e4; P.close.value = look === 'leaves' ? 1e4 : 0; if (F.grown[i]) F.models[i].setDrawRange(...F.grown[i].parts[part]); make(t.mesh.mesh.geometry, t.mesh.mesh.material, t.mesh.mesh.customDepthMaterial);
         if (look === 'leaves') { make(t.close.mesh.geometry, t.close.mesh.material); if (t.half) { const n = t.half.mesh.instanceMatrix.meshPerAttribute; make(t.half.mesh.geometry, t.half.mesh.material, null, n); } } }
       return () => { for (const q of made) { g.town.scene.remove(q); q.dispose(); } }; };
+    /** Where on the picture a place in the world lies, in points. */
+    const onto = (x, y, z, W, Hh) => { const p = [x, y, z, 1], by = ({ elements: e }, v) => [0, 1, 2, 3].map((i) => e[i] * v[0] + e[i + 4] * v[1] + e[i + 8] * v[2] + e[i + 12] * v[3]), q = by(g.camera.projectionMatrix, by(g.camera.matrixWorldInverse, p)); return [(q[0] / q[3] * 0.5 + 0.5) * W, (0.5 - q[1] / q[3] * 0.5) * Hh]; };
+    /** Points of bare trunks: 1 the lower half, 2 the upper one. */
+    const trunks = (i, at, W, Hh) => { const m = new Uint8Array(W * Hh), t = F.grown[i]?.table; if (!t) return m; const ends = []; for (let k = 0; k < t.length; k += 16) ends.push(t[k + 1] - t[k + 3]); ends.sort((a, b) => a - b); const low = ends[ends.length >> 6] * 12; if (low < 1.6) return m;
+      for (const [x, z] of at.slice(0, 5)) { const y = up(x, z), [u0, v0] = onto(x, y + 0.5, z, W, Hh), [u1, v1] = onto(x, y + low, z, W, Hh), wide = 0.6 * Math.abs(v0 - v1) / (low - 0.5); for (let v = Math.ceil(v1); v < v0; v++) { const k = (v0 - v) / (v0 - v1), u = u0 + (u1 - u0) * k; for (let q = Math.ceil(u - wide); q <= u + wide; q++) if (q >= 0 && q < W && v >= 0 && v < Hh) m[v * W + q] = k < 0.5 ? 1 : 2; } } return m; };
     const keep = [P.swap.value, P.shade.value, P.close.value];
     // The second place, a sports field, lies wholly under a cloud: `cloudShade` in src/gpu/lib/clouds.wgsl is 0.20 there, and depends on the place alone.
-    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8, 20.7]], [-226, -154, 'cloud', [13.6]]]) for (const hour of hours) { window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0);
+    for (const [X, Z, light, hours] of [[-2785, -3035, 'sun', [13.6, 18.8, 20.7]], [-226, -154, 'cloud', [13.6]]]) for (const hour of hours) { if (HOURS.length && !HOURS.includes(hour)) continue; window.view = null; g.setHour(hour); g.moveTo(X, Z + 60, 0);
       // The game shows a jump from the air first and then fades in from black: neither is to be measured. New blocks go to the card with the frames, so it has to draw.
       for (let k = 0, from = Date.now(); Date.now() - from < 300000 && (k < 10 || g.arriving || g.veil > 0 || !g.town.settled(X, Z, 300)); k++) { window.plain(0.05); g.draw(); await new Promise((ok) => setTimeout(ok, 10)); }
       if (g.arriving || g.veil > 0) throw new Error(`The place never came: ${JSON.stringify({ arriving: !!g.arriving, veil: g.veil, plants: !!g.town.plants, there: g.town.arrived(X, Z + 60, 20), calm: g.town.calm, stuck: g.town.stream.stuck })}`);
@@ -74,16 +81,19 @@ try { await p.play(); await wait(1500);
         for (let i = 0; i < MODELS.length; i++) { const id = MODELS[i].join(' '); if (['log', 'snag', 'hedge', 'bush'].includes(MODELS[i][0]) || only.length && !only.includes(id) || had.includes(`${light} ${hour} ${name} ${id}`)) continue;
           for (const [many, at] of [['grove', grove]]) { const seen = {}; for (const look of part === 'full' ? ['leaves', 'model', 'picture'] : ['model', 'picture']) { const away = put(i, at, look); if (!away) continue; await frames(36); seen[look] = grab(); away(); }
             if (!seen.model) continue; const W = empty.width, Hh = empty.height, E = empty.data, box = [Math.round(W * 0.2), 0, Math.round(W * 0.8), Math.round(Hh * 0.66)], differs = (d, o) => Math.abs(d[o] - E[o]) + Math.abs(d[o + 1] - E[o + 1]) + Math.abs(d[o + 2] - E[o + 2]) > 36;
-            const row = { light, hour, name, id, many, seen: 0 }; for (const [look, img] of Object.entries(seen)) { const d = img.data; let n = 0, r = 0, gr = 0, b = 0, sq = 0, own = 0; const all = Object.values(seen); for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const o = (y * W + x) * 4; if (differs(d, o)) own++; if (!all.every((q) => differs(q.data, o))) continue; n++; r += d[o]; gr += d[o + 1]; b += d[o + 2]; const L = 0.3 * d[o] + 0.6 * d[o + 1] + 0.1 * d[o + 2]; sq += L * L; }
-              const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row.seen = n / ((box[2] - box[0]) * (box[3] - box[1])); row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
+            const bare = trunks(i, at, W, Hh), row = { light, hour, name, id, many, seen: 0 }; for (const [look, img] of Object.entries(seen)) { const d = img.data; const wood = [1, 2].map(() => [0, 0, 0, 0]); let n = 0, r = 0, gr = 0, b = 0, sq = 0, own = 0; const all = Object.values(seen); for (let y = box[1]; y < box[3]; y++) for (let x = box[0]; x < box[2]; x++) { const o = (y * W + x) * 4; if (differs(d, o)) own++; if (!all.every((q) => differs(q.data, o))) continue; const w = bare[y * W + x]; if (w) { if (AWAY < 90 && !all.every((q) => differs(q.data, o - 4) && differs(q.data, o + 4))) continue; /* its rim is half background; far off it is all rim */ const t = wood[w - 1]; t[0]++; for (let k = 0; k < 3; k++) t[k + 1] += d[o + k]; continue; } n++; r += d[o]; gr += d[o + 1]; b += d[o + 2]; const L = 0.3 * d[o] + 0.6 * d[o + 1] + 0.1 * d[o + 2]; sq += L * L; }
+              const L = (0.3 * r + 0.6 * gr + 0.1 * b) / n; row.seen = n / ((box[2] - box[0]) * (box[3] - box[1])); row[look] = { rgb: [r / n, gr / n, b / n].map((q) => +q.toFixed(1)), spread: +Math.sqrt(Math.max(0, sq / n - L * L)).toFixed(1), cover: own, wood: wood.map(([n, ...c]) => n > 30 ? { n, rgb: c.map((q) => +(q / n).toFixed(1)) } : null) }; row[look].jpg = cut(img, many === 'one' ? [Math.round(W * 0.38), Math.round(Hh * 0.08), Math.round(W * 0.62), Math.round(Hh * 0.66)] : [box[0], Math.round(Hh * 0.08), box[2], box[3]]); }
             // A house stands before this view: it will for the other kinds as well.
             rows.push(row); if (row.seen < SEEN / 4) i = MODELS.length; } } } }
     [P.swap.value, P.shade.value, P.close.value] = keep;
-  }, only, AWAY, { low: 'low', medium: 'medium' }[QUALITY] ?? 'full', SEEN, had.map(keyOf));
+  }, only, AWAY, { low: 'low', medium: 'medium' }[QUALITY] ?? 'full', SEEN, had.map(keyOf), HOURS);
   asking = false; await wait(500); await take();
   const mean = (a) => a.reduce((s, q) => s + q, 0) / a.length, off = {}, all = [], blind = new Set();
   for (const r of res) { if (r.many !== 'grove' || !r.model || !r.picture) continue; if (r.seen < SEEN) { blind.add(`${r.light} ${r.hour} h ${r.name}`); continue; } const by = r.picture.rgb.map((q, k) => q / (r.leaves ?? r.model).rgb[k]); ((off[r.light] ??= {})[r.id] ??= []).push(mean(by)); all.push(mean(by)); }
   for (const [light, kinds] of Object.entries(off)) for (const [id, a] of Object.entries(kinds)) { const by = mean(a), bad = Math.abs(by - 1) > KIND; if (bad) failed = 1; console.log(`${light.padEnd(6)} ${id.padEnd(9)} ${by.toFixed(2)}  (${a.map((q) => q.toFixed(2)).join(' ')})${bad ? '  <- off' : ''}`); }
+  // Trunks beside the middle model, which the picture takes over from, colour by colour.
+  const trunks = {}; for (const r of res) if (r.picture && r.model && r.seen >= SEEN) for (const k of [0, 1]) { const a = r.picture.wood?.[k], b = r.model.wood?.[k]; if (a && b) ((trunks[r.light] ??= {})[`${r.id} ${k ? 'top' : 'foot'}`] ??= []).push([a, b].map((t) => t.rgb)); }
+  for (const [light, parts] of Object.entries(trunks)) for (const [id, l] of Object.entries(parts)) { const c = [0, 1].map((w) => [0, 1, 2].map((k) => mean(l.map((q) => q[w][k])))), by = c[0].map((q, k) => q / c[1][k]), bad = by.some((q) => Math.abs(q - 1) > WOOD); if (bad) failed = 1; console.log(`${light.padEnd(6)} ${id.padEnd(13)} trunk ${by.map((q) => q.toFixed(2)).join(' ')}  (${c.map((q) => q.map((v) => v.toFixed(0)).join(',')).join(' / ')})${bad ? '  <- off' : ''}`); }
   if (blind.size) console.log(`Not counted, hardly a tree in view: ${[...blind].join(', ')}`);
   const by = mean(all); if (!(Math.abs(by - 1) <= ALL)) failed = 1; console.log(`all together ${by.toFixed(3)}`);
   const said = [...new Set(p.log)].filter((l) => !/DevTools|non-indexed/.test(l)); if (said.length) console.log(said.slice(0, 5));
