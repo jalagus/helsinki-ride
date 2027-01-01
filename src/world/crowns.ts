@@ -329,8 +329,9 @@ export function grow(kind: Kind, variant: number): Grown & { places: Place[] } {
     if (cross) far.card(q.p, q.y, q.y.clone().cross(q.z), s, u0, v0, du, dv, q.c, q.out);
   } };
   // In this order each quality draws one unbroken stretch: all cards, small branches, trunk and limbs, few cards.
-  const many = Math.round(places.length * 0.85); cards(many, twig === 'spruce' ? 1.32 : 1.1, twig === 'pine'); const b0 = at(); for (const l of limbs) if (l.level === 2) branch(far, l, 3, 3); const b1 = at(); trunk(far, false); for (const l of limbs) if (l.level === 1) branch(far, l, twig === 'spruce' ? 3 : 4, 3); const b2 = at();
-  const few = Math.max(60, Math.floor(spec.light / 2 - (b2 - b1) / 6)); cards(Math.min(few, places.length), 1.1 * Math.sqrt(many / Math.min(few, places.length)), false);
+  // Needles stand round their twig, so it gets two cards across each other. The twigs of a spruce lie nearly level besides: with one card each, whoever rides past saw them from the edge, and a fifth of the tree was missing.
+  const needles = twig === 'pine' || twig === 'spruce', many = Math.round(places.length * 0.85); cards(many, twig === 'spruce' ? 1.2 : 1.1, needles); const b0 = at(); for (const l of limbs) if (l.level === 2) branch(far, l, 3, 3); const b1 = at(); trunk(far, false); for (const l of limbs) if (l.level === 1) branch(far, l, twig === 'spruce' ? 3 : 4, 3); const b2 = at();
+  const few = Math.max(60, Math.floor(spec.light / 2 - (b2 - b1) / 6)); const sets = Math.min(needles ? few >> 1 : few, places.length); cards(sets, (twig === 'pine' ? 1 : 1.1) * Math.sqrt(many / sets), needles);
   const more = Math.min(b1 - b0, Math.floor(spec.light * 0.45) * 3), parts: Parts = { full: [0, b2], medium: b2 < at() - b1 + more ? [0, b2] : [b1 - more, at() - b1 + more], low: [b1, at() - b1] };
   const table = new Float32Array(places.length * 16); places.forEach((q, i) => table.set([q.p.x, q.p.y, q.p.z, q.s, q.y.x, q.y.y, q.y.z, q.out.x, q.z.x, q.z.y, q.z.z, q.out.y, q.c.r, q.c.g, q.c.b, q.out.z], i * 16));
   return { twig, places, table, mid: far.done(), parts, wood: fine.done() };

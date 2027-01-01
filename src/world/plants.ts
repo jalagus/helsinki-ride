@@ -410,7 +410,7 @@ export class Plants {
 
   /** Take pictures of every model from its sides: one of its colours (square roots, so that few bits do), one of its surface directions (across and up) with the nearest and the farthest leaf. */
   /** What a picture's leaves are multiplied by so that it is as bright as the tree it stands for. Measured by tools/alike.mjs, which fails when the two drift apart. */
-  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.30, 'pine 4': 0.87, 'spruce 0': 0.71, 'spruce 1': 0.69, 'spruce 2': 0.60, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
+  private static readonly EVEN: Record<string, number> = { 'pine 0': 1.21, 'pine 1': 1.20, 'pine 2': 1.14, 'pine 3': 1.30, 'pine 4': 0.87, 'spruce 0': 0.88, 'spruce 1': 0.88, 'spruce 2': 0.80, 'birch 0': 0.98, 'birch 1': 0.98, 'birch 2': 0.97, 'birch 3': 0.96, 'birch 4': 0.94, 'alder 0': 0.78, 'alder 1': 0.79, 'leaf 0': 0.75, 'leaf 1': 0.77, 'leaf 2': 0.82, 'leaf 3': 0.81, 'leaf 4': 0.76, 'leaf 5': 0.69, 'apple 0': 0.87, 'apple 1': 0.85 };
 
   /** That number for the i-th of `MODELS`. */
   static even(i: number) { return Plants.EVEN[`${MODELS[i].kind} ${i - MODELS.findIndex((q) => q.kind === MODELS[i].kind)}`] ?? 1; }
