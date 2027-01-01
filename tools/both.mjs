@@ -5,9 +5,10 @@
 // CAST='{"foot":[0,1,2],"turn":180}' puts people, riders or cars before the camera, the same for both (tools/stage.ts); a list of such has one for each place.
 // GAME=http://localhost:5191 takes another server, LIFE=1 lets people and cars be about, AGAIN=1 draws both with the new one, the second with the floor.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { end } from './gently.ts';
 import { turn } from './turn.mjs';
 
 const PLACES = [
@@ -30,7 +31,7 @@ async function browser(work) {
     const send = (method, params = {}) => new Promise((ok, no) => { open.set(++id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))); ws.send(JSON.stringify({ id, method, params })); });
     const run = async (f, ...a) => { const r = await send('Runtime.evaluate', { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
     await send('Runtime.enable'); await send('Page.enable'); return await work(send, run);
-  } finally { await new Promise((ok) => { b.once('exit', ok); b.kill(); setTimeout(ok, 5000); }); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+  } finally { await end(b, dir); }
 }
 
 /** Pictures of all places from one address. */

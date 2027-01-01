@@ -1,8 +1,9 @@
 // A Chrome of its own with one page, for tools that look at what the graphics card has made.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { end } from './gently.ts';
 import { turn } from './turn.mjs';
 
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -23,7 +24,7 @@ export async function inPage(work, flags = [], hear = () => {}) {
     const run = async (f, ...a) => { const r = await send('Runtime.evaluate', { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; };
     await send('Runtime.enable'); await send('Page.enable'); if (await work(send, run)) failed = 1;
   } catch (e) { console.error(e.message ?? e); said.push(String(e.message ?? e)); failed = 1; }
-  await new Promise((ok) => { b.once('exit', ok); b.kill(); setTimeout(ok, 5000); }); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); return { failed, said };
+  await end(b, dir); return { failed, said };
 }
 /** The same, and ends the program: with 1 if anything was wrong. */
 export async function withPage(work) { process.exit((await inPage(work)).failed); }

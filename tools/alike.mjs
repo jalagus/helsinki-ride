@@ -7,9 +7,10 @@
 //   HOURS=13.6 takes the views of that hour only
 // Fails when a kind is off by more than KIND, or all together by more than ALL. The remedy is EVEN in src/world/plants.ts.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { end } from './gently.ts';
 import { turn } from './turn.mjs';
 
 const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, WOOD = 0.10, HOURS = (process.env.HOURS ?? '').split(',').filter(Boolean).map(Number), SEEN = 0.04 * Math.min(1, 60 / AWAY) ** 2 /* share of the view that has to be trees: with less a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : '/?webgl'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,7 +32,7 @@ async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {
   const took = await started();
   const play = () => run(() => { [...document.querySelectorAll('button')].find((b) => b.matches('.places [aria-current=true]')).click(); const st = document.createElement('style'); st.textContent = '#root > * > *:not(canvas) { visibility: hidden !important }'; document.head.append(st); });
   const shot = async (f) => writeFileSync(f, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
-  const close = async () => { await new Promise((ok) => { b.once('exit', ok); b.kill(); setTimeout(ok, 5000); }); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); };
+  const close = async () => { await end(b, dir); };
   return { run, send, shot, close, log, took, started, play };
 }
 

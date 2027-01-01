@@ -6,9 +6,10 @@
 // Heights are above the ground. Saves name0.png, name1.png, …
 // Every run also fails when a material in the world has not said what it is (`named` in src/draw/kinds.ts); KINDS=1 lists all kinds there with their numbers and lists of corners.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { end } from './gently.ts';
 import { turn } from './turn.mjs';
 
 const [, , name, list, quality = 'ultra', area = process.env.AREA ?? ''] = process.argv; if (!list) { console.error("use: node tools/look.mjs name '[[x,z,h,tx,tz,th,hour,fov]]' [quality] [area]"); process.exit(1); }
@@ -64,6 +65,6 @@ try {
   console.log('drawn by', await run(() => (window.game.drawing ? 'WebGPU' : 'WebGL'))); failed = bad ? 1 : 0;
 } catch (e) { console.error(e.message ?? e); } finally {
   // Its profile takes some 100 MB: wait until Chrome has let go of it, then remove it.
-  await new Promise((ok) => { browser.once('exit', ok); browser.kill(); setTimeout(ok, 5000); }); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  await end(browser, dir);
 }
 process.exit(failed);
