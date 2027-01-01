@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { turn } from './turn.mjs';
 
-const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, WOOD = 0.10, HOURS = (process.env.HOURS ?? '').split(',').filter(Boolean).map(Number), SEEN = 0.04 * Math.min(1, 60 / AWAY) ** 2 /* share of the view that has to be trees: with less a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const QUALITY = process.env.QUALITY ?? 'ultra', AWAY = Number(process.env.AWAY ?? 60), DPR = QUALITY === 'low' ? 1 : 1.5, KIND = 0.08, WOOD = 0.10, HOURS = (process.env.HOURS ?? '').split(',').filter(Boolean).map(Number), SEEN = 0.04 * Math.min(1, 60 / AWAY) ** 2 /* share of the view that has to be trees: with less a house stands before them, or the camera in one */, ALL = 0.04, URL_ = (process.env.GAME ?? 'http://localhost:5173') + (process.env.GPU ? '/?gpu=1' : '/?webgl'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function open(quality = 'ultra', { w = 1000, h = 570, dpr = 1.5, extra = {} } = {}) {
   await turn();
   const dir = mkdtempSync(join(tmpdir(), 'alike-'));

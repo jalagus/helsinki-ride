@@ -1,7 +1,7 @@
 // Which of the two renderers draws: the one of our own on WebGPU, or the old one on WebGL 2 for machines that lack the full WebGPU. The player is never asked and never told.
 
-/** What everyone gets. Set it to 'webgpu' to turn the new one on for all; `?webgl` then still asks for the old one, as `?gpu=1` does for the new one until then. */
-export const STANDARD: Which = 'webgl';
+/** What everyone gets. `?webgl` asks for the old one, `?gpu=1` for the new one whatever stands here. */
+export const STANDARD: Which = 'webgpu';
 export type Which = 'webgpu' | 'webgl';
 /** Lost cards in one visit after which WebGPU is left alone. */
 export const LOSSES = 2;

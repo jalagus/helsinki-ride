@@ -26,7 +26,7 @@ The owner, 30 December 2026: not only for the owner's own graphics card; the gam
 1. Begun in the evening of 30 December 2026, before the last heights of Espoo were right: the owner put it first.
 2. A trial: one block with ground, grass, trees, houses, sky and sun shadows, beside the same view of today. Measured: looks, processor and graphics card per frame. It shows how the parts fit; the decision to switch stands.
 3. Part by part behind a switch in the address, each compared with pictures of today from the same places, until nothing is missing.
-4. WebGPU becomes the standard (`STANDARD` in `src/draw/which.ts`, one line). WebGL and its shaders stay for whoever has no full WebGPU, and get no new looks.
+4. WebGPU is the standard since 1 January 2027 (`STANDARD` in `src/draw/which.ts`, one line), though the card's hangs ("The card hangs") are not explained: the owner found it good on another machine, the old renderer was hit here as well, and the ride goes on by itself. WebGL and its shaders stay for whoever has no full WebGPU, and get no new looks.
 5. Then the pass on looks: "Maximum", denser woods and towns, better reflected light.
 
 ## State
@@ -774,6 +774,7 @@ Elsewhere, by rough count: 10 to 15 hours of the new renderer in tools (Ultra fo
 - 1 January 2027, 09:25:40: `tools/look.mjs` (Ultra, started 52 s before, still loading the world) and one more page of the new renderer that had started at the same time. Reason 9, "CDM Kill timeout", guilty_dm 3.
 - 1 January 2027, 10:38:29: `tools/rough.mjs` (Ultra, its fifth place, blocks just changed for the rough view), tests of ours opening and closing browsers beside it. Reason 9 again, guilty_dm 2. So all four of 1 January are "CDM Kill timeout"; those of the days before were lockups, MMU interrupts and one progress timeout.
   Tried because of it: one page standing on Ultra while a second one starts, draws for up to 9 s and ends, 76 times killed in the midst of its work and 67 times emptied first, in 29 minutes: no reset. So neither two pages at once nor a page that ends is a sure trigger, and starts are not either. What the four have left in common: one page had just jumped, changed the hour or the blocks it shows, or was loading.
+  Tried as well: 176 jumps among ten places with a change of hour each, 1.5 to 10 s apart, in 21 minutes on Ultra, other tools of ours beside it: no reset. The longest passes of compute anywhere in it were `sky view` with 12 ms and `thrown light` with 9, so nothing runs into a limit of time by itself.
 - What the player notices is in "State": the ride goes on by itself.
 - To look further, start the computer afresh and run `node tools/hold.mjs 4 <folder>`, with nothing else open: it stands at the same place on Medium and High, half an hour with either renderer in turns, and adds up seconds and resets. If the new renderer holds for hours, it was the machine. The reports lie in `/Library/Logs/DiagnosticReports/gpuEvent-*.ips`; "Caused GPU Hang" in the message means this page, "InnocentVictim" says little, for Chrome names only the first order that came back.
 

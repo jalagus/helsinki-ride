@@ -19,11 +19,10 @@ see are generated in code, and so is every sound; there are no asset files.
 
 The rest of Espoo is there as a draft: every road and building, but not yet looked at place by place.
 
-## The new graphics
+## Graphics
 
-A renderer of our own on WebGPU is nearly ready to take over. Try it by adding `?gpu=1` to the address:
-<https://jalagus.github.io/helsinki-ride/?gpu=1>. `?gpu=1&floor` keeps to what WebGPU promises on every machine.
-Where WebGPU is missing the game goes back to WebGL by itself. Plan and state are in [docs/webgpu.md](docs/webgpu.md).
+A renderer of our own on WebGPU draws the game since 1 January 2027. Where WebGPU is missing, or fails twice, the older one on
+WebGL takes over by itself; `?webgl` at the end of the address asks for it, and `?floor` keeps to what WebGPU promises on every machine. Plan and state are in [docs/webgpu.md](docs/webgpu.md).
 
 ## Playing
 
