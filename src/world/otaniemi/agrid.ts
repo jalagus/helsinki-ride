@@ -8,7 +8,7 @@ import type { Part } from '../keilaniemi/measured';
 import { dressed } from '../keilaniemi/offices';
 import { column, strut } from '../keilaniemi/parts';
 import { near } from '../north/masses';
-import { beam, C, cap, chance, clockwise, METAL, type P2, pane, type Side, side, sign } from '../shapes';
+import { away, beam, C, cap, chance, clockwise, METAL, type P2, pane, type Side, side, sign } from '../shapes';
 import { STYLE, TEXTURE } from '../styles';
 import type { Terrain } from '../terrain';
 import { burnt } from './campus';
@@ -119,7 +119,7 @@ function hall(m: Mesher, t: Terrain, c: ReturnType<typeof C>) {
   slit(0.07, [[1.5, 3.3], [3.5, 4.9]]); for (const d of [4.3, 13.6, 22.9]) slit(1 + d / FRONT.rest, [[2.1, 4.0], [4.1, 5.8], [6.7, 8.4], [8.5, 10.2]]);
   // The ceiling of boarded concrete leans down to the doors.
   const n = 14, up = (k: number): [number[], number[]] => { const p = FRONT.at(k, -0.05), q = inner(k); return [[p[0], SOFFIT - 0.1, p[1]], [q[0], INSIDE, q[1]]]; };
-  for (let i = 0; i < n; i++) { const [a, b] = up(i / n), [d, e] = up((i + 1) / n), nrm = [0.25, -0.968, 0], w = (p: number[]) => [p[0] * 0.95 + p[2] * 0.3, p[2] * 0.95 - p[0] * 0.3, 0, 3]; for (const v of [[a, b, e, d], [d, e, b, a]]) m.quad(v, nrm, C('#a0927c'), v.map(w), [STYLE.plain, TEXTURE.cast, 0.4]); }
+  for (let i = 0; i < n; i++) { const [a, b] = up(i / n), [d, e] = up((i + 1) / n), w = (p: number[]) => [p[0] * 0.95 + p[2] * 0.3, p[2] * 0.95 - p[0] * 0.3, 0, 3], v = [a, b, e, d]; away(m, [a[0], a[1] + 9, a[2]], v, C('#a0927c'), [STYLE.plain, TEXTURE.cast, 0.4], v.map(w)); }
   for (const k of ROWS) {
     const p = FRONT.at(k, -0.45), [x, z] = inner(0.12 + k * 0.85), q: P2 = [x - 0.7, z - 0.35], l = Math.hypot(q[0] - p[0], q[1] - p[1]), s = side([p[0] - 0, p[1]], q, [p[0] + (q[1] - p[1]), p[1] - (q[0] - p[0])]), far = Math.hypot(s.at(0, 0, 0)[0] - p[0], s.at(0, 0, 0)[2] - p[1]) > 0.01, u = (d: number) => (far ? l - d : d), h = (d: number) => SOFFIT - 0.15 + ((INSIDE - SOFFIT + 0.15) * d) / l;
     const block = (d0: number, d1: number, y0: number, y1: number) => beam(m, s, Math.min(u(d0), u(d1)), Math.max(u(d0), u(d1)), -0.27, 0.27, y0, y1, cast, CAST);

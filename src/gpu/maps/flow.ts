@@ -8,7 +8,7 @@ import { lampsOf } from './lamps';
 import { openOf } from './open';
 
 /** How many points the block moves by at a time; parts each height is worked out in; frames a new one takes to fade in; bytes between two sets of numbers, and how many sets a frame may need. */
-const HOP = 8, PARTS = 4, FADES = 10, STEP = 256, SETS = 24, GAIN = 2.2;
+const HOP = 8, PARTS = 4, FADES = 10, STEP = 256, SETS = 24, GAIN = 1;
 
 export class FlowBlock { /** Red, green and blue, six heights each. */ block!: GPUTexture; /** `Open` in lib/open.wgsl. */ numbers!: GPUBuffer }
 const made = new WeakMap<Go, FlowBlock>();

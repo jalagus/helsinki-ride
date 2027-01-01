@@ -663,6 +663,7 @@ Say something to the owner only when there is news.
 | Parked cars stood in the lane | They were placed before the lanes were known, and are now looked through afterwards | `clear_of()` in `lanes.py` |
 | A roof stood within another | The register and the open map both have it: the smaller goes when seven tenths of it lie within the larger | `once()` in `roofs.py` |
 | A wall in the sun lay in shade | Its faces were wound the wrong way round: the normals pointed into it, and the shadow is asked for a step along them | `beam()` and others in `shapes.ts`, `kit.ts`, `manor.ts`; `outward.test.ts` |
+| The sloping top of a wall at an underpass was lit from below | It was told to look straight up though it slopes: whoever stands between the two directions sees it as an underside. A direction is worked out from the corners (`Mesher.face`, `away()`), never written down for a face that may lean; four corners out of one plane count as two faces | `wing()` in `underpass.ts`, the ramp in `campus.ts`, the ceiling in `agrid.ts`; `askew` in `twice.test.ts` looks at every house |
 
 ### What makes it look real
 

@@ -32,7 +32,10 @@ const LIGHT = `
     for (int i = 0; i < ${BORES}; i++) {
       vec4 a = uBoreAt[i], b = uBoreSize[i]; vec2 d = w.xz - a.xy; vec2 q = vec2(dot(d, a.zw), dot(d, vec2(-a.w, a.z)));
       if (b.x < 0.5) break; if (w.y > b.z + 0.03 || w.y < b.w - 0.2 || abs(q.y) > b.y + 0.05 || q.x < -0.5 || q.x > b.x + 0.5) continue;
-      float in_ = max(min(q.x, b.x - q.x), 0.0), sky = 0.12 + 0.88 * exp(-max(min(q.x, b.x - q.x) + 0.5, 0.0) / 2.2);
+      float in_ = max(min(q.x, b.x - q.x), 0.0);
+      // Light comes in by both mouths, each filling less of the view the further in one is: what looks towards one gets more of it than what looks away. Concrete hands some of it on, so it reaches a third further than the plain view.
+      float r_ = 1.3 * sqrt(2.0 * b.y * max(b.z - b.w, 1.0) / 3.1416), out_ = dot(n.xz, a.zw); vec2 m_ = max(vec2(q.x, b.x - q.x), 0.0), view_ = 1.0 - m_ / sqrt(m_ * m_ + r_ * r_);
+      float sky = mix(1.0, 0.02 + view_.x * (0.5 - 0.5 * out_) + view_.y * (0.5 + 0.5 * out_), smoothstep(-0.5, 0.8, min(q.x, b.x - q.x)));
       inBore = sky; reflectedLight.indirectDiffuse *= sky; reflectedLight.indirectSpecular *= sky;
       float s = mod(q.x, ${LAMPS.toFixed(1)}) - ${(LAMPS / 2).toFixed(1)}; vec3 along = vec3(a.z, 0.0, a.w), to = along * -s + vec3(-a.w, 0.0, a.z) * -q.y + vec3(0.0, b.z - 0.12 - w.y, 0.0);
       float near = dot(to, to), e = (0.14 + 0.86 * max(dot(n, to / sqrt(near)), 0.0)) * 9.0 / (near + 0.9) * smoothstep(-0.5, 0.6, in_) * mix(1.0, 0.34, uLampOn);

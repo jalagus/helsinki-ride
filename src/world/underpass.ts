@@ -2,7 +2,7 @@
 // Their floors are ground, see ground.ts; the light inside is in lamplight.ts.
 import type { Mesher } from './buildings';
 import { WING } from './obstacles';
-import { beam, C, METAL, type P2, railing, side } from './shapes';
+import { away, beam, C, METAL, type P2, railing, side } from './shapes';
 import { STYLE, TEXTURE } from './styles';
 import { type Bore, SHELL, type Terrain } from './terrain';
 
@@ -38,15 +38,18 @@ export function underpass(m: Mesher, b: Bore, t: Terrain) {
     railing(m, f.at(0, -0.15, top), f.at(wide * 2, -0.15, top), 1.05);
     // Banks held back on both sides, stepping down with them.
     for (const k of [-1, 1]) {
-      const bank = (o: number) => Math.min(top - 0.2, Math.max(y + 0.3, t.side(...b.at(s + out * o, k * (h + 1.7)), 0) + 0.16)), n = 5;
-      const p = (o: number, q: number, v: number) => { const [x, z] = b.at(s + out * o, k * (h + q)); return [x, v, z]; };
-      for (let i = 0; i < n; i++) {
-        const o0 = (WING * i) / n, o1 = (WING * (i + 1)) / n, y0 = bank(o0), y1 = bank(o1), foot = y - 0.6;
-        const quad = (r: number[][], nx: number, ny: number, nz: number) => m.quad(r, [nx, ny, nz], CONCRETE, [[o0, 0, 0, 3], [o0, y0 - foot, 0, 3], [o1, y1 - foot, 0, 3], [o1, 0, 0, 3]], CAST);
-        for (const [q, f] of [[0, -1], [0.3, 1]]) quad([p(o0, q, foot), p(o0, q, y0), p(o1, q, y1), p(o1, q, foot)], -b.dz * k * f, 0, b.dx * k * f);
-        quad([p(o0, 0, y0), p(o0, 0.3, y0), p(o1, 0.3, y1), p(o1, 0, y1)], 0, 1, 0);
-        if (i === n - 1) quad([p(o1, 0, foot), p(o1, 0, y1), p(o1, 0.3, y1), p(o1, 0.3, foot)], b.dx * out, 0, b.dz * out);
-      }
+      const bank = (o: number) => Math.min(top - 0.2, Math.max(y + 0.3, t.side(...b.at(s + out * o, k * (h + 1.7)), 0) + 0.16));
+      wing(m, (o, q, v) => { const [x, z] = b.at(s + out * o, k * (h + q)); return [x, v, z]; }, bank, y - 0.6);
     }
+  }
+}
+
+/** A wall that steps down with a bank: `at` gives a point by metres out from the mouth, across the wall and height. Its top slopes, and so does the direction of its faces: told to look straight up, one seen from lower down was taken for an underside. */
+export function wing(m: Mesher, at: (o: number, q: number, y: number) => number[], bank: (o: number) => number, foot: number, n = 5) {
+  for (let i = 0; i < n; i++) {
+    const o0 = (WING * i) / n, o1 = (WING * (i + 1)) / n, y0 = bank(o0), y1 = bank(o1), heart = at((o0 + o1) / 2, 0.15, (foot + Math.min(y0, y1)) / 2), wall = [[o0, 0], [o0, y0 - foot], [o1, y1 - foot], [o1, 0]];
+    for (const q of [0, 0.3]) away(m, heart, [at(o0, q, foot), at(o0, q, y0), at(o1, q, y1), at(o1, q, foot)], CONCRETE, CAST, wall);
+    away(m, heart, [at(o0, 0, y0), at(o0, 0.3, y0), at(o1, 0.3, y1), at(o1, 0, y1)], CONCRETE, CAST, wall);
+    if (i === n - 1) away(m, heart, [at(o1, 0, foot), at(o1, 0, y1), at(o1, 0.3, y1), at(o1, 0.3, foot)], CONCRETE, CAST, wall);
   }
 }

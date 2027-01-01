@@ -89,7 +89,7 @@ Run lint, typecheck and tests before declaring any task done.
 - `sunShadow.ts` redraws the near shadow ring every frame, the wider ones every 2nd and 4th. Things with `userData.small` are left out of the widest.
 - `skyView.ts` works out at start how much sky each place sees (4 m grid, six heights); `Lamplight.patch` puts it in every material and dims sky light and reflections by it, clear coat included.
 - `bounce.ts` works out reflected light in a 512 m block of points around the viewer (`FLOW` × `STEP`, heights `LEVELS`), a part per frame whenever the sun or the viewer has moved, at once after a jump;
-  `skyView.ts` adds it to every material, replacing the fixed guess used further away and on Low. `uFlowGain` is its strength. New kinds of houses need vertex colours, which are read as the colour of their walls.
+  `skyView.ts` adds it to every material, replacing the fixed guess used further away and on Low. `uFlowGain` (`GAIN` in `src/gpu/maps/flow.ts`, change both) is its strength: 1, what the sums themselves ask for; at 2.2 a shaded wall came out as bright as the sunlit one beside it. New kinds of houses need vertex colours, which are read as the colour of their walls.
 - `air.ts` holds mist on low ground, sunbeams and the glow round lamps as one block of cells before the camera; set `Game.relit` after an abrupt change of light, or the old light lingers in it. `MIST` there and the mist term in `COMPOSE` (`post.ts`) must stay alike. Haze and mist pass through `notGreen()` in `sky.ts`.
 - Shadows blur with distance from what casts them (`gSoft` in `sunShadow.ts`), in the two near rings only. Glass and clear coat mirror the frame before (`MIRROR` in `skyView.ts`), so only what is on screen.
 - `weatherAt()` in `daylight.ts` gives clouds, ice veils, morning mist and cloud drift by the clock. Judge changes to the sky at 6.3, 6.75, 9, 13.6, 20.35, 20.7, 21.6 and 0.6 h side by side.
@@ -140,7 +140,7 @@ Run lint, typecheck and tests before declaring any task done.
 - The ground at Lauttis and at Lauttasaari manor has two levels, split at walls: `tools/map/lauttis.py` and `manor.py` hold the outline,
   stairs, blocked lines and what is paved whatever the city's drawing says (`PAVED`), `Terrain.level()` tells which one a point is on. Use `Terrain.side()` right at the edge. Positions in
   `lauttis.ts` and `manor.ts` must match. `shapes.ts` has the shared pieces for buildings modelled by hand.
-  Normals must point out of a piece: the sun's shadow is asked for a step along them, so a wall whose normals look inwards always lies in shade. `outward.test.ts` checks every shared piece: add new ones there, and draw a face of unsure winding with `away()`.
+  Normals must point out of a piece: the sun's shadow is asked for a step along them, so a wall whose normals look inwards always lies in shade. `outward.test.ts` checks every shared piece: add new ones there, and draw a face of unsure winding with `away()`. Let `Mesher.face` or `away()` work out the normal of anything that may slope: one written down by hand is lit as its own underside from between the two (`askew` in `twice.test.ts`).
 - `bjerges.ts` holds Villa Bjerges and the walls, steps and pond of its rock garden, `flowers.ts` the planting (species as in the real garden) and hand-laid stones;
   `tools/map/bjerges.py` has the ground, steps and trees, and positions must match.
 - Other buildings modelled by hand: `villas.ts`, `civic.ts`, `ruoholahti.ts`, all on the helpers of `kit.ts` (`Plan`, `front`, `roof`). `BY_NAME` in
@@ -157,7 +157,7 @@ Run lint, typecheck and tests before declaring any task done.
   `yieldTo()` in `life.ts` tries speeds against the rider's path ahead (`Rider.foresee`, every `STEP` seconds), so traffic does not drive through them; `swung` is how far the rider is off their usual line.
 - Shade in daylight is set by `ambient` in `daylight.ts` and by the curve in `film()` in `post.ts`; judge both on shaded asphalt, which should be mid grey, not black.
   `EVENED` in `sky.ts` sets the colour of shade from the sky's own mean: judge it on asphalt, sand and grey walls at 6, 9, 17, 20 and 21 h; green must never be the strongest.
-- Only sun and moon count as direct light in the picture's alpha: add any other light to `notSun` as well (`post.ts`, `lamplight.ts`). `inBore` is how much daylight reaches a point in an underpass: multiply all sky and bounced light by it.
+- Only sun and moon count as direct light in the picture's alpha: add any other light to `notSun` as well (`post.ts`, `lamplight.ts`). `inBore` is how much daylight reaches a point in an underpass: multiply all sky and bounced light by it. It falls with the share of the view each mouth still fills, and by which way a face looks; `boreAt` in `lamps.wgsl` does the same.
 - `STEADY` drops the past where something nearer stood the frame before (`litWas`) and where a wheel has just left the road (`hidden`). The clouds' drift in `weatherAt` is chosen so that the sun is in a gap at 13.6 h.
 - `Terrain.foot()` is where a foot lands (stair treads); body and wheels use the slope. `Pedestrian` keeps planted feet still in the world and lifts one at a time.
 - `SEATED` in `mount.ts` has the joints of `person.ts` in the sculpt of `body.ts`: keep in step (`alive.test.ts`).

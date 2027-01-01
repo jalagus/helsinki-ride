@@ -111,7 +111,7 @@ function carPark(m: Mesher, t: Terrain) {
   const low = t.ground(...on(8.6, 0)), y = (k: number) => low + 0.05 + (Y + 0.1 - low) * Math.min(1, Math.max(0, k / N));
   for (let k = 0; k < N; k++) {
     const p = [on(IN, k), on(OUT, k), on(OUT, k + 1), on(IN, k + 1)], h = [y(k), y(k), y(k + 1), y(k + 1)], v = p.map(([x, z], i) => [x, h[i], z] as [number, number, number]);
-    m.quad([v[3], v[2], v[1], v[0]], [0, 1, 0], C('#8f8b83'), [[0, 0, 0, 3], [3.9, 0, 0, 3], [3.9, 1, 0, 3], [0, 1, 0, 3]], CAST);
+    m.face([v[3], v[2], v[1], v[0]], C('#8f8b83'), CAST, true, [[0, 0], [3.9, 0], [3.9, 1], [0, 1]]);
     for (const [i, j, away] of [[1, 2, IN], [0, 3, OUT]]) { const s = side(p[i], p[j], on(away, k + 0.5)); beam(m, s, 0, s.len, -0.2, 0, Math.min(t.ground(...p[i]), t.ground(...p[j])) - 0.4, y(k + 1) + 0.95, cast, CAST); }
   }
 }

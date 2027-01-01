@@ -73,11 +73,15 @@ export class Mesher {
   }
   /** A flat quad with its normal computed, facing up or away as wound. Without `wall` (along, up, and for panes bay and storey), upright faces are measured along and up, others on the map. */
   face(p: number[][], c: THREE.Color, s: number[], up = true, wall?: number[][]) {
-    const a = new THREE.Vector3(...(p[0] as [number, number, number])), b = new THREE.Vector3(...(p[1] as [number, number, number])), d = new THREE.Vector3(...(p[p.length - 1] as [number, number, number]));
-    const n = b.sub(a).cross(d.sub(a)).normalize();
+    // Over all corners: the first three may lie on one line, and a direction of nothing is a hole in the light. Counted from the first corner, or the smallest faces are lost in their distance from the middle of the map.
+    const n = new THREE.Vector3(), [ox, oy, oz] = p[0]; p.forEach(([x, y, z], i) => { const [u, v, w] = p[(i + 1) % p.length]; n.x += (y - v) * (z + w - 2 * oz); n.y += (z - w) * (x + u - 2 * ox); n.z += (x - u) * (y + v - 2 * oy); }); n.normalize();
     if (up && n.y < 0) { n.negate(); p = [...p].reverse(); if (wall) wall = [...wall].reverse(); }
     const l = Math.hypot(n.x, n.z);
-    for (let k = 1; k < p.length - 1; k++) for (const i of [0, k, k + 1]) this.vertex(p[i], [n.x, n.y, n.z], c, wall ? [...wall[i], 0, 3].slice(0, 4) : l > 0.7 ? [(p[i][0] * n.z - p[i][2] * n.x) / l, p[i][1] + 20, 0, 3] : [p[i][0], p[i][2] + 4000, 0, 3], s);
+    for (let k = 1; k < p.length - 1; k++) {
+      // Four corners that do not lie in one plane are two faces, each with a direction of its own.
+      const [a, b, d] = [p[0], p[k], p[k + 1]], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2], x = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], long = Math.hypot(...x), leans = long > 1e-6 && (x[0] * n.x + x[1] * n.y + x[2] * n.z) / long;
+      const own = leans !== false && Math.abs(leans) < 0.99 ? x.map((q) => q / long) : [n.x, n.y, n.z]; for (const i of [0, k, k + 1]) this.vertex(p[i], own, c, wall ? [...wall[i], 0, 3].slice(0, 4) : l > 0.7 ? [(p[i][0] * n.z - p[i][2] * n.x) / l, p[i][1] + 20, 0, 3] : [p[i][0], p[i][2] + 4000, 0, 3], s);
+    }
   }
   /** A thin sheet seen from both sides. Never draw a face twice in one plane: the material shows both sides, and the two would flicker. */
   sheet(p: number[][], c: THREE.Color, s: number[], wall?: number[][]) {

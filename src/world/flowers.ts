@@ -17,7 +17,9 @@ class Bloom {
   private pos: number[] = []; private nor: number[] = []; private col: number[] = []; private c = new THREE.Color();
   readonly r;
   constructor(seed: number) { this.r = rng(seed * 7919 + 13); }
+  /** Seen from where it looks: Three turns the light round on a face whose corners go the other way, and petals were lit from below. */
   tri(a: V, b: V, c: V, n: V, colour: string, shade = 1, tip = shade) {
+    if (b.clone().sub(a).cross(c.clone().sub(a)).dot(n) < 0) [b, c] = [c, b];
     for (const [p, s] of [[a, shade], [b, tip], [c, tip]] as const) { this.pos.push(p.x, p.y, p.z); this.nor.push(n.x, n.y, n.z); this.c.set(colour).multiplyScalar(s); this.col.push(this.c.r, this.c.g, this.c.b); }
   }
   /** A leaf or petal from `at` along `dir`, bending down by `droop`, widest at `belly`. */

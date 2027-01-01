@@ -175,7 +175,7 @@ export class SkyView {
   readonly pars = `${PARS}\n${MIRROR}`;
   readonly light = LIGHT;
   readonly uniforms = { uSkyView: { value: null as THREE.Texture | null }, uSkyLand: { value: null as THREE.Texture | null }, uSkySize: { value: 1 }, uSkyHalf: { value: 1 }, /** The middle of the square that is known. */ uSkyMid: { value: new THREE.Vector2() }, uSkyOn: { value: 1 },
-    uFlowR: { value: null as THREE.Texture | null }, uFlowG: { value: null as THREE.Texture | null }, uFlowB: { value: null as THREE.Texture | null }, uFlowAt: { value: new THREE.Vector2() }, uFlowOn: { value: 0 }, uFlowGain: { value: 2.2 }, uBelowSky: { value: new THREE.Color() },
+    uFlowR: { value: null as THREE.Texture | null }, uFlowG: { value: null as THREE.Texture | null }, uFlowB: { value: null as THREE.Texture | null }, uFlowAt: { value: new THREE.Vector2() }, uFlowOn: { value: 0 }, uFlowGain: { value: 1 }, uBelowSky: { value: new THREE.Color() },
     ...lastFrame, uLastView: { value: new THREE.Matrix4() }, uLastEye: { value: new THREE.Vector3() },  };
   /** Kept for bounce.ts: roofs, crowns and land from above, and the colour of walls. */
   /** Pictures to let go of when the square is worked out anew. */
