@@ -15,6 +15,7 @@ import { keepHeld } from './held';
 import type { Thing } from './kasinonranta';
 import { hangAs } from './hung';
 import { type Bore4, boreOf, type Spot, spotsOf } from './lamplight';
+import { shopCovers, shopGlow } from './shopFront';
 import { sportsMats } from './mats';
 import { padelGlow } from './padel';
 import { padelCourts } from './padelDraw';
@@ -67,7 +68,7 @@ export class BlockScene {
     const shore = yield* raiseShore(data, t, stuff.ground); yield;
     const bridges = yield* raiseBridges({ ...data, world: { ...world, bridges: world.bridges.filter((b) => t.holds(...middle(b.o))) } }, t, stuff.ground, stuff.rail); yield;
     const extras = buildGround(data, t, stuff.ground); yield;
-    const { group: houses, parts, lived } = yield* raiseBuildings(world, t, stuff.facade, { build: hand.build?.filter(({ at }) => t.holds(...at)), chimneys: hand.chimneys, toilets: hand.toilets?.filter(({ at }) => t.holds(...at)) }); s.parts = parts; s.lived = lived;
+    const { group: houses, parts, lived, shops } = yield* raiseBuildings(world, t, stuff.facade, { build: hand.build?.filter(({ at }) => t.holds(...at)), chimneys: hand.chimneys, toilets: hand.toilets?.filter(({ at }) => t.holds(...at)) }); s.parts = parts; s.lived = lived;
     s.props = new Props(world, t, stuff.noise, stuff.ground, { ...hand, things: yield* thingsOf(hand) }, later); yield* later.rest!;
     // What rules make of the map's lists.
     for (const make of [() => sportsMats(world, t, hand.floods), () => skatePlaces(world, t), () => padelCourts(world, t), () => pitches(world, t), () => tramStops(world, t), () => parkedBikes(world, t, s.props.fences), () => treePits(world, t, stuff.ground), () => terraces(world, t, stuff.ground, stuff.facade)]) { yield; const made = make(); s.take(made && 'next' in made ? yield* made : made, t); }
@@ -78,9 +79,9 @@ export class BlockScene {
     // Of a lake each block of the draft draws what lies on it.
     if (place.sheet.head.area === DRAFT && lakes.length) { const here = { x0: place.x, z0: place.z, x1: place.x + BLOCK, z1: place.z + BLOCK }; yield; s.scenes.push(new Ponds({ ponds: lakes.map((q) => ({ ...q, o: clipped(q.o, here), i: q.i?.map((g) => clipped(g, here)).filter((g) => g.length > 2) })).filter((q) => q.o.length > 2) }, stuff.time)); }
     yield; const at = (x: number, z: number) => t.holds(x, z), high = (x: number, z: number) => t.ground(x, z), glow = [...(hand.glow?.(t) ?? []), ...padelGlow(world, high), ...platformGlow(world, high), ...wcGlow(hand.toilets, world.buildings, t)].filter(([x, z]) => at(x, z));
-    s.lamps = spotsOf(world, t, glow).map(([x, z, ...more]) => [x + s.dx, z + s.dz, ...more] as Spot);
+    s.lamps = [...spotsOf(world, t, glow), ...shopGlow(shops)].map(([x, z, ...more]) => [x + s.dx, z + s.dz, ...more] as Spot);
     for (const b of t.bores) if (at((b.u.a[0] + b.u.b[0]) / 2, (b.u.a[1] + b.u.b[1]) / 2)) { const p = boreOf(b); p[0].x += s.dx; p[0].y += s.dz; s.bores.push(p); }
-    const covers = [...t.deckCovers(), ...t.stepCovers(), ...parkCovers(t), ...pitchCovers(world), ...rackCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, t) ?? [])].filter((c) => c.p.length > 1 && at(c.p[0], c.p[1]));
+    const covers = [...t.deckCovers(), ...t.stepCovers(), ...parkCovers(t), ...pitchCovers(world), ...rackCovers(world), ...wcCovers(hand.toilets, world.buildings), ...(hand.covers?.(world, t) ?? [])].filter((c) => c.p.length > 1 && at(c.p[0], c.p[1])); covers.push(...shopCovers(shops, world, t));
     for (const g of [s.classes, s.roofs]) g.position.copy(s.group.position); if (covers.length) s.classes.add(coverMesh(covers));
     for (const o of [...land, ...extras.children]) s.classes.add(o.clone()); s.roofs.add(houses.clone()); for (const g of [s.classes, s.roofs]) g.updateMatrixWorld(true);
     s.group.add(...land, shore, bridges, extras, houses, s.props.group, s.reeds.group, brook.group, ...s.scenes.map((q) => q.group)); s.group.updateMatrixWorld(true);

@@ -43,7 +43,7 @@ export function stretches(s: Side, venues: readonly Venue[], level: number, rest
 }
 /** A pane from `y0` to `y1` with a room behind it whose floor is at `floor` and which is `high` metres high. */
 export function window(m: Mesher, s: Side, { u0, u1, room, tint }: Pick<Stretch, 'u0' | 'u1' | 'room' | 'tint'>, y0: number, y1: number, o: number, floor: number, high: number, seed: number) {
-  const w = u1 - u0; m.quad([s.at(u0, o, y0), s.at(u0, o, y1), s.at(u1, o, y1), s.at(u1, o, y0)], [-s.dz, 0, s.dx], C(tint), [[0.001, y0], [0.001, y1], [w, y1], [w, y0]].map(([u, y]) => [u, y - floor, w, high]), [STYLE.glazed, ROOMS[room], seed]);
+  const w = u1 - u0; m.quad([s.at(u1, o, y0), s.at(u1, o, y1), s.at(u0, o, y1), s.at(u0, o, y0)], [-s.dz, 0, s.dx], C(tint), [[w, y0], [w, y1], [0.001, y1], [0.001, y0]].map(([u, y]) => [u, y - floor, w, high]), [STYLE.glazed, ROOMS[room], seed]);
 }
 /** The name of a place over its windows, lit after dark, no longer than the wall it has. */
 export function nameOf(m: Mesher, s: Side, { u0, u1, name }: Stretch, y: number, o: number, size = 0.5, c = C('#f1efe8')) {

@@ -6,8 +6,10 @@ import * as THREE from 'three';
 import { box, type Mesher } from './buildings';
 import { STYLE, TEXTURE } from './styles';
 import type { Building } from './data';
+import { stretches } from './entrances';
 import { metroBlade } from './metro';
 import { beam, C, cap, chance, clockwise, FLAT, flight, glass, grow, ledge, lump, METAL, type P2, pane, railing, retain, type Side, side, sidesOf, sign, STEEL, walls } from './shapes';
+import { board, shopPane, sortOf } from './shopFront';
 import { inRing, type Terrain } from './terrain';
 
 const WHITE = C('#e6e4dd'), BRICK = C('#3a3a3f'), BLACK = C('#26272a'), BAND = C('#37322f'), CONCRETE = C('#a5a39d'), PANE = C('#aebfc3'), EARTH = C('#33261c');
@@ -87,7 +89,7 @@ function logo(m: Mesher, s: Side, u: number, y: number, size: number) {
 }
 
 export function lauttis(m: Mesher, _: Building, t: Terrain) {
-  base(m); metro(m); northBlock(m); southWest(m); southEast(m); eastBar(m); square(m, t);
+  base(m, t); metro(m); northBlock(m); southWest(m); southEast(m); eastBar(m); square(m, t);
 }
 
 // Where the base stands at the lower street and is lower than the shops on the square.
@@ -96,7 +98,7 @@ const NORTH: P2[] = [[69.4, -312], [85.6, -308.6], [109.7, -312.6], [119.4, -314
 const EAST: P2[] = [[126.7, -321.1], [124, -315.1], [163.6, -321.9], [159.8, -340.4], [125.3, -334.35]];
 
 /** The brick base with its shop fronts, and the garden on its roof. */
-function base(m: Mesher) {
+function base(m: Mesher, t: Terrain) {
   walls(m, clockwise(SOUTH), FOOT, GARDEN + 0.7, BRICK, STYLE.plain, TEXTURE.brick, 0, 3, 0.2);
   cap(m, clockwise(SOUTH), GARDEN, C('#8f8c86'));
   ledge(m, clockwise(SOUTH), 0.06, GARDEN + 0.62, GARDEN + 0.78, C('#3b3c3e'), STYLE.metal);
@@ -134,8 +136,15 @@ function base(m: Mesher) {
 
   // Shop windows up on the square and along Lauttasaarentie, between piers of brick.
   const n = middle(NORTH), shop = (s: Side, y: number, h: number) => {
-    const bays = Math.max(1, Math.round(s.len / 4.6)), w = s.len / bays;
-    for (let k = 0; k < bays; k++) { glass(m, s, k * w + 0.45, (k + 1) * w - 0.45, y, y + h, 0.03, 1.8, h, 0.1 + chance(s.len, k)); beam(m, s, k * w + 0.35, (k + 1) * w - 0.35, 0, 0.1, y + h, y + h + 0.22, BLACK, METAL); }
+    const bays = Math.max(1, Math.round(s.len / 4.6)), w = s.len / bays, mids = Array.from({ length: bays }, (_, k) => (k + 0.5) * w), rooms = stretches(s, t.venues, 0, 'shop'), own = mids.map((u) => Math.max(0, rooms.findIndex((r) => u >= r.u0 && u < r.u1)));
+    for (let k = 0; k < bays; k++) {
+      const u0 = k * w + 0.45, u1 = (k + 1) * w - 0.45, mid = mids[k], q = rooms[own[k]], first = own.indexOf(own[k]), last = own.lastIndexOf(own[k]), seed = chance(s.len, q.u0), sort = sortOf(q.room, q.name);
+      shopPane(m, s, u0, u1, y, y + h, 0.03, { from: first * w, wide: (last - first + 1) * w, room: q.room, sort, tint: C(q.tint), floor: y, high: h + 0.35, seed });
+      for (const e of [u0 - 0.06, mid - 0.03, u1]) beam(m, s, e, e + 0.06, 0, 0.1, y, y + h, BLACK, METAL);
+      beam(m, s, u0, u1, 0, 0.08, y - 0.02, y + 0.1, BLACK, METAL); beam(m, s, k * w + 0.35, (k + 1) * w - 0.35, 0, 0.1, y + h, y + h + 0.22, BLACK, METAL);
+      const c = s.at(mid, 0, y); m.shops.push({ x: c[0], z: c[2], nx: -s.dz, nz: s.dx, wide: u1 - u0, y });
+      if (k === Math.floor((first + last) / 2)) board(m, s, seed < 0.4 ? u0 + w * 0.42 : u0, u1, y + h + 0.24, Math.min(SHOPS + 0.1, y + h + 0.86), 0, sort, seed);
+    }
   };
   shop(side([74.3, -335.3], [69.4, -312], n), 8.75, 3.2); shop(side([89.6, -332.1], [74.3, -335.3], n), 8.75, 3.2); shop(side([102.7, -329.7], [89.6, -332.1], n), 8.75, 3.2);
   shop(side([107.3, -331.2], [125.3, -334.35], n), 8.8, 2.9); shop(side([125.3, -334.35], [159.8, -340.4], middle(EAST)), 8.85, 2.9);

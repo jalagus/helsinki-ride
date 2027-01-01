@@ -184,6 +184,10 @@ A function `(go: Go) => Part` with a line in `parts.ts`; `passes/simple.ts` has 
   `home()` sorts windows by flat (two or three bays) into light, middle and dark ones, about a third each, as photos of such houses show from across a street; 28 % go their own way. `id` and the lamp it decides are the same as before, so the same flats have light at night.
   `lounge()` shows a balcony through its glass. It repeats the draws of `belongings()` in `src/world/livedIn.ts` and the open panes of `balcony()` in `buildings.ts`: change them together.
   `roughHouse.wgsl` has the same three tones, switched by `frame.melts.y`. Walls keep their mean colour (`wallOf()` ends with the factor that holds it).
+- **Shops and cafés** (`src/world/shopFront.ts`, `display()` in `kinds/facade.wgsl`): the front itself is triangles and stands on every quality, in WebGL too; what is in the window is worked out per point, above Low only. Two rows of goods lie 30 and 72 cm behind the pane, so they shift against the room as one rides by;
+  they stand in groups, at three heights, some missing, and about one window in four is half empty. Nothing stands behind a door: `gDoor` keeps goods, furniture and people out of it. No words and no marks anywhere: lines on posters are dashes.
+  Light on the pavement is the map of lamplight, not a light of its own: lamps 1.9 m up and 35 cm inside the pane, so the wall they shine out of stays dark.
+  Cost on an M3 Pro on Ultra, 1500 × 855, two rounds by turns, close to shop windows and from the kerb opposite: nothing that stands out of the spread between rounds (`matter` 7.4 to 11.4 ms before and after), and 1 to 2 MB of shapes.
 - What stands on balconies, downpipes, awnings and dishes are triangles and go to `Mesher.lived`, in squares of their own (`BlockScene.lived`): not on Low, 130 m on Medium, 260 m above (`LIVED` in `town.ts`). Balconies glazed later and coloured parapets belong to the house and show everywhere, also in WebGL.
   Cost on an M3 Pro, 1500 × 855, before a wall of windows at 25 and 80 m: nothing that stands out of the spread between rounds (`matter` 4.5 to 10 ms, at most 0.6 ms more at 80 m). Shapes there: 35 to 55 MB more on High and Ultra, 15 to 25 on Medium, 3 on Low.
   Open: by day light in windows does not know the shadow of the house opposite, so pale blinds in such a shadow are a little too light.
@@ -759,7 +763,6 @@ B to G can run at once after the trial. H to J follow. The names `ground.wgsl` a
 
 **What would change the design as a whole**: multi-draw in Chrome without a flag (then real clusters with index lists), bindless textures (then a layer per material and larger pictures), or ray tracing in WebGPU (then it replaces the voxels).
 
-### The card hangs
 ### A page that was closed
 
 On 1 January 2027 the tab crashed when the game was opened for the fourth time in it (Ultra, each time with a jump to the middle of Espoo). The card was idle; the tab's process had grown from 3.4 to 4.2 and 6.1 GB. Nothing ended a game when its page was closed, and two things outlived the page and kept all of it:
@@ -769,6 +772,7 @@ On 1 January 2027 the tab crashed when the game was opened for the fourth time i
 Since then twelve openings in a row went well, and the tab levelled off at 7 to 7.5 GB. Open: why so much. After a forced clearing some 0.4 GB a page are still there for a minute or so and then go by themselves; without WebGPU it is under 0.1 GB. Snapshots of the heap show what holds them (`HeapProfiler.takeHeapSnapshot`, then the shortest way from a root). In dev the recorder waits for every order and so keeps closed pages too: measure with `&unrecorded`.
 
 
+### The card hangs
 On 30 and 31 December 2026 the graphics card of the owner's computer (M3 Pro, macOS 27.2.1, Chrome 159) was reset several times without anyone asking for it. **The cause is not known.** It happened with the new renderer and once with the old one alone, so the state of that computer, the system or the browser may be behind it as well: it had been up for five days with 12 GB swapped out. No other machine has been tried.
 
 Standing still at one place (`rough-niipperi-from-the-air`, Medium, 13.6 h, `&floor` for the new renderer), with no other browser of ours unless noted:
@@ -810,13 +814,14 @@ Elsewhere, by rough count: 10 to 15 hours of the new renderer in tools (Ultra fo
   | Every pass handed over by itself (`submit` after each) | 432 | 0 |
   | What is destroyed stays until the card is done with all it was given before | 139 | 1 (15:44:21) |
   | A frame handed over in parts: after each ring of shade, the mirror, `matter` and the water's mirror | 460 | 0 of their own |
-  At 15:53:31 it came by itself in the same way: `tools/saddle.mjs` was named the cause, just after a jump to a place it had been to before, with `tools/rough.mjs` bringing blocks beside it, both on Ultra.
 
   At 16:14:57 again, beside a page that handed over in parts: the cause was `tools/look.mjs`, an ordinary page, on its first jump 19 s after its start. `tools/rough.mjs` was named the cause at 15:55:29, on its first jump as well (to Munkkivuori, 23 s after its start).
+  At 15:53:31 it came by itself in the same way: `tools/saddle.mjs` was named the cause, just after a jump to a place it had been to before, with `tools/rough.mjs` bringing blocks beside it, both on Ultra.
   So giving memory back too early is **not** the cause, though it looked like it: in ten places the renderer destroys a picture or a buffer as soon as the new one is there.
   **Handing a frame over in parts does not prevent it either**, though 460 jumps without a hang of their own looked like it. Every frame goes over like that since 16:20 on 1 January 2027 (`PARTS` in `src/gpu/frame.ts`; 31.9 ms a frame on Ultra either way), and at 16:31:13 such a page was named the cause: `tools/rough.mjs`, Ultra, on its first jump, 42 s after its start, to the centre of Espoo. It stays, for it costs nothing and narrows the search: the last part that ended was the sky's; the first that never did held `waves`, `choose`, `lists` and `ring 0`.
   Three of the last six pages named the cause were fresh ones on their **first long jump** (19 to 42 s after the start), when the heaps and the lists of `choose` first grow to their size. Next: fresh pages that jump once, with every pass an order of its own, until one of these four passes is named.
 - Since then the dev build writes down what is handed to the card (`src/gpu/core/recorder.ts`): a lost card names its last orders on the console and in `reports/hangs.log`. Look there first after the next hang, and compare several before blaming a pass.
+  Of those, 27 went without a hang (19:09 to 19:23). At 19:16:27 `tools/alike.mjs` was named the cause beside them, 129 s after its start, and at 19:59:46 another page of that tool had stood still for at least 0.76 s when the card was started anew, beside `tools/look.mjs`; both pages were told they were victims. **Neither tells the pass**: the recorder kept 40 orders, and the oldest shown was not the first that got stuck. Since 20:15 it keeps every order that has not ended. `choose` and `lists` go to the card by themselves now as well (no dearer: 51 against 57 ms a frame in turns, with other work going on).
 - What the player notices is in "State": the ride goes on by itself.
 - To look further, start the computer afresh and run `node tools/hold.mjs 4 <folder>`, with nothing else open: it stands at the same place on Medium and High, half an hour with either renderer in turns, and adds up seconds and resets. If the new renderer holds for hours, it was the machine. The reports lie in `/Library/Logs/DiagnosticReports/gpuEvent-*.ips`; "Caused GPU Hang" in the message means this page, "InnocentVictim" says little, for Chrome names only the first order that came back.
 

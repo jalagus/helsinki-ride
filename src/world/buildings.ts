@@ -15,6 +15,7 @@ import { underpass } from './underpass';
 import { doorway, reveal, stairWindow, type Way } from './doors';
 import { belongings, downpipe, hungOut } from './livedIn';
 import { gates } from './gates';
+import { type Front, shopsIn } from './shopFront';
 import { isVilla, villa } from './north/villa';
 import { resized } from './pile';
 import { ceilingOf, lining, openings } from './passages';
@@ -65,6 +66,8 @@ export class Mesher {
   lived?: Mesher;
   /** For the drawing from afar (tools/sketch.ts): every balcony of an ordinary house, with its middle on the wall, which way the wall runs, its storey counted from 0, how much of its bay it fills and of how many bays one has a balcony. */
   hung?: { x: number; z: number; dx: number; dz: number; f: number; wide: number; every: number; shut: boolean; glass: boolean; front: THREE.Color }[];
+  /** Shop fronts built so far, for the light that falls out of them and the slabs before them. */
+  readonly shops: Front[] = [];
   /** `wall`: metres along, metres up, window bay width (0 = none), floor height. `style`: kind, texture, seed. */
   vertex(p: number[], n: number[], c: THREE.Color, w: number[], s: number[]) {
     if (this.count === this.room) this.size(Math.max(96, Math.ceil(this.room * 1.5)));
@@ -127,7 +130,7 @@ export function rectangle(ring: [number, number][]) {
   return best.w > best.l ? { ...best, ux: -best.uz, uz: best.ux, l: best.w, w: best.l } : best;
 }
 
-interface Wall { ax: number; az: number; dx: number; dz: number; len: number; bay: number; /** Ground outside each bay that has a way in. */ ways: Map<number, number>; /** Bays with balconies. */ out: Set<number> }
+interface Wall { ax: number; az: number; dx: number; dz: number; len: number; bay: number; /** Ground outside each bay that has a way in. */ ways: Map<number, number>; /** Bays with balconies. */ out: Set<number>; /** Metres along it taken by shop fronts. */ shops: [number, number][] }
 
 /** Metres from the top of the ground to the first floor. */
 const plinthOf = (b: Building) => (b.u === 'home' ? 1 : 0.4);
@@ -243,7 +246,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
   const rings = [ring, ...(b.i ?? []).map((q) => (area(q) < 0 ? q : [...q].reverse()))];
   const all = rings.map((q) => q.map(([ax, az], i): Wall => {
     const [bx, bz] = q[(i + 1) % q.length], len = Math.hypot(bx - ax, bz - az) || 1e-6;
-    return { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, bay: len / Math.max(1, Math.round(len / (b.u === 'work' ? 2.9 : 3.3))), ways: new Map(), out: new Set() };
+    return { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len, bay: len / Math.max(1, Math.round(len / (b.u === 'work' ? 2.9 : 3.3))), ways: new Map(), out: new Set(), shops: [] };
   }).filter((w) => w.len >= 0.05));
   const walls = all[0];
   if (doors && !closed && !b.lo && b.h > 2.1) {
@@ -287,7 +290,10 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
     }
   }
 
-  for (const q of all) for (const { ax, az, dx, dz, len, bay, ways, out: hung } of q) {
+  // The drawing from afar (`hung`) asks for the colour of the wall, which a shop's board and awning are not.
+  if (doors && floor && !b.lo && !closed && b.u !== 'shed' && !m.hung) shopsIn(m, walls.filter((w) => w.len > 4), terrain.venues, terrain, zero, Math.min(top - 0.3, zero + floor - 0.2), (x, z) => inRing(x, z, ring), (x, z, y0, y1) => town?.filled(x, z, y0, y1, b) ?? false);
+
+  for (const q of all) for (const { ax, az, dx, dz, len, bay, ways, out: hung, shops } of q) {
     const panes = floor && len > 2.4 ? (style === STYLE.glazed ? bay / 2 : bay) : 0;
     const out = (u: number, o: number, y: number) => [ax + dx * u + dz * o, y, az + dz * u - dx * o], trim = [STYLE.metal, 0, seed];
     const lay = (u0: number, u1: number, y0: number, y1: number, part = 0, kind_ = style, up = 0, tall = floor || 3) => m.quad([out(u0, 0, y0), out(u0, 0, y1), out(u1, 0, y1), out(u1, 0, y0)], [dz, 0, -dx], colour,
@@ -359,7 +365,7 @@ export function addBuilding(m: Mesher, b: Building, terrain: Terrain, doors = fa
         for (let i = 0; i <= n; i++) {
           if (n === 1 && i === (hash(ax, az, 15) < 0.5 ? 0 : 1) && len < 14) continue;
           const k = Math.round((i / n) * bays), u = i === 0 ? 0.24 : i === n ? len - 0.24 : k * bay; if (i && i < n && era > 0 && (hung.has(k) || hung.has(k - 1))) continue;
-          const [x, , z] = out(u, 0.12, 0), g = terrain.ground(x, z); if (gaps.some(([p, o]) => u > p - 0.25 && u < o + 0.25) || town?.filled(x, z, g + 1, top - 1, b)) continue;
+          const [x, , z] = out(u, 0.12, 0), g = terrain.ground(x, z); if ([...gaps, ...shops].some(([p, o]) => u > p - 0.25 && u < o + 0.25) || town?.filled(x, z, g + 1, top - 1, b)) continue;
           downpipe(m, (v, o, y) => out(v, o, y), u, under_, g, Math.max(2.6, floor || 3), zinc, seed);
         }
       }
@@ -1093,7 +1099,7 @@ export function facadeMaterial(noise: THREE.Texture, look: SurfaceUniforms): THR
 }
 
 /** `own` is what an area adds by hand where the map has no building, and the chimneys of another colour. */
-export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): Parts<{ group: THREE.Group; parts: SmallParts; lived: SmallParts }> {
+export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.Material, own: { build?: { at: [number, number]; make: (m: Mesher, t: Terrain) => void }[]; chimneys?: [number, number, string][]; toilets?: Toilet[] } = {}, made: (part: THREE.Object3D) => void = () => {}): Parts<{ group: THREE.Group; parts: SmallParts; lived: SmallParts; shops: Front[] }> {
   const group = new THREE.Group();
   const tiles = new Map<string, Mesher>(), near = new Map<string, Mesher>(), later = new Map<string, ((m: Mesher) => void)[]>(), parts = new SmallParts(material), lived = new SmallParts(material), nothing = new Mute(), town = new Town(world.buildings, terrain);
   const mesher = ([x, z]: [number, number]) => {
@@ -1130,6 +1136,7 @@ export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.
     }
   }
   tiles.set('stacks', m);
+  const shops = [...tiles.values()].flatMap((t) => t.shops);
   for (const [key, t] of tiles) {
     tiles.delete(key); if (!t.pos.length) continue; // each list goes as soon as its shape is made
     const mesh = new THREE.Mesh(t.geometry(), material); t.free();
@@ -1147,5 +1154,5 @@ export function* raiseBuildings(world: World, terrain: Terrain, material: THREE.
     lived.add(i, j, function* () { const body = new Mute(), t = new Mesher(); for (const make of makes) { body.fine = nothing; body.lived = t; make(body); yield; } if (!t.pos.length) return null; const g = t.geometry().translate(-(i + 0.5) * NEAR, 0, -(j + 0.5) * NEAR); t.free(); return g; });
   }
   group.add(parts.group, lived.group);
-  return { group, parts, lived };
+  return { group, parts, lived, shops };
 }

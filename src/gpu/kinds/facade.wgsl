@@ -142,6 +142,79 @@ fn somebody(g: vec2f, id: f32, sits: f32) -> vec4f {
   if (sits < 0.5 && y < 0.88 && abs(abs(x) - 0.085) < 0.07) { return vec4f(0.06, 0.07, 0.10, 1.0); }
   return vec4f(0.0);
 }
+/** What is sold in a shop (SORTS in src/world/shopFront.ts): 0 all sorts, 1 food, 2 clothes, 3 flowers, 4 hair and skin, 5 a café. */
+var<private> gSort = 0;
+/** From where to where along the front its door is, with a little room on both sides; nowhere if it has none. */
+var<private> gDoor = vec2f(-9.0);
+fn wares(k: f32) -> vec3f { let c = mix(mix(vec3f(0.40, 0.13, 0.10), vec3f(0.47, 0.37, 0.17), step(0.20, k)), mix(vec3f(0.15, 0.22, 0.32), mix(vec3f(0.54, 0.51, 0.46), vec3f(0.19, 0.26, 0.18), step(0.86, k)), step(0.52, k)), step(0.35, k)); return c * (0.7 + 0.6 * fract(k * 41.0)); }
+/** The window itself: film and posters on the pane, then a shelf with goods in two rows, close to the glass and so in the light of the street. q in metres from the floor and along the front, d the way one looks. In w, how much of it covers the room; colours are as bright as the day makes them there. */
+fn display(q: vec2f, d: vec3f, size: vec2f, id: f32, tint: vec3f, fw: f32) -> vec4f {
+  let bay = floor(q.x / 1.7); let u = q.x - bay * 1.7; let r = rnd(vec2f(bay, id * 31.0)); let r1 = fract(r * 17.3); let gone = 1.0 - rise(0.03, 0.12, fw); var c = vec4f(0.0);
+  // Posters: a field of colour, a picture in it and a few lines too small to read.
+  let half_ = vec2f(0.24 + 0.14 * r1, 0.36 + 0.14 * r1); let p = (q - vec2f(bay * 1.7 + 0.75 + 0.3 * r1, 1.55)) / half_;
+  let posts = step(r, select(select(0.22, 0.42, gSort == 1), 0.12, gSort == 3));
+  let free = abs(bay * 1.7 + 0.75 + 0.3 * r1 - 0.5 * (gDoor.x + gDoor.y)) > 1.02;
+  if (posts > 0.5 && free && max(abs(p.x), abs(p.y)) < 1.0) {
+    let paint = wares(fract(r * 53.0)); let sort = fract(r * 7.7); let m = textureSampleLevel(noise, smooth_, p * vec2f(0.05, 0.07) + id * 3.0, 0.0); var o = vec3f(0.60, 0.585, 0.55);
+    if (sort < 0.6) { // a photograph out of focus, edge to edge or within a white border
+      let edge = select(1.0, 0.86, sort < 0.3); if (abs(p.x) < edge && p.y > -0.42 && p.y < edge + 0.05) { o = mix(mix(vec3f(0.12, 0.11, 0.10), paint, rise(0.35, 0.6, m.r)), vec3f(0.60, 0.55, 0.47), rise(0.45, 0.75, m.g + 0.16 * p.y)); } else if (sort >= 0.3) { o = paint; }
+    } else { o = mix(paint, paint * 0.45, step(0.3 + 0.5 * p.x, p.y)); }
+    if (p.y < -0.52 && p.y > -0.86 && p.x > -0.8 && p.x < 0.75 - 0.9 * fract(floor(p.y * 9.0) * 0.37 + r) && fract(p.y * 9.0) < 0.42) { o = mix(o, select(vec3f(0.10), vec3f(0.62), dot(o, vec3f(0.4)) < 0.3), 0.7); }
+    return vec4f(o * 1.15, 1.0);
+  }
+  // Film: a whole pane in the colour of the shop, or frosted up to the eyes where nobody wants to be watched.
+  if (gSort == 1 && r > 0.72 && q.y < 2.05 && !(q.x > gDoor.x && q.x < gDoor.y)) { let w = sin(q.x * 2.1 + q.y * 1.3 + id * 9.0); return vec4f(mix(tint, vec3f(0.62, 0.60, 0.54), 0.25 + 0.5 * rise(0.15, 0.2, w)) * (0.95 + 0.1 * q.y), 1.0); }
+  if (gSort == 4) { let top = 1.62; let dots = rise(0.0, 0.5, top - q.y); let f = length(fract(q * 22.0) - 0.5); let film = select(0.0, mix(step(f, 0.08 + 0.55 * dots), dots, 1.0 - gone), q.y < top); if (film > 0.5) { return vec4f(0.50, 0.53, 0.54, 0.86); } }
+  else if (abs(q.y - 1.5) < 0.022 && fract(q.x / 0.13) < 0.5) { return vec4f(vec3f(0.62), 0.7); }
+  let inv = 1.0 / (abs(d.z) + 1e-4); let at_door = q.x > gDoor.x && q.x < gDoor.y;
+  // Behind the door the floor is clear: a mat, and on either side the end of the shelf.
+  if (at_door) {
+    let side = select(gDoor.x - q.x, gDoor.y - q.x, d.x > 0.0) / (select(-1.0, 1.0, d.x > 0.0) * (abs(d.x) + 1e-4)); let s = q.y + d.y * side; if (side * abs(d.z) < 0.95 && s < 0.34) { if (s > 0.0) { return vec4f(vec3f(0.40, 0.38, 0.35) * 0.8, gone); } }
+    let l = q.y / max(-d.y, 1e-4); let z = l * abs(d.z); let x = q.x + d.x * l; if (d.y < 0.0 && z > 0.12 && z < 1.05 && x > gDoor.x + 0.12 && x < gDoor.y - 0.12) { return vec4f(vec3f(0.085, 0.08, 0.075) * (0.8 + 0.4 * step(0.5, fract(z / 0.05)) * gone), 1.0); }
+  }
+  // Two rows of goods on a shelf 34 cm up. They stand in groups: some on crates or a low table, some gone, and now and then a window is half empty.
+  let cell = array<f32, 6>(0.42, 0.60, 1.15, 0.46, 0.085, 1.25)[clamp(gSort, 0, 5)]; let full = select(0.90, 0.48, fract(id * 5.3) < 0.28);
+  for (var i = 0; i < 2; i++) {
+    let fi = f32(i); let l = (0.30 + 0.42 * fi) * inv; let g = q + d.xy * l; var y = g.y - 0.34 - 0.10 * fi; if (y < 0.0 || g.x < 0.03 || g.x > size.x - 0.03) { continue; }
+    let n = floor(g.x / cell + 0.5 * fi); let mid = (n + 0.5 - 0.5 * fi) * cell; if (mid + 0.5 * cell > gDoor.x && mid - 0.5 * cell < gDoor.y) { continue; }
+    let group = floor((mid + 0.5 * sin(mid * 1.3 + id * 40.0)) / 1.3 + 0.37 * fi); let s = rnd(vec2f(group, fi + id * 23.0)); if (fract(s * 7.0) > full) { continue; }
+    let k = rnd(vec2f(n, fi + id * 19.0)); let k2 = fract(k * 61.0); var o = vec3f(-1.0);
+    // What the group stands on.
+    let lift = select(select(0.44, 0.22, s < 0.7), 0.0, s < 0.36) * select(1.0, 0.5, gSort == 2); y -= lift;
+    if (y < 0.0) { o = select(vec3f(0.36, 0.26, 0.16) * (0.8 + 0.3 * fract(s * 31.0)) * select(1.0, 0.45, fract(y / 0.11) < 0.16), mix(vec3f(0.46, 0.44, 0.40), tint, 0.25) * (0.88 + 0.12 * sin(g.x * 21.0)), s >= 0.7); }
+    else if (k2 < 0.14) { continue; }
+    else {
+      // No two alike in size, and none quite in its place.
+      let grow = 0.74 + 0.46 * fract(k * 23.0); let off = g.x - mid - (fract(k * 37.0) - 0.5) * 0.24 * cell; let x = off / grow; y /= grow;
+      if (gSort == 2) { // headless figures in a coat, a dress, or a jacket and trousers
+        let a = abs(off); y *= grow / (0.94 + 0.1 * k); let dress = k > 0.62; let w = select(0.085 + 0.08 * rise(0.62, 1.10, y) + 0.02 * rise(1.0, 0.8, y), 0.12 + 0.13 * rise(0.95, 0.30, y) + 0.07 * rise(0.95, 1.2, y), dress); let cloth = mix(wares(fract(k * 13.0)), vec3f(0.24, 0.23, 0.23), 0.45);
+        if (y < 0.03 && a < 0.17) { o = vec3f(0.30); } else if (y > 0.30 && y < 1.30 && a < w && (dress || y > 0.72)) { o = cloth * (1.0 - 1.6 * a); } else if (y > 0.05 && y <= 0.76 && !dress && abs(a - 0.075) < 0.062) { o = vec3f(0.10, 0.11, 0.14); } else if (y <= 0.30 && a < 0.012) { o = vec3f(0.4); } else if (y >= 1.27 && y < 1.37 && a < 0.045) { o = vec3f(0.62, 0.58, 0.52); }
+        else if (y > 0.74 && y < 1.24 && abs(a - w - 0.035) < 0.036) { o = cloth * 0.8; }
+      } else if (gSort == 3) { // buckets and pots of cut flowers, each of one sort; some hold green only
+        let high = 0.20 + 0.14 * k2; let wide = 0.24 + 0.05 * fract(k * 3.0);
+        if (y < high && abs(x) < 0.085 + 0.10 * y) { o = mix(vec3f(0.35, 0.37, 0.38), select(vec3f(0.07, 0.08, 0.08), vec3f(0.40, 0.21, 0.13), k2 > 0.7), step(0.5, k)) * (1.1 - 3.0 * abs(x)); }
+        else if (length(vec2f(x * 1.5, (y - high - 0.21) * (1.25 - 0.45 * fract(k * 5.0)))) < wide) { var e = vec2f(g.x, y + 0.02 * sin(g.x * 31.0)) / 0.062; e.x += 0.5 * wrap1(floor(e.y), 2.0) + 0.35 * sin(floor(e.y) * 2.3 + n); let m = rnd(floor(e) + n); let b = length(fract(e) - 0.28 - 0.44 * vec2f(m, fract(m * 7.0))) * (1.0 + 0.8 * fract(m * 11.0)); o = vec3f(0.07, 0.15, 0.05) * (0.5 + 1.2 * fract(m * 3.0));
+          if (b < 0.52 && y > high + 0.12 && k2 < 0.84) { o = mix(mix(vec3f(0.62, 0.13, 0.22), vec3f(0.68, 0.46, 0.08), step(0.35, fract(k * 9.0))), mix(vec3f(0.62, 0.59, 0.54), vec3f(0.36, 0.17, 0.48), step(0.8, fract(k * 9.0))), step(0.55, fract(k * 9.0))) * (1.25 - 1.6 * b) * (0.7 + 0.5 * fract(m * 3.0)); } else if (m < 0.22) { continue; } }
+      } else if (gSort == 1) { // crates of fruit
+        let high = 0.10 * (1.0 + floor(3.0 * k2)); let round_ = vec2f(g.x, y * grow - high) / 0.085; let a = off; let u = y * grow;
+        if (abs(a) < 0.27) { if (u < high) { o = vec3f(0.34, 0.24, 0.14) * select(1.0, 0.45, fract(u / 0.10) < 0.14 || abs(a) > 0.255); } else if (u < high + 0.05 + 0.10 * fract(k * 17.0) - 0.5 * a * a) { let b = fract(round_) - 0.5; o = mix(mix(vec3f(0.60, 0.11, 0.06), vec3f(0.68, 0.36, 0.05), step(0.3, k)), mix(vec3f(0.24, 0.42, 0.07), vec3f(0.66, 0.58, 0.12), step(0.8, k)), step(0.55, k)) * (1.1 - 1.3 * dot(b, b) + 0.35 * b.y); } }
+      } else if (gSort == 4) { // bottles and jars
+        let a = abs(x) / cell; if (k > 0.3 && y < 0.10 + 0.16 * k && a < 0.36 - 0.22 * step(0.07 + 0.12 * k, y)) { o = mix(vec3f(0.60, 0.58, 0.54), wares(fract(k * 23.0)), 0.45); }
+      } else if (gSort == 5) { // herbs in the window of a café
+        if (k < 0.35) { continue; }
+        if (y < 0.17 && abs(x) < 0.085 + 0.12 * y) { o = mix(vec3f(0.42, 0.20, 0.12), vec3f(0.6), step(0.7, k)); } else if (length(vec2f(x * 1.25, y - 0.36)) < 0.20 + 0.05 * sin(atan2(x, y - 0.36) * 11.0 + k * 9.0)) { let m = rnd(floor(vec2f(g.x, y) / 0.03)); o = vec3f(0.08, 0.17, 0.06) * (0.6 + 0.9 * m); }
+      } else { // boxes, books and vases
+        let a = abs(x); let high = 0.10 + 0.42 * k2; let w = 0.06 + 0.12 * fract(k * 7.0);
+        if (fract(k * 11.0) > 0.7) { let r_ = 0.055 + 0.075 * rise(0.0, 0.12, y) - 0.095 * rise(0.16, 0.27, y); if (a < r_ && y < 0.36) { o = wares(fract(k * 29.0)) * (1.15 - 3.0 * a); } } // a vase
+        else if (a < w && y < high) { o = wares(fract(k * 29.0)) * select(1.0, 0.7, abs(y - high * 0.55) < 0.03); }
+      }
+    }
+    if (o.x >= 0.0) { c = vec4f(o * (1.25 - 0.35 * fi), 1.0); break; }
+  }
+  // The shelf from above, and its front.
+  if (c.w < 0.5 && !at_door) { let l = (q.y - 0.34) / max(-d.y, 1e-4); let x = q.x + d.x * l; if (q.y < 0.34 || (d.y < 0.0 && l * abs(d.z) < 0.95 && (x < gDoor.x || x > gDoor.y))) { c = vec4f(mix(vec3f(0.44, 0.42, 0.38), tint, 0.15) * select(1.0, 0.55, q.y < 0.34), 1.0); } }
+  return vec4f(c.rgb, c.w * gone);
+}
 /** Rooms behind glass, by sort: 4 a restaurant, 5 a shop, 6 a gym, 7 a lobby, 9 offices, 10 a reading room. q in metres from the floor and along the front, d the way one looks, size the front and the height. In w, how much of it is a lamp. */
 fn venue(q0: vec2f, d: vec3f, size0: vec2f, id0: f32, sort: i32, tint: vec3f) -> vec4f { var q = q0; var size = size0; var id = id0;
   let food = sort == 4; let shop = sort == 5; let gym = sort == 6; let lobby = sort == 7; let desk = sort == 9;
@@ -167,6 +240,10 @@ fn venue(q0: vec2f, d: vec3f, size0: vec2f, id0: f32, sort: i32, tint: vec3f) ->
       else if (h.y < 1.95) { var b = h.xy / vec2f(0.2, 0.1); b.x += 0.5 * wrap1(floor(b.y), 2.0); c = vec3f(0.62, 0.63, 0.60) * (select(1.0, 0.7, fract(b.x) < 0.05 || fract(b.y) < 0.09)); if (abs(h.y - 1.62) < 0.015) { c = vec3f(0.35, 0.24, 0.14); } else if (h.y > 1.635 && h.y < 1.80 && rnd(vec2f(floor(h.x / 0.13), 4.0)) > 0.45 && abs(fract(h.x / 0.13) - 0.5) < 0.33) { c = mix(tint, vec3f(0.75, 0.72, 0.64), step(0.6, rnd(vec2f(floor(h.x / 0.13), 5.0)))); } }
       else if (h.y > 2.05 && h.y < 2.62) { let p = fract(h.x / 1.12); if (p > 0.04 && p < 0.96) { c = vec3f(0.035); lamp = 0.10; let l = vec2f((p - 0.12) / 0.76, (2.52 - h.y) / 0.075); let r = floor(l.y); let k = floor(h.x / 1.12); if (l.x > 0.0 && r >= 0.0 && r < 6.0 && fract(l.y) < 0.42 && l.x < 0.55 + 0.45 * rnd(vec2f(r, k)) && !(l.x > 0.62 && l.x < 0.8)) { c = select(vec3f(0.72, 0.70, 0.62), tint * 1.4, r < 1.0); lamp = 0.45; } } }
     } else if (h.y > 1.0 && h.y < 2.1 && abs(fract(h.x / 1.9) - 0.5) < 0.28) { c = mix(tint, vec3f(0.7, 0.66, 0.55), step(0.5, rnd(floor(h.xy * 3.0) + id))); }
+  } else if (shop && gSort != 1 && how.deep > 0.5) {
+    // Shelves with a light along their top, mirrors at a hairdresser's.
+    c = wall; let b = vec2f(h.x / 0.28, h.y / 0.42); let k = rnd(floor(b) + id * 7.0); if (gSort == 4) { let x = abs(fract(h.x / 1.5) - 0.5) * 1.5; if (x < 0.42 && h.y > 0.85 && h.y < 2.05) { c = vec3f(0.36, 0.38, 0.39) * (0.8 + 0.3 * rnd(floor(h.xy * 3.0))); } else if (x < 0.46 && h.y > 0.8 && h.y < 2.1) { c = vec3f(0.95, 0.88, 0.75); lamp = 0.5; } }
+    else if (h.y < 2.2 && fract(h.x / 2.3) > 0.06) { c = select(vec3f(0.30, 0.23, 0.16), select(vec3f(0.17, 0.15, 0.13), select(mix(wares(k), vec3f(0.5, 0.47, 0.42), 0.35), mix(vec3f(0.09, 0.17, 0.06) * (0.6 + 0.9 * fract(k * 13.0)), vec3f(0.48, 0.44, 0.38), step(0.62, fract(k * 7.0))), gSort == 3), fract(b.y) < 0.25 + 0.5 * fract(k * 5.0) && fract(b.x) < 0.85), fract(b.y) < 0.92); } else if (h.y < 2.27 && h.y > 2.2) { c = vec3f(0.95, 0.88, 0.74); lamp = 0.5; }
   } else if (shop) {
     // Coolers along the back, lit from within.
     let p = fract(h.x / 0.95); let k = floor(h.x / 0.95); c = select(select(vec3f(0.55), tint, h.y > 2.35), wall, h.y > 2.85); if (h.y > 2.35 && h.y < 2.85) { lamp = 0.25; }
@@ -191,14 +268,20 @@ fn venue(q0: vec2f, d: vec3f, size0: vec2f, id0: f32, sort: i32, tint: vec3f) ->
   // What stands in the room, as flat rows one behind the other, the nearest first.
   for (var i = 0; i < 4; i++) {
     let fi = f32(i); let z = select(select(select(select(select(1.2 + 1.8 * fi, 1.0 + 1.7 * fi, desk), 1.7 + 1.5 * fi, lobby), 1.15 + 2.1 * fi, gym), 1.7 + 1.9 * fi, shop), 0.9 + 1.35 * fi, food); let l = z * inv.z; if (l > t || z > deep - 0.6) { break; }
-    let g = q + d.xy * l; if (g.y > H) { continue; } let step_ = select(select(select(select(select(2.8, 2.2, desk), 3.4, lobby), (select(2.6, 1.35, i == 0)), gym), 5.4, shop), 2.15, food); let n = floor(g.x / step_ + 0.41 * fi); let r = rnd(vec2f(n, fi + id * 13.0)); let r2 = rnd(vec2f(n + 0.5, fi + id * 29.0)); let x = (fract(g.x / step_ + 0.41 * fi) - 0.5) * step_; let y = g.y; var glow = 0.0; var o = vec3f(-1.0);
+    let g = q + d.xy * l; if (g.y > H) { continue; } let step_ = select(select(select(select(select(2.8, 2.2, desk), 3.4, lobby), (select(2.6, 1.35, i == 0)), gym), 5.4, shop), 2.15, food); let n = floor(g.x / step_ + 0.41 * fi); let r = rnd(vec2f(n, fi + id * 13.0)); let r2 = rnd(vec2f(n + 0.5, fi + id * 29.0)); let x = (fract(g.x / step_ + 0.41 * fi) - 0.5) * step_; let y = g.y; if (shop && i < 2 && abs(g.x - x + 2.1 * sign(x) - 0.5 * (gDoor.x + gDoor.y)) < 1.0) { continue; } if (i < 2 && abs(g.x - x - 0.5 * (gDoor.x + gDoor.y)) < select(1.9, 1.5, food)) { continue; } var glow = 0.0; var o = vec3f(-1.0);
     if (food) {
       let u = abs(abs(x) - 0.68); var p = select(vec4f(0.0), somebody(vec2f(x + 0.70 + 0.1 * (r2 - 0.5), y + 0.12 * (fract(r * 31.0) - 0.4)), r, 1.0), r > 0.62); if (p.w < 0.5 && r2 > 0.66) { p = somebody(vec2f(x - 0.72 + 0.1 * (r - 0.5), y + 0.12 * (fract(r2 * 31.0) - 0.4)), r2, 1.0); } if (p.w > 0.5) { o = p.rgb; }
       else if (abs(y - 0.74) < 0.02 && abs(x) < 0.40) { o = vec3f(0.52, 0.39, 0.25); } else if (y > 0.76 && y < 0.86 && abs(abs(x) - 0.19) < 0.07 && r > 0.45) { o = vec3f(0.80, 0.78, 0.74); } else if (abs(x) < 0.026 && y < 0.74) { o = vec3f(0.04); }
       else if (u < 0.20 && (abs(y - 0.45) < 0.022 || (y < 0.45 && u > 0.178))) { o = vec3f(0.10, 0.085, 0.07); } else if (abs(abs(x) - 0.88) < 0.016 && y > 0.45 && y < 0.84) { o = vec3f(0.10, 0.085, 0.07); }
       else if (i < 3 && abs(x) < 0.007 && y > 2.05) { o = vec3f(0.02); } else if (i < 3 && length(vec2f(x, (y - 1.98) * 1.15)) < 0.17) { o = mix(vec3f(1.0, 0.86, 0.62), tint * 1.5, 0.35); glow = 0.75; }
+    } else if (shop && gSort == 2 && how.deep > 0.5) { // rails of clothes
+      if (abs(x) < 1.25 && y < 1.5) { let k = rnd(vec2f(floor(g.x / 0.07), fi + 2.0)); if (abs(y - 1.47) < 0.018) { o = vec3f(0.35); } else if (abs(x) < 1.15 && y > 0.55 + 0.25 * fract(k * 5.0) && y < 1.45 && k > 0.12) { o = mix(wares(k), vec3f(0.28), 0.4) * (0.75 + 0.5 * fract(g.x / 0.07)); } else if (abs(abs(x) - 1.2) < 0.018) { o = vec3f(0.35); } }
+      else if (abs(x) > 1.7 && r > 0.5) { let p = somebody(vec2f(abs(x) - 2.1, y), r, 0.0); if (p.w > 0.5) { o = p.rgb; } }
+    } else if (shop && gSort == 4 && how.deep > 0.5) { // chairs before the mirrors, some with a customer
+      let v = (fract(g.x / 1.8 + 0.3 * fi) - 0.5) * 1.8; let k = rnd(vec2f(floor(g.x / 1.8 + 0.3 * fi), fi + id * 17.0)); let p = select(vec4f(0.0), somebody(vec2f(v, y - 0.06), k, 1.0), k > 0.55);
+      if (i < 2) { if (p.w > 0.5 && y > 1.1) { o = p.rgb; } else if (abs(v) < 0.29 && y > 0.42 && y < 1.12) { o = vec3f(0.05, 0.05, 0.055) + 0.05 * step(1.07, y); } else if (abs(v) < 0.03 && y < 0.42) { o = vec3f(0.5); } else if (abs(v) < 0.24 && y < 0.04) { o = vec3f(0.5); } }
     } else if (shop) {
-      if (y < 1.52 && abs(x) < 2.05) { let b = vec2f(g.x / 0.13, y / 0.37); let f = fract(b); let k = rnd(floor(b) + fi * 5.0); let many = mix(mix(tint, vec3f(0.62, 0.52, 0.20), step(0.35, k)), mix(vec3f(0.62, 0.60, 0.56), vec3f(0.22, 0.38, 0.20), step(0.82, k)), step(0.6, k)); o = select(select(vec3f(0.20), many, abs(f.x - 0.5) < 0.42 && f.y < 0.55 + 0.4 * fract(k * 9.0)), vec3f(0.62), f.y < 0.09); if (y > 1.44) { o = vec3f(0.7); } }
+      if (y < 1.52 && abs(x) < 2.05) { let b = vec2f(g.x / 0.13, y / 0.37); let f = fract(b); let k = rnd(floor(b) + fi * 5.0); var many = mix(mix(tint, vec3f(0.62, 0.52, 0.20), step(0.35, k)), mix(vec3f(0.62, 0.60, 0.56), vec3f(0.22, 0.38, 0.20), step(0.82, k)), step(0.6, k)); if (gSort == 3 && how.deep > 0.5) { many = mix(vec3f(0.10, 0.19, 0.07) * (0.6 + 0.9 * fract(k * 13.0)), vec3f(0.52, 0.47, 0.40), step(0.55, k)); } else if (gSort == 0 && how.deep > 0.5) { many = mix(wares(k), vec3f(0.5, 0.47, 0.42), 0.3); } o = select(select(vec3f(0.20), many, abs(f.x - 0.5) < 0.42 && f.y < 0.55 + 0.4 * fract(k * 9.0)), vec3f(0.62), f.y < 0.09); if (y > 1.44) { o = vec3f(0.7); } }
       else if (abs(x) > 2.2 && r > 0.35) { let p = somebody(vec2f(abs(x) - 2.45, y), r, 0.0); if (p.w > 0.5) { o = p.rgb; } }
     } else if (gym) {
       if (i == 0) { // treadmills, their screens towards the window
@@ -315,7 +398,7 @@ fn surface(p0: Point) -> Surface {
   }
   else if (kind == 8 && tex >= 4) {
     // Clear glass with a furnished room behind it. Lamps are on by day too, so that one sees in; after dark offices are lit here and there, and whatever is open to people all along.
-    let desk = tex == 9; let tint = c; let id = fract(style_.z * 7.31); let night = lamps; var on = 1.0; var f = 0.0; var inside = venue(p, e, wall_.zw, id, tex, tint); var cell = vec2f(floor(p.x / 1.35), 1.0);
+    let desk = tex == 9; let tint = c; let shown = (tex == 4 || tex == 5) && how.deep > 0.5; let way_in = i32(style_.z) / 6; gSort = select(i32(style_.z) % 6, 5, tex == 4); if (shown && way_in > 0) { gDoor = select(vec2f(wall_.z - 1.21, wall_.z), vec2f(0.0, 1.21), way_in == 1); } let id = fract(style_.z * 7.31); let night = lamps; var on = 1.0; var f = 0.0; var inside = venue(p, e, wall_.zw, id, tex, tint); var cell = vec2f(floor(p.x / 1.35), 1.0);
     // From afar the furniture melts into one tone.
     inside = mix(inside, vec4f(vec3f(0.27, 0.26, 0.24), 0.05), rise(0.05, 0.22, fw));
     if (desk) {
@@ -323,8 +406,10 @@ fn surface(p0: Point) -> Surface {
       let gap = wall_.z / max(1.0, floor(wall_.z / 1.35 + 0.5)); var x = p.x - gap * floor(p.x / gap); x = min(x, gap - x); f = 1.0 - rise(0.028, 0.028 + fw, x); cell.x = floor(p.x / gap); let b = rnd(cell + style_.z * 91.0); let low = wall_.w - 0.55 - 1.5 * fract(b * 71.0);
       if (b > 0.66 && p.y > low) { inside = vec4f(vec3f(0.56, 0.555, 0.53) * (0.82 + 0.18 * rise(0.2, 0.5, fract(p.y * 20.0))), 0.0); }
     }
+    var front = vec4f(0.0); if (shown) { front = display(p, e, wall_.zw, id, tint, fw); }
     let day = saturate(1.15 - night); inside.w *= select(1.0, mix(select(0.0, 1.0, on > 0.3), 1.0, select(1.0, 0.35 * day, desk)), day > 0.0);
-    gGlow = (1.0 - f) * (inside.rgb * (vec3f(0.300, 0.298, 0.290) * day + vec3f(1.0, 0.76, 0.50) * night * 0.34 * on) + inside.w * inside.rgb * (1.1 * day + 0.9 * night));
+    gGlow = (1.0 - f) * (inside.rgb * (vec3f(0.300, 0.298, 0.290) * select(1.0, 1.25, shown) * day + vec3f(1.0, 0.76, 0.50) * night * 0.34 * on) + inside.w * inside.rgb * (select(1.1, 1.7, shown) * day + 0.9 * night));
+    gGlow = mix(gGlow, front.rgb * (vec3f(0.60, 0.605, 0.60) * day + vec3f(1.0, 0.80, 0.56) * night * 0.55), front.w);
     gTint = vec3f(0.055); c = mix(vec3f(0.010), vec3f(0.05, 0.052, 0.055), f); gGlass = 1.0 - f; gRough = 0.5; gTilt = (vec2f(rnd(cell + 1.7), rnd(cell + 9.2)) - 0.5) * 0.010;
   }
   else if (kind == 8) {
