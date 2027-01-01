@@ -23,6 +23,7 @@ export class Told implements Fields {
   bores(list: readonly Bore4[]) { for (const f of this.all) f.bores?.(list); }
   shore(s: Shelter) { for (const f of this.all) f.shore?.(s); }
   streets(lists: readonly (readonly Edge[])[]) { for (const f of this.all) f.streets?.(lists); }
+  stands(name: string, block: Parameters<Fields['stands']>[1]) { for (const f of this.all) f.stands?.(name, block); }
   /** `p` is good for this call only: whoever needs it later copies it. */
   press(p: Press) { for (const f of this.all) f.press?.(p); }
 }

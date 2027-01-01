@@ -2,7 +2,8 @@
 import type * as THREE from 'three';
 import type { Settings } from '../game/settings';
 import type { Around } from '../world/around';
-import type { Edge } from '../world/data';
+import type { Things } from '../world/blocks';
+import type { Edge, World } from '../world/data';
 import type { Look, Weather } from '../world/daylight';
 import type { Bore4, Spot } from '../world/lamplight';
 import type { Parts } from '../world/parts';
@@ -71,6 +72,8 @@ export interface Fields {
   shore(s: Shelter): void;
   /** All ways of the world, in lists that stay as they are: once, when there is a world. */
   streets(lists: readonly (readonly Edge[])[]): void;
+  /** What stands on a block, in the block's own metres, which lie at `at` in the world's; its middle; and its pitches, in the world's metres. Null when it goes. */
+  stands(name: string, block: { things: Things; at: readonly [number, number]; x: number; z: number; yards: World['yards'] } | null): void;
   /** Once for each picture. */
   press(p: Press): void;
 }

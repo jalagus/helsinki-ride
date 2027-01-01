@@ -41,5 +41,6 @@ export class Maps implements Fields {
   bores(list: readonly Bore4[]) { this.lamplight.bores(list); this.grass.bores(list); }
   shore(s: Shelter) { this.waves.enter(s); }
   streets() {} // WebGL's asphalt wears by the distance to the kerb
+  stands() {} // nor does its grass know what stands on it
   press(p: Press) { this.tracks.draw(p, this.renderer); }
 }

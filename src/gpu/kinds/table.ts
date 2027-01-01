@@ -4,6 +4,7 @@ import type { Item } from '../adapter';
 import type { Family } from '../cluster';
 import { aroundOf } from '../maps/around';
 import { groundOf } from '../maps/ground';
+import { lawnsOf } from '../maps/lawns';
 import { tracksOf } from '../maps/tracks';
 import type { Go } from '../part';
 import { noiseOf, surfacesOf } from '../passes/paint';
@@ -32,7 +33,7 @@ const surfaces = (go: Go) => { const s = surfacesOf(go), a = { dimension: '2d-ar
 /** A kind that paints from numbers alone. */
 const bare = (name: string): KindShader => ({ file: `kinds/${name}.wgsl`, reads: [], families: ['still'], bind: () => [] });
 export const DRAWN: Partial<Record<Kind, KindShader>> = {
-  ground: { file: 'kinds/ground.wgsl', reads: [{ buffer: {} }, ...SURFACES, LAYERS, FLAT], families: ['still'], bind: (_t, go) => { const s = surfaces(go); return s && [groundOf(go), ...s, go.view(aroundOf(go).map), go.view(tracksOf(go).map)]; } },
+  ground: { file: 'kinds/ground.wgsl', reads: [{ buffer: {} }, ...SURFACES, LAYERS, FLAT, { buffer: { type: 'read-only-storage' } }], families: ['still'], bind: (_t, go) => { const s = surfaces(go); return s && [groundOf(go), ...s, go.view(aroundOf(go).map), go.view(tracksOf(go).map), lawnsOf(go)]; } },
   facade: { file: 'kinds/facade.wgsl', reads: [{ buffer: {} }, ...SURFACES], families: ['still'], bind: (_t, go) => { const s = surfaces(go); return s && [groundOf(go), ...s]; } },
   leaf: { shade: 'holes', file: 'kinds/leaf.wgsl', reads: [{ buffer: {} }, LAYERS, LAYERS, LAYERS, FLAT, FLAT], families: ['still', 'twig'], bind: (t, go) => { const s = surfaces(go), f = facingOf(go); return s && f && t.map && [woodsBuffer(go), ...s.slice(1), go.view(t.map), go.view(f)]; } },
   reed: { file: 'kinds/reed.wgsl', reads: [], families: ['still'], bind: () => [] },

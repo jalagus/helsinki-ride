@@ -31,8 +31,8 @@ export class Go {
   /** Milliseconds left in this frame for work that may wait, and how many such work has taken (index.ts). */ spare = 0; waited = 0;
   wait(work: () => void) { const from = performance.now(); work(); const ms = performance.now() - from; this.spare -= ms; this.waited += ms; }
   /** How large the largest pictures are to be (lean.ts). */ readonly leaning: Leaning; get lean() { return this.leaning.now; }
-  private old: GPUTexture[] = [];
-  /** Gives a picture back once nothing of this frame can read it any more. */ drop(t: GPUTexture) { this.old.push(t); } sweep() { for (const t of this.old) t.destroy(); this.old.length = 0; }
+  private old: (GPUTexture | GPUBuffer)[] = [];
+  /** Gives a picture back once nothing of this frame can read it any more. */ drop(t: GPUTexture | GPUBuffer) { this.old.push(t); } sweep() { for (const t of this.old) t.destroy(); this.old.length = 0; }
   f!: Frame; frames!: Frames; /** `Frame` of lib/world.wgsl for this picture, as numbers and as a buffer. */ data!: Float32Array<ArrayBuffer>; numbers!: GPUBuffer; /** Size of the world as it is drawn, and of the screen. */ size: [number, number] = [1, 1]; out: [number, number] = [1, 1]; /** Numbers of the view from below the water (`Frame` in lib/world.wgsl), whose pictures are `mirror` and `mirrorDepth`; null where none is drawn. */ mirror: GPUBuffer | null = null; /** Draws things thinner than a point into a pass over `hazed`, with `depth` only read: for a part between haze and steady. False if there are none, and then no pass is needed. */ thin: (p: GPURenderPassEncoder | null) => boolean = () => false; /** Draws the surface of ponds and the panes of trams into a pass that keeps depth alone; the same answer (water/top.ts). */ ponds: (p: GPURenderPassEncoder | null) => boolean = () => false; /** Frames so far. */ count = 0;
   /** The canvas, for this frame. */ screen!: () => GPUTextureView;
   /** Set by whoever blends frames: how far to shift frame n, in points to the right and down; and whether the world may then be drawn smaller than the screen. */ jitter?: (n: number) => readonly [number, number]; blends = false;

@@ -55,7 +55,7 @@ class Quarter {
   /** Its trees, in the world's metres, and their crowns once somebody has asked for them. */
   crowns: Crown[] | null = null;
   constructor(readonly scene: BlockScene, private town: Town, private name: string, readonly trees: World['trees']) {}
-  dispose() { const { town, name } = this; town.plants?.remove(name); town.boulders.remove(name); town.walls.remove(name); town.tell((f) => { f.ground(this.scene.classes, false); f.roofs(this.scene.roofs, false); }); this.scene.dispose(); }
+  dispose() { const { town, name } = this; town.plants?.remove(name); town.boulders.remove(name); town.walls.remove(name); town.tell((f) => { f.ground(this.scene.classes, false); f.roofs(this.scene.roofs, false); f.stands(name, null); }); this.scene.dispose(); }
 }
 
 export class Town {
@@ -166,7 +166,8 @@ export class Town {
     for (const s of scene.scenes) if (s.small) s.group.traverse((o) => { o.userData.small = true; });
     const reach = new THREE.Box3().setFromCenterAndSize(this.moved.set(p.mx, 50, p.mz), new THREE.Vector3(BLOCK + 80, 160, BLOCK + 80)), part = new THREE.Box3(), ball = new THREE.Sphere();
     group.traverse((o) => { const m = o as THREE.InstancedMesh, s = m.boundingSphere ?? m.geometry?.boundingSphere; if (s && s.radius > 0) reach.union(ball.copy(s).applyMatrix4(o.matrixWorld).getBoundingBox(part)); }); gated(group, () => reach);
-    group.updateMatrixWorld = () => {}; this.tell((f) => { f.ground(scene.classes, true); f.roofs(scene.roofs, true); }); this.scene.add(group); scene.props.light(this.sky.look.lamps); this.count(q, 1); this.swap(p);
+    group.updateMatrixWorld = () => {}; this.tell((f) => { f.ground(scene.classes, true); f.roofs(scene.roofs, true); });
+    { const { head, blocks } = p.sheet, things = blocks.get(p.key)?.things, yards = head.yards?.filter((y) => y.x >= p.x && y.x < p.x + BLOCK && y.z >= p.z && y.z < p.z + BLOCK); if (things) this.tell((f) => { f.stands(nameOf(p), { things, at: head.at, x: p.mx, z: p.mz, yards }); }); } this.scene.add(group); scene.props.light(this.sky.look.lamps); this.count(q, 1); this.swap(p);
   }
   private gone(p: Spot, q: Quarter) { this.waiting = this.waiting.filter((w) => w.q !== q); if (q.shown) { q.shown = false; this.count(q, -1); this.swap(p); } }
   /** Another stretch of ground is real, or is not any more. */

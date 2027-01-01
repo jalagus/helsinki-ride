@@ -27,6 +27,8 @@ export class Frames {
   draw(name: string, targets: GPURenderPassDescriptor, what: (p: GPURenderPassEncoder) => void) { const p = this.encoder.beginRenderPass({ ...targets, label: name, timestampWrites: this.stamps(name) }); what(p); p.end(); }
   /** All of one picture into another of its kind, after whatever this frame has drawn so far. */
   copy(from: GPUTexture, to: GPUTexture, size: GPUExtent3D) { this.encoder.copyTextureToTexture({ texture: from }, { texture: to }, size); }
+  /** What was drawn into a square picture of four bytes a point, as plain numbers for shaders that have no room for one more picture. `side` is a multiple of 64. */
+  keep(from: GPUTexture, buffer: GPUBuffer, offset: number, side: number) { this.encoder.copyTextureToBuffer({ texture: from }, { buffer, offset, bytesPerRow: side * 4 }, [side, side]); }
   compute(name: string, what: (p: GPUComputePassEncoder) => void) { const p = this.encoder.beginComputePass({ label: name, timestampWrites: this.stamps(name) }); what(p); p.end(); }
   end() {
     const { clock: c, names } = this, size = names.length * 16; if (c && size) { this.encoder.resolveQuerySet(c.set, 0, names.length * 2, c.resolve, 0); this.encoder.copyBufferToBuffer(c.resolve, 0, c.read, 0, size); }

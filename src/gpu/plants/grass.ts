@@ -4,6 +4,7 @@ import { BORES } from '../../world/lamplight';
 import { finer, walls } from '../../world/grass';
 import { aroundOf } from '../maps/around';
 import { groundOf } from '../maps/ground';
+import { lawnsOf } from '../maps/lawns';
 import { tracksOf } from '../maps/tracks';
 import { program } from '../core/shader';
 import { DEPTH, matterTargets } from '../matter';
@@ -19,7 +20,7 @@ const SHAPES = [[0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6], [7, 8, 9, 9, 8, 1
 export function grass(go: Go): Part {
   const { device } = go, { queue } = device, { COMPUTE: C, VERTEX: V } = GPUShaderStage, U = GPUBufferUsage, make = (label: string, size: number, usage: number) => device.createBuffer({ label, size, usage: usage | U.COPY_DST });
   const texture = (binding: number, sampleType: GPUTextureSampleType, viewDimension: GPUTextureViewDimension = '2d'): GPUBindGroupLayoutEntry => ({ binding, visibility: C, texture: { sampleType, viewDimension } }), own: GPUBindGroupLayoutEntry = { binding: 0, visibility: C | V, buffer: { hasDynamicOffset: true, minBindingSize: 48 } };
-  const world = device.createBindGroupLayout({ label: 'grass, ground', entries: [{ binding: 0, visibility: C, buffer: {} }, texture(1, 'float'), texture(2, 'float', '2d-array'), texture(3, 'float'), { binding: 4, visibility: C, buffer: {} }, texture(5, 'unfilterable-float'), texture(6, 'sint'), texture(7, 'uint'), texture(8, 'sint')] });
+  const world = device.createBindGroupLayout({ label: 'grass, ground', entries: [{ binding: 0, visibility: C, buffer: {} }, texture(1, 'float'), texture(2, 'float', '2d-array'), texture(3, 'float'), { binding: 4, visibility: C, buffer: {} }, texture(5, 'unfilterable-float'), texture(6, 'sint'), texture(7, 'uint'), texture(8, 'sint'), { binding: 9, visibility: C, buffer: { type: 'read-only-storage' } }] });
   const growing = device.createBindGroupLayout({ label: 'grass, growing', entries: [own, ...[1, 2].map((binding): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type: 'storage' } }))] }), seen = device.createBindGroupLayout({ label: 'grass, seen', entries: [own, { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } }] });
   const rings = make('rings of grass', OWN * RINGS, U.UNIFORM), field = make('field', FIELD * 4, U.UNIFORM), draws = make('draws of grass', 48, U.STORAGE | U.INDIRECT | U.COPY_SRC), order = make('corners of blades', 48, U.INDEX); queue.writeBuffer(order, 0, new Uint16Array(SHAPES.flat())); let blades: GPUBuffer | null = null;
   const numbers = new Float32Array(FIELD), whole = new Uint32Array(numbers.buffer), pipes: Record<string, GPUComputePipeline> = {}; let pipe: GPURenderPipeline, maps: GPUTexture[] | null = null, count: ReturnType<typeof counting> | null = null, now: Frame['grass'] = [];
@@ -50,7 +51,7 @@ export function grass(go: Go): Part {
       const sides = now.map((r) => Math.ceil((r.to * 2) / r.step / 8) * 8); now.forEach((r, i) => { const o = (i * OWN) / 4; f.set([r.step, r.from, r.to, now[0].step], o); w.set([sides[i], r.blades, i ? near : 0, i ? far : near, i ? 1 : 0], o + 4); }); queue.writeBuffer(rings, 0, own);
       numbers.fill(0, 8 + BORES * 8); const { treads } = g.f; whole[5] = treads.length; treads.forEach((t, i) => { numbers.set(t, 8 + BORES * 8 + i * 4); }); queue.writeBuffer(field, 0, numbers);
       queue.writeBuffer(draws, 0, new Uint32Array([SHAPES[0].length, 0, 0, 0, 0, SHAPES[1].length, 0, SHAPES[0].length, 0, 0, 0, 0]));
-      const ground = g.group(world, [groundOf(g), g.view(noiseOf(g)), g.view(aroundOf(g).map), g.view(tracksOf(g).map), field, ...maps!.map((t) => g.view(t))]), out = g.group(growing, [{ buffer: rings, size: 48 }, blades, draws]);
+      const ground = g.group(world, [groundOf(g), g.view(noiseOf(g)), g.view(aroundOf(g).map), g.view(tracksOf(g).map), field, ...maps!.map((t) => g.view(t)), lawnsOf(g)]), out = g.group(growing, [{ buffer: rings, size: 48 }, blades, draws]);
       g.frames.compute('grass grows', (p) => {
         p.setBindGroup(0, g.frameGroup); p.setBindGroup(1, ground); p.setPipeline(pipes.grow); sides.forEach((n, i) => { p.setBindGroup(2, out, [i * OWN]); p.dispatchWorkgroups(n / 8, n / 8); });
         p.setPipeline(pipes.close_); for (let i = 0; i < Math.min(2, now.length); i++) { p.setBindGroup(2, out, [i * OWN]); p.dispatchWorkgroups(1); }

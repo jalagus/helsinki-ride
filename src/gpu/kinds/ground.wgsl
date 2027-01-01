@@ -7,8 +7,10 @@
 @group(2) @binding(4) var lumps: texture_2d_array<f32>;
 @group(2) @binding(5) var groundMap: texture_2d_array<f32>;
 @group(2) @binding(6) var trackMap: texture_2d<f32>;
+@group(2) @binding(7) var<storage, read> yards: array<u32>;
 #include "kinds/relief.wgsl"
 #include "kinds/land.wgsl"
+#include "kinds/lawn.wgsl"
 
 /** The point at hand: its place in the world and what that changes by to the next point across and down; `aBed`. */
 var<private> place: vec3f; var<private> gx: vec3f; var<private> gy: vec3f; var<private> bed: vec3f;
@@ -37,6 +39,12 @@ fn blocks(p: vec3f, n: vec3f, size: vec3f, side: ptr<function, vec4f>, open_: pt
   let across = length(cross((*side).xyz, n)); (*open_) *= rise(0.35, 0.60, across);
   return vec4f(JOINTS * (lots(c0 + 19.0) - 0.5), (d1 - d0) * min(size.x, min(size.y, size.z)) / max(across, 0.3));
 }
+/** What is known of the grass at hand, metres to the nearest other surface and its class. */
+var<private> yard: Yard; var<private> brink: vec2f;
+/** What keeps the mean of the floor of a wood. */
+const EVEN_WOOD = vec3f(1.055, 1.205, 1.135);
+/** And of lawn, meadow and wood where there is ground alone. */
+const ALONE = array<vec3f, 3>(vec3f(0.965, 0.960, 0.965), vec3f(0.951, 0.965, 0.983), vec3f(0.983, 0.902, 1.015));
 /** Mean of the asphalt as painted, and what keeps the mean over all streets where the light was fitted to it. */
 const ROAD = vec3f(0.1546, 0.1508, 0.1466); const EVEN = 1.335; const LOST = 0.0165;
 /** Metres to the middle of the nearest lane, age of the street and of the path here, and how much cars stand still here (maps/streets.ts); x is 4 or more where no lane is near, below 0 where nobody knows. */
@@ -63,6 +71,19 @@ fn stoneAt(layer: i32, p: vec2f) -> vec2f {
   q.x += 0.10 * sin(uv.x * 6.2832 * 3.0 + wrap1(row, 13.0) * 2.1); q.y += 0.05 * sin(uv.x * 6.2832 * 5.0 + 1.0); return floor(q);
 }
 fn w_iron(p: vec2f) -> f32 { return lot(floor(p / 1.7) + 4.0); }
+const EARTH = vec3f(0.168, 0.132, 0.092);
+/** Along the foot of a house: a strip of gravel, which years have mixed with earth and moss. */
+fn foot(c: vec3f, k: i32, p: vec2f, px: vec2f, py: vec2f, fine: vec4f, grain: vec4f) -> vec3f {
+  let in_ = rise(0.035, 0.0, yard.gravel + 0.10 * (fine.g - 0.35) + 0.03 * (grain.g - 0.5)); if (in_ <= 0.0) { return c; }
+  let t = textureSampleGrad(colours, smooth_, p * 0.9, i32(how.layers[5].x), px * 0.9, py * 0.9).rgb; let stone = t * t * vec3f(1.0, 0.98, 0.95) * 1.15; return mix(c, mix(stone, EARTH * (0.5 + grain.b), 0.75 * rise(0.50, 0.64, fine.b * 0.7 + grain.r * 0.3)), in_);
+}
+/** Twigs on the floor of a wood: how much of a point they cover. Gone where they are finer than a point. */
+fn twigs(p: vec2f, wide: f32) -> f32 {
+  var o = 0.0; if (wide > 0.012) { return o; }
+  for (var k = 0; k < 2; k++) { let q = p / 0.62 + 13.7 * f32(k); let i = floor(q); let one = lot(i + 2.9); if (one > 0.55) { continue; } let a = 6.2832 * lot(i + 7.3); let d = (fract(q) - 0.5) * 0.62; let u = dot(d, vec2f(cos(a), sin(a))); let v = dot(d, vec2f(-sin(a), cos(a))) + 0.05 * u * sin(u * 30.0 + 9.0 * one); let long = 0.10 + 0.16 * lot(i + 5.1);
+    o = max(o, band(v, (0.0022 + 0.0045 * one) * (1.0 - 0.5 * abs(u) / long), wide) * step(abs(u), long)); }
+  return o * rise(0.012, 0.005, wide);
+}
 fn strongly(crack: bool) -> f32 { return select(1.0, 0.3, crack); }
 struct Skin { colour: vec3f, normal: vec3f, rough: f32, height: f32, open: f32, lit: f32 }
 /** Everything about surface 'k' at 'p' metres across it. */
@@ -110,10 +131,26 @@ fn skinOf(k: i32, N: vec3f, p0: vec2f, px: vec2f, py: vec2f, e: vec3f, sun: vec3
     let tone = greenColour(k, big, mid, fine, grain); let own = c / max(dot(c, vec3f(0.3, 0.6, 0.1)), 0.02);
     let light = clamp(dot(c, vec3f(0.3, 0.6, 0.1)) / 0.115, 0.0, 2.2);
     c = mix(tone, own * dot(tone, vec3f(0.3, 0.6, 0.1)), 0.35) * mix(1.0, light, 0.9 - 0.5 * rise(6.0, 40.0, away)) * 0.92;
+    if (k == 6 || k == 0) {
+      let n = fleck(p * 0.13 + 0.19, px * 0.13, py * 0.13); let l = lawnAt(place.xz, yard, N.z / max(N.y, 0.3), brink, big, mid, fine, n); c *= l.tint * mix(vec3f(1.0), ALONE[0], unbladed(away));
+      // Earth shows in crumbs between the last blades first.
+      let bare = rise(0.25, 0.60, l.earth + 0.7 * (0.5 - s.height) * step(0.02, l.earth)); c = mix(c, EARTH * (0.55 + 0.55 * s.height + 0.30 * grain.b), bare * 0.92);
+    }
+    if (k == 7) {
+      // The verge beside streets and houses is cut: no hollows and heaps, but the same plants, so its colour stays that of the meadow.
+      let n = fleck(p * 0.13 + 0.19, px * 0.13, py * 0.13); let low = mown(yard, big, mid); let even_ = rise(0.535, 0.575, 0.60 * n.g + 0.28 * fine.b + 0.12 * mid.r);
+      c *= mix(vec3f(1.0), mix(vec3f(1.15, 1.05, 1.07), vec3f(0.80, 0.97, 0.91), even_) * (0.88 + 0.28 * n.r), low) * mix(vec3f(1.0), ALONE[1], unbladed(away));
+      let earth = 0.8 * rise(0.30, 0.02, yard.worn + 0.4 * (fine.g - 0.5)); c = mix(c, EARTH * (0.55 + 0.55 * s.height + 0.30 * grain.b), earth);
+    }
+    c = foot(c, k, p, px, py, fine, grain);
     if (k == 0) { c = mix(c, vec3f(0.20, 0.155, 0.105) * (0.5 + s.height), rise(0.54, 0.66, mid.r) * 0.7); }
     rough = 1.0;
   } else if (k == 8) {
     c *= 0.85 + 0.5 * mid.r; c = mix(c, how.kinds[8].rgb * (0.4 + s.height), rise(0.45, 0.65, mid.g) * 0.55);
+    // Moss in cushions where it is open or damp, brown needles below the crowns, last year's leaves between; and twigs over all of it.
+    let n = fleck(p * 0.13 + 0.19, px * 0.13, py * 0.13); let moss = rise(0.52, 0.575, 0.50 * n.r + 0.30 * fine.g + 0.20 * mid.b + 0.10 * (s.height - 0.5)); let litter = rise(0.46, 0.60, 0.45 * n.b + 0.35 * mid.r + 0.20 * fine.r + 0.16 * yard.shade) * (1.0 - moss);
+    c *= mix(vec3f(1.0), vec3f(1.12, 0.90, 0.72), 0.8 * litter); c = mix(c, mix(vec3f(0.050, 0.070, 0.018), vec3f(0.115, 0.125, 0.036), saturate(grain.b * 0.8 + 0.5 * (fine.b - 0.3))) * (0.55 + 0.75 * s.height), 0.72 * moss); c *= EVEN_WOOD * mix(vec3f(1.0), ALONE[2], unbladed(away));
+    let far_ = max(length(px), length(py)); c = mix(c, vec3f(0.088, 0.070, 0.052) * (0.6 + 0.8 * grain.g), 0.85 * twigs(p, far_)); c = foot(c, k, p, px, py, fine, grain);
   } else if (k == 9) {
     // Brown-pink granite where it is steep and rain keeps it clean; grey with lichen on top.
     let up = N.y + 0.22 * (mid.b - 0.5) + 0.16 * (fine.g - 0.5); let flat_ = rise(0.50, 0.94, up); let lum = dot(c, vec3f(0.3, 0.6, 0.1));
@@ -211,7 +248,7 @@ fn green(k: i32) -> bool { return k == 0 || k == 6 || k == 7 || k == 8 || k == 1
 
 fn surface(p0: Point) -> Surface {
   var s0 = plainSurface(p0); let way = p0.way; let class_ = i32(p0.own.x + 0.5); let up_ = turnedAway; /* on a bank that falls away from the viewer the direction of its smooth corners may point away too: turned round it would be a ceiling */ let loose = (looks[p0.look].flags & LOOSE) != 0u;
-  place = p0.place; gx = dpdx(way); gy = dpdy(way); bed = p0.more.xyz; street = roadAt(place.xz); spread = min(fwidth(street.x), 4.0); wideAt = fwidth(vec4f(laidIn.cut, laidIn.seam, laidIn.iron, laidIn.drain)); var face: vec3f;
+  place = p0.place; gx = dpdx(way); gy = dpdy(way); bed = p0.more.xyz; street = roadAt(place.xz); spread = min(fwidth(street.x), 4.0); yard = AWAY; brink = vec2f(8.0, -1.0); wideAt = fwidth(vec4f(laidIn.cut, laidIn.seam, laidIn.iron, laidIn.drain)); var face: vec3f;
 var N = normalize(up_); var T = vec3f(1.0, 0.0, 0.0); var B = vec3f(0.0, 0.0, 1.0); let even_ = N; var look_ = N;
 // Rock shows its broken faces. Laid walls are straight, so their courses follow them; on uneven ground that would swing the pattern about.
 if (class_ == 9) { var flat_ = normalize(cross(gx, gy)); flat_ *= sign(dot(flat_, N)); look_ = normalize(mix(N, flat_, rise(0.88, 0.62, dot(N, flat_)))); N = normalize(mix(N, flat_, 0.28)); }
@@ -235,6 +272,7 @@ if (bed.z > 0.99) {
   let rest = vec3f(select(share.x, -9.0, base == 10), select(share.y, -9.0, base == 9), select(share.z, -9.0, base == 5)); let then = max(rest.x, max(rest.y, rest.z));
   gain = 0.5 * rise(0.22, 0.0, most - then); if (gain > 0.0) { next = select(select(5, 9, rest.y == then), 10, rest.x == then); }
 }
+if (!loose && bed.z < 0.5 && (green(class_) || broad(place.xz) < 0.9)) { yard = yardAt(place.xz); let m = around(place.xz); brink = select(vec2f(max(-turfEnd(m, place.xz), 0.0), f32(class_)), vec2f(turfEnd(m, place.xz), m.y), green(class_) && m.w > 0.5); }
 var s = skinOf(base, even_, p, px, py, e, sun, away);
 if (next >= 0) { let o = skinOf(next, N, p, px, py, e, sun, away); s.colour = mix(s.colour, o.colour, gain); s.rough = mix(s.rough, o.rough, gain); s.normal = normalize(mix(s.normal, o.normal, gain)); s.open = mix(s.open, o.open, gain); s.lit = mix(s.lit, o.lit, gain); }
 if (bed.z > 0.99) {
@@ -247,11 +285,11 @@ if (bed.z > 0.99) {
 if (!loose && bed.z < 0.5 && (up_.y > 0.5 || (class_ != 4 && class_ != 12 && class_ < 18))) { // nor does it climb the face of a quay
   if (how.kinds[class_].a > 0.0) {
     var m = around(place.xz); if (i32(m.x) != class_ && i32(m.y) == class_) { m = vec4f(m.y, m.x, 0.0, m.w); } // right on the edge, the map may be a pixel off
-    let other = i32(m.y);
+    let other = i32(m.y); let end_ = vec4f(m.xy, turfEnd(m, place.xz), m.w);
     // Bridges lie over other ground than their own.
-    if (i32(m.x) == class_ && other >= 0 && border(m, place.xz, 0.0) < 0.75) {
+    if (i32(m.x) == class_ && other >= 0 && border(end_, place.xz, 0.0) < 0.75) {
       let o = skinOf(other, N, p, px, py, e, sun, away);
-      let soft_ = select(0.16, 0.34, frayed(class_, other)); let f = rise(soft_, -soft_, border(m, place.xz, 0.55 * (s.height - o.height)));
+      let soft_ = select(0.16, 0.34, frayed(class_, other)); let f = rise(soft_, -soft_, border(end_, place.xz, 0.55 * (s.height - o.height)));
       s.colour = mix(s.colour, o.colour, f); s.normal = normalize(mix(s.normal, o.normal, f)); s.rough = mix(s.rough, o.rough, f); s.open = mix(s.open, o.open, f); s.lit = mix(s.lit, o.lit, f);
     }
     if (m.w > 0.5 && i32(m.x) == class_ && other >= 0) {
